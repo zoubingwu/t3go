@@ -139,6 +139,8 @@ func mcpToolArguments(name string, args object, body []byte) string {
 	case "t3_project_read":
 		required = "projectId"
 		keys = []string{"environmentId", required}
+	case "pull_request_list":
+		keys = strings.Fields("environmentId state involvement query limit cursor")
 	case "pull_request_merge":
 		required = "expectedHeadSha"
 		keys = []string{"environmentId", "number", "repository", required, "method", "auto", "stack"}
@@ -190,7 +192,19 @@ func mcpToolArguments(name string, args object, body []byte) string {
 			message = "Missing key"
 		case value == nil && !needed:
 			continue
-		case k == "cursor" || k == "limit" || k == "number" || k == "runLimit" || k == "maxCharsPerItem" || k == "afterPosition" || k == "beforePosition" || k == "textOffset":
+		case name == "pull_request_list" && (k == "state" || k == "involvement"):
+			allowed := strings.Fields("all open closed merged")
+			if k == "involvement" {
+				allowed = strings.Fields("all reviewing authored")
+			}
+			text, isString := value.(string)
+			if !slices.Contains(allowed, text) {
+				message = `Expected "` + strings.Join(allowed, `" | "`) + `"`
+				if !isString {
+					message += " | null"
+				}
+			}
+		case k == "cursor" && name != "pull_request_list" || k == "limit" || k == "number" || k == "runLimit" || k == "maxCharsPerItem" || k == "afterPosition" || k == "beforePosition" || k == "textOffset":
 			minimum := 0
 			switch k {
 			case "limit", "number", "runLimit", "maxCharsPerItem":
@@ -202,6 +216,8 @@ func mcpToolArguments(name string, args object, body []byte) string {
 				message = "Expected number | null"
 			} else if !safeInteger(n) {
 				message = "Expected an integer"
+			} else if name == "pull_request_list" && (n < 1 || n > 100) {
+				message = "Expected a value between 1 and 100"
 			} else if n < float64(minimum) {
 				message = fmt.Sprintf("Expected a value greater than or equal to %d", minimum)
 			}
@@ -267,6 +283,8 @@ func mcpToolArguments(name string, args object, body []byte) string {
 			} else {
 				n := jsLength(strings.Trim(text, jsWhitespace))
 				switch {
+				case k == "query" && n > 200:
+					message = "Expected a value with a length of at most 200"
 				case (k == "titleContains" || k == "clientRequestId") && n > 256:
 					message = "Expected a value with a length of at most 256"
 				case k == "clientRequestId" && strings.ContainsRune(text, '\ufffd') && mcpUnpairedKey(rawObjectField(rawObjectField(rawObjectField(body, "params"), "arguments"), k)):

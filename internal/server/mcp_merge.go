@@ -17,12 +17,19 @@ import (
 //go:embed mcp_merge_tool.json
 var mcpMergeSchema []byte
 
+//go:embed mcp_pull_list_tool.json
+var mcpPullListSchema []byte
+
 var mcpTools = sync.OnceValue(func() []object {
-	var merge object
-	if err := json.Unmarshal(mcpMergeSchema, &merge); err != nil {
-		panic(err)
+	tools := slices.Clone(mcpThreadTools())
+	for _, schema := range [][]byte{mcpPullListSchema, mcpMergeSchema} {
+		var tool object
+		if err := json.Unmarshal(schema, &tool); err != nil {
+			panic(err)
+		}
+		tools = append(tools, tool)
 	}
-	return append(slices.Clone(mcpThreadTools()), merge)
+	return tools
 })
 
 func mcpTextError(message string) object {
@@ -42,7 +49,7 @@ func (s *Server) mcpMerge(ctx context.Context, args object, caller mcpCaller) ob
 	return mcpTextError("Pass threadId: this MCP client is not running inside a T3 thread.")
 }
 
-func mcpMergeFailure(err error) object {
+func mcpPullFailure(err error) object {
 	if e, ok := err.(*rpcFailure); ok {
 		if tag := str(e.value, "_tag"); tag == "PullRequestOperationError" {
 			return mcpTextError("Pull request operation " + str(e.value, "operation") + " failed: " + str(e.value, "detail"))
@@ -173,13 +180,13 @@ func (s *Server) mcpThreadMerge(ctx context.Context, args object, caller mcpCall
 	ref := object{"host": own.host, "repository": repo, "number": number, "projectId": projectID}
 	route, err := s.resolvePullRoute(ctx, ref, false)
 	if err != nil {
-		return mcpMergeFailure(err)
+		return mcpPullFailure(err)
 	}
 	r := githubDiscussionRequest{server: s, route: route, operation: "summary"}
 	if unsynced {
 		summary, err := r.readActionSummary(ctx, number)
 		if err != nil {
-			return mcpMergeFailure(err)
+			return mcpPullFailure(err)
 		}
 		if summary["headRefName"] != thread["branch"] {
 			return mcpTextError(mcpBranchNoPR)
@@ -200,11 +207,11 @@ func (s *Server) mcpThreadMerge(ctx context.Context, args object, caller mcpCall
 		}
 	}
 	if _, err = s.mutatePullDiscussion(ctx, "runAction", ref); err != nil {
-		return mcpMergeFailure(err)
+		return mcpPullFailure(err)
 	}
 	summary, err := r.readActionSummary(ctx, number)
 	if err != nil {
-		return mcpMergeFailure(err)
+		return mcpPullFailure(err)
 	}
 	result := object{"host": own.host, "repository": repo, "number": number, "url": pullURL, "state": stackLayerState(object{"state": summary["state"], "merged_at": summary["mergedAt"]})}
 	return mcpToolResult(orderedIdentityJSON(result, "host", "repository", "number", "url", "state"))
@@ -216,7 +223,7 @@ func (r githubDiscussionRequest) mcpMergeStackScope(ctx context.Context, input o
 	r.operation = "stack"
 	stack, err := r.stackDetails(ctx, input["number"], true)
 	if err != nil {
-		return mcpMergeFailure(err)
+		return mcpPullFailure(err)
 	}
 	rows := arrayField(stack, "pull_requests")
 	target := slices.IndexFunc(rows, func(v any) bool { return asObject(v)["number"] == input["number"] })

@@ -1,0 +1,166 @@
+{
+  "name": "pull_request_list",
+  "title": "List pull requests",
+  "description": "List PRs in this thread's repository, recently updated first.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "environmentId": {
+        "type": "string"
+      },
+      "state": {
+        "type": "string",
+        "enum": [
+          "all",
+          "open",
+          "closed",
+          "merged"
+        ],
+        "description": "Default: open."
+      },
+      "involvement": {
+        "type": "string",
+        "enum": [
+          "all",
+          "reviewing",
+          "authored"
+        ]
+      },
+      "query": {
+        "type": "string"
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100
+      },
+      "cursor": {
+        "type": "string"
+      }
+    }
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "pullRequests": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "number": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "title": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            },
+            "author": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "headBranch": {
+              "type": "string"
+            },
+            "baseBranch": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "open",
+                "closed",
+                "merged"
+              ]
+            },
+            "isDraft": {
+              "type": "boolean"
+            },
+            "reviewDecision": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "approved",
+                    "changes-requested",
+                    "review-required"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "checksState": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "passing",
+                    "failing",
+                    "pending"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "updatedAt": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "number",
+            "title",
+            "url",
+            "author",
+            "headBranch",
+            "baseBranch",
+            "state",
+            "isDraft",
+            "reviewDecision",
+            "checksState",
+            "updatedAt"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "truncated": {
+        "type": "boolean"
+      },
+      "nextCursor": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "pullRequests",
+      "truncated",
+      "nextCursor"
+    ],
+    "additionalProperties": true
+  },
+  "annotations": {
+    "title": "List pull requests",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": true
+  }
+}

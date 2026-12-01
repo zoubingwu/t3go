@@ -14,7 +14,7 @@ var peerBeforePositionRefused = regexp.MustCompile(`^Invalid parameters for tool
 
 func (s *Server) forwardMcpTool(ctx context.Context, caller mcpCaller, name, id string, args object) object {
 	fail := func(code, msg string) object {
-		if name == "pull_request_merge" {
+		if name == "pull_request_merge" || name == "pull_request_list" {
 			return mcpTextError(msg)
 		}
 		return mcpToolFailure(code, msg)

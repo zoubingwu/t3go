@@ -418,6 +418,8 @@ addNullableRpcFields("PullRequestListInput", contracts.PullRequestListInput.ast)
 addNullableRpcFields("PullRequestListFilters", contracts.PullRequestListFilters.ast, describe(contracts.PullRequestListFilters.ast));
 roots.PullRequestListResult = describe(contracts.PullRequestListResult.ast);
 addNullableRpcFields("PullRequestProviderSummary", contracts.PullRequestProviderSummary.ast, describe(contracts.PullRequestProviderSummary.ast));
+const { ListPullRequestsResult } = await import(path.join(source, "apps/server/src/mcp/toolkits/pullRequests/tools.ts"));
+roots["peer-result:pull_request_list"] = describe(ListPullRequestsResult.ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

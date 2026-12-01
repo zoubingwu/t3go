@@ -91,6 +91,10 @@ func threadHintIDs(input, env string) (ids []string, link bool) {
 }
 
 func (s *Server) mcpMissingThread(q queryer, id, message string, showLinks bool) object {
+	return mcpToolFailure("thread_not_found", s.missingThreadMessage(q, id, message, showLinks))
+}
+
+func (s *Server) missingThreadMessage(q queryer, id, message string, showLinks bool) string {
 	ids, isLink := threadHintIDs(id, s.id)
 	for _, candidate := range ids {
 		var found bool
@@ -99,7 +103,7 @@ func (s *Server) mcpMissingThread(q queryer, id, message string, showLinks bool)
 			continue
 		}
 		if isLink {
-			return mcpToolFailure("thread_not_found", "`"+id+"` is a thread link, not a thread id. Pass `"+candidate+"` instead.")
+			return "`" + id + "` is a thread link, not a thread id. Pass `" + candidate + "` instead."
 		}
 		message += " Did you mean `" + candidate + "`?"
 		break
@@ -107,5 +111,5 @@ func (s *Server) mcpMissingThread(q queryer, id, message string, showLinks bool)
 	if showLinks {
 		message += " Thread ids belong to one environment: for a thread on a linked one, find it with `t3_environment_links` and pass its `environmentId` to a tool that takes one."
 	}
-	return mcpToolFailure("thread_not_found", message)
+	return message
 }

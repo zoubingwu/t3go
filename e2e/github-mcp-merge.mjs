@@ -113,8 +113,26 @@ export async function threadMergeCases(binary, root, repo, env, actions, calls, 
           ),
         ];
         seen["mcp agent discover"] = (await request()).tools.filter(
-          (t) => t.name === "pull_request_merge",
+          (t) => ["pull_request_list", "pull_request_merge"].includes(t.name),
         );
+        const list = async (label, args) => {
+          const result = await request("pull_request_list", args);
+          seen["mcp PR list " + label] = result;
+          return result;
+        };
+        const page = await list("first page", { limit: 2 });
+        assert.equal(page.structuredContent.pullRequests.length, 2);
+        assert.equal(page.structuredContent.truncated, true);
+        await list("next page", { limit: 2, cursor: page.structuredContent.nextCursor });
+        await list("defaults", {});
+        await list("filters", { query: "empty", involvement: "reviewing" });
+        await list("provider refusal", { query: "denied" });
+        await list("bad cursor", { cursor: "not a cursor" });
+        await list("typed cursor failure", {
+          cursor: Buffer.from(JSON.stringify({ "github.com org/repo": "bad" })).toString("base64url"),
+        });
+        await list("empty continuation", { cursor: "e30=" });
+        await list("unlinked target", { environmentId: "missing" });
         const merge = async (label, fields, overrides = {}) => {
           actions.setState({
             permission: "WRITE",
@@ -233,10 +251,16 @@ export async function threadMergeCases(binary, root, repo, env, actions, calls, 
           await merge("branch default", {});
           replace({ archivedAt: "2026-01-01T00:00:00Z" });
           await merge("archived", { number: 710 });
+          await list("archived thread", {});
+          replace({deletedAt:"2026-01-01T00:00:00Z"});
+          await list("deleted thread", {});
+          change.run("{}");
+          await list("damaged thread", {});
           replace({
             linkOrigin: { sessionId: "remote", label: "Team", access: "approval-required" },
           });
           await merge("fenced", { number: 710 });
+          await list("read in fenced thread", {});
         } finally {
           change.run(original);
         }
@@ -251,6 +275,7 @@ export async function threadMergeCases(binary, root, repo, env, actions, calls, 
           "settled MCP caller",
         );
         await merge("after run", { number: 710 });
+        await list("settled thread", {});
         if (process.env.T3GO_SLOW_MCP_IDLE) {
           const started = Date.now();
           let response;
@@ -339,6 +364,7 @@ export async function threadMergeCases(binary, root, repo, env, actions, calls, 
           number: 710,
           expectedHeadSha: "abcdef1",
         });
+        seen["mcp no forge PR list"] = await request("pull_request_list", {});
         const accepted = await firstFrame(session, "orchestration.launchThread", {
           commandId: "fail-open",
           threadId: "failed-attach",
