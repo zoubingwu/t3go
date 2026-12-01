@@ -422,10 +422,25 @@ for path in sorted((up / "docs/user").glob("*.md")):
         continue
     title = next(s[2:].strip() for s in path.read_text().splitlines() if s.startswith("# "))
     add("官方用户功能指南", path.stem, "场景依据", link(path.relative_to(up)), title)
+# Preserve the hand-written acceptance notes when refreshing the upstream inventory.
+out = ROOT / "docs/feature-inventory.md"
+progress = {}
+section = ""
+if out.exists():
+    for line in out.read_text().splitlines():
+        if line.startswith("## "):
+            section = line[3:]
+        elif line.startswith("| `") and line.endswith(" |"):
+            cells = line[2:-2].split(" | ")
+            if len(cells) == 5 and cells[2] != "—":
+                progress[section, cells[0].strip("`")] = cells[2]
+            elif len(cells) not in (4, 5):
+                raise ValueError(f"Invalid inventory row in {section}: {cells[0]}")
+
 lines = [
-    "# T3 Code 0.1.13 后端功能明细",
+    "# T3 Code 0.1.13 后端功能与实现进度",
     "",
-    f"上游固定提交 `{PIN}`。功能分组和验收口径见[兼容性总表](compatibility.md)。本表记录基线，入口存在仅按部分实现计。",
+    f"上游固定提交 `{PIN}`。功能分组和验收口径见[兼容性总表](compatibility.md)。扫描状态依据源码生成；在对应行的“实现进度与验收”列记录当前工作、已验证场景、提交和剩余差异。刷新扫描会保留该列。",
     "",
     "| 范围 | 项数 |",
     "|---|---:|",
@@ -433,13 +448,17 @@ lines = [
 lines.extend(f"| {name} | {len(rows)} |" for name, rows in sections.items())
 for section, rows in sections.items():
     lines.extend(
-        ["", "## " + section, "", "| 功能或入口 | 基线状态 | 说明 | 官方定义 |", "|---|---|---|---|"]
+        ["", "## " + section, "", "| 功能或入口 | 扫描状态 | 实现进度与验收 | 说明 | 官方定义 |", "|---|---|---|---|---|"]
     )
     seen = set()
     for key, status, src, note in rows:
         assert key not in seen, (section, key)
         seen.add(key)
-        lines.append(f"| `{key}` | {status} | {note.replace('|', '&#124;') or '按源码契约验收'} | {src} |")
-out = ROOT / "docs/feature-inventory.md"
-out.write_text("\n".join(lines) + "\n")
+        observation = progress.pop((section, key), "—")
+        lines.append(f"| `{key}` | {status} | {observation} | {note.replace('|', '&#124;') or '按源码契约验收'} | {src} |")
+if progress:
+    raise ValueError(f"Upstream scan lost rows with local progress: {list(progress)}")
+with tempfile.NamedTemporaryFile("w", dir=out.parent, delete=False) as tmp:
+    tmp.write("\n".join(lines) + "\n")
+os.replace(tmp.name, out)
 print("\n".join(f"{section}: {len(rows)}" for section, rows in sections.items()))

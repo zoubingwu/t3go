@@ -42,7 +42,7 @@ The frontend assets and build timestamp are generated locally and ignored by Git
 
 ## Compatibility
 
-See the [feature checklist](docs/compatibility.md) and [versioned interface inventory](docs/feature-inventory.md) for the scope and acceptance criteria.
+See the [feature checklist](docs/compatibility.md) for the scope and acceptance criteria. Its scan instructions generate the local progress table at `docs/feature-inventory.md`.
 
 Implemented paths include browser pairing, bearer sessions, WebSocket tickets, project creation and updates, thread launch in a project root, an existing worktree, or a newly provisioned worktree, Codex text and attachment turns, interactive command and file-change approvals, local trace ingestion, and diagnostic summaries. New and existing databases use the same 119 migrations. Each migration commits independently. When only a V1 state.sqlite exists, the server publishes a consistent snapshot as statev2.sqlite and upgrades that copy. At startup it imports V1 thread summaries and previews. It restores the remaining messages in the background or when a client opens the thread. Each committed batch survives a restart. The thread transcript endpoint exports visible history, including inherited fork rows, and enforces the upstream 50 MiB limit using the encoded JSONL size.
 
