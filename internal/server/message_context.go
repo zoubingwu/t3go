@@ -76,6 +76,44 @@ func contextFences(input string) [][2]int {
 	parser.NewParser(parser.WithBlockParsers(parsers...)).Parse(text.NewReader([]byte(input)))
 	return f.spans
 }
+
+var leadingProviderCommand = regexp.MustCompile(`^(?:/|\p{Sc}[A-Za-z0-9:_-]*[A-Za-z])`)
+
+func messageOrigin(msg object) object {
+	origin := object{}
+	for _, k := range []string{"createdBy", "creationSource", "delegatedCompletion", "scheduledTaskId", "senderThreadId", "linkedSender", "idleCompaction"} {
+		if msg[k] != nil {
+			origin[k] = msg[k]
+		}
+	}
+	return origin
+}
+
+func withMessageSender(msg object, input string) string {
+	agent := msg["createdBy"] == "agent"
+	linked := asObject(msg["linkedSender"])
+	var note string
+	switch {
+	case agent && linked != nil:
+		note = fmt.Sprintf("[T3 Code: the agent in T3 thread %s on linked environment %s sent this message, not the user.]", jsJSON(linked["threadId"]), jsJSON(linked["environmentId"]))
+	case agent && msg["senderThreadId"] != nil:
+		note = fmt.Sprintf("[T3 Code: the agent in T3 thread %s sent this message, not the user.]", jsJSON(msg["senderThreadId"]))
+	case msg["scheduledTaskId"] != nil:
+		note = fmt.Sprintf("[T3 Code: scheduled task %s sent this prompt, not the user typing in this chat.]", jsJSON(msg["scheduledTaskId"]))
+	case agent && msg["creationSource"] == "mcp":
+		note = "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]"
+	default:
+		return input
+	}
+	if input == "" {
+		return note
+	}
+	if leadingProviderCommand.MatchString(strings.TrimLeft(input, jsWhitespace)) {
+		return input
+	}
+	return note + "\n\n" + input
+}
+
 func projectMessageContext(input string, ctx object) string {
 	matches := composerLink.FindAllStringSubmatchIndex(input, -1)
 	if len(matches) == 0 {

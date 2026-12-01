@@ -1,4 +1,5 @@
 // Exercise the thread credential delivered to Codex and its queue while the turn is live.
+import { thread } from "./thread-fixture.mjs";
 import { checkChildReads } from "./mcp-child-read-fixture.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, readFile, rm, realpath } from "node:fs/promises";
@@ -183,6 +184,56 @@ async function run(binary, index, parked, childReads = false) {
             "t3_thread_send",
           );
           assert.equal(JSON.parse(missing.content[0].text).code, "thread_not_found");
+          const schema = { type: "string" };
+          const queued = await send("new-context", {
+            message: "return queue value",
+            mode: "restart",
+            freshContext: true,
+            outputSchema: schema,
+          });
+          assert.equal(queued.delivery, "queued");
+          const run = (id) =>
+            JSON.parse(
+              db
+                .prepare("SELECT payload_json FROM orchestration_v2_projection_runs WHERE run_id=?")
+                .get(id).payload_json,
+            );
+          assert.deepEqual(run(queued.runId).outputSchema, schema);
+          assert.equal(run(queued.runId).freshContext, true);
+          thread(db, "target");
+          const target = await call(
+            "start target",
+            {
+              threadId: "target",
+              message: "return immediate value",
+              mode: "auto",
+              freshContext: true,
+              outputSchema: schema,
+              clientRequestId: "other",
+            },
+            "t3_thread_send",
+          );
+          assert.equal(target.isError, false, target.content[0].text);
+          assert.equal(target.structuredContent.delivery, "started");
+          const started = run(target.structuredContent.runId);
+          assert.equal(started.freshContext, true);
+          assert.deepEqual(started.outputSchema, schema);
+          const promptFor = (label) =>
+            frames().filter(
+              ([m, p]) => m === "turn/start" && p.input?.some((x) => x.text?.includes(label)),
+            );
+          await until(() => promptFor("return immediate value").length, "structured turn started");
+          await writeFile(gate, "go");
+          await until(() => promptFor("return queue value").length, "structured queue delivered");
+          for (const label of ["return immediate value", "return queue value"]) {
+            const prompts = promptFor(label);
+            assert.equal(prompts.length, 1);
+            const p = prompts[0][1].input.find((x) => x.text?.includes(label)).text;
+            assert(p.startsWith('[T3 Code: the agent in T3 thread "agent" sent this message, not the user.]\n\n' + label));
+            assert(p.includes("t3_submit_output"));
+            assert(p.includes(JSON.stringify(schema)));
+            records[label] = p;
+          }
           return;
         }
         if (childReads) {

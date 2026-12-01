@@ -293,7 +293,7 @@ func (s *Server) deliverQueuedSteer(effect, thread string, req object) error {
 		return err
 	}
 	msg := msgs[0]
-	prompt := projectMessageContext(rawString(msg, "text"), asObject(msg["context"]))
+	prompt := withMessageSender(msg, projectMessageContext(rawString(msg, "text"), asObject(msg["context"])))
 	input, err := s.codexInput(prompt, arrayField(msg, "attachments"))
 	if err != nil {
 		return err

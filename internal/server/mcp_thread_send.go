@@ -92,11 +92,8 @@ func (s *Server) sendMcpMessage(caller mcpCaller, limits queueCaller, thread, ar
 		mode = "auto"
 	}
 	text := strings.Trim(rawString(args, "message"), jsWhitespace)
-	if schema := asObject(args["outputSchema"]); schema != nil {
-		_, detail := sidebarCommand{}.validateQueuePrompt(s, text, nil, asObject(thread["modelSelection"]), args)
-		if detail != "" {
-			return nil, &mcpRefusal{"invalid_request", detail}
-		}
+	if detail := outputPromptProblem(asObject(args["outputSchema"]), text, 0); detail != "" {
+		return nil, &mcpRefusal{"invalid_request", detail}
 	}
 	explicit := mode == "steer" || mode == "restart"
 	if explicit && (args["freshContext"] == true || args["outputSchema"] != nil) {

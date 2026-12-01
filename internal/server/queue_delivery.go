@@ -91,7 +91,7 @@ func (s *Server) deliverQueuedTurn(id string, start queueStart) error {
 		}
 		return err
 	}
-	if model["instanceId"] != "codex" || msg["notification"] != nil || next["outputSchema"] != nil {
+	if model["instanceId"] != "codex" || msg["notification"] != nil {
 		return nil
 	}
 	execution, provider, err := queuedExecution(tx, id, next)
@@ -254,12 +254,9 @@ func (s *Server) startQueuedEffect(id, threadID, runID string) (bool, error) {
 	}
 	model := asObject(run["modelSelection"])
 	thread["activeProviderThreadId"] = provider["id"]
-	t := &turn{s: s, thread: thread, selection: model, run: run, cwd: cwd, messageID: uuid.NewString(), itemID: uuid.NewString(), messageContext: asObject(msg["context"]), attachments: arrayField(msg, "attachments"), native: rawString(asObject(provider["nativeThreadRef"]), "nativeId"), prepared: execution}
+	t := &turn{s: s, thread: thread, selection: model, run: run, cwd: cwd, messageID: uuid.NewString(), itemID: uuid.NewString(), messageOrigin: messageOrigin(msg), messageContext: asObject(msg["context"]), attachments: arrayField(msg, "attachments"), native: rawString(asObject(provider["nativeThreadRef"]), "nativeId"), prepared: execution}
 	if run["freshContext"] == true {
 		t.native = ""
-	}
-	if msg["delegatedCompletion"] != nil {
-		t.messageOrigin = object{"delegatedCompletion": msg["delegatedCompletion"]}
 	}
 	t.startEffect = id
 	s.startTurn(t, rawString(msg, "text"), nil)

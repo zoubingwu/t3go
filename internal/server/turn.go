@@ -133,6 +133,9 @@ func (t *turn) message(tx *sql.Tx, who, text, id, itemID, created, cmd string, s
 		delete(item, "delegatedCompletion")
 		item["attachments"] = m["attachments"]
 		item["inputIntent"] = "turn_start"
+		if t.run["freshContext"] == true {
+			item["freshContext"] = true
+		}
 		if t.messageContext != nil {
 			item["context"] = t.messageContext
 		}
@@ -307,9 +310,7 @@ func (s *Server) recordTurn(tx *sql.Tx, cmd object, prep *launchWorkspace) (*tur
 	if id == "" || command == "" || mid == "" || strings.TrimSpace(input) == "" && len(arrayField(cmd, "attachments")) == 0 {
 		return nil, 0, errors.New("text, threadId, messageId and commandId are required")
 	}
-	if cmd["outputSchema"] != nil {
-		return nil, 0, errors.New("structured output is unavailable")
-	}
+
 	thread, e := threadRow(tx, id)
 	if e != nil {
 		if prep == nil && errors.Is(e, sql.ErrNoRows) {
@@ -332,6 +333,15 @@ func (s *Server) recordTurn(tx *sql.Tx, cmd object, prep *launchWorkspace) (*tur
 			return nil, 0, err
 		}
 		c := sidebarCommand{id: command, op: "message.dispatch", thread: id}
+		_, err = c.reject(tx, now(), seq, c.dispatchCause(detail), detail)
+		return nil, 0, err
+	}
+	if detail := outputPromptProblem(asObject(cmd["outputSchema"]), strings.Trim(input, jsWhitespace), len(arrayField(cmd, "attachments"))); detail != "" {
+		c := sidebarCommand{id: command, thread: id, op: "message.dispatch"}
+		seq, err := threadSequence(tx, id)
+		if err != nil {
+			return nil, 0, err
+		}
 		_, err = c.reject(tx, now(), seq, c.dispatchCause(detail), detail)
 		return nil, 0, err
 	}
@@ -363,13 +373,14 @@ func (s *Server) recordTurn(tx *sql.Tx, cmd object, prep *launchWorkspace) (*tur
 	ts := now()
 	rid := uuid.NewString()
 	r := object{"id": rid, "threadId": id, "ordinal": ordinal, "providerInstanceId": "codex", "modelSelection": model, "providerThreadId": thread["activeProviderThreadId"], "userMessageId": mid, "rootNodeId": nil, "activeAttemptId": nil, "status": "starting", "requestedAt": ts, "startedAt": nil, "completedAt": nil, "checkpointId": nil, "contextHandoffId": nil}
-	origin := object{}
-	for _, k := range []string{"createdBy", "creationSource", "delegatedCompletion", "scheduledTaskId", "senderThreadId", "linkedSender", "idleCompaction"} {
-		if cmd[k] != nil {
-			origin[k] = cmd[k]
-		}
+	if cmd["freshContext"] == true {
+		r["freshContext"] = true
+		thread["activeProviderThreadId"] = nil
 	}
-	t := &turn{messageOrigin: origin, messageContext: asObject(cmd["context"]), attachments: arrayField(cmd, "attachments"), s: s, thread: thread, selection: model, run: r, cwd: cwd, messageID: uuid.NewString(), itemID: uuid.NewString()}
+	if schema := cmd["outputSchema"]; schema != nil {
+		r["outputSchema"] = schema
+	}
+	t := &turn{messageOrigin: messageOrigin(cmd), messageContext: asObject(cmd["context"]), attachments: arrayField(cmd, "attachments"), s: s, thread: thread, selection: model, run: r, cwd: cwd, messageID: uuid.NewString(), itemID: uuid.NewString()}
 	if native := str(thread, "activeProviderThreadId"); native != "" {
 		var nativeRef sql.NullString
 		if e = tx.QueryRow("SELECT json_extract(payload_json,'$.nativeThreadRef.nativeId') FROM orchestration_v2_projection_provider_threads WHERE thread_id=? AND provider_thread_id=? AND driver='codex'", id, native).Scan(&nativeRef); e != nil {
@@ -700,7 +711,8 @@ func (t *turn) execute(ctx context.Context, input string, started func()) error 
 	params["threadId"] = native
 	params["cwd"] = t.cwd
 	params["model"] = t.selection["model"]
-	params["input"], e = t.s.codexInput(projectMessageContext(input, t.messageContext), t.attachments)
+	prompt := withMessageSender(t.messageOrigin, projectMessageContext(input, t.messageContext))
+	params["input"], e = t.s.codexInput(outputPrompt(prompt, t.run["outputSchema"]), t.attachments)
 	if e != nil {
 		return e
 	}

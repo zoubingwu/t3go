@@ -163,16 +163,5 @@ func (c sidebarCommand) validateQueuePrompt(s *Server, text string, attachments 
 			}
 		}
 	}
-	if schema := asObject(run["outputSchema"]); schema != nil {
-		if goal != nil || len(attachments) == 0 && (strings.EqualFold(text, "/compact") || strings.EqualFold(text, "/logout")) {
-			return nil, "A command cannot be asked for a result. Ask for it in a message."
-		}
-		if legacyEncodedLength(schema) > 32000 {
-			return nil, "The output schema is larger than 32000 characters."
-		}
-		if !usableOutputSchema(schema) {
-			return nil, "The output schema is not a usable JSON Schema."
-		}
-	}
-	return nil, ""
+	return nil, outputPromptProblem(asObject(run["outputSchema"]), text, len(attachments))
 }

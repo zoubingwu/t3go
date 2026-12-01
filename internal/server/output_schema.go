@@ -127,3 +127,26 @@ func usableOutputSchema(root object) bool {
 	}
 	return check(root, false, true)
 }
+
+func outputPromptProblem(schema object, text string, attachments int) string {
+	if schema == nil {
+		return ""
+	}
+	if attachments == 0 && (queuedGoalCommand.MatchString(text) || strings.EqualFold(text, "/compact") || strings.EqualFold(text, "/logout")) {
+		return "A command cannot be asked for a result. Ask for it in a message."
+	}
+	if legacyEncodedLength(schema) > 32000 {
+		return "The output schema is larger than 32000 characters."
+	}
+	if !usableOutputSchema(schema) {
+		return "The output schema is not a usable JSON Schema."
+	}
+	return ""
+}
+
+func outputPrompt(text string, schema any) string {
+	if schema == nil {
+		return text
+	}
+	return text + "\n\nA program reads the result of this turn, not a person.\nWhen the work is done, call the `t3_submit_output` tool once with `json` set to JSON text matching this JSON Schema:\n" + jsJSON(schema) + "\nIf you could not finish, still submit, with the fields that say so. A rejected submission names what did not fit: correct it and submit again."
+}
