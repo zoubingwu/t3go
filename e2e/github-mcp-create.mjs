@@ -125,6 +125,7 @@ export function mcpCreateFixture() {
   async function run({
     request,
     credential,
+    actions,
     db,
     root,
     base,
@@ -244,6 +245,44 @@ export function mcpCreateFixture() {
         (await read("reuse fork", args)).structuredContent.created,
         false,
       );
+      actions.setState({
+        auto: true,
+        permission: "WRITE",
+        update: true,
+        confirmed: false,
+        queue: false,
+        status: "BLOCKED",
+      });
+      const at = calls.length;
+      const converted = await read("convert existing PR to draft", {
+        ...args,
+        draft: true,
+      });
+      assert.equal(
+        converted.structuredContent?.created,
+        false,
+        JSON.stringify(converted),
+      );
+      assert.equal(
+        calls.slice(at).filter(([op]) => op === "ConvertPullRequestToDraft")
+          .length,
+        1,
+      );
+      makeBranch("draft-refused");
+      await read("open ready", args);
+      actions.setState({
+        auto: true,
+        permission: "READ",
+        update: false,
+        confirmed: false,
+        queue: false,
+        status: "BLOCKED",
+      });
+      const refused = await read("existing PR draft denied", {
+        ...args,
+        draft: true,
+      });
+      assert.equal(refused.isError, true, JSON.stringify(refused));
       makeBranch("reject-push");
       const reject = remote + "/hooks/pre-receive";
       await mkdir(remote + "/hooks", { recursive: true });
@@ -393,6 +432,7 @@ export function mcpCreateFixture() {
       }
     } finally {
       active = false;
+      actions.setState(undefined);
       save.run(original);
     }
   }

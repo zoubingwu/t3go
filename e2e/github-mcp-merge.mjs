@@ -298,7 +298,7 @@ export async function threadMergeCases(binary, root, repo, env, actions, calls, 
           change.run(original);
         }
         await threadPullPages(request, db, seen);
-        await createPull({ request, credential, db, root, base, env, seen, session, calls, gate });
+        await createPull({ request, credential, db, root, base, env, seen, session, calls, gate, actions });
         await writeFile(gate, "done");
         await until(
           () =>
