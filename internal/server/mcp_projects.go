@@ -143,6 +143,8 @@ func mcpToolArguments(name string, args object, body []byte) string {
 		keys = strings.Fields("environmentId number repository include includeResolved cursor")
 	case "pull_request_list":
 		keys = strings.Fields("environmentId state involvement query limit cursor")
+	case "pull_request_respond":
+		keys = strings.Fields("environmentId number repository reviewThreadId body resolved")
 	case "pull_request_update":
 		keys = strings.Fields("environmentId number repository title body ready state addLabels removeLabels requestReviewers")
 	case "pull_request_merge":
@@ -247,7 +249,7 @@ func mcpToolArguments(name string, args object, body []byte) string {
 					message += " | null"
 				}
 			}
-		case k == "body":
+		case k == "body" && name == "pull_request_update":
 			if _, ok := value.(string); !ok {
 				message = "Expected string | null"
 			}
@@ -257,7 +259,7 @@ func mcpToolArguments(name string, args object, body []byte) string {
 			issues = append(issues, mcpReadSectionIssues(value)...)
 		case k == "statuses":
 			issues = append(issues, mcpStatusIssues(value)...)
-		case k == "ready" || k == "includeResolved" || k == "freshContext" || k == "allProjects" || k == "settled" || k == "snoozed" || k == "includeSubagents" || k == "auto" || k == "stack":
+		case k == "resolved" || k == "ready" || k == "includeResolved" || k == "freshContext" || k == "allProjects" || k == "settled" || k == "snoozed" || k == "includeSubagents" || k == "auto" || k == "stack":
 			if _, ok := value.(bool); !ok {
 				message = "Expected boolean | null"
 			}

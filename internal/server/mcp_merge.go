@@ -20,6 +20,9 @@ var mcpMergeSchema []byte
 //go:embed mcp_pull_read_tool.json
 var mcpPullReadSchema []byte
 
+//go:embed mcp_pull_respond_tool.json
+var mcpPullRespondSchema []byte
+
 //go:embed mcp_pull_update_tool.json
 var mcpPullUpdateSchema []byte
 
@@ -28,7 +31,7 @@ var mcpPullListSchema []byte
 
 var mcpTools = sync.OnceValue(func() []object {
 	tools := slices.Clone(mcpThreadTools())
-	for _, schema := range [][]byte{mcpPullReadSchema, mcpPullListSchema, mcpPullUpdateSchema, mcpMergeSchema} {
+	for _, schema := range [][]byte{mcpPullReadSchema, mcpPullListSchema, mcpPullUpdateSchema, mcpPullRespondSchema, mcpMergeSchema} {
 		var tool object
 		if err := json.Unmarshal(schema, &tool); err != nil {
 			panic(err)
@@ -39,7 +42,11 @@ var mcpTools = sync.OnceValue(func() []object {
 })
 
 func mcpForgeTool(name string) bool {
-	return name == "pull_request_merge" || name == "pull_request_list" || name == "pull_request_read" || name == "pull_request_update"
+	return mcpForgeWriteTool(name) || name == "pull_request_list" || name == "pull_request_read"
+}
+
+func mcpForgeWriteTool(name string) bool {
+	return name == "pull_request_merge" || name == "pull_request_update" || name == "pull_request_respond"
 }
 
 func mcpTextError(message string) object {
@@ -70,32 +77,47 @@ func (s *Server) mcpPullWrite(ctx context.Context, name string, args object, cal
 	if name == "pull_request_update" && mcpUpdateEmpty(args) {
 		return mcpTextError("Pass title, body, ready, state, addLabels, removeLabels, or requestReviewers.")
 	}
+	if name == "pull_request_respond" {
+		if args["body"] == nil && (args["reviewThreadId"] == nil || args["resolved"] == nil) {
+			return mcpTextError("Pass body, or reviewThreadId with resolved.")
+		}
+		if args["reviewThreadId"] == nil && args["resolved"] != nil {
+			return mcpTextError("resolved needs reviewThreadId.")
+		}
+	}
 	if thread == nil {
 		return mcpTextError("Pass threadId: this MCP client is not running inside a T3 thread.")
 	}
-	if name == "pull_request_update" {
-		target, failure := s.mcpLocatedPull(ctx, thread, args)
-		if failure != nil {
-			return failure
-		}
-		return s.mcpUpdatePull(ctx, target, args)
+	if name == "pull_request_merge" {
+		return s.mcpThreadMerge(ctx, args, thread)
 	}
-	return s.mcpThreadMerge(ctx, args, thread)
+	target, failure := s.mcpLocatedPull(ctx, thread, args)
+	if failure != nil {
+		return failure
+	}
+	if name == "pull_request_respond" {
+		return s.mcpRespondPull(ctx, target, args)
+	}
+	return s.mcpUpdatePull(ctx, target, args)
 }
 
 func mcpPullFailure(err error) object {
+	return mcpTextError(mcpPullErrorMessage(err))
+}
+
+func mcpPullErrorMessage(err error) string {
 	if e, ok := err.(*rpcFailure); ok {
 		if tag := str(e.value, "_tag"); tag == "PullRequestOperationError" {
-			return mcpTextError("Pull request operation " + str(e.value, "operation") + " failed: " + str(e.value, "detail"))
+			return "Pull request operation " + str(e.value, "operation") + " failed: " + str(e.value, "detail")
 		}
 		if why := str(e.value, "requirement"); why != "" {
-			return mcpTextError(why)
+			return why
 		}
 		if e.value["reason"] == "provider-unsupported" {
-			return mcpTextError("Change requests cannot be browsed for this project's host yet.")
+			return "Change requests cannot be browsed for this project's host yet."
 		}
 	}
-	return mcpTextError("Could not read this thread's project.")
+	return "Could not read this thread's project."
 }
 
 func (s *Server) mcpForgeVisible(ctx context.Context, threadID string) bool {

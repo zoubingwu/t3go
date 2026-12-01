@@ -273,7 +273,7 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 				result = s.mcpPullRead(r.Context(), args, caller)
 			} else if name == "pull_request_list" {
 				result = s.mcpPullList(r.Context(), args, caller)
-			} else if name == "pull_request_merge" || name == "pull_request_update" {
+			} else if mcpForgeWriteTool(name) {
 				result = s.mcpPullWrite(r.Context(), name, args, caller)
 			} else {
 				result, issue = s.mcpReadCall(r.Context(), caller, name, args)

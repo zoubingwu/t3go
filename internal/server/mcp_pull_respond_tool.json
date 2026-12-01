@@ -1,0 +1,78 @@
+{
+  "name": "pull_request_respond",
+  "title": "Respond on pull request",
+  "description": "Reply to, resolve, or reopen a review thread. Without reviewThreadId, comment on the PR.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "environmentId": {
+        "type": "string"
+      },
+      "number": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Default: the branch's PR."
+      },
+      "repository": {
+        "type": "string"
+      },
+      "reviewThreadId": {
+        "type": "string"
+      },
+      "body": {
+        "type": "string"
+      },
+      "resolved": {
+        "type": "boolean"
+      }
+    }
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "host": {
+        "type": "string"
+      },
+      "repository": {
+        "type": "string"
+      },
+      "number": {
+        "type": "integer",
+        "minimum": -9007199254740991,
+        "maximum": 9007199254740991
+      },
+      "url": {
+        "type": "string"
+      },
+      "replied": {
+        "type": "boolean"
+      },
+      "resolved": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "host",
+      "repository",
+      "number",
+      "url",
+      "replied",
+      "resolved"
+    ],
+    "additionalProperties": true
+  },
+  "annotations": {
+    "title": "Respond on pull request",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": true
+  }
+}

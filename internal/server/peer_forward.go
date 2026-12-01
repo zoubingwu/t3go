@@ -22,7 +22,7 @@ func (s *Server) forwardMcpTool(ctx context.Context, caller mcpCaller, name, id 
 	if !s.linksEnabled() {
 		return fail("capability_denied", "Linked environments is off on this machine, so no tool can act on another machine. Leave out environmentId to work here; the user can turn it on in Settings → Labs.")
 	}
-	write := name == "t3_thread_send" || name == "pull_request_merge" || name == "pull_request_update" || name == "t3_queue" && args["action"] != "list" && args["action"] != "read"
+	write := name == "t3_thread_send" || mcpForgeWriteTool(name) || name == "t3_queue" && args["action"] != "list" && args["action"] != "read"
 	thread, limits, refusal := s.mcpLinkCaller(ctx, caller, write)
 	if refusal != nil {
 		return fail(refusal.code, refusal.message)
@@ -63,7 +63,7 @@ func (s *Server) forwardMcpTool(ctx context.Context, caller mcpCaller, name, id 
 			params[k] = mcpUpdateNames(list)
 			continue
 		}
-		if text, ok := v.(string); ok && k != "text" && k != "body" {
+		if text, ok := v.(string); ok && k != "text" && (k != "body" || name != "pull_request_update") {
 			params[k] = strings.Trim(text, jsWhitespace)
 		}
 	}

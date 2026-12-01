@@ -1247,6 +1247,9 @@ async function exercise(binary, peer) {
       activityScenario = value;
       detailScenario = value ? "detailRich" : "";
       review.setScenario(detailScenario);
+    }, (op, kind) => {
+      phase = op;
+      mode = kind;
     });
     await withServer(binary, base, async (db, _get, session) => {
       const c = await connect(session);

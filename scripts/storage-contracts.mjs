@@ -441,6 +441,7 @@ roots.GitHubDiffRevisions = describe(S.Struct({sha: S.optional(S.String), parent
 roots["peer-result:pull_request_read"] = describe(ReadPullRequestResult.ast);
 roots.PullRequestThreadCommentsResult = describe(contracts.PullRequestThreadCommentsResult.ast);
 roots["peer-result:pull_request_update"] = describe(PullRequestsToolkit.tools.pull_request_update.successSchema.ast);
+roots["peer-result:pull_request_respond"] = describe(PullRequestsToolkit.tools.pull_request_respond.successSchema.ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),
