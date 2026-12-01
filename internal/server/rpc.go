@@ -116,6 +116,7 @@ var rpcPayloadShapes = map[string]string{
 	"pullRequests.stack":                  "PullRequestRef",
 	"pullRequests.reviewerCandidates":     "PullRequestReviewerCandidatesInput",
 	"pullRequests.requestReviewers":       "PullRequestReviewerRequestInput",
+	"pullRequests.changeBreakdown":        "PullRequestRef",
 	"pullRequests.labelCandidates":        "PullRequestRef",
 	"pullRequests.setLabels":              "PullRequestLabelChangeInput",
 	"pullRequests.summary":                "PullRequestRef",
@@ -451,7 +452,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					topic = "unary"
 				case "orchestration.searchThreadStream":
 					topic = "thread-find"
-				case "pullRequests.reviewerCandidates", "pullRequests.labelCandidates", "pullRequests.summary", "pullRequests.stack", "pullRequests.reportState", "pullRequests.invalidate", "sourceControl.appAccess", "sourceControl.starred", "sourceControl.star", "sourceControl.signInStart", "sourceControl.signInWait", "sourceControl.signInCancel", "server.discoverSourceControl", "orchestration.getTurnDiff", "orchestration.getFullThreadDiff", "orchestration.getThreadFamily", "orchestration.getWorktreeThreadIds", "orchestration.getWorkflowScript", "orchestration.getNativeChildWork", "orchestration.searchThread", "orchestration.getOlderSettledThreads", "orchestration.searchThreads", "review.getBranchCommits", "review.getDiffPreview", "review.getDiffFileContents":
+				case "pullRequests.changeBreakdown", "pullRequests.reviewerCandidates", "pullRequests.labelCandidates", "pullRequests.summary", "pullRequests.stack", "pullRequests.reportState", "pullRequests.invalidate", "sourceControl.appAccess", "sourceControl.starred", "sourceControl.star", "sourceControl.signInStart", "sourceControl.signInWait", "sourceControl.signInCancel", "server.discoverSourceControl", "orchestration.getTurnDiff", "orchestration.getFullThreadDiff", "orchestration.getThreadFamily", "orchestration.getWorktreeThreadIds", "orchestration.getWorkflowScript", "orchestration.getNativeChildWork", "orchestration.searchThread", "orchestration.getOlderSettledThreads", "orchestration.searchThreads", "review.getBranchCommits", "review.getDiffPreview", "review.getDiffFileContents":
 					topic = "unary"
 				case "pullRequests.requestReviewers", "pullRequests.setLabels", "pullRequests.runAction", "pullRequests.submitReview", "pullRequests.update", "pullRequests.comment", "pullRequests.updateComment", "pullRequests.replyToThread", "pullRequests.setThreadResolution", "pullRequests.setReaction", "pullRequests.routing", "pullRequests.routingIdentity", "projectClone.start", "projectClone.cancel", "projectClone.retry", "sourceControl.cloneRepository", "sourceControl.lookupRepository", "git.preparePullRequestThread", "vcs.switchRef", "vcs.createRef", "git.resolvePullRequest", "projects.createNew", "projects.createFromThread", "workspace.addTaskFolderRepository", "vcs.createWorktree", "vcs.removeWorktree", "vcs.refreshStatus", "vcs.pull":
 					topic = "unary"
@@ -741,6 +742,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		}
 	case "pullRequests.reviewerCandidates", "pullRequests.labelCandidates":
 		v, e = c.pullCandidates(ctx, strings.TrimPrefix(f.Tag, "pullRequests."), f.Payload)
+	case "pullRequests.changeBreakdown":
+		v, e = c.pullChangeBreakdown(ctx, f.Payload)
 	case "pullRequests.reportState":
 		e = c.reportPullState(ctx, f.Payload)
 	case "pullRequests.summary":

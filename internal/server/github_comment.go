@@ -101,6 +101,8 @@ func (r githubDiscussionRequest) graph(ctx context.Context, name string, vars ob
 	switch name {
 	case "PullRequestBranchToDelete", "PullRequestSourceBranch", "DeletePullRequestBranch":
 		operation = "deletePullRequestBranch"
+	case "PullRequestFileStats":
+		operation, providerOp, quota = "getPullRequestFileStats", "getFileStats", githubQuotaOrdinary
 	case "ReviewerCandidates", "LabelCandidates":
 		operation, providerOp = "list"+name, "list"+name
 	case "ViewerPermissions":

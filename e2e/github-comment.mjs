@@ -1,3 +1,4 @@
+import { breakdownCases, breakdownResponse } from "./github-breakdown-cases.mjs";
 // Observe public PR comment requests, including the identity and bearer token at each GitHub call.
 import { summaryReadCases } from "./github-summary-read-cases.mjs";
 import { stackReadCases } from "./github-stack-read-cases.mjs";
@@ -292,6 +293,8 @@ async function exercise(binary, peer) {
             },
           },
         };
+      else if (op === "PullRequestFileStats")
+        value = breakdownResponse(json.variables);
       else if (op === "LabelCandidates" || op === "ReviewerCandidates")
         value = candidateResponse(op);
       else if (op === "PullRequestNodeId")
@@ -1210,6 +1213,7 @@ async function exercise(binary, peer) {
           capture: captureWith(c), setPermission: value => { viewerPermission = value; },
           fault: (op, kind) => { phase = op; mode = kind; }, db, session, seen,
         });
+        await breakdownCases({session, db, c, capture: captureWith(c), seen, calls, block: blockStackRead});
       } finally {
         c.close();
       }

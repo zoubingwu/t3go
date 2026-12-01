@@ -17,6 +17,7 @@ import (
 // Upstream shares these scope revisions with the on-disk PR read cache.
 type pullRevisions struct {
 	summaries  pullSummaryCache
+	breakdowns pullBreakdownCache
 	init       sync.Once
 	memoryOnly bool
 	slots      chan struct{}
