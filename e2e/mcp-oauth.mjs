@@ -637,5 +637,5 @@ try {
       " MCP OAuth and transport observations matched, including switching back to the official binary.",
   );
 } finally {
-  await rm(home, { recursive: true, force: true });
+  await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
