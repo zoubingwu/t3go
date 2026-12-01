@@ -56,14 +56,14 @@ func (s *Server) mcpThreadSend(ctx context.Context, caller mcpCaller, args objec
 	if err := limits.permit(t, false); err != nil {
 		return mcpQueueError(err)
 	}
-	result, err := s.sendMcpMessage(caller, limits, t, args)
+	result, err := s.sendMcpMessage(ctx, caller, limits, t, args)
 	if err != nil {
 		return mcpQueueError(err)
 	}
 	return result
 }
 
-func (s *Server) sendMcpMessage(caller mcpCaller, limits queueCaller, thread, args object) (object, error) {
+func (s *Server) sendMcpMessage(ctx context.Context, caller mcpCaller, limits queueCaller, thread, args object) (object, error) {
 	id := rawString(thread, "id")
 	if thread["archivedAt"] != nil {
 		return nil, &mcpRefusal{"thread_not_sendable", "Thread " + id + " is archived and cannot receive messages."}
@@ -122,7 +122,15 @@ func (s *Server) sendMcpMessage(caller mcpCaller, limits queueCaller, thread, ar
 		return nil, &mcpRefusal{"thread_not_sendable", "Thread " + id + " has no running turn that can be " + verb + ". Send with mode: \"auto\" or \"queue\" to start a new turn there."}
 	}
 	if !missingTarget && dispatch["type"] != "steer_active" {
-		s.restoreScratchFolder(thread)
+		if err := s.restoreSendWorkspace(ctx, thread); err != nil {
+			var received bool
+			if cause := s.exportReaders.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM orchestration_command_receipts WHERE command_id=?)", command).Scan(&received); cause != nil {
+				return nil, cause
+			}
+			if !received {
+				return nil, &mcpRefusal{"thread_not_sendable", "Couldn't recreate the missing workspace of thread " + id + ", so the message was not sent. " + err.Error()}
+			}
+		}
 	}
 	if caller.thread != "" {
 		cmd["senderThreadId"] = caller.thread
