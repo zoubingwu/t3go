@@ -208,8 +208,17 @@ func (s *Server) mcpThreadRead(ctx context.Context, caller mcpCaller, args, sett
 	if window.hasEarlier || window.newestFirst && trimmed {
 		envelope["earlierPosition"] = firstPos
 	}
+	tasks, err := readPageTasks(tx, caller, asObject(idx["thread"]), items, mcpInt(args, "textOffset", 0, 1) > 0)
+	if err != nil {
+		return nil, err
+	}
 	if err := tx.Commit(); err != nil {
 		return nil, err
+	}
+	for _, task := range tasks {
+		if err := s.acknowledgeTask(ctx, caller, task); err != nil {
+			return nil, err
+		}
 	}
 	return mcpToolResult(orderedIdentityJSON(envelope, fields...)), nil
 }

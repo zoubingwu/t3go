@@ -43,7 +43,10 @@ func (c sidebarCommand) cancelQueue(tx *sql.Tx, thread, input object) ([]threadC
 }
 
 func (s *threadSettlement) cancelProjectedRun(r, m, node, attempt object, tasks []object, settling bool) {
-	ts := now()
+	s.cancelProjectedRunAt(r, m, node, attempt, tasks, settling, now())
+}
+
+func (s *threadSettlement) cancelProjectedRunAt(r, m, node, attempt object, tasks []object, settling bool, ts string) {
 	if completion := asObject(m["delegatedCompletion"]); completion != nil {
 		if parent := recordWithField(s.runs, "id", completion["parentRunId"]); parent != nil {
 			var wake []any

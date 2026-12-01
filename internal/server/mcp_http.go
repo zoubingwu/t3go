@@ -17,8 +17,8 @@ func mcpBearer(r *http.Request) string {
 
 type mcpCaller struct {
 	claims
-	label, thread               string
-	limitMode, limitInteraction string
+	label, thread, provider, namespace string
+	limitMode, limitInteraction        string
 }
 
 func (s *Server) mcpSession(r *http.Request, token string) (mcpCaller, string, bool) {

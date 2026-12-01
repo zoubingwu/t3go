@@ -8,16 +8,18 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 type mcpThreadCredential struct {
-	forge           bool
-	forgeUntil      time.Time
-	token, thread   string
-	last            time.Time
-	browser, device bool
-	users           int
-	idle            *time.Timer
+	forge                              bool
+	forgeUntil                         time.Time
+	token, thread, provider, namespace string
+	last                               time.Time
+	browser, device                    bool
+	users                              int
+	idle                               *time.Timer
 }
 
 type mcpThreadRegistry struct {
@@ -63,14 +65,14 @@ func (m *mcpThreadRegistry) resolve(token string) (mcpCaller, bool) {
 		return mcpCaller{}, false
 	}
 	c.last = now
-	return mcpCaller{thread: c.thread}, true
+	return mcpCaller{thread: c.thread, provider: c.provider, namespace: c.namespace}, true
 }
 
-func (m *mcpThreadRegistry) acquire(thread string, browser, device bool) (string, func()) {
+func (m *mcpThreadRegistry) acquire(thread, provider string, browser, device bool) (string, func()) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	c := m.threads[thread]
-	if c != nil && (c.browser != browser || c.device != device || c.expired(time.Now())) {
+	if c != nil && (c.provider != provider || c.browser != browser || c.device != device || c.expired(time.Now())) {
 		m.remove(c)
 		c = nil
 	}
@@ -81,7 +83,7 @@ func (m *mcpThreadRegistry) acquire(thread string, browser, device bool) (string
 		}
 		var raw [32]byte
 		rand.Read(raw[:])
-		c = &mcpThreadCredential{thread: thread, token: base64.RawURLEncoding.EncodeToString(raw[:]), browser: browser, device: device}
+		c = &mcpThreadCredential{thread: thread, provider: provider, namespace: uuid.NewString(), token: base64.RawURLEncoding.EncodeToString(raw[:]), browser: browser, device: device}
 		m.threads[thread] = c
 		m.hashes[sha256.Sum256([]byte(c.token))] = c
 	}
@@ -121,7 +123,7 @@ func (s *Server) codexMcpConfig(thread, stdio object) (object, func()) {
 		return settings[key] == true
 	}
 	id := rawString(thread, "id")
-	token, release := s.mcpThreads.acquire(id, flag("enableAgentBrowserAccess"), settings["enableDeviceSupport"] == true && flag("enableAgentDeviceAccess"))
+	token, release := s.mcpThreads.acquire(id, rawString(thread, "providerInstanceId"), flag("enableAgentBrowserAccess"), settings["enableDeviceSupport"] == true && flag("enableAgentDeviceAccess"))
 	direct := []string{"t3_thread_wait", "delegate_task"}
 	regular := object{"url": s.mcpEndpoint, "tool_timeout_sec": 3900, "http_headers": object{"Authorization": "Bearer " + token}}
 	blocking := maps.Clone(regular)

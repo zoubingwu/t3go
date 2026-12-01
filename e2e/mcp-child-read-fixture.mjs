@@ -1,0 +1,188 @@
+import assert from "node:assert/strict";
+import { at, item, runRow, thread } from "./thread-fixture.mjs";
+import { message, set } from "./queue-fixture.mjs";
+import { childTask } from "./native-stop-fixture.mjs";
+
+export async function checkChildReads(db, call) {
+  const parent = "agent",
+    child = "review";
+  const get = (table, key, id) =>
+    JSON.parse(
+      db
+        .prepare(
+          "SELECT payload_json FROM orchestration_v2_projection_" + table + " WHERE " + key + "=?",
+        )
+        .get(id).payload_json,
+    );
+  const parentRun = db
+    .prepare("SELECT run_id FROM orchestration_v2_projection_runs WHERE thread_id=?")
+    .get(parent).run_id;
+  const wake = "wake";
+  const read = async (args = {}) => {
+    const result = await call("read child", { threadId: child, ...args }, "t3_thread_read");
+    assert.equal(result.isError, false, result.content[0].text);
+    return result.structuredContent;
+  };
+  const events = () =>
+    db
+      .prepare(
+        "SELECT event_type FROM orchestration_events WHERE command_id LIKE '%:thread-read-acknowledge:%' ORDER BY sequence",
+      )
+      .all()
+      .map((e) => e.event_type);
+  thread(db, child);
+  const lineage = {
+    rootThreadId: parent,
+    parentThreadId: parent,
+    relationshipToParent: "subagent",
+  };
+  const addReport = (task, ordinal) => {
+    const run = "run:" + task;
+    runRow(db, child, run, ordinal, "completed", at, at);
+    set(db, "runs", "run_id", run, { delegatedTaskId: task });
+    childTask(db, parent, parentRun, task, child, "completed", false);
+    item(
+      db,
+      child,
+      task + "-answer",
+      ordinal * 100,
+      "assistant_message",
+      {
+        messageId: "message-" + task,
+        streaming: false,
+        text: "Report from " + task,
+      },
+      run,
+    );
+    return {
+      id: "transfer-" + task,
+      type: "subagent_result",
+      sourceThreadId: child,
+      targetThreadId: parent,
+      sourcePoint: { threadId: child, runId: run },
+      basePoint: null,
+      sourceProviderInstanceId: "codex",
+      targetProviderInstanceId: "codex",
+      targetRunId: null,
+      status: "pending",
+      resolution: null,
+      createdBy: "system",
+      error: null,
+      createdAt: at,
+      updatedAt: at,
+      consumedAt: null,
+    };
+  };
+  const publish = (transfer) =>
+    db
+      .prepare(`INSERT INTO orchestration_v2_projection_context_transfers
+    (context_transfer_id,source_thread_id,target_thread_id,type,status,updated_at,payload_json)
+    VALUES (?,?,?,'subagent_result','pending',?,?)`)
+      .run(transfer.id, child, parent, at, JSON.stringify(transfer));
+  const first = addReport("work", 1);
+  set(db, "threads", "thread_id", child, { lineage });
+  await read();
+  assert.deepEqual(events(), []);
+  publish(first);
+  set(db, "threads", "thread_id", child, { lineage: { ...lineage, relationshipToParent: "fork" } });
+  await read();
+  assert.deepEqual(events(), []);
+  set(db, "threads", "thread_id", child, { lineage });
+  const short = await read({ maxCharsPerItem: 2 });
+  assert.equal(short.items[0].textTruncated, true);
+  const empty = await read({ itemId: "work-answer", textOffset: 99 });
+  assert.equal(empty.items[0].text, "");
+  assert.deepEqual(events(), []);
+
+  set(db, "subagents", "subagent_id", "work", { result: null });
+  const second = addReport("followup", 2);
+  publish(second);
+  runRow(db, parent, wake, 2, "queued", null, null);
+  const ids = ["work", "followup"];
+  const cohort = {
+    disposition: "open",
+    nextGeneration: 2,
+    delivery: { generation: 1, messageId: "msg" + wake, taskIds: ids },
+  };
+  set(db, "runs", "run_id", parentRun, { delegatedCompletion: cohort });
+  message(db, parent, wake, {
+    createdBy: "system",
+    creationSource: "server",
+    delegatedCompletion: { parentRunId: parentRun, generation: 1, taskIds: ids },
+  });
+  await read({ itemId: "work-answer", textOffset: 4 });
+  assert.deepEqual(get("subagents", "subagent_id", "work").completionDelivery, {
+    state: "acknowledged",
+    observedByRunId: parentRun,
+  });
+  assert.deepEqual(events(), ["subagent.updated", "run.updated", "message.updated"]);
+  assert.deepEqual(get("runs", "run_id", parentRun).delegatedCompletion.delivery.taskIds, [
+    "followup",
+  ]);
+  const rewritten = get("messages", "message_id", "msg" + wake);
+  assert.deepEqual(rewritten.delegatedCompletion.taskIds, ["followup"]);
+  assert.equal(
+    rewritten.text,
+    "Delegated task followup in child thread review [completed]:\nprevious result",
+  );
+
+  const notice = "turn-item:run:run%3Afollowup:signal:provider-stop-reason";
+  item(db, child, notice, 201, "system_notice", { message: "Stopped by a hook." }, "run:followup");
+  await read({ itemId: "followup-answer" });
+  await read({ itemId: notice });
+  assert.equal(events().length, 3);
+  await read({ view: "activity" });
+  assert.deepEqual(get("subagents", "subagent_id", "followup").completionDelivery, {
+    state: "acknowledged",
+    observedByRunId: parentRun,
+  });
+  assert.equal(get("runs", "run_id", parentRun).delegatedCompletion.delivery, null);
+  assert.equal(get("runs", "run_id", wake).status, "cancelled");
+  await read({ view: "activity" });
+  assert.deepEqual(events(), [
+    "subagent.updated",
+    "run.updated",
+    "message.updated",
+    "subagent.updated",
+    "run.updated",
+    "run.updated",
+  ]);
+  // The idle credential can read a report, but cannot claim that a run observed it.
+  db.prepare("UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id=?").run(
+    parentRun,
+  );
+  set(db, "runs", "run_id", parentRun, {
+    status: "completed",
+    completedAt: at,
+    providerThreadId: null,
+  });
+  const outstanding = (id, ordinal) => {
+    publish(addReport(id, ordinal));
+    const completionDelivery = { state: "pending", observedByRunId: null };
+    set(db, "subagents", "subagent_id", id, { completionDelivery });
+    db.prepare(
+      "UPDATE orchestration_v2_projection_subagents SET completion_delivery_state='pending' WHERE subagent_id=?",
+    ).run(id);
+  };
+  outstanding("late", 3);
+  await read({ itemId: "late-answer" });
+  assert.deepEqual(get("subagents", "subagent_id", "late").completionDelivery, {
+    state: "claimed",
+    observedByRunId: null,
+  });
+  const reserved = get("runs", "run_id", parentRun).delegatedCompletion;
+  assert.equal(reserved.delivery.generation, 2);
+  assert.equal(reserved.nextGeneration, 3);
+  assert.deepEqual(reserved.delivery.taskIds, ["late"]);
+  assert.match(reserved.delivery.messageId, /^message:thread:agent:ordinal:[0-9]+:[a-f0-9-]{36}$/);
+  set(db, "runs", "run_id", parentRun, {
+    delegatedCompletion: { ...reserved, disposition: "disposed", delivery: null },
+  });
+  outstanding("closed", 4);
+  await read({ itemId: "closed-answer" });
+  assert.deepEqual(get("subagents", "subagent_id", "closed").completionDelivery, {
+    state: "disposed",
+    observedByRunId: null,
+  });
+  return events();
+}

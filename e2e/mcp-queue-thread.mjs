@@ -1,4 +1,5 @@
 // Exercise the thread credential delivered to Codex and its queue while the turn is live.
+import { checkChildReads } from "./mcp-child-read-fixture.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, readFile, rm, realpath } from "node:fs/promises";
 import { readFileSync, existsSync } from "node:fs";
@@ -7,7 +8,7 @@ import { tmpdir } from "node:os";
 import { withServer, connect, until } from "./server-fixture.mjs";
 const [official, native] = process.argv.slice(2, 4).map((v) => resolve(v));
 const root = await realpath(await mkdtemp(join(tmpdir(), "t3go-thread-queue-")));
-async function run(binary, index, parked) {
+async function run(binary, index, parked, childReads = false) {
   const base = join(root, String(index)),
     bin = join(base, "bin"),
     log = join(base, "frames"),
@@ -100,6 +101,7 @@ async function run(binary, index, parked) {
           assert.equal(resp.status, 200);
           const { result } = await resp.json();
           if (name === "t3_thread_read") {
+            if (args.threadId !== "agent") return result;
             const page = result.structuredContent;
             assert.deepEqual(JSON.parse(result.content[0].text), page);
             assert.equal(page.thread.threadId, "agent");
@@ -132,6 +134,10 @@ async function run(binary, index, parked) {
           } else records[label] = result.content;
           return result;
         };
+        if (childReads) {
+          records.childRead = await checkChildReads(db, call);
+          return;
+        }
         await call("live thread", { threadId: "agent" }, "t3_thread_read");
         await call("caller project", {}, "t3_thread_list");
         for (const id of ["two", "three", "four"]) {
@@ -492,7 +498,10 @@ async function run(binary, index, parked) {
   return records;
 }
 try {
-  let count = 0;
+  const childA = await run(official, "official-child", false, true);
+  const childB = await run(native, "native-child", false, true);
+  assert.deepEqual(childA, childB);
+  let count = Object.keys(childA).length;
   for (const parked of [false, true]) {
     const a = await run(official, "official-" + parked, parked),
       b = await run(native, "native-" + parked, parked);
