@@ -63,35 +63,39 @@ func (s *Server) recordPeerRead(ctx context.Context, id string, failure *rpcFail
 	}
 }
 
-func (s *Server) readPeerThread(ctx context.Context, method string, input object) (object, error) {
+type peerReadResponse struct {
+	response *http.Response
+	label    string
+	timeout  time.Duration
+	cancel   context.CancelFunc
+}
+
+func (r peerReadResponse) unreachable(cause any) *rpcFailure {
+	return peerReadFailure("unreachable", r.label, r.label+" did not answer.", cause)
+}
+
+func (s *Server) withPeerThread(ctx context.Context, input object, route, extra string, receive func(peerReadResponse) error) error {
 	if !s.linksEnabled() {
-		return nil, peerReadFailure("disabled", nil, linkedEnvironmentsOff, nil)
+		return peerReadFailure("disabled", nil, linkedEnvironmentsOff, nil)
 	}
 	id := rawString(input, "environmentId")
 	links, err := s.readPeerLinks(ctx, id)
 	if err != nil {
-		return nil, peerReadLinkFailure(err, nil)
+		return peerReadLinkFailure(err, nil)
 	}
 	if len(links) == 0 {
-		return nil, peerReadFailure("unknown_link", nil, "This environment is no longer linked to the one this thread is on.", nil)
+		return peerReadFailure("unknown_link", nil, "This environment is no longer linked to the one this thread is on.", nil)
 	}
 	link := links[0]
 	label := link.Label
 	peer, err := s.resolvePeer(ctx, link)
 	if err != nil {
-		return nil, peerReadLinkFailure(err, label)
+		return peerReadLinkFailure(err, label)
 	}
 	if peer.capabilities["linkThreadStream"] != true {
-		return nil, peerReadStatus(404, "", label)
+		return peerReadStatus(404, "", label)
 	}
-	route, shape := "item", "OrchestrationV2GetTurnItemResult"
-	query := "thread=" + url.QueryEscape(rawString(input, "threadId"))
-	if method == "peerLinks.threadItem" {
-		query += "&item=" + url.QueryEscape(rawString(input, "itemId"))
-	} else {
-		route, shape = "history", "OrchestrationV2ThreadHistoryPage"
-		query += "&cursor=" + url.QueryEscape(rawString(input, "cursor"))
-	}
+	query := "thread=" + url.QueryEscape(rawString(input, "threadId")) + extra
 	target := peer.origin + peerThreadPath + route + "?" + query
 	u, _ := url.Parse(peer.origin)
 	timeout := peerAddressTimeout(u.Hostname())
@@ -99,7 +103,7 @@ func (s *Server) readPeerThread(ctx context.Context, method string, input object
 	defer cancel()
 	req, err := http.NewRequestWithContext(operation, http.MethodGet, target, nil)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+peer.token)
 	deadline := time.AfterFunc(timeout, cancel)
@@ -115,35 +119,50 @@ func (s *Server) readPeerThread(ctx context.Context, method string, input object
 		}
 		failure := unreachable(cause)
 		s.recordPeerRead(ctx, id, failure)
-		return nil, failure
+		return failure
 	}
 	defer resp.Body.Close()
-	deadline = time.AfterFunc(timeout, cancel)
-	defer deadline.Stop()
 	if resp.StatusCode != 200 {
+		deadline = time.AfterFunc(timeout, cancel)
+		defer deadline.Stop()
 		var refusal object
 		_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&refusal)
 		failure := peerReadStatus(resp.StatusCode, rawString(refusal, "error"), label)
 		s.recordPeerRead(ctx, id, failure)
-		return nil, failure
+		return failure
 	}
 	s.recordPeerRead(ctx, id, nil)
 	if ms, ok := legacyTime(resp.Header.Get("T3-Link-Expires-At")); ok {
 		expiry := iso(time.UnixMilli(ms))
 		_, _ = s.db.ExecContext(ctx, "UPDATE peer_environment_links SET expires_at=? WHERE environment_id=? AND expires_at<?", expiry, id, expiry)
 	}
-	var body any
-	data, err := io.ReadAll(resp.Body)
-	if operation.Err() != nil {
-		return nil, unreachable(namedCause("TimeoutError", "Operation timed out", nil))
+	return receive(peerReadResponse{resp, label, timeout, cancel})
+}
+
+func (s *Server) readPeerThread(ctx context.Context, method string, input object) (object, error) {
+	route, shape, param, field := "item", "OrchestrationV2GetTurnItemResult", "item", "itemId"
+	if method == "peerLinks.threadHistoryPage" {
+		route, shape, param, field = "history", "OrchestrationV2ThreadHistoryPage", "cursor", "cursor"
 	}
-	if err != nil || json.Unmarshal(data, &body) != nil {
-		return nil, unreachable(namedCause("HttpClientError", "Decode error (200 GET "+target+")", nil))
-	}
-	root := storageContracts.Roots[shape]
-	v, ok := decodeStoredShape(root, body, "")
-	if !ok {
-		return nil, unreachable(namedCause("SchemaError", settingShapeError(root, body, "").Error(), nil))
-	}
-	return asObject(v), nil
+	var result object
+	err := s.withPeerThread(ctx, input, route, "&"+param+"="+url.QueryEscape(rawString(input, field)), func(r peerReadResponse) error {
+		deadline := time.AfterFunc(r.timeout, r.cancel)
+		defer deadline.Stop()
+		var body any
+		data, err := io.ReadAll(r.response.Body)
+		if r.response.Request.Context().Err() != nil {
+			return r.unreachable(namedCause("TimeoutError", "Operation timed out", nil))
+		}
+		if err != nil || json.Unmarshal(data, &body) != nil {
+			return r.unreachable(namedCause("HttpClientError", "Decode error (200 GET "+r.response.Request.URL.String()+")", nil))
+		}
+		root := storageContracts.Roots[shape]
+		v, ok := decodeStoredShape(root, body, "")
+		if !ok {
+			return r.unreachable(namedCause("SchemaError", settingShapeError(root, body, "").Error(), nil))
+		}
+		result = asObject(v)
+		return nil
+	})
+	return result, err
 }

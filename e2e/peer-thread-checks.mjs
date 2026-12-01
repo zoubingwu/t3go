@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { at, item, thread } from "./thread-fixture.mjs";
-import { firstFrame } from "./server-fixture.mjs";
+import { connect, firstFrame, until } from "./server-fixture.mjs";
 
 export async function peerThreadChecks(
   db,
@@ -179,7 +179,19 @@ export async function peerThreadChecks(
       ),
     ]),
   });
+  const socket = await connect(auth);
   try {
+    const missing = socket.stream("peerLinks.subscribeThread", {
+      environmentId: "unknown",
+      threadId,
+    });
+    const failed = await until(missing.exit, "missing linked environment");
+    assert.equal(failed.cause[0].error.reason, "unknown_link");
+    observations["unknown stream target"] = failed;
+    const subscription = socket.stream("peerLinks.subscribeThread", {
+      environmentId,
+      threadId,
+    });
     assert.equal(stream.status, 200);
     assert.equal(stream.headers.get("x-accel-buffering"), "no");
     assert.equal(stream.headers.get("cache-control"), "no-store, no-transform");
@@ -204,6 +216,12 @@ export async function peerThreadChecks(
     const snapshot = await next();
     assert.equal(snapshot.kind, "snapshot");
     observations["peer thread snapshot"] = snapshot;
+    const relayedSnapshot = await until(
+      () => subscription.list[0],
+      "relayed snapshot",
+    );
+    assert.deepEqual(relayedSnapshot, snapshot);
+    observations["relayed thread snapshot"] = true;
     const visited = await firstFrame(peer, "orchestration.dispatchCommand", {
       type: "thread.visit",
       threadId,
@@ -219,6 +237,20 @@ export async function peerThreadChecks(
       change.event.threadId,
       change.event.payload.visitedAt,
     ];
+    assert.deepEqual(
+      await until(() => subscription.list[1], "relayed event"),
+      change,
+    );
+    observations["relayed live event"] = true;
+    const cancelled = socket.stream("peerLinks.subscribeThread", {
+      environmentId,
+      threadId,
+    });
+    await until(() => cancelled.list.length, "second subscription");
+    cancelled.stop();
+    const stopped = await until(cancelled.exit, "subscription interrupt");
+    assert.equal(stopped.cause[0]._tag, "Interrupt");
+    observations["cancelled peer subscription"] = true;
     if (process.env.T3GO_CHECK_PEER_STREAM_EXPIRY) {
       const settings = (enabled) =>
         firstFrame(peer, "server.updateSettings", {
@@ -233,11 +265,18 @@ export async function peerThreadChecks(
         }
         assert(buffer.includes(": ping\n\n"));
         observations["peer heartbeat and access recheck"] = true;
+        const exit = await until(
+          subscription.exit,
+          "remote closed subscription",
+        );
+        assert.equal(exit.cause[0].error.reason, "unreachable");
+        observations["closed peer subscription"] = exit;
       } finally {
         await settings(true);
       }
     }
   } finally {
     controller.abort();
+    socket.close();
   }
 }

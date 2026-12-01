@@ -93,6 +93,7 @@ type socket struct {
 }
 
 var rpcPayloadShapes = map[string]string{
+	"peerLinks.subscribeThread":           "PeerLinkThreadInput",
 	"peerLinks.threadHistoryPage":         "PeerLinkThreadHistoryInput",
 	"peerLinks.threadItem":                "PeerLinkThreadItemInput",
 	"peerLinks.pairClient":                "PeerLinkClientPairingInput",
@@ -451,6 +452,8 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					topic = "project-clones"
 				case "subscribeVcsStatus":
 					topic = "git-status"
+				case "peerLinks.subscribeThread":
+					topic = "peer-thread"
 				case "orchestration.subscribeThread":
 					topic = "thread/" + str(f.Payload, "threadId")
 				case "terminal.attach", "terminal.observe", "subscribeTerminalMetadata":
@@ -473,7 +476,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					entry := &liveSubscription{stop: stop}
 					if topic == "access" || topic == "pull-refreshes" || topic == "linked-thread-refreshes" {
 						entry.acks = make(chan struct{}, 1)
-					} else if topic == "project-clones" || topic == "thread-find" || topic == "database-storage" || topic == "terminal" || topic == "git-branch" || topic == "git-status" || topic == "config" || topic == "shell" || strings.HasPrefix(topic, "thread/") {
+					} else if topic == "peer-thread" || topic == "project-clones" || topic == "thread-find" || topic == "database-storage" || topic == "terminal" || topic == "git-branch" || topic == "git-status" || topic == "config" || topic == "shell" || strings.HasPrefix(topic, "thread/") {
 						entry.acks = make(chan struct{}, 8)
 					}
 					id := string(f.ID)
@@ -485,7 +488,9 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 							c.unary(sub, f)
 							return
 						}
-						if topic == "thread-find" {
+						if topic == "peer-thread" {
+							c.streamPeerThread(sub, f, entry.acks)
+						} else if topic == "thread-find" {
 							c.streamThreadFind(sub, f, entry.acks)
 						} else if topic == "project-clones" {
 							c.streamProjectClones(sub, f, entry.acks)
