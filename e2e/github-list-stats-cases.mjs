@@ -189,11 +189,17 @@ export async function listStatsCases({
     await entered;
     const b = c.call("pullRequests.listStats", { refs: [ref(862), ref(861)] });
     release();
-    seen["list stats concurrent"] = {
-      result: await Promise.all([a, b]),
-      calls: calls.slice(start),
-    };
+    const [first, second] = await Promise.all([a, b]);
+    assert.deepEqual(first.value.stats.map(row => row.number), [861, 862]);
+    // The reversed request can join the cold batch or arrive after its rows are cached.
+    assert.deepEqual(second.value.stats.toSorted((a, b) => a.number - b.number), first.value.stats);
+    const upstream = calls.slice(start);
+    assert.equal(upstream.length, 1);
+    seen["list stats concurrent"] = { result: first, calls: upstream };
   });
+  const warm = await read("reversed after concurrent read", [ref(862), ref(861)]);
+  assert.deepEqual(warm.value.stats.map(row => row.number), [862, 861]);
+  assert.deepEqual(seen["list stats reversed after concurrent read"].calls, []);
   await block("PullRequestStats", async (entered, release) => {
     const stream = c.stream("pullRequests.listStats", { refs: [ref(863)] });
     await entered;
