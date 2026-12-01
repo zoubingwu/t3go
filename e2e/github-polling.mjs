@@ -12,6 +12,7 @@ import { thread } from "./thread-fixture.mjs";
 const [official, native, duration = "0"] = process.argv.slice(2);
 const minutes = Number(duration);
 assert(Number.isInteger(minutes) && minutes >= 0);
+const failures = process.argv.includes("--long-backoff") ? 3 : 2;
 const start = Date.now();
 const ago = (minutes) => new Date(start - minutes * 60000).toISOString();
 function seedSnapshot(n) {
@@ -64,7 +65,7 @@ async function exercise(binary) {
       if (!calls.has(n)) calls.set(n, []);
       calls.get(n).push(Date.now());
       const seed = seedSnapshot(n);
-      const failure = n === 14 && calls.get(n).length < 3;
+      const failure = n === 14 && calls.get(n).length <= failures;
       if (failure)
         errors.push({ message: "unavailable", type: "FORBIDDEN", path: [alias, "pullRequest"] });
       data[alias] = {
@@ -211,7 +212,9 @@ async function exercise(binary) {
           binary + " first snapshot",
         );
         const first = Math.min(...[...calls.values()].map((list) => list[0]));
-        await delay(Math.max(0, first + minutes * 60000 + 1800 - Date.now()));
+        await delay(Math.max(0, first + minutes * 60000 - Date.now()));
+        await until(() => calls.get(1).length >= minutes + 1, binary + " last scheduled sweep");
+        await delay(500);
         assert.deepEqual(
           [...calls.keys()].sort((a, b) => a - b),
           expected,
@@ -223,7 +226,14 @@ async function exercise(binary) {
         for (const n of expected.filter((n) => ![13, 14].includes(n)))
           assert.equal(snapshots[n - 1]?.title, "host " + n, binary + " #" + n);
         assert.equal(snapshots[12], null);
-        assert.equal(snapshots[13]?.title ?? null, minutes >= 3 ? "host 14" : null);
+        const recoveredAt = 2 ** failures - 1;
+        assert.equal(snapshots[13]?.title ?? null, minutes >= recoveredAt ? "host 14" : null);
+        const attempts = Array.from({ length: failures }, (_, i) => 2 ** i - 1);
+        for (let minute = recoveredAt; minute <= minutes; minute++) attempts.push(minute);
+        assert.deepEqual(
+          elapsed[14],
+          attempts.filter((minute) => minute <= minutes),
+        );
         assert.deepEqual(
           elapsed[2],
           Array.from({ length: 1 + Math.floor(minutes / 5) }, (_, i) => i * 5),
