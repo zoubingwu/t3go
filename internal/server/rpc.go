@@ -93,6 +93,7 @@ type socket struct {
 }
 
 var rpcPayloadShapes = map[string]string{
+	"peerLinks.link":                      "PeerLinkCreateInput",
 	"peerLinks.unlink":                    "PeerLinkRemoveInput",
 	"projectClone.start":                  "ProjectCloneStartInput",
 	"projectClone.cancel":                 "ProjectCloneActionInput",
@@ -549,7 +550,7 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 	switch f.Tag {
 	case "peerLinks.list":
 		scope = "access:read"
-	case "peerLinks.unlink":
+	case "peerLinks.link", "peerLinks.unlink":
 		scope = "access:write"
 	case "workspace.approveLayoutCommands", "terminal.open", "terminal.write", "terminal.resize", "terminal.clear", "terminal.close":
 		scope = "terminal:operate"
@@ -654,6 +655,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		v = c.trace.diagnostics()
 	case "peerLinks.list", "peerLinks.names":
 		v, e = c.listPeerLinks(ctx, f.Tag == "peerLinks.names")
+	case "peerLinks.link":
+		v, e = c.linkPeer(ctx, f.Payload)
 	case "peerLinks.unlink":
 		v, e = c.unlinkPeer(ctx, rawString(f.Payload, "environmentId"))
 	case "server.probe":

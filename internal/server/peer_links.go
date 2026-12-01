@@ -33,11 +33,17 @@ type peerLink struct {
 	ExpiresAt     string   `json:"expiresAt"`
 	LastReachedAt *string  `json:"lastReachedAt"`
 	LastError     *string  `json:"lastError"`
-	Status        string   `json:"status"`
+	Status        string   `json:"status,omitempty"`
 }
 
-func (s *Server) readPeerLinks(ctx context.Context) ([]peerLink, error) {
-	rows, err := s.exportReaders.QueryContext(ctx, `SELECT environment_id,label,urls_json,access,linked_at,CASE WHEN fenced=1 THEN expires_at ELSE linked_at END,last_reached_at,last_error FROM peer_environment_links ORDER BY label,environment_id`)
+func (s *Server) readPeerLinks(ctx context.Context, filter ...string) ([]peerLink, error) {
+	query := `SELECT environment_id,label,urls_json,access,linked_at,CASE WHEN fenced=1 THEN expires_at ELSE linked_at END,last_reached_at,last_error FROM peer_environment_links`
+	var args []any
+	if len(filter) > 0 {
+		query += " WHERE environment_id=?"
+		args = append(args, filter[0])
+	}
+	rows, err := s.exportReaders.QueryContext(ctx, query+" ORDER BY label,environment_id", args...)
 	if err != nil {
 		return nil, peerStorageError(sqliteFailure(err))
 	}
@@ -122,22 +128,6 @@ func (s *Server) checkPeerStatuses(ctx context.Context, links []peerLink) {
 
 var peerHTTP = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
-func peerDescriptor(ctx context.Context, origin string) object {
-	raw, status := readEnvironmentDescriptor(ctx, origin, peerHTTP)
-	if status != "" {
-		return nil
-	}
-	var descriptor object
-	if json.Unmarshal(raw, &descriptor) != nil {
-		return nil
-	}
-	result, ok := decodeStoredShape(storageContracts.Roots["ExecutionEnvironmentDescriptor"], descriptor, "")
-	if !ok {
-		return nil
-	}
-	return asObject(result)
-}
-
 func (s *Server) probePeerLink(ctx context.Context, link *peerLink) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
@@ -169,26 +159,12 @@ func firstAnsweringPeer(ctx context.Context, id string, urls []string, accept fu
 				return
 			}
 			origin := u.Scheme + "://" + u.Host
-			timeout := 10 * time.Second
-			if loopback(u.Hostname()) {
-				timeout = 3 * time.Second
-			}
-			probe, stop := context.WithTimeout(ctx, timeout)
-			defer stop()
-			desc := peerDescriptor(probe, origin)
-			if desc == nil {
-				select {
-				case <-probe.Done():
-					return
-				case <-time.After(time.Second):
-				}
-				desc = peerDescriptor(probe, origin)
-			}
+			desc, _ := probePeerAddress(ctx, origin)
 			if desc == nil || desc["environmentId"] != id {
 				return
 			}
 			if accept != nil {
-				operation, finish := context.WithTimeout(ctx, timeout)
+				operation, finish := context.WithTimeout(ctx, peerAddressTimeout(u.Hostname()))
 				defer finish()
 				if !accept(operation, origin) {
 					return
