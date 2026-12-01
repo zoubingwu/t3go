@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"hash/maphash"
 	"maps"
-	"os"
 	"reflect"
 	"slices"
 	"sync"
@@ -33,8 +32,7 @@ func (s *Server) deliverQueuedTurn(id string, start queueStart) error {
 	defer tx.Rollback()
 	var ready bool
 	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id=?1 AND status='queued' AND json_extract(payload_json,'$.queueHeld') IS NOT 1)
- AND NOT EXISTS(SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id=?1 AND status IN ('preparing','starting','running','waiting'))
- AND NOT EXISTS(SELECT 1 FROM orchestration_v2_effect_outbox WHERE thread_id=?1 AND effect_type='checkpoint.capture' AND status IN ('pending','running'))`, id).Scan(&ready); err != nil || !ready {
+ AND NOT EXISTS(SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id=?1 AND status IN ('preparing','starting','running','waiting'))`, id).Scan(&ready); err != nil || !ready {
 		return err
 	}
 	thread, err := threadRow(tx, id)
@@ -103,14 +101,15 @@ func (s *Server) deliverQueuedTurn(id string, start queueStart) error {
 	if !complete {
 		return s.failIncompleteQueue(tx, id, next, execution, provider, ts)
 	}
-	t, input, err := s.prepareQueueDelivery(tx, thread, next, msg, model, execution, provider, ts)
-	if err != nil {
+	if err := s.prepareQueueDelivery(tx, thread, next, msg, model, execution, provider, ts); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	s.startTurn(t, input, nil)
+	s.wakeEffects()
+	s.notify("thread/" + id)
+	s.notify("shell")
 	return nil
 }
 
@@ -131,7 +130,7 @@ func storeSystemThreadChange(tx *sql.Tx, thread string, v threadChange) error {
 	return v.project(tx, sidebarCommand{thread: thread})
 }
 
-func (s *Server) prepareQueueDelivery(tx *sql.Tx, thread, run, msg, model object, execution *preparedRun, provider object, ts string) (*turn, string, error) {
+func (s *Server) prepareQueueDelivery(tx *sql.Tx, thread, run, msg, model object, execution *preparedRun, provider object, ts string) error {
 	id, rid := rawString(thread, "id"), rawString(run, "id")
 	pID := run["providerThreadId"]
 	if msg["followsThreadSelection"] == true && run["freshContext"] != true && thread["activeProviderThreadId"] != nil {
@@ -141,26 +140,22 @@ func (s *Server) prepareQueueDelivery(tx *sql.Tx, thread, run, msg, model object
 	if pID != provider["id"] {
 		rows, err := storedObjects(tx, "OrchestrationV2ProviderThreadJson", "SELECT payload_json FROM orchestration_v2_projection_provider_threads WHERE thread_id=? AND provider_thread_id=?", id, pID)
 		if err != nil {
-			return nil, "", err
+			return err
 		}
 		if len(rows) == 0 {
-			return nil, "", fmt.Errorf("queued run %s has no active Codex conversation", rid)
+			return fmt.Errorf("queued run %s has no active Codex conversation", rid)
 		}
 		provider = rows[0]
 	}
 	if provider["driver"] != "codex" {
-		return nil, "", fmt.Errorf("queued run %s requires driver %s", rid, provider["driver"])
+		return fmt.Errorf("queued run %s requires driver %s", rid, provider["driver"])
 	}
 	if err = advanceQueuedOrdinal(tx, id, run); err != nil {
-		return nil, "", err
+		return err
 	}
 	cwd, err := turnWorkspace(tx, thread)
 	if err != nil {
-		return nil, "", err
-	}
-	t := &turn{s: s, thread: thread, selection: model, run: run, cwd: cwd, messageID: uuid.NewString(), itemID: uuid.NewString(), messageContext: asObject(msg["context"]), attachments: arrayField(msg, "attachments"), native: rawString(asObject(provider["nativeThreadRef"]), "nativeId"), prepared: execution}
-	if run["freshContext"] == true {
-		t.native = ""
+		return err
 	}
 	meta := changeMeta(rid, run["rootNodeId"], model["instanceId"], nil)
 	var changes []threadChange
@@ -171,7 +166,7 @@ func (s *Server) prepareQueueDelivery(tx *sql.Tx, thread, run, msg, model object
 	scopeID := "checkpoint-scope:thread:" + launchIDPart(id) + ":name:root"
 	var reusable bool
 	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_checkpoint_scopes scope JOIN orchestration_v2_projection_nodes n ON n.node_id=? WHERE scope.scope_id=json_extract(n.payload_json,'$.checkpointScopeId') AND json_extract(scope.payload_json,'$.cwd')=?)`, run["rootNodeId"], cwd).Scan(&reusable); err != nil {
-		return nil, "", err
+		return err
 	}
 	execution.node["checkpointScopeId"] = scopeID
 	changeIdentity := !reusable || pID != run["providerThreadId"] || model["instanceId"] != run["providerInstanceId"]
@@ -192,21 +187,68 @@ func (s *Server) prepareQueueDelivery(tx *sql.Tx, thread, run, msg, model object
 	changes = append(changes, threadChange{"provider-thread.updated", ts, provider, changeMeta(nil, nil, model["instanceId"], nil), nil})
 	item, err := queuedTurnItem(tx, id, run, msg, pID, ts)
 	if err != nil {
-		return nil, "", err
+		return err
 	}
 	run["modelSelection"], run["providerInstanceId"], run["providerThreadId"] = model, model["instanceId"], pID
 	run["status"], run["startedAt"], run["queuePosition"] = "starting", nil, nil
 	changes = append(changes, threadChange{"turn-item.updated", ts, item, meta, nil}, threadChange{"run.updated", ts, maps.Clone(run), meta, nil})
 	for _, v := range changes {
 		if err = storeSystemThreadChange(tx, id, v); err != nil {
-			return nil, "", err
+			return err
 		}
 	}
-	thread["activeProviderThreadId"] = pID
 	command := "command:system:start-queued:" + rid
-	t.startEffect = "effect:" + command + ":provider-turn.start:" + rid + ":event:thread:" + launchIDPart(id) + ":command:" + launchIDPart(command) + ":" + uuid.NewString()
-	_, err = tx.Exec(`INSERT INTO orchestration_v2_effect_outbox(effect_id,command_id,thread_id,effect_type,payload_json,status,attempt_count,available_at,created_at,updated_at,lease_owner) VALUES(?,?,?,'provider-turn.start',?,'running',1,?,?,?,?)`, t.startEffect, command, id, jsonValue(object{"type": "provider-turn.start", "runId": rid}), ts, ts, ts, fmt.Sprintf("orchestration-v2:%d", os.Getpid()))
-	return t, rawString(msg, "text"), err
+	suffix := ":" + rid + ":event:thread:" + launchIDPart(id) + ":command:" + launchIDPart(command) + ":" + uuid.NewString()
+	return enqueueLocalEffect(tx, sidebarCommand{id: command, thread: id}, "provider-turn.start", object{"type": "provider-turn.start", "runId": rid}, suffix, ts)
+}
+
+// The run can already be visible as starting while an older steering or
+// checkpoint effect still owns the provider. Start only after the outbox claim.
+func (s *Server) startQueuedEffect(id, threadID, runID string) (bool, error) {
+	lock := s.lockQueue(threadID)
+	defer lock.Unlock()
+	tx, err := s.exportReaders.BeginTx(s.ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	runs, err := storedObjects(tx, "OrchestrationV2RunJson", "SELECT payload_json FROM orchestration_v2_projection_runs WHERE thread_id=? AND run_id=? AND status='starting'", threadID, runID)
+	if err != nil || len(runs) == 0 {
+		return false, err
+	}
+	run := runs[0]
+	thread, err := threadRow(tx, threadID)
+	if err != nil {
+		return false, err
+	}
+	execution, provider, err := queuedExecution(tx, threadID, run)
+	if err != nil {
+		return false, err
+	}
+	messages, err := storedObjects(tx, "OrchestrationV2ConversationMessageJson", "SELECT payload_json FROM orchestration_v2_projection_messages WHERE thread_id=? AND message_id=?", threadID, run["userMessageId"])
+	if err != nil {
+		return false, err
+	}
+	if len(messages) == 0 || execution.node == nil || execution.attempt == nil || provider == nil {
+		return false, fmt.Errorf("queued run %s is missing message or execution state", runID)
+	}
+	msg := messages[0]
+	cwd, err := turnWorkspace(tx, thread)
+	if err != nil {
+		return false, err
+	}
+	if err = tx.Commit(); err != nil {
+		return false, err
+	}
+	model := asObject(run["modelSelection"])
+	thread["activeProviderThreadId"] = provider["id"]
+	t := &turn{s: s, thread: thread, selection: model, run: run, cwd: cwd, messageID: uuid.NewString(), itemID: uuid.NewString(), messageContext: asObject(msg["context"]), attachments: arrayField(msg, "attachments"), native: rawString(asObject(provider["nativeThreadRef"]), "nativeId"), prepared: execution}
+	if run["freshContext"] == true {
+		t.native = ""
+	}
+	t.startEffect = id
+	s.startTurn(t, rawString(msg, "text"), nil)
+	return true, nil
 }
 
 func advanceQueuedOrdinal(tx *sql.Tx, id string, run object) error {

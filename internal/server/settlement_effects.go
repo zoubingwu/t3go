@@ -35,6 +35,8 @@ func enqueueLocalEffect(tx *sql.Tx, c sidebarCommand, kind string, request any, 
 
 const settleDetachRow = `c.effect_type IN ('provider-session.detach','provider-session.apply-model-selection') AND c.command_id IN (SELECT command_id FROM orchestration_command_receipts WHERE command_type IN ('thread.settle','thread.auto-settle','thread.runtime-mode.set','thread.model-selection.set','provider.switch','provider-session.detach'))`
 
+const queuedStartEffect = `c.effect_type='provider-turn.start' AND c.command_id=('command:system:start-queued:'||json_extract(c.payload_json,'$.runId'))`
+
 const ownedInterrupt = `c.effect_type='provider-turn.interrupt' AND c.command_id IN (SELECT command_id FROM orchestration_command_receipts WHERE command_type IN ('thread.stop','run.interrupt','subagent.stop','queued-message.promote-to-steer'))`
 
 func (s *Server) drainLocalEffects() {
@@ -61,7 +63,7 @@ func (s *Server) completeLocalEffects() (time.Duration, error) {
 	for s.ctx.Err() == nil {
 		ts := now()
 		var id string
-		eligibleKinds := settleDetachRow + " OR c.effect_type IN ('attachment.cleanup','delegated-tasks.stop') OR (" + ownedInterrupt + ") OR (c.effect_type='provider-turn.steer' AND c.command_id IN (SELECT command_id FROM orchestration_command_receipts WHERE command_type IN ('queued-message.promote-to-steer','message.dispatch')))"
+		eligibleKinds := settleDetachRow + " OR (" + queuedStartEffect + ") OR c.effect_type IN ('attachment.cleanup','delegated-tasks.stop') OR (" + ownedInterrupt + ") OR (c.effect_type='provider-turn.steer' AND c.command_id IN (SELECT command_id FROM orchestration_command_receipts WHERE command_type IN ('queued-message.promote-to-steer','message.dispatch')))"
 		if len(s.captureSlots) < cap(s.captureSlots) {
 			eligibleKinds += " OR c.effect_type='checkpoint.capture' OR c.effect_type='provider-thread.rollback'"
 		}
@@ -140,6 +142,17 @@ func (s *Server) completeLocalEffects() (time.Duration, error) {
 				}
 			})
 			continue
+		}
+		if kind == "provider-turn.start" {
+			var req object
+			if err = json.Unmarshal([]byte(payload), &req); err == nil {
+				var launched bool
+				launched, err = s.startQueuedEffect(id, thread, rawString(req, "runId"))
+				if launched {
+					// The provider acknowledgment settles this effect.
+					continue
+				}
+			}
 		}
 		if kind == "provider-turn.steer" {
 			var req object
