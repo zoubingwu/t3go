@@ -51,13 +51,18 @@ type promotionMember struct{ id, title string }
 func folderCompareKey(path string) string {
 	path = strings.Trim(path, jsWhitespace)
 	if path != "/" && path != "\\" && !(len(path) == 3 && winDrive.MatchString(path)) {
+		separators := `/\`
 		if strings.HasPrefix(path, "/") {
-			path = strings.TrimRight(path, "/")
-		} else {
-			path = strings.TrimRight(path, `/\`)
+			separators = "/"
+		}
+		if trimmed := strings.TrimRight(path, separators); trimmed != "" {
+			if len(trimmed) == 2 && winDrive.MatchString(trimmed) {
+				trimmed += `\`
+			}
+			path = trimmed
 		}
 	}
-	if winDrive.MatchString(path) || networkPath(path) {
+	if winDrive.MatchString(path) || strings.HasPrefix(path, `\\`) {
 		return strings.ToLower(strings.ReplaceAll(path, "/", "\\"))
 	}
 	return path

@@ -1,5 +1,6 @@
 // Run with absolute paths to the released t3 executable and the t3go build.
 import assert from "node:assert/strict";
+import { at, thread } from "./thread-fixture.mjs";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -9,7 +10,10 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { setTimeout as delay } from "node:timers/promises";
 
-const methods = ["orchestration.getThreadTitles", "orchestration.getThreadLinkMetadata"];
+const methods = [
+  "orchestration.getThreadTitles",
+  "orchestration.getThreadLinkMetadata",
+];
 const [official, ported] = process.argv.slice(2);
 assert.ok(official && ported, "provide the official and Go binary paths");
 const validCases = [
@@ -53,6 +57,38 @@ function seed(dir) {
         id === "archived" ? at : null,
         id === "deleted" ? at : null,
         JSON.stringify({ id, title, projectId: "p1" }),
+      );
+    }
+    const patch =
+      db.prepare(`UPDATE orchestration_v2_projection_threads SET archived_at=?,deleted_at=?,
+      payload_json=json_set(payload_json,'$.worktreePath',?,'$.lineage',json(?),'$.archivedAt',?,'$.deletedAt',?) WHERE thread_id=?`);
+    for (const [id, worktree, root, parent, relationship] of [
+      ["a", "/Work/X/", "a", null, null],
+      ["b", "/work/X", "a", "a", "fork"],
+      ["nested", "/Work/X", "a", "b", "subagent"],
+      ["old", "/Work/X", "a", "a", "fork"],
+      ["removed", "/Work/X", "a", "a", "fork"],
+      ["win", "C:/WORK/app/", "win", null, null],
+      ["unc", String.raw`\\server\Share\APP`, "unc", null, null],
+      ["other", "/Work/X", "other", null, null],
+      ["drive", "C:/", "drive", null, null],
+      ["bare", "C:", "bare", null, null],
+    ]) {
+      thread(db, id);
+      const archived = id === "old" ? at : null,
+        deleted = id === "removed" ? at : null;
+      patch.run(
+        archived,
+        deleted,
+        worktree,
+        JSON.stringify({
+          rootThreadId: root,
+          parentThreadId: parent,
+          relationshipToParent: relationship,
+        }),
+        archived,
+        deleted,
+        id,
       );
     }
   } finally {
@@ -102,10 +138,13 @@ async function run(binary) {
     });
     assert.equal(login.status, 200);
     const cookie = login.headers.getSetCookie()[0].split(";")[0];
-    const ticketResponse = await fetch(base + "/api/auth/websocket-ticket/rpc", {
-      method: "POST",
-      headers: { cookie },
-    });
+    const ticketResponse = await fetch(
+      base + "/api/auth/websocket-ticket/rpc",
+      {
+        method: "POST",
+        headers: { cookie },
+      },
+    );
     assert.equal(ticketResponse.status, 200);
     const { ticket } = await ticketResponse.json();
     socket = new WebSocket(
@@ -116,22 +155,81 @@ async function run(binary) {
     await once(socket, "open", { signal: AbortSignal.timeout(10000) });
     seed(dir);
     const results = [];
+    async function request(tag, payload) {
+      const id = results.length + 1;
+      const event = once(socket, "message", {
+        signal: AbortSignal.timeout(10000),
+      });
+      socket.send(
+        JSON.stringify({ _tag: "Request", id, tag, payload, headers: [] }),
+      );
+      const [message] = await event;
+      const frame = JSON.parse(message.data);
+      assert.equal(frame.requestId, id);
+      results.push(frame.exit);
+      return frame.exit;
+    }
     for (const method of methods) {
       for (const threadIds of cases) {
-        const id = results.length + 1;
-        const event = once(socket, "message", { signal: AbortSignal.timeout(10000) });
-        socket.send(
-          JSON.stringify({ _tag: "Request", id, tag: method, payload: { threadIds }, headers: [] }),
-        );
-        const [message] = await event;
-        const frame = JSON.parse(message.data);
-        assert.equal(frame.requestId, id);
+        const response = await request(method, { threadIds });
         assert.equal(
-          frame.exit._tag,
+          response._tag,
           validCases.includes(threadIds) ? "Success" : "Failure",
           method,
         );
-        results.push(frame.exit);
+      }
+    }
+    for (const [tag, field, values] of [
+      [
+        "orchestration.getThreadFamily",
+        "threadId",
+        [
+          "a",
+          "nested",
+          "old",
+          "removed",
+          "missing",
+          "  b ",
+          null,
+          "  ",
+          7,
+          undefined,
+        ],
+      ],
+      [
+        "orchestration.getWorktreeThreadIds",
+        "worktreePath",
+        [
+          "/Work/X/",
+          "/work/X",
+          "/work/x",
+          " c:\\work\\app ",
+          String.raw`\\SERVER\share\app`,
+          "C:///",
+          "C:",
+          "??",
+          null,
+          "",
+          4,
+          undefined,
+        ],
+      ],
+    ]) {
+      for (const value of values) {
+        const response = await request(tag, { [field]: value });
+        assert.equal(
+          response._tag,
+          typeof value === "string" && value.trim() ? "Success" : "Failure",
+          tag + " " + value,
+        );
+        if (field === "threadId" && response.value) {
+          assert.deepEqual(
+            response.value.threads.map((t) => t.id),
+            value === "missing" ? [] : ["a", "b", "nested"],
+          );
+        }
+        if (field === "worktreePath" && value === "/Work/X/")
+          assert.deepEqual(response.value.threadIds, ["a", "nested", "other"]);
       }
     }
     return results;
@@ -155,4 +253,8 @@ assert.deepEqual(reference[cases.length + 2].value, {
   active: { title: "标题 active", projectId: "p1" },
 });
 assert.deepEqual(await run(ported), reference);
-console.log("Passed " + reference.length + " paired RPC comparisons against the official server.");
+console.log(
+  "Passed " +
+    reference.length +
+    " paired RPC comparisons against the official server.",
+);

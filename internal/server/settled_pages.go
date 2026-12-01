@@ -119,28 +119,30 @@ func listSettledPage(ctx context.Context, tx *sql.Tx, p object) ([]string, []obj
 }
 
 func (s *Server) olderSettledPage(ctx context.Context, p object) (object, error) {
-	failure := func(err error) error {
-		cause := sqliteFailure(err)
-		var schema *projectionSchemaError
-		if errors.As(err, &schema) {
-			cause = namedCause("SchemaError", schema.detail(), nil)
-		}
-		read := namedCause("ProjectionStoreReadError", "Failed to read orchestration projection for thread thread:shell.", cause)
-		return &rpcFailure{object{"_tag": "OrchestrationV2GetShellSnapshotError", "message": "Failed to load older settled threads", "cause": namedCause("OrchestratorProjectionError", "Failed to load orchestration projection for thread thread:shell.", read)}}
-	}
+	const message = "Failed to load older settled threads"
 	tx, err := s.exportReaders.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return nil, failure(err)
+		return nil, shellReadFailure(message, err)
 	}
 	defer tx.Rollback()
 	ids, counts, err := listSettledPage(ctx, tx, p)
 	if err != nil {
-		return nil, failure(err)
+		return nil, shellReadFailure(message, err)
 	}
 	page, err := readSettledShells(ctx, tx, ids)
 	if err != nil {
-		return nil, failure(err)
+		return nil, shellReadFailure(message, err)
 	}
 	page["counts"] = counts
 	return page, tx.Commit()
+}
+
+func shellReadFailure(message string, err error) error {
+	cause := sqliteFailure(err)
+	var schema *projectionSchemaError
+	if errors.As(err, &schema) {
+		cause = namedCause("SchemaError", schema.detail(), nil)
+	}
+	read := namedCause("ProjectionStoreReadError", "Failed to read orchestration projection for thread thread:shell.", cause)
+	return &rpcFailure{object{"_tag": "OrchestrationV2GetShellSnapshotError", "message": message, "cause": namedCause("OrchestratorProjectionError", "Failed to load orchestration projection for thread thread:shell.", read)}}
 }
