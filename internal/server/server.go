@@ -141,7 +141,7 @@ func (s *Server) descriptor() object {
 	default:
 		arch = "other"
 	}
-	return object{"environmentId": s.id, "label": s.label, "platform": object{"os": runtime.GOOS, "arch": arch}, "serverVersion": s.UpstreamVersion, "databaseMigration": s.migrationHead, "orchestrationProtocolVersion": 2, "capabilities": object{"repositoryIdentity": true, "connectionProbe": true, "environmentThemes": true, "databaseStorage": true, "threadVisitedTracking": true, "threadSettlement": true, "threadPinning": true, "threadPinReorder": true, "threadActiveReorder": true, "threadSnooze": true, "threadAutoSettleOptOut": true, "linkedThreadRefreshes": true, "mcpModeLimitHeader": true, "linkFence": true, "peerLinkPairingCodes": true, "linkClientPairing": true, "linkPairingForLink": true, "linkThreadStream": true}}
+	return object{"environmentId": s.id, "label": s.label, "platform": object{"os": runtime.GOOS, "arch": arch}, "serverVersion": s.UpstreamVersion, "databaseMigration": s.migrationHead, "orchestrationProtocolVersion": 2, "capabilities": object{"repositoryIdentity": true, "connectionProbe": true, "environmentThemes": true, "databaseStorage": true, "threadVisitedTracking": true, "threadSettlement": true, "threadPinning": true, "threadPinReorder": true, "threadActiveReorder": true, "threadSnooze": true, "threadAutoSettleOptOut": true, "linkedThreadRefreshes": true, "mcpModeLimitHeader": true, "linkFence": true, "peerLinkPairingCodes": true, "linkClientPairing": true, "linkPairingForLink": true, "linkThreadStream": true, "shellThreadFamilies": true, "shellOlderSettled": true}}
 }
 func hostLabel() string {
 	if v := strings.TrimSpace(os.Getenv("T3CODE_ENVIRONMENT_LABEL")); v != "" {

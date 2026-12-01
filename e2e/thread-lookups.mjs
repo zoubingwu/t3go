@@ -155,7 +155,7 @@ async function run(binary) {
     await once(socket, "open", { signal: AbortSignal.timeout(10000) });
     seed(dir);
     const results = [];
-    async function request(tag, payload) {
+    async function request(tag, payload, select = (exit) => exit) {
       const id = results.length + 1;
       const event = once(socket, "message", {
         signal: AbortSignal.timeout(10000),
@@ -166,7 +166,7 @@ async function run(binary) {
       const [message] = await event;
       const frame = JSON.parse(message.data);
       assert.equal(frame.requestId, id);
-      results.push(frame.exit);
+      results.push(select(frame.exit));
       return frame.exit;
     }
     for (const method of methods) {
@@ -232,6 +232,18 @@ async function run(binary) {
           assert.deepEqual(response.value.threadIds, ["a", "nested", "other"]);
       }
     }
+    await request("server.getConfig", {}, ({ value }) => {
+      const { capabilities } = value.environment;
+      const flags = [
+        value.shellThreadFamilies,
+        value.shellOlderSettled,
+        value.threadLinkMetadata,
+        capabilities.shellThreadFamilies,
+        capabilities.shellOlderSettled,
+      ];
+      assert.deepEqual(flags, [true, true, true, true, true]);
+      return flags;
+    });
     return results;
   } finally {
     socket?.close();

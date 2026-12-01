@@ -226,6 +226,9 @@ func (s *Server) config() (object, error) {
 		}
 		cfg["managedPolicy"] = summary
 	}
+	cfg["shellThreadFamilies"] = true
+	cfg["shellOlderSettled"] = true
+	cfg["threadLinkMetadata"] = true
 	cfg["threadFind"] = true
 	cfg["threadFindProgressive"] = true
 	if root, err := s.scratchRoot(); err == nil {
