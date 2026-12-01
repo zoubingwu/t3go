@@ -447,7 +447,7 @@ func (s *Server) recordTurn(tx *sql.Tx, cmd object, prep *launchWorkspace) (*tur
 		c := sidebarCommand{id: command, thread: id, op: "message.dispatch"}
 		for _, r := range held {
 			change := releaseQueuedRun(r, ts)
-			if _, err = change.append(tx, c); err != nil {
+			if _, err = change.append(tx, c, c.id); err != nil {
 				return nil, 0, err
 			}
 			if err = change.project(tx, c); err != nil {

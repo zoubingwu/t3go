@@ -329,24 +329,37 @@ func (c sidebarCommand) commitChanges(tx *sql.Tx, changes []threadChange, ts str
 }
 
 func (c sidebarCommand) applyChangeBatch(tx *sql.Tx, changes []threadChange, ts string, seq int64) (int64, error) {
+	return c.applyChangeGroups(tx, []threadChangeGroup{{c, changes}}, ts, seq, len(changes))
+}
+
+// A single command may append events to several thread streams before projecting them.
+type threadChangeGroup struct {
+	command sidebarCommand
+	changes []threadChange
+}
+
+func (c sidebarCommand) applyChangeGroups(tx *sql.Tx, groups []threadChangeGroup, ts string, seq int64, count int) (int64, error) {
 	var err error
 	var kind string
-	for _, change := range changes {
-		kind = change.kind
-		seq, err = change.append(tx, c)
-		if err != nil {
-			return 0, c.writeFailure("event", kind, err, len(changes))
+	for _, group := range groups {
+		for _, change := range group.changes {
+			kind = change.kind
+			seq, err = change.append(tx, group.command, c.id)
+			if err != nil {
+				return 0, c.writeFailure("event", kind, err, count)
+			}
 		}
 	}
-	for _, change := range changes {
-		if err = change.project(tx, c); err != nil {
-			return 0, c.writeFailure("projection", change.kind, err, len(changes))
+	for _, group := range groups {
+		for _, change := range group.changes {
+			if err = change.project(tx, group.command); err != nil {
+				return 0, c.writeFailure("projection", change.kind, err, count)
+			}
 		}
 	}
-	if len(changes) > 0 {
-		err = advanceThreadProjection(tx, seq, ts)
-		if err != nil {
-			return 0, c.writeFailure("projection", kind, err, len(changes))
+	if count > 0 {
+		if err = advanceThreadProjection(tx, seq, ts); err != nil {
+			return 0, c.writeFailure("projection", kind, err, count)
 		}
 	}
 	return seq, nil
@@ -395,16 +408,8 @@ func (c sidebarCommand) recordChanges(tx *sql.Tx, changes []threadChange, ts str
 			return nil, c.writeFailure("outbox", kind, err, len(changes))
 		}
 	}
-	inserted, err := c.receipt(tx, ts, seq, nil)
-	if err != nil {
-		return nil, c.writeFailure("receipt", kind, err, len(changes))
-	}
-	if !inserted {
-		if kind != "" {
-			return nil, receiptConflictDefect("Command receipt " + c.id + " disappeared during its transaction.")
-		}
-		detail := "Conflicting receipt is not a thread command receipt."
-		return nil, c.failure(c.dispatchCause(detail), detail)
+	if err = c.accept(tx, ts, seq, kind, len(changes)); err != nil {
+		return nil, err
 	}
 	if c.control != nil && c.control.cancelStart {
 		_, err = tx.Exec(`UPDATE orchestration_v2_effect_outbox SET status='cancelled',lease_owner=NULL,completed_at=?,updated_at=?,last_error=? WHERE thread_id=? AND status IN ('pending','running') AND effect_type IN ('provider-turn.start','provider-turn.restart')`, ts, ts, "Run "+c.control.target+" was interrupted before its provider turn started.", c.thread)
@@ -413,6 +418,21 @@ func (c sidebarCommand) recordChanges(tx *sql.Tx, changes []threadChange, ts str
 		}
 	}
 	return object{"sequence": seq}, nil
+}
+
+func (c sidebarCommand) accept(tx *sql.Tx, ts string, seq int64, kind string, count int) error {
+	inserted, err := c.receipt(tx, ts, seq, nil)
+	if err != nil {
+		return c.writeFailure("receipt", kind, err, count)
+	}
+	if !inserted {
+		if kind != "" {
+			return receiptConflictDefect("Command receipt " + c.id + " disappeared during its transaction.")
+		}
+		detail := "Conflicting receipt is not a thread command receipt."
+		return c.failure(c.dispatchCause(detail), detail)
+	}
+	return nil
 }
 
 type projectionSchemaError struct {

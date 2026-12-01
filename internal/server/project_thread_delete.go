@@ -77,33 +77,12 @@ func (s *Server) deleteProjectThread(c sidebarCommand, project string) error {
 		return err
 	}
 	stamp := now()
-	p := object{}
-	if err = loadCollections(tx, c.thread, p, "runs", "attempts", "nodes", "runtimeRequests", "subagents", "providerSessions"); err != nil {
-		var invalid *projectionSchemaError
-		if errors.As(err, &invalid) {
-			return c.schemaFailure(invalid, true)
-		}
-		return err
-	}
-	attachments, err := deletionAttachmentIDs(s.ctx, tx, c.thread)
+	plan, err := c.planThreadDeletion(s.ctx, tx, thread, stamp)
 	if err != nil {
 		return err
 	}
-	changes := threadDeletionChanges(thread, p, stamp)
-	if _, err = c.recordChanges(tx, changes, stamp, 0); err != nil {
+	if _, err = c.writeThreadDeletions(tx, []threadDeletion{plan}, stamp, 0, false); err != nil {
 		return err
-	}
-	for _, kind := range []string{"scheduled-tasks.cleanup", "terminal.cleanup", "preview.cleanup", "attachment.cleanup", "thread-content.purge"} {
-		req := object{"type": kind}
-		if kind == "attachment.cleanup" {
-			if len(attachments) == 0 {
-				continue
-			}
-			req["attachmentIds"] = attachments
-		}
-		if err = enqueueLocalEffect(tx, c, kind, req, "", stamp); err != nil {
-			return c.writeFailure("outbox", changes[len(changes)-1].kind, err, len(changes))
-		}
 	}
 	if err = tx.Commit(); err != nil {
 		return err
@@ -115,7 +94,10 @@ func (s *Server) deleteProjectThread(c sidebarCommand, project string) error {
 }
 
 func threadDeletionChanges(t, p object, ts string) []threadChange {
-	t["updatedAt"], t["deletedAt"], t["titleRegeneration"] = ts, ts, nil
+	t["updatedAt"], t["titleRegeneration"] = ts, nil
+	if t["deletedAt"] == nil {
+		t["deletedAt"] = ts
+	}
 	plan := threadSettlement{thread: t, changes: []threadChange{{"thread.deleted", ts, t, changeMeta(nil, nil, t["providerInstanceId"], nil), t}}}
 	runs := p["runs"].([]object)
 	active := map[string]object{}

@@ -301,6 +301,9 @@ func (s *Server) threadHTTP(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) dispatch(cmd object) (object, error) {
 	id, command, op := str(cmd, "threadId"), str(cmd, "commandId"), str(cmd, "type")
+	if op == "thread.delete" {
+		return s.deleteThread(cmd)
+	}
 	if isProjectedThreadCommand(op) {
 		return s.changeThreadSidebar(cmd)
 	}
@@ -477,6 +480,9 @@ func appendCommandEventMeta(tx *sql.Tx, id, command, event, ts string, meta, pay
 	return appendScopedCommandEvent(tx, id, id, command, event, ts, meta, payload)
 }
 func appendScopedCommandEvent(tx *sql.Tx, id, allocator, command, event, ts string, meta, payload object) (int64, error) {
-	eid := "event:thread:" + launchIDPart(allocator) + ":command:" + launchIDPart(command) + ":" + uuid.NewString()
-	return threadEventRow(tx, eid, id, command, event, ts, payload, meta)
+	return threadEventRow(tx, scopedEventID(allocator, command), id, command, event, ts, payload, meta)
+}
+
+func scopedEventID(allocator, command string) string {
+	return "event:thread:" + launchIDPart(allocator) + ":command:" + launchIDPart(command) + ":" + uuid.NewString()
 }

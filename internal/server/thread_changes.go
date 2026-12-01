@@ -77,7 +77,7 @@ func (v threadChange) eventThread(c sidebarCommand) string {
 	return c.thread
 }
 
-func (v threadChange) append(tx *sql.Tx, c sidebarCommand) (int64, error) {
+func (v threadChange) append(tx *sql.Tx, c sidebarCommand, receiptID string) (int64, error) {
 	owner := v.eventThread(c)
 	if v.kind == "turn-item.updated" {
 		if err := positionUpdatedItem(tx, owner, v.payload); err != nil {
@@ -88,7 +88,7 @@ func (v threadChange) append(tx *sql.Tx, c sidebarCommand) (int64, error) {
 	if v.kind == "plan.updated" {
 		allocator = owner
 	}
-	return appendScopedCommandEvent(tx, owner, allocator, c.id, v.kind, v.at, v.meta, v.payload)
+	return threadEventRow(tx, scopedEventID(allocator, c.id), owner, receiptID, v.kind, v.at, v.payload, v.meta)
 }
 
 func (v threadChange) project(tx *sql.Tx, c sidebarCommand) error {

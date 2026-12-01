@@ -64,7 +64,7 @@ func (s *Server) completeLocalEffects() (time.Duration, error) {
 	for s.ctx.Err() == nil {
 		ts := now()
 		var id string
-		eligibleKinds := settleDetachRow + " OR (" + queuedStartEffect + ") OR c.effect_type IN ('attachment.cleanup','delegated-tasks.stop','thread-content.purge','terminal.cleanup','preview.cleanup','scheduled-tasks.cleanup') OR (" + ownedInterrupt + ") OR (c.effect_type IN ('provider-turn.steer','provider-turn.restart') AND c.command_id IN (SELECT command_id FROM orchestration_command_receipts WHERE command_type IN ('queued-message.promote-to-steer','message.dispatch')))"
+		eligibleKinds := "(" + settleDetachRow + ") OR (c.effect_type='provider-session.detach' AND json_extract(c.payload_json,'$.revokeMcpCredential')=1) OR (" + queuedStartEffect + ") OR c.effect_type IN ('attachment.cleanup','delegated-tasks.stop','thread-content.purge','terminal.cleanup','preview.cleanup','scheduled-tasks.cleanup') OR (" + ownedInterrupt + ") OR (c.effect_type IN ('provider-turn.steer','provider-turn.restart') AND c.command_id IN (SELECT command_id FROM orchestration_command_receipts WHERE command_type IN ('queued-message.promote-to-steer','message.dispatch')))"
 		if len(s.captureSlots) < cap(s.captureSlots) {
 			eligibleKinds += " OR c.effect_type='checkpoint.capture' OR c.effect_type='provider-thread.rollback'"
 		}
