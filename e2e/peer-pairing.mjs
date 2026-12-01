@@ -1,5 +1,6 @@
 // Compare both directions of a real pairing, renewal and revocation on loopback.
 import { peerMcpChecks, peerProvider } from "./peer-mcp-checks.mjs";
+import { outsideCall } from "./mcp-transport.mjs";
 import { peerThreadChecks } from "./peer-thread-checks.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, stat, rm, mkdir, readFile } from "node:fs/promises";
@@ -314,7 +315,7 @@ async function exercise(client, remote) {
             observations["missing saved peer"] = missing;
             assert.equal(missing.cause[0].error.reason, "unknown_link");
             const renewed = await paired("renewed pairing", "full-access");
-            await peerMcpChecks(
+            const managingClient = await peerMcpChecks(
               auth,
               peer,
               db,
@@ -422,6 +423,11 @@ async function exercise(client, remote) {
               "disabled",
             );
             await settings(auth, true);
+            const originalScopes = db
+              .prepare(
+                "SELECT scopes FROM auth_sessions WHERE method='browser-session-cookie'",
+              )
+              .get().scopes;
             db.prepare(
               "UPDATE auth_sessions SET scopes=? WHERE method='browser-session-cookie'",
             ).run(JSON.stringify(["access:write"]));
@@ -444,6 +450,43 @@ async function exercise(client, remote) {
             assert.equal(stored(), undefined);
             await assert.rejects(stat(renewed.key), { code: "ENOENT" });
             observations["remote revocation"] = removed.value;
+            db.prepare(
+              "UPDATE auth_sessions SET scopes=? WHERE method='browser-session-cookie'",
+            ).run(originalScopes);
+            for (const online of [true, false]) {
+              const tag = online ? "reachable" : "unreachable";
+              const linked = await paired(
+                "MCP forget " + tag + " pairing",
+                "read-only",
+              );
+              if (!online)
+                db.prepare(
+                  "UPDATE peer_environment_links SET urls_json='[]'",
+                ).run();
+              const forget = () =>
+                outsideCall(
+                  auth.base,
+                  managingClient,
+                  "t3_environment_unlink",
+                  { environmentId: id },
+                );
+              const result = await forget();
+              assert.deepEqual(result.structuredContent, {
+                environmentId: id,
+                removed: true,
+                endedThere: online,
+              });
+              assert.equal(Boolean(linked.session().revoked_at), online);
+              assert.equal(stored(), undefined);
+              await assert.rejects(stat(linked.key), { code: "ENOENT" });
+              const repeat = await forget();
+              assert.deepEqual(repeat.structuredContent, {
+                environmentId: id,
+                removed: false,
+                endedThere: false,
+              });
+              observations["MCP forget " + tag + " and repeat"] = true;
+            }
           },
           {
             ...(await peerProvider(clientDir)),

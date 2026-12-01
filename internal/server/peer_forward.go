@@ -3,12 +3,10 @@ package server
 import (
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"encoding/hex"
 	"errors"
 	"maps"
 	"regexp"
-	"slices"
 	"strings"
 )
 
@@ -25,31 +23,12 @@ func (s *Server) forwardMcpTool(ctx context.Context, caller mcpCaller, name, id 
 		return fail("capability_denied", "Linked environments is off on this machine, so no tool can act on another machine. Leave out environmentId to work here; the user can turn it on in Settings → Labs.")
 	}
 	write := name == "t3_thread_send" || name == "pull_request_merge" || name == "t3_queue" && args["action"] != "list" && args["action"] != "read"
-	if write && caller.thread == "" && !slices.Contains(caller.Scopes, "orchestration:operate") {
-		return fail("capability_denied", "This tool changes the environment, and this MCP client was approved for read-only access.")
+	thread, limits, refusal := s.mcpLinkCaller(ctx, caller, write)
+	if refusal != nil {
+		return fail(refusal.code, refusal.message)
 	}
-	var thread object
-	if caller.thread != "" {
-		var err error
-		thread, err = s.mcpCallingThread(ctx, caller.thread)
-		if errors.Is(err, sql.ErrNoRows) || err == nil && (thread == nil || thread["deletedAt"] != nil) {
-			return fail("thread_not_found", "The calling thread was not found.")
-		}
-		if err != nil {
-			return fail("orchestration_error", "The operation could not be completed.")
-		}
-		if write && !liveMcpThread(thread) {
-			return fail("parent_not_active", "The calling provider no longer owns an active thread run.")
-		}
-	}
-	limits := caller.queueLimits(thread)
 	if link := limits.link; link != nil && link["access"] != "full-access" {
 		return fail("capability_denied", "This work was started from "+rawString(link, "label")+" through a linked environment, so it cannot use this environment's links. A link paired with full access is not limited this way.")
-	}
-	if caller.thread == "" && s.policy != nil {
-		if mode := rawString(asObject(s.policy.data["limits"]), "maxRuntimeMode"); mode != "" && slices.Index(mcpRuntimeModes, mode) < slices.Index(mcpRuntimeModes, limits.mode) {
-			limits.mode = mode
-		}
 	}
 	links, err := s.readPeerLinks(ctx, id)
 	if err != nil {

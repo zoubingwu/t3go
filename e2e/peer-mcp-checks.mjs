@@ -449,6 +449,52 @@ export async function peerMcpChecks(
     );
     assert.equal(history.at(-1).mode, "auto/default");
     observations["forwarding thread identity persisted on peer"] = true;
+    for (const [label, token, headers] of [
+      ["read-only client", reader, {}],
+      ["limited mode", account, { "T3-Mode-Limit": "auto/default" }],
+      ["plan mode", account, { "T3-Mode-Limit": "full-access/plan" }],
+      ["live auto thread", bearer, {}],
+    ]) {
+      const refusal = await outsideCall(
+        auth.base,
+        token,
+        "t3_environment_unlink",
+        { environmentId: id },
+        headers,
+      );
+      assert.equal(refusal.isError, true, label);
+      const error = JSON.parse(refusal.content[0].text);
+      assert.equal(error.code, "capability_denied", label);
+      observations["forget environment as " + label] = error;
+    }
+    const missing = await outsideCall(
+      auth.base,
+      account,
+      "t3_environment_unlink",
+      { environmentId: " missing " },
+    );
+    assert.deepEqual(missing.structuredContent, {
+      environmentId: "missing",
+      removed: false,
+      endedThere: false,
+    });
+    observations["forget absent environment"] = missing.content;
+    for (const args of [
+      {},
+      { environmentId: null },
+      { environmentId: " " },
+      { extra: 1 },
+    ]) {
+      const reply = await outsideCall(
+        auth.base,
+        reader,
+        "t3_environment_unlink",
+        args,
+      );
+      assert.equal(reply.isError, true);
+      observations["forget environment arguments " + JSON.stringify(args)] =
+        reply.content;
+    }
     const enabled = async (value) =>
       assert.equal(
         (
@@ -464,6 +510,7 @@ export async function peerMcpChecks(
     } finally {
       await enabled(true);
     }
+    return account;
   } finally {
     setUrls.run(original, id);
     proxy.closeAllConnections();

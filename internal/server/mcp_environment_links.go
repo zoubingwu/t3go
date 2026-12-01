@@ -6,18 +6,26 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 )
 
 //go:embed mcp_environment_links_tool.json
 var environmentLinksSchema []byte
 
-var mcpEnvironmentLinksTool = sync.OnceValue(func() object {
-	var tool object
-	if err := json.Unmarshal(environmentLinksSchema, &tool); err != nil {
-		panic(err)
+//go:embed mcp_environment_unlink_tool.json
+var environmentUnlinkSchema []byte
+
+var mcpLinkTools = sync.OnceValue(func() []object {
+	var tools []object
+	for _, schema := range [][]byte{environmentLinksSchema, environmentUnlinkSchema} {
+		var tool object
+		if err := json.Unmarshal(schema, &tool); err != nil {
+			panic(err)
+		}
+		tools = append(tools, tool)
 	}
-	return tool
+	return tools
 })
 
 func (s *Server) linksEnabled() bool {
@@ -26,18 +34,11 @@ func (s *Server) linksEnabled() bool {
 }
 
 func (s *Server) mcpEnvironmentLinks(ctx context.Context, caller mcpCaller) object {
-	var thread object
-	if caller.thread != "" {
-		var err error
-		thread, err = s.mcpCallingThread(ctx, caller.thread)
-		if errors.Is(err, sql.ErrNoRows) || err == nil && (thread == nil || thread["deletedAt"] != nil) {
-			return mcpToolFailure("thread_not_found", "The calling thread was not found.")
-		}
-		if err != nil {
-			return mcpQueueError(err)
-		}
+	_, limits, refusal := s.mcpLinkCaller(ctx, caller, false)
+	if refusal != nil {
+		return mcpToolFailure(refusal.code, refusal.message)
 	}
-	if link := caller.queueLimits(thread).link; link != nil && link["access"] != "full-access" {
+	if link := limits.link; link != nil && link["access"] != "full-access" {
 		return mcpToolFailure("capability_denied", "This work was started from "+rawString(link, "label")+" through a linked environment, so it cannot use this environment's links. A link paired with full access is not limited this way.")
 	}
 	links, err := s.readPeerLinks(ctx)
@@ -52,4 +53,50 @@ func (s *Server) mcpEnvironmentLinks(ctx context.Context, caller mcpCaller) obje
 	}
 	result := object{"environmentId": s.id, "links": rows, "notListed": "Not listed: not linked yet. Call t3_environment_link with a hint from the user's words."}
 	return mcpToolResult(orderedIdentityJSON(result, "environmentId", "links", "notListed"))
+}
+
+func (s *Server) mcpLinkCaller(ctx context.Context, caller mcpCaller, write bool) (object, queueCaller, *mcpRefusal) {
+	if write && caller.thread == "" && !slices.Contains(caller.Scopes, "orchestration:operate") {
+		return nil, queueCaller{}, &mcpRefusal{"capability_denied", "This tool changes the environment, and this MCP client was approved for read-only access."}
+	}
+	var thread object
+	if caller.thread != "" {
+		var err error
+		thread, err = s.mcpCallingThread(ctx, caller.thread)
+		if errors.Is(err, sql.ErrNoRows) || err == nil && (thread == nil || thread["deletedAt"] != nil) {
+			return nil, queueCaller{}, &mcpRefusal{"thread_not_found", "The calling thread was not found."}
+		}
+		if err != nil {
+			return nil, queueCaller{}, &mcpRefusal{"orchestration_error", "The operation could not be completed."}
+		}
+		if write && !liveMcpThread(thread) {
+			return nil, queueCaller{}, &mcpRefusal{"parent_not_active", "The calling provider no longer owns an active thread run."}
+		}
+	}
+	limits := caller.queueLimits(thread)
+	if caller.thread == "" && s.policy != nil {
+		if mode := rawString(asObject(s.policy.data["limits"]), "maxRuntimeMode"); mode != "" && slices.Index(mcpRuntimeModes, mode) < slices.Index(mcpRuntimeModes, limits.mode) {
+			limits.mode = mode
+		}
+	}
+	return thread, limits, nil
+}
+
+func (s *Server) mcpEnvironmentUnlink(ctx context.Context, caller mcpCaller, id string) object {
+	_, limits, refusal := s.mcpLinkCaller(ctx, caller, true)
+	if refusal != nil {
+		return mcpToolFailure(refusal.code, refusal.message)
+	}
+	if link := limits.link; link != nil && link["access"] != "full-access" {
+		return mcpToolFailure("capability_denied", "This work was started from "+rawString(link, "label")+" through a linked environment, so it cannot change projects or environment settings. A link paired with full access is not limited this way.")
+	}
+	if limits.mode != "full-access" || limits.interaction != "default" {
+		return mcpToolFailure("capability_denied", "Changing projects or environment settings needs a live full-access/default calling thread or a full-access client.")
+	}
+	result, err := s.unlinkPeer(ctx, id)
+	if err != nil {
+		return mcpToolFailure("orchestration_error", err.Error())
+	}
+	result["environmentId"] = id
+	return mcpToolResult(orderedIdentityJSON(result, "environmentId", "removed", "endedThere"))
 }

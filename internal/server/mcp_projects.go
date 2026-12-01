@@ -120,6 +120,9 @@ func mcpToolArguments(name string, args object, body []byte) string {
 	switch name {
 	case "t3_environment_links":
 		keys = nil
+	case "t3_environment_unlink":
+		required = "environmentId"
+		keys = []string{required}
 	case "t3_queue":
 		required = "action"
 		keys = strings.Fields("action environmentId threadId queuedRunId text beforeRunId targetRunId cursor limit")

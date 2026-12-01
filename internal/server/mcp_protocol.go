@@ -239,7 +239,7 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 		}
 		if s.linksEnabled() {
 			at := slices.IndexFunc(tools, func(tool object) bool { return tool["name"] == "t3_queue" })
-			tools = slices.Insert(slices.Clone(tools), at, mcpEnvironmentLinksTool())
+			tools = slices.Insert(slices.Clone(tools), at, mcpLinkTools()...)
 		}
 		result["tools"] = mcpCatalogue(tools, stateless)
 	case method == "tools/call":
@@ -248,7 +248,7 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 			rpc.fail(200, -32602, "Invalid method parameters", "")
 			return
 		}
-		if name == "t3_environment_links" && s.linksEnabled() || name == "t3_thread_send" || name == "t3_thread_read" || name == "t3_thread_list" || name == "t3_queue" || name == "t3_project_list" || name == "t3_project_read" || name == "pull_request_merge" && s.mcpForgeVisible(r.Context(), caller.thread) {
+		if (name == "t3_environment_links" || name == "t3_environment_unlink") && s.linksEnabled() || name == "t3_thread_send" || name == "t3_thread_read" || name == "t3_thread_list" || name == "t3_queue" || name == "t3_project_list" || name == "t3_project_read" || name == "pull_request_merge" && s.mcpForgeVisible(r.Context(), caller.thread) {
 			args := asObject(params["arguments"])
 			if _, present := params["arguments"]; present && args == nil {
 				rpc.fail(200, -32602, "Invalid method parameters", "")
@@ -257,6 +257,8 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 			var issue string
 			if invalid := mcpToolArguments(name, args, body); invalid != "" {
 				issue = "Invalid parameters for tool '" + name + "': " + invalid
+			} else if name == "t3_environment_unlink" {
+				result = s.mcpEnvironmentUnlink(r.Context(), caller, str(args, "environmentId"))
 			} else if target := str(args, "environmentId"); target != "" && target != s.id {
 				result = s.forwardMcpTool(r.Context(), caller, name, target, args)
 			} else if name == "t3_environment_links" {

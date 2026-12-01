@@ -1,0 +1,43 @@
+{
+  "name": "t3_environment_unlink",
+  "title": "Forget a linked environment",
+  "description": "Forget a linked environment. Its session on that machine ends too when the machine answers.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "environmentId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "environmentId"
+    ]
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "environmentId": {
+        "type": "string"
+      },
+      "removed": {
+        "type": "boolean"
+      },
+      "endedThere": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "environmentId",
+      "removed",
+      "endedThere"
+    ],
+    "additionalProperties": true
+  },
+  "annotations": {
+    "title": "Forget a linked environment",
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": true,
+    "openWorldHint": true
+  }
+}
