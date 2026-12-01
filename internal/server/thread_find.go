@@ -85,6 +85,9 @@ func findSelection(docs []findDocument, p object, sequence int64) object {
 }
 
 func findError(id string, err error) error {
+	return &rpcFailure{object{"_tag": "OrchestrationV2SearchThreadError", "cause": threadReadFailureCause(id, err)}}
+}
+func threadReadFailureCause(id string, err error) object {
 	var read object
 	if errors.Is(err, sql.ErrNoRows) {
 		read = namedCause("ProjectionStoreThreadNotFoundError", "No orchestration projection exists for thread "+id+".", nil)
@@ -103,10 +106,13 @@ func findError(id string, err error) error {
 		}
 		read = namedCause("ProjectionStoreReadError", "Failed to read orchestration projection for thread "+id+".", detail)
 	}
-	return findProjectionFailure(id, read)
+	return threadProjectionCause(id, read)
+}
+func threadProjectionCause(id string, read object) object {
+	return namedCause("OrchestratorProjectionError", "Failed to load orchestration projection for thread "+id+".", read)
 }
 func findProjectionFailure(id string, read object) error {
-	return &rpcFailure{object{"_tag": "OrchestrationV2SearchThreadError", "cause": namedCause("OrchestratorProjectionError", "Failed to load orchestration projection for thread "+id+".", read)}}
+	return &rpcFailure{object{"_tag": "OrchestrationV2SearchThreadError", "cause": threadProjectionCause(id, read)}}
 }
 
 var findFold = strings.NewReplacer("ς", "σ", "’", "'", "‘", "'")

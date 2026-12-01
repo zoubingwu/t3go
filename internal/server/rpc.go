@@ -373,9 +373,9 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 						c.fail(f.ID, object{"_tag": "Die", "defect": e.Error()})
 						continue
 					}
-				case "projects.createNew", "projects.createFromThread", "orchestration.getThreadFamily", "orchestration.getWorktreeThreadIds", "subscribeWorktreeSetup", "worktreeSetup.cancel":
+				case "projects.createNew", "projects.createFromThread", "orchestration.getThreadFamily", "orchestration.getNativeChildWork", "orchestration.getWorktreeThreadIds", "subscribeWorktreeSetup", "worktreeSetup.cancel":
 					key, limit := "name", 200
-					if f.Tag == "projects.createFromThread" || f.Tag == "orchestration.getThreadFamily" || f.Tag == "subscribeWorktreeSetup" || f.Tag == "worktreeSetup.cancel" {
+					if f.Tag == "projects.createFromThread" || f.Tag == "orchestration.getThreadFamily" || f.Tag == "orchestration.getNativeChildWork" || f.Tag == "subscribeWorktreeSetup" || f.Tag == "worktreeSetup.cancel" {
 						key, limit = "threadId", 0
 					} else if f.Tag == "orchestration.getWorktreeThreadIds" {
 						key, limit = "worktreePath", 0
@@ -447,7 +447,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					topic = "unary"
 				case "orchestration.searchThreadStream":
 					topic = "thread-find"
-				case "pullRequests.summary", "pullRequests.stack", "pullRequests.reportState", "pullRequests.invalidate", "sourceControl.appAccess", "sourceControl.starred", "sourceControl.star", "sourceControl.signInStart", "sourceControl.signInWait", "sourceControl.signInCancel", "server.discoverSourceControl", "orchestration.getTurnDiff", "orchestration.getFullThreadDiff", "orchestration.getThreadFamily", "orchestration.getWorktreeThreadIds", "orchestration.getWorkflowScript", "orchestration.searchThread", "orchestration.getOlderSettledThreads", "orchestration.searchThreads", "review.getBranchCommits", "review.getDiffPreview", "review.getDiffFileContents":
+				case "pullRequests.summary", "pullRequests.stack", "pullRequests.reportState", "pullRequests.invalidate", "sourceControl.appAccess", "sourceControl.starred", "sourceControl.star", "sourceControl.signInStart", "sourceControl.signInWait", "sourceControl.signInCancel", "server.discoverSourceControl", "orchestration.getTurnDiff", "orchestration.getFullThreadDiff", "orchestration.getThreadFamily", "orchestration.getWorktreeThreadIds", "orchestration.getWorkflowScript", "orchestration.getNativeChildWork", "orchestration.searchThread", "orchestration.getOlderSettledThreads", "orchestration.searchThreads", "review.getBranchCommits", "review.getDiffPreview", "review.getDiffFileContents":
 					topic = "unary"
 				case "pullRequests.runAction", "pullRequests.submitReview", "pullRequests.update", "pullRequests.comment", "pullRequests.updateComment", "pullRequests.replyToThread", "pullRequests.setThreadResolution", "pullRequests.setReaction", "pullRequests.routing", "pullRequests.routingIdentity", "projectClone.start", "projectClone.cancel", "projectClone.retry", "sourceControl.cloneRepository", "sourceControl.lookupRepository", "git.preparePullRequestThread", "vcs.switchRef", "vcs.createRef", "git.resolvePullRequest", "projects.createNew", "projects.createFromThread", "workspace.addTaskFolderRepository", "vcs.createWorktree", "vcs.removeWorktree", "vcs.refreshStatus", "vcs.pull":
 					topic = "unary"
@@ -760,6 +760,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		v, e = c.searchThreads(ctx, f.Payload)
 	case "worktreeSetup.cancel":
 		v, e = c.cancelSetup(ctx, rawString(f.Payload, "threadId"))
+	case "orchestration.getNativeChildWork":
+		v, e = c.nativeChildWork(ctx, rawString(f.Payload, "threadId"))
 	case "orchestration.getWorkflowScript":
 		v, e = readWorkflowScript(rawString(f.Payload, "scriptPath"))
 	case "orchestration.getThreadFamily", "orchestration.getWorktreeThreadIds":

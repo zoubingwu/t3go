@@ -431,13 +431,15 @@ func (e *projectionSchemaError) detail() string {
 
 func (c sidebarCommand) schemaFailure(err *projectionSchemaError, collection bool) error {
 	detail := err.detail()
-	message := "Failed to read orchestration projection for thread " + c.thread + "."
+	return c.failure(projectionSchemaCause(c.thread, detail, collection), detail)
+}
+func projectionSchemaCause(id, detail string, collection bool) object {
+	message := "Failed to read orchestration projection for thread " + id + "."
 	read := namedCause("ProjectionStoreReadError", message, namedCause("SchemaError", detail, nil))
 	// Collection reads wrap the row decode at the projection and records boundaries.
 	if collection {
 		read = namedCause("ProjectionStoreReadError", message, namedCause("ProjectionStoreReadError", message, read))
 	}
 
-	cause := namedCause("OrchestratorProjectionError", "Failed to load orchestration projection for thread "+c.thread+".", read)
-	return c.failure(cause, detail)
+	return threadProjectionCause(id, read)
 }
