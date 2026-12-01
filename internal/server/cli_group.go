@@ -83,7 +83,7 @@ func parseCLIGroup(args []string, version, group string, helpText map[string]str
 			}
 		}
 		if !assigned {
-			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") && !(commands[sub].expected[name] == "integer" && traceDecimal.MatchString(args[i+1])) {
 				expected := "string"
 				if hint := commands[sub].expected[name]; hint != "" {
 					expected = hint

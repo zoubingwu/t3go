@@ -48,6 +48,9 @@ func run(ctx context.Context, args []string) error {
 	if len(args) != 0 && args[0] == "policy" {
 		return server.PolicyCLI(args[1:], strings.TrimSpace(version))
 	}
+	if len(args) != 0 && args[0] == "trace" {
+		return server.TraceCLI(args[1:], strings.TrimSpace(version))
+	}
 	if len(args) != 0 && args[0] == "theme" {
 		return server.ThemeCLI(args[1:], strings.TrimSpace(version))
 	}
@@ -72,8 +75,6 @@ func run(ctx context.Context, args []string) error {
 	}
 	cli.IntVar(&c.TailscalePort, "tailscale-serve-port", tailPort, "Tailscale Serve HTTPS port")
 	bootstrapFD := cli.Int("bootstrap-fd", -1, "desktop bootstrap file descriptor")
-	since := cli.String("since", "", "trace time window")
-	limit := cli.Int("limit", 25, "number of span names to show")
 	title := cli.String("title", "", "project title")
 	noBrowser := cli.Bool("no-browser", truth("T3CODE_NO_BROWSER"), "disable browser opening")
 	bootstrap := cli.Bool("auto-bootstrap-project-from-cwd", truth("T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD"), "add current project on startup")
@@ -139,9 +140,6 @@ func run(ctx context.Context, args []string) error {
 	c.Base, e = filepath.Abs(c.Base)
 	if e != nil {
 		return e
-	}
-	if len(cmd) == 2 && cmd[0] == "trace" && cmd[1] == "summary" {
-		return server.TraceSummary(os.Stdout, c.Base, *since, *limit)
 	}
 	if e = c.LoadManagedPolicy(); e != nil {
 		return e

@@ -1,19 +1,18 @@
 package server
 
 import (
-	"bufio"
-	"encoding/json"
-	"errors"
+	"bytes"
 	"fmt"
 	"io"
 	"math"
-	"os"
-	"path/filepath"
+	"math/big"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
+
+	"golang.org/x/text/collate"
+	"golang.org/x/text/language"
 )
 
 type spanStats struct {
@@ -33,85 +32,74 @@ type localSpan struct {
 	Attributes map[string]any
 }
 
-func formatMS(ms float64) string {
-	if math.Round(ms) < 1000 {
-		return fmt.Sprintf("%.0fms", math.Round(ms))
+func traceRound(v float64) float64 {
+	n := math.Floor(v)
+	if v-n >= 0.5 {
+		return n + 1
 	}
-	return strconv.FormatFloat(math.Round(ms/100)/10, 'f', -1, 64) + "s"
+	return n
 }
-func TraceSummary(out io.Writer, base, since string, limit int) error {
-	if limit <= 0 {
-		return errors.New("limit must be positive")
-	}
-	var cutoff int64
-	if since != "" {
-		duration, e := time.ParseDuration(since)
-		if e != nil || duration < 0 {
-			return fmt.Errorf("invalid time window %q", since)
+func formatMS(ms float64) string {
+	if n := traceRound(ms); n < 1000 {
+		if n == 0 {
+			return "0ms"
 		}
-		cutoff = time.Now().Add(-duration).UnixNano()
+		return jsJSON(n) + "ms"
 	}
-	file := os.Getenv("T3CODE_TRACE_FILE")
-	if file == "" {
-		file = filepath.Join(base, "userdata", "logs", "server.trace.ndjson")
+	return jsJSON(traceRound(ms/100)/10) + "s"
+}
+func traceFixed1(v float64) string {
+	if v >= 1e21 {
+		return jsJSON(v)
 	}
+	return new(big.Rat).SetFloat64(v).FloatString(1)
+}
+func traceSummary(out io.Writer, file string, window *traceWindow, limit, backups int) error {
 	byName := map[string]*spanStats{}
+	var stats []*spanStats
 	skipped, total := 0, 0
-	var first, last int64
-	for i := envNumber("T3CODE_TRACE_MAX_FILES", 10); i >= 0; i-- {
+	var first, last float64
+	var firstDate, lastDate int64
+	add := func(line []byte) {
+		if len(bytes.Trim(line, jsWhitespace)) == 0 {
+			return
+		}
+		s, end, ok := decodeSummarySpan(line)
+		if !ok {
+			skipped++
+			return
+		}
+		if !window.includes(end) {
+			return
+		}
+		if total == 0 {
+			first, last = end.ms, end.ms
+			firstDate, lastDate = end.printed, end.printed
+		}
+		first, last = min(first, end.ms), max(last, end.ms)
+		firstDate, lastDate = min(firstDate, end.printed), max(lastDate, end.printed)
+		total++
+		st := byName[*s.Name]
+		if st == nil {
+			st = &spanStats{name: *s.Name}
+			byName[st.name] = st
+			stats = append(stats, st)
+		}
+		st.ms = append(st.ms, *s.Duration)
+		if s.Exit.Tag == "Interrupted" || s.Attributes["effect.fiber.interrupted"] == true || s.Status.Message == "Interrupted" {
+			st.interrupts++
+		}
+		if s.Exit.Tag == "Failure" || s.Status.Code == "2" {
+			st.failed++
+		}
+	}
+	for i := max(0, backups); i >= 0; i-- {
 		name := file
 		if i > 0 {
 			name = fmt.Sprintf("%s.%d", file, i)
 		}
-		f, e := os.Open(name)
-		if errors.Is(e, os.ErrNotExist) {
-			continue
-		}
-		if e != nil {
-			return e
-		}
-		scanner := bufio.NewScanner(f)
-		scanner.Buffer(make([]byte, 64<<10), 16<<20)
-		for scanner.Scan() {
-			if len(strings.TrimSpace(scanner.Text())) == 0 {
-				continue
-			}
-			var s localSpan
-			if json.Unmarshal(scanner.Bytes(), &s) != nil || s.Name == nil || s.Duration == nil {
-				skipped++
-				continue
-			}
-			end, e := strconv.ParseInt(s.End, 10, 64)
-			if e != nil {
-				skipped++
-				continue
-			}
-			if since != "" && end < cutoff {
-				continue
-			}
-			if total == 0 || end < first {
-				first = end
-			}
-			if total == 0 || end > last {
-				last = end
-			}
-			total++
-			st := byName[*s.Name]
-			if st == nil {
-				st = &spanStats{name: *s.Name}
-				byName[*s.Name] = st
-			}
-			st.ms = append(st.ms, *s.Duration)
-			if s.Exit.Tag == "Interrupted" || s.Attributes["effect.fiber.interrupted"] == true || s.Status.Message == "Interrupted" {
-				st.interrupts++
-			}
-			if s.Exit.Tag == "Failure" || s.Status.Code == "2" {
-				st.failed++
-			}
-		}
-		e = errors.Join(scanner.Err(), f.Close())
-		if e != nil {
-			return e
+		if _, err := streamTraceFile(name, add); err != nil {
+			return fmt.Errorf("Failed to read local trace file '%s'.", name)
 		}
 	}
 	skip := ""
@@ -121,36 +109,33 @@ func TraceSummary(out io.Writer, base, since string, limit int) error {
 		skip = fmt.Sprintf("Skipped %d lines that are not spans.", skipped)
 	}
 	if total == 0 {
-		window := ""
-		if since != "" {
-			window = " in that window"
+		suffix := ""
+		if window != nil {
+			suffix = " in that window"
 		}
-		fmt.Fprintf(out, "No spans found in %s or its rotated files%s.", file, window)
+		fmt.Fprintf(out, "No spans found in %s or its rotated files%s.", file, suffix)
 		if skip != "" {
 			fmt.Fprint(out, " ", skip)
 		}
 		fmt.Fprintln(out)
 		return nil
 	}
-	minutes := float64(last-first) / float64(time.Minute)
+	minutes := (last - first) / 60_000
 	plural := "spans"
 	if total == 1 {
 		plural = "span"
 	}
-	fmt.Fprintf(out, "%d %s ended from %s to %s (%s min).\n", total, plural, iso(time.Unix(0, first)), iso(time.Unix(0, last)), strings.TrimSuffix(fmt.Sprintf("%.1f", minutes), ".0"))
+	fmt.Fprintf(out, "%d %s ended from %s to %s (%s min).\n", total, plural, iso(time.UnixMilli(firstDate)), iso(time.UnixMilli(lastDate)), strings.TrimSuffix(traceFixed1(minutes), ".0"))
 	if skip != "" {
 		fmt.Fprintln(out, skip)
 	}
 	fmt.Fprintln(out)
-	stats := make([]*spanStats, 0, len(byName))
-	for _, stat := range byName {
-		stats = append(stats, stat)
-	}
-	slices.SortFunc(stats, func(a, b *spanStats) int {
+	order := collate.New(language.AmericanEnglish)
+	slices.SortStableFunc(stats, func(a, b *spanStats) int {
 		if len(a.ms) != len(b.ms) {
 			return len(b.ms) - len(a.ms)
 		}
-		return strings.Compare(a.name, b.name)
+		return order.CompareString(a.name, b.name)
 	})
 	rows := [][]string{{"span", "count", "/min", "p50", "p90", "max", "interrupted", "failed"}}
 	for _, v := range stats[:min(limit, len(stats))] {
@@ -159,7 +144,7 @@ func TraceSummary(out io.Writer, base, since string, limit int) error {
 		rate := "-"
 		if minutes > 0 {
 			r := float64(n) / minutes
-			rate = fmt.Sprintf("%.1f", r)
+			rate = traceFixed1(r)
 			if r < 0.1 {
 				rate = "<0.1"
 			}
@@ -169,12 +154,12 @@ func TraceSummary(out io.Writer, base, since string, limit int) error {
 	widths := make([]int, len(rows[0]))
 	for _, row := range rows {
 		for i, cell := range row {
-			widths[i] = max(widths[i], utf8.RuneCountInString(cell))
+			widths[i] = max(widths[i], jsLength(cell))
 		}
 	}
 	for _, row := range rows {
 		for i, cell := range row {
-			pad := strings.Repeat(" ", widths[i]-utf8.RuneCountInString(cell))
+			pad := strings.Repeat(" ", widths[i]-jsLength(cell))
 			if i == 0 {
 				fmt.Fprint(out, cell, pad)
 			} else {
