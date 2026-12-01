@@ -126,6 +126,27 @@ function threadOverview(rich) {
 export function activityResponse(scenario, req, res, json) {
   const op = json?.operationName;
   if (
+    op === "PullRequestCore" &&
+    ["low balance", "no balance"].includes(scenario)
+  ) {
+    res.setHeader("x-ratelimit-resource", "graphql");
+    res.setHeader("x-ratelimit-limit", "100");
+    res.setHeader(
+      "x-ratelimit-remaining",
+      scenario === "low balance" ? "5" : "0",
+    );
+    res.setHeader("x-ratelimit-reset", "2147483647");
+    return false;
+  }
+  if (op === "ReviewThreads" && scenario === "thread limited") {
+    res.writeHead(429, {
+      "content-type": "application/json",
+      "retry-after": "30",
+    });
+    res.end(JSON.stringify({ message: "rate limit exceeded" }));
+    return true;
+  }
+  if (
     !scenario ||
     ![
       "PullRequestActivity",
@@ -376,6 +397,35 @@ export async function activityCases({
       release();
     });
     await read("retry cancellation", 7702);
+    set("thread limited");
+    const limited = await read("review threads rate limited", 7710);
+    assert.equal(limited._tag, "Failure");
+    const seedBalance = async (label, number) => {
+      set(label);
+      const key = "activity " + label;
+      const result = await capture(key, { number }, "detail");
+      assert.equal(result._tag, "Success", JSON.stringify(result));
+      assert.equal(typeof result.value.workspaceRoot, "string");
+      assert.ok(Number.isSafeInteger(result.value.observedAt));
+      result.value.workspaceRoot = "<checkout>";
+      result.value.observedAt = "<time>";
+      seen[key].calls.sort(([a], [b]) => a.localeCompare(b));
+      assert.ok(seen[key].calls.some(([op]) => op === "PullRequestCore"));
+    };
+    await seedBalance("low balance", 7711);
+    const reserved = await read("interactive quota", 7712);
+    assert.equal(reserved._tag, "Success");
+    const checks = await capture(
+      "activity ordinary quota",
+      { number: 7713 },
+      "checks",
+    );
+    assert.equal(checks._tag, "Failure");
+    assert.equal(seen["activity ordinary quota"].calls.length, 0);
+    await seedBalance("no balance", 7714);
+    const exhausted = await read("exhausted quota", 7715);
+    assert.equal(exhausted._tag, "Failure");
+    assert.equal(seen["activity exhausted quota"].calls.length, 0);
     db.exec("UPDATE auth_sessions SET scopes='[]'");
     const denied = await firstFrame(session, "pullRequests.activity", ref);
     assert.equal(

@@ -102,7 +102,7 @@ func checkConnection(pr object) object {
 }
 
 func (r githubDiscussionRequest) pullCore(ctx context.Context, ref object, includeWorkflows bool) (object, error) {
-	if _, ok := r.server.github.quota.providerLease(r.providerKey(), r.detailProvider != ""); !ok {
+	if _, ok := r.server.github.quota.providerLease(r.providerKey(), r.detailQuota() == githubQuotaReserve); !ok {
 		return nil, githubPROperationError(r.operation, r.detailOperation(), pausedGitHub(r.route.host))
 	}
 	public := r.route.host == "github.com"

@@ -149,7 +149,11 @@ func (r githubDiscussionRequest) unfinishedRuns(ctx context.Context, path string
 	q, providerKey := &r.server.github.quota, r.providerKey()
 	lease, _ := q.providerLease(providerKey, true)
 	var retryAt float64
-	value, f := r.server.githubSend(ctx, r.route.host, token, path, nil, githubHTTPOptions{quota: githubQuotaOrdinary, ifNoneMatch: previous.value, status: &status, etag: &etag, retryAt: &retryAt})
+	quota := githubQuotaOrdinary
+	if r.opened {
+		quota = githubQuotaReserve
+	}
+	value, f := r.server.githubSend(ctx, r.route.host, token, path, nil, githubHTTPOptions{quota: quota, ifNoneMatch: previous.value, status: &status, etag: &etag, retryAt: &retryAt})
 	q.providerResult(providerKey, lease, workflowRateFailure(f), false, retryAt)
 	if workflowRateFailure(f) {
 		return nil, githubPROperationError(r.operation, r.detailOperation(), f)

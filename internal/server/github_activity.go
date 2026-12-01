@@ -235,9 +235,15 @@ func (s *Server) pullActivity(ctx context.Context, input object) (object, error)
 	if err != nil {
 		return nil, err
 	}
+	r.opened = true
+	return r.cachedActivity(ctx, input)
+}
+
+func (r githubDiscussionRequest) cachedActivity(ctx context.Context, input object) (object, error) {
+	s := r.server
 	key, _ := r.memoryCacheKey(input)
 	v, err := s.pullRevisions.activities.get(ctx, key, 128, func() (object, time.Duration, error) {
-		if _, ok := s.github.quota.providerLease(r.providerKey(), false); !ok {
+		if _, ok := s.github.quota.providerLease(r.providerKey(), r.opened); !ok {
 			return nil, 0, githubPROperationError(r.operation, activityProvider, pausedGitHub(r.route.host))
 		}
 		var base pullConversation

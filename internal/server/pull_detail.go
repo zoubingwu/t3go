@@ -74,6 +74,7 @@ func (s *Server) pullDetail(ctx context.Context, input object) (object, error) {
 	if err != nil {
 		return nil, err
 	}
+	r.opened = true
 	key, _ := r.memoryCacheKey(input)
 	c := &s.pullRevisions.summaries
 	c.mu.Lock()

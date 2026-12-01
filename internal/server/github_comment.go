@@ -57,6 +57,7 @@ func prGraphReadError(operation, query, phase, detail string) *githubFailure {
 }
 
 type githubDiscussionRequest struct {
+	opened         bool // The client explicitly opened this PR in its panel.
 	knownRuns      *knownWorkflowRuns
 	detailProvider string
 	server         *Server
@@ -76,7 +77,7 @@ func (r githubDiscussionRequest) detailOperation() string {
 }
 
 func (r githubDiscussionRequest) detailQuota() githubQuotaUse {
-	if r.detailProvider != "" {
+	if r.opened || r.detailProvider != "" {
 		return githubQuotaReserve
 	}
 	return githubQuotaOrdinary
@@ -110,9 +111,9 @@ func (r githubDiscussionRequest) graph(ctx context.Context, name string, vars ob
 	case "PullRequestPreview":
 		operation, providerOp, quota = "getPullRequestPreview", "getChangeRequestPreview", githubQuotaOrdinary
 	case "PullRequestActivity", "PullRequestCommitStats":
-		operation, providerOp, quota = "getPullRequestActivity", "getChangeRequestActivity", githubQuotaOrdinary
+		operation, providerOp, quota = "getPullRequestActivity", activityProvider, r.detailQuota()
 	case "ReviewThreadPages", "ReviewDismissals":
-		operation, providerOp, quota = "listReviewThreadComments", "getChangeRequestActivity", githubQuotaOrdinary
+		operation, providerOp, quota = "listReviewThreadComments", activityProvider, r.detailQuota()
 	case "ReviewThreadComments":
 		operation, providerOp, quota = "getReviewThreadComments", "getReviewThreadComments", githubQuotaOrdinary
 	case "PullRequestFilesViewed":
