@@ -27,7 +27,12 @@ var mcpThreadTools = sync.OnceValue(func() []object {
 		}
 		catalogue = append(catalogue, tool)
 	}
-	return append(catalogue, mcpProjectTools()...)
+	catalogue = append(catalogue, mcpProjectTools()...)
+	var linkedPulls object
+	if err := json.Unmarshal(mcpThreadPullsSchema, &linkedPulls); err != nil {
+		panic(err)
+	}
+	return append(catalogue, linkedPulls)
 })
 
 // Legacy MCP only publishes object-root output schemas.

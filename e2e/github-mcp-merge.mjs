@@ -405,6 +405,7 @@ export async function threadMergeCases(binary, root, repo, env, actions, calls, 
           number: 710,
           expectedHeadSha: "abcdef1",
         });
+        seen["mcp no forge PR linked list in catalogue"] = (await request()).tools.some(t=>t.name === "list_thread_pull_requests");
         seen["mcp no forge PR linked list"] = await request("list_thread_pull_requests", {});
         seen["mcp no forge PR create"] = await request("pull_request_create", { title: "title", body: "body" });
         seen["mcp no forge PR review"] = await request("pull_request_review", {});

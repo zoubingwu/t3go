@@ -254,7 +254,7 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 			rpc.fail(200, -32602, "Invalid method parameters", "")
 			return
 		}
-		if (name == "t3_environment_links" || name == "t3_environment_link" || name == "t3_environment_unlink") && s.linksEnabled() || name == "t3_thread_send" || name == "t3_thread_read" || name == "t3_thread_list" || name == "t3_queue" || name == "t3_project_list" || name == "t3_project_read" || mcpForgeTool(name) && s.mcpForgeVisible(r.Context(), caller.thread) {
+		if (name == "t3_environment_links" || name == "t3_environment_link" || name == "t3_environment_unlink") && s.linksEnabled() || name == "t3_thread_send" || name == "t3_thread_read" || name == "t3_thread_list" || name == "t3_queue" || name == "t3_project_list" || name == "t3_project_read" || mcpForgeTool(name) && (name == "list_thread_pull_requests" || s.mcpForgeVisible(r.Context(), caller.thread)) {
 			args := asObject(params["arguments"])
 			if _, present := params["arguments"]; present && args == nil {
 				rpc.fail(200, -32602, "Invalid method parameters", "")

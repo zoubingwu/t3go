@@ -40,7 +40,7 @@ var mcpPullListSchema []byte
 
 var mcpTools = sync.OnceValue(func() []object {
 	tools := slices.Clone(mcpThreadTools())
-	for _, schema := range [][]byte{mcpThreadPullsSchema, mcpPullReadSchema, mcpPullListSchema, mcpPullCreateSchema, mcpPullUpdateSchema, mcpPullRespondSchema, mcpPullReviewSchema, mcpMergeSchema} {
+	for _, schema := range [][]byte{mcpPullReadSchema, mcpPullListSchema, mcpPullCreateSchema, mcpPullUpdateSchema, mcpPullRespondSchema, mcpPullReviewSchema, mcpMergeSchema} {
 		var tool object
 		if err := json.Unmarshal(schema, &tool); err != nil {
 			panic(err)
