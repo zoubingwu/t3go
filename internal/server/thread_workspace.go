@@ -20,6 +20,7 @@ type launchWorkspace struct {
 	files                                 *attachmentClaim
 	setup                                 *worktreeSetup
 	createdPath, createdBranch            string
+	setupTerminal                         string
 	createdPlan                           *taskPlan
 }
 
@@ -253,6 +254,12 @@ func (w launchWorkspace) prepare(ctx context.Context, t *turn) (path string, err
 		if ctx.Err() != nil {
 			err = errors.New("Workspace preparation failed: Worktree setup cancelled.")
 			track.finish("cancelled", nil)
+			if w.setupTerminal != "" {
+				m := w.s.terminals
+				m.mu.Lock()
+				m.closeTerm(terminalKey{w.thread, w.setupTerminal}, true)
+				m.mu.Unlock()
+			}
 		} else {
 			err = fmt.Errorf("Workspace preparation failed during %s: %s", step, taskErrorDetail(err))
 			track.finish("failed", clampProgressText(err.Error(), 1000))
@@ -323,7 +330,7 @@ func scriptStageResult(track *worktreeSetup, err error) error {
 	return errors.New(message + ".")
 }
 
-func (w launchWorkspace) setupScript(ctx context.Context, path string) (<-chan error, error) {
+func (w *launchWorkspace) setupScript(ctx context.Context, path string) (<-chan error, error) {
 	thread, err := threadRow(w.s.exportReaders, w.thread)
 	if err != nil {
 		return nil, err
@@ -352,6 +359,7 @@ func (w launchWorkspace) setupScript(ctx context.Context, path string) (<-chan e
 	if err := w.s.launchProjectScript(w.thread, w.root, path, script, true, done, w.setup); err != nil {
 		return nil, err
 	}
+	w.setupTerminal = id
 	w.setup.update(func() {
 		w.setup.view["setupScript"] = object{"terminalId": id, "name": script["name"], "command": script["command"]}
 	})
@@ -362,10 +370,6 @@ func (w launchWorkspace) setupScript(ctx context.Context, path string) (<-chan e
 	case err := <-done:
 		return nil, scriptStageResult(w.setup, err)
 	case <-ctx.Done():
-		m := w.s.terminals
-		m.mu.Lock()
-		m.closeTerm(terminalKey{w.thread, id}, true)
-		m.mu.Unlock()
 		return nil, ctx.Err()
 	}
 }
@@ -391,7 +395,7 @@ func (w launchWorkspace) rollback(ctx context.Context, recorded bool) {
 		return
 	}
 	if w.createdPlan != nil {
-		err = w.s.clearTaskFolder(ctx, &w.createdPlan.taskCheckout, true, true, true, w.createdBranch)
+		err = w.s.clearTaskFolder(ctx, &w.createdPlan.taskCheckout, true, true, true, w.createdBranch, w.createdPlan.createdBranches)
 	} else {
 		err = removeGitWorktree(ctx, w.root, w.createdPath, true)
 		if err == nil {

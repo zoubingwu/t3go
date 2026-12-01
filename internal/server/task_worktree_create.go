@@ -66,7 +66,7 @@ func (s *Server) createPlannedWorktree(ctx context.Context, p *taskPlan, r gitIn
 	if err != nil {
 		cleanup := context.WithoutCancel(ctx)
 		_ = s.putTask(p.taskCheckout)
-		_ = s.clearTaskFolder(cleanup, &p.taskCheckout, true, allow, layoutStarted, branch)
+		_ = s.clearTaskFolder(cleanup, &p.taskCheckout, true, allow, layoutStarted, branch, nil)
 		if text == "" || layoutStarted {
 			for cwd := range made {
 				gitRun(cleanup, cwd, 10*time.Second, "worktree", "prune")
@@ -75,6 +75,7 @@ func (s *Server) createPlannedWorktree(ctx context.Context, p *taskPlan, r gitIn
 		}
 		return nil, taskActionError(r.cwd, "create", err)
 	}
+	p.createdBranches = made
 	return object{"worktree": object{"path": p.ProjectPath, "refName": branch}}, nil
 }
 

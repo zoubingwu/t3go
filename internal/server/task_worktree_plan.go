@@ -31,6 +31,7 @@ type taskCheckout struct {
 type taskPlan struct {
 	taskCheckout
 	selected, tracked []taskRepository
+	createdBranches   map[string]bool
 }
 
 func (s *Server) taskPlan(ctx context.Context, cwd string) (*taskPlan, error) {

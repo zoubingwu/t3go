@@ -88,7 +88,7 @@ async function exercise(binary) {
           "initial snapshots",
         );
         assert.deepEqual(first.list, [null]);
-        for (const id of ["normal", "cancel", "shared", "fail", "async"]) {
+        for (const id of ["normal", "cancel", "shared", "fail", "async", "multi"]) {
           const stream = id === "normal" ? first : subscribe(id);
           const command =
             'printf "line1\\nline2\\nline3\\nline4\\n"; touch "$T3CODE_PROJECT_ROOT/started-' +
@@ -121,8 +121,13 @@ async function exercise(binary) {
           }
           const message = ["cancel", "fail"].includes(id);
           const strategy = { type: "worktree", baseRef: "main", branch: id };
+          const peer = path.join(root, "peer");
+          if (id === "multi") {
+            git("clone", root, peer);
+            strategy.repositories = [{ path: peer }];
+          }
           const request = await launch(id, strategy, message);
-          assert.equal(request._tag, "Success");
+          assert.equal(request._tag, "Success", JSON.stringify(request));
           if (id !== "normal") {
             await until(
               () => existsSync(path.join(root, "started-" + id)),
@@ -160,7 +165,7 @@ async function exercise(binary) {
                 "Success",
               );
             }
-            if (["cancel", "shared", "async"].includes(id)) {
+            if (["cancel", "shared", "async", "multi"].includes(id)) {
               if (id === "async")
                 await until(
                   () => stream.list.some((v) => v?.stages[4].status === "done"),
@@ -178,7 +183,7 @@ async function exercise(binary) {
           );
           assert.equal(
             final.phase,
-            { cancel: "cancelled", shared: "cancelled", fail: "failed" }[id] ??
+            { cancel: "cancelled", shared: "cancelled", multi: "cancelled", fail: "failed" }[id] ??
               "done",
           );
           const snapshot = JSON.parse(
@@ -218,6 +223,13 @@ async function exercise(binary) {
             existsSync(checkout),
             git("branch", "--list", id) !== "",
           ];
+          if (id === "multi") {
+            assert.equal(snapshot.stages[1].detail, "peer (1 of 1)");
+            results.multiBranch = git("-C", peer, "branch", "--list", id);
+            assert.equal(results.multiBranch, "");
+            assert.deepEqual(results[id + " checkout"], [false, false]);
+            await rm(peer, { recursive: true });
+          }
           results[id + " terminal cancel"] = await cancel(id);
           if (message) {
             await until(

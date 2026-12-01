@@ -26,7 +26,7 @@ func (s *Server) removeTaskWorktree(ctx context.Context, r gitInput, allow bool)
 	defer slot.Unlock()
 	t, err = s.findTask(path)
 	if err == nil && t != nil && (t.Root == path || t.ProjectPath == path) {
-		err = s.clearTaskFolder(ctx, t, r.force, allow, true, "")
+		err = s.clearTaskFolder(ctx, t, r.force, allow, true, "", nil)
 	}
 	if err != nil {
 		return true, taskActionError(r.cwd, "remove", err)
@@ -64,7 +64,7 @@ func clearTaskLinks(path string, force, keepLinks bool) bool {
 	}
 	return force && os.RemoveAll(path) == nil
 }
-func (s *Server) clearTaskFolder(ctx context.Context, t *taskCheckout, force, allow, laidOut bool, branch string) error {
+func (s *Server) clearTaskFolder(ctx context.Context, t *taskCheckout, force, allow, laidOut bool, branch string, createdBranches map[string]bool) error {
 	if err := s.checkTaskLocation(t); err != nil {
 		return err
 	}
@@ -97,6 +97,9 @@ func (s *Server) clearTaskFolder(ctx context.Context, t *taskCheckout, force, al
 		if err := removeGitWorktree(ctx, src, path, force); err != nil {
 			kept = append(kept, keptPath{path, taskErrorDetail(err)})
 			return false
+		}
+		if createdBranches[src] {
+			gitRun(ctx, src, 10*time.Second, "branch", "-D", "--", branch)
 		}
 		return true
 	}
