@@ -20,6 +20,7 @@ var threadCLIHelpJSON []byte
 func ThreadCLI(ctx context.Context, args []string, version string) error {
 	help := cliHelpText(threadCLIHelpJSON)
 	cmd, err := parseCLIGroup(args, version, "t3go thread", help, map[string]cliSubcommand{
+		"show": {argument: "thread", flags: strings.Fields("--base-dir --messages --json"), boolean: []string{"--json"}, expected: map[string]string{"--messages": "integer"}},
 		"list": {flags: strings.Fields("--base-dir --project --json"), boolean: []string{"--json"}},
 	})
 	if err != nil || cmd == nil {
@@ -28,6 +29,22 @@ func ThreadCLI(ctx context.Context, args []string, version string) error {
 	opts, err := authOptions(cmd, help, "")
 	if err != nil {
 		return err
+	}
+	count := 10
+	if v := cmd.values["--messages"]; len(v) > 0 {
+		n, reason := traceInteger(v[0])
+		if reason == "" && n < 0 {
+			reason = "Expected: Schema validation failed: Expected a value greater than or equal to 0"
+		}
+		if reason != "" {
+			fmt.Print(help[cmd.sub])
+			return policyUserError("Invalid value for flag --messages: " + jsJSON(v[0]) + ". " + reason)
+		}
+		count = n
+	}
+	id := strings.Trim(cmd.target, jsWhitespace)
+	if cmd.sub == "show" && id == "" {
+		return fmt.Errorf("'%s' is not a thread id.", cmd.target)
 	}
 	var cfg Config
 	if err := cfg.LoadManagedPolicy(); err != nil {
@@ -54,6 +71,9 @@ func ThreadCLI(ctx context.Context, args []string, version string) error {
 	defer m.close()
 	if err := m.initialize(ctx); err != nil {
 		return err
+	}
+	if cmd.sub == "show" {
+		return m.showThread(ctx, id, count, opts.json)
 	}
 	project := "."
 	if cmd.values["--project"] != nil {

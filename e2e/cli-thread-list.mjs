@@ -4,16 +4,16 @@ import { mkdtemp, mkdir, realpath, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { withServer } from "./server-fixture.mjs";
-import { thread } from "./thread-fixture.mjs";
+import { thread, runRow, at, item } from "./thread-fixture.mjs";
 
 const [reference, candidate] = process.argv.slice(2).map((path) => resolve(path));
 const home = await realpath(await mkdtemp(join(tmpdir(), "t3-cli-thread-list-")));
 const repo = join(home, "git"),
   checkout = join(home, "checkout");
-const run = (binary, args, cwd = repo) => {
+const run = (binary, args, cwd = repo, action = "list") => {
   const { stdout, stderr, status } = spawnSync(
     binary,
-    ["thread", "list", "--base-dir", home, ...args],
+    ["thread", action, "--base-dir", home, ...args],
     {
       cwd,
       encoding: "utf8",
@@ -105,6 +105,76 @@ try {
               ]),
           );
         }
+        const id = "page-000";
+        runRow(db, id, "show-run", 1, "failed", at, at);
+        item(
+          db,
+          id,
+          "first",
+          1,
+          "assistant_message",
+          { messageId: "first", text: "<开始> & answer", streaming: false },
+          "show-run",
+        );
+        for (let i = 2; i < 107; i++)
+          item(
+            db,
+            id,
+            "notice" + i,
+            i,
+            "proposed_plan",
+            { planId: "p" + i, markdown: "plan", streaming: false },
+            "show-run",
+          );
+        item(
+          db,
+          id,
+          "last",
+          107,
+          "assistant_message",
+          { messageId: "last", text: "消息😀".repeat(10500), streaming: false },
+          "show-run",
+        );
+        item(
+          db,
+          id,
+          "error",
+          108,
+          "error",
+          { failure: { class: "unknown", message: "工程失败", code: null, retryable: null } },
+          "show-run",
+        );
+        for (const args of [
+          [id, "--json"],
+          [id, "--messages", "0"],
+          [id, "--messages", "1"],
+          ["page-003", "--json"],
+          ["missing"],
+          [" "],
+          [id, "--messages", "-1"],
+          [id, "--messages", "a"],
+        ]) {
+          const expected = run(reference, args, repo, "show");
+          const got = run(candidate, args, repo, "show");
+          if (args[0] === id && args.includes("--json")) {
+            assert.equal(expected.status, 0, expected.stderr);
+            const value = JSON.parse(expected.stdout);
+            assert.equal(value.messages.length, 2);
+            assert.equal(value.messages[1].text, "消息😀".repeat(10500));
+            assert.equal(value.error, "工程失败");
+          }
+          assert.equal(got.status, expected.status, got.stderr);
+          assert.equal(got.stderr, expected.stderr);
+          assert.ok(
+            got.stdout.replaceAll("t3go thread show", "t3 thread show") === expected.stdout,
+            "show stdout mismatch " +
+              JSON.stringify(args) +
+              " " +
+              got.stdout.slice(-160) +
+              " / " +
+              expected.stdout.slice(-160),
+          );
+        }
         const active = db
           .prepare(
             "SELECT count(*) n FROM auth_sessions WHERE client_label='t3 thread cli' AND revoked_at IS NULL",
@@ -112,13 +182,15 @@ try {
           .get();
         assert.equal(active.n, 0);
       } finally {
+        db.exec("DELETE FROM orchestration_v2_projection_turn_items WHERE run_id='show-run'");
+        db.exec("DELETE FROM orchestration_v2_projection_runs WHERE run_id='show-run'");
         db.exec("DELETE FROM orchestration_v2_projection_threads WHERE thread_id LIKE 'page-%'");
         db.exec("DELETE FROM projection_projects WHERE project_id IN ('p','nested')");
       }
     });
   }
   console.log(
-    "Thread list CLI matched on both servers, including output, paging, project paths, exits and credential revocation.",
+    "Thread list and show CLIs matched on both servers, including output, paging, project paths, exits and credential revocation.",
   );
 } finally {
   await rm(home, { recursive: true, force: true });

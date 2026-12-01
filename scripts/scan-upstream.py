@@ -284,6 +284,7 @@ for name, (usage, flags, _) in sorted(pages.items()):
         "trace summary",
         "thread",
         "thread list",
+        "thread show",
         "theme",
         "theme show",
         "policy",
