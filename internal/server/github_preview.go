@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"fmt"
 	"strings"
 	"time"
 )
@@ -47,12 +46,23 @@ func (r githubDiscussionRequest) readPreview(ctx context.Context, number any) (o
 	}, nil
 }
 
+func pullPreviewFields(v object) object {
+	p := object{}
+	for _, k := range []string{"projectId", "repository", "number", "title", "url", "author", "state", "isDraft", "createdAt"} {
+		p[k] = v[k]
+	}
+	return p
+}
+
 func (s *Server) pullPreview(ctx context.Context, input object) (object, error) {
 	r, err := s.cachedPullReader(ctx, "preview", input)
 	if err != nil {
 		return nil, err
 	}
 	key, _ := r.memoryCacheKey(input)
+	if detail, ok := s.pullRevisions.details.peek(key); ok {
+		return checkedPullResponse("preview", "PullRequestPreview", pullPreviewFields(detail))
+	}
 	result, err := s.pullRevisions.previews.get(ctx, key, 128, func() (object, time.Duration, error) {
 		pr, err := r.readPreview(ctx, input["number"])
 		return pr, pullDetailTTL(pr), err
@@ -60,10 +70,5 @@ func (s *Server) pullPreview(ctx context.Context, input object) (object, error) 
 	if err != nil {
 		return nil, err
 	}
-	shape := storageContracts.Roots["PullRequestPreview"]
-	value, ok := decodeStoredShape(shape, result, "")
-	if !ok {
-		return nil, fmt.Errorf("Failed to encode response for RPC %q: %w", "pullRequests.preview", settingShapeError(shape, result, "[\"value\"]"))
-	}
-	return asObject(value), nil
+	return checkedPullResponse("preview", "PullRequestPreview", result)
 }

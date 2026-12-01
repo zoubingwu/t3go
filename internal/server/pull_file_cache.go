@@ -70,6 +70,16 @@ func (c *pullReadMemoryCache[K, V]) get(ctx context.Context, key K, limit int, f
 	}
 }
 
+func (c *pullReadMemoryCache[K, V]) peek(key K) (V, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if read := c.entries.values[key]; read != nil && time.Now().Before(read.expires) {
+		return read.value, true
+	}
+	var zero V
+	return zero, false
+}
+
 func (c *pullReadMemoryCache[K, V]) store(key K, v V, limit int, ttl time.Duration, onlyMissing bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

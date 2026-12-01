@@ -17,23 +17,24 @@ import (
 
 // Upstream shares these scope revisions with the on-disk PR read cache.
 type pullRevisions struct {
-	listing    atomic.Uint64
-	lists      pullListingCache
-	stats      pullStatsCache
-	summaries  pullSummaryCache
-	breakdowns pullReadMemoryCache[pullSummaryKey, pullBreakdown]
-	viewed     pullReadMemoryCache[pullSummaryKey, object]
-	previews   pullReadMemoryCache[pullSummaryKey, object]
-	init       sync.Once
-	memoryOnly bool
-	slots      chan struct{}
-	mu         sync.Mutex
-	current    map[string]pullRevision
-	disabled   bool
-	disk       sync.Mutex
-	stripes    [64]sync.RWMutex
-	hot        readCacheEntries
-	pending    map[string]*pullReadFlight
+	listing         atomic.Uint64
+	lists           pullListingCache
+	stats           pullStatsCache
+	summaries       pullSummaryCache
+	breakdowns      pullReadMemoryCache[pullSummaryKey, pullBreakdown]
+	viewed          pullReadMemoryCache[pullSummaryKey, object]
+	checks, details pullReadMemoryCache[pullSummaryKey, object]
+	previews        pullReadMemoryCache[pullSummaryKey, object]
+	init            sync.Once
+	memoryOnly      bool
+	slots           chan struct{}
+	mu              sync.Mutex
+	current         map[string]pullRevision
+	disabled        bool
+	disk            sync.Mutex
+	stripes         [64]sync.RWMutex
+	hot             readCacheEntries
+	pending         map[string]*pullReadFlight
 }
 
 type pullRevision struct {

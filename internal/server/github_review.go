@@ -91,14 +91,14 @@ func pageCursor(connection object) string {
 	return ""
 }
 
-func checkCursor(pr object) string {
+func checkConnection(pr object) object {
 	for _, node := range arrayField(asObject(pr["commits"]), "nodes") {
 		if node != nil {
 			commit := asObject(asObject(node)["commit"])
-			return pageCursor(asObject(asObject(commit["statusCheckRollup"])["contexts"]))
+			return asObject(asObject(commit["statusCheckRollup"])["contexts"])
 		}
 	}
-	return ""
+	return nil
 }
 
 func (r githubDiscussionRequest) pullCore(ctx context.Context, ref object, includeWorkflows bool) (object, error) {
@@ -116,8 +116,9 @@ func (r githubDiscussionRequest) pullCore(ctx context.Context, ref object, inclu
 	if pr == nil {
 		return nil, githubPROperationError(r.operation, r.detailOperation(), commentNotFound())
 	}
-	sha := str(pr, "headRefOid")
-	cursor := checkCursor(pr)
+
+	connection := checkConnection(pr)
+	cursor := pageCursor(connection)
 	for page := 1; cursor != "" && page < 10; page++ {
 		base["after"] = cursor
 		result, err := r.graph(ctx, "PullRequestCheckContexts", base)
@@ -129,15 +130,16 @@ func (r githubDiscussionRequest) pullCore(ctx context.Context, ref object, inclu
 			const detail = "GitHub returned an unreadable getPullRequestDetail response."
 			return nil, githubPROperationError(r.operation, r.detailOperation(), &githubFailure{detail, namedCause("GitHubPullRequestReadError", detail, namedCause("Error", "Pull request head changed while reading checks.", nil))})
 		}
-		after := checkCursor(next)
+		nextConnection := checkConnection(next)
+		after := pageCursor(nextConnection)
 		if after == cursor {
 			break
 		}
+		connection["nodes"] = append(arrayField(connection, "nodes"), arrayField(nextConnection, "nodes")...)
 		cursor = after
 	}
-	state := strings.ToUpper(str(pr, "state"))
-	if includeWorkflows && sha != "" && str(pr, "mergedAt") == "" && state != "MERGED" && state != "CLOSED" {
-		if err := r.reviewWorkflows(ctx, ref, pr, sha); err != nil {
+	if includeWorkflows {
+		if _, err := r.reviewWorkflows(ctx, ref, pr); err != nil {
 			return nil, err
 		}
 	}

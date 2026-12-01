@@ -478,10 +478,7 @@ func (s *Server) seedListPreviews(v object, epoch int64) {
 		if s.github.comments.refreshes.currentEpoch() != epoch {
 			return
 		}
-		pr := object{}
-		for _, k := range []string{"projectId", "repository", "number", "title", "url", "author", "state", "isDraft", "createdAt"} {
-			pr[k] = e[k]
-		}
+		pr := pullPreviewFields(e)
 		s.pullRevisions.previews.store(key, pr, 128, pullDetailTTL(pr), true)
 	}
 }

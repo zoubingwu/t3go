@@ -71,7 +71,7 @@ func (r githubDiscussionRequest) approvalHeads(ctx context.Context, ref object, 
 	return nil
 }
 
-func (r githubDiscussionRequest) approvalRuns(ctx context.Context, ref object, head workflowHead) ([]float64, error) {
+func (r githubDiscussionRequest) approvalRuns(ctx context.Context, ref object, head workflowHead) ([]object, error) {
 	path := githubRepoPath(ref) + "/actions/runs?head_sha=" + formEncode(head.sha) + "&branch=" + formEncode(head.branch) + "&event=pull_request&status=action_required&per_page=100"
 	var rows []any
 	err := reviewParallel(ctx, func(ctx context.Context) error { return r.approvalHeads(ctx, ref, head) }, func(ctx context.Context) error {
@@ -103,7 +103,7 @@ func (r githubDiscussionRequest) approvalRuns(ctx context.Context, ref object, h
 	if err != nil {
 		return nil, err
 	}
-	var ids []float64
+	var matched []object
 	for _, row := range rows {
 		run := asObject(row)
 		pulls := arrayField(run, "pull_requests")
@@ -111,10 +111,10 @@ func (r githubDiscussionRequest) approvalRuns(ctx context.Context, ref object, h
 			return nil, r.approvalReadError(namedCause("Error", "GitHub omitted workflow run pull-request associations.", nil))
 		}
 		if len(pulls) == 0 || slices.ContainsFunc(pulls, func(v any) bool { return asObject(v)["number"] == ref["number"] }) {
-			ids = append(ids, run["id"].(float64))
+			matched = append(matched, run)
 		}
 	}
-	return ids, nil
+	return matched, nil
 }
 
 func (r githubDiscussionRequest) workflowHead(ctx context.Context, ref object) (workflowHead, error) {
@@ -138,7 +138,8 @@ func (r githubDiscussionRequest) approveWorkflows(ctx context.Context, ref objec
 	if err != nil {
 		return err
 	}
-	for _, id := range runs {
+	for _, run := range runs {
+		id := run["id"]
 		current, err := r.workflowHead(ctx, ref)
 		if err != nil {
 			return err
@@ -150,7 +151,7 @@ func (r githubDiscussionRequest) approveWorkflows(ctx context.Context, ref objec
 		if err != nil {
 			return err
 		}
-		if !slices.Contains(pending, id) {
+		if !slices.ContainsFunc(pending, func(run object) bool { return run["id"] == id }) {
 			continue
 		}
 		path := githubRepoPath(ref) + "/actions/runs/" + jsJSON(id) + "/approve"

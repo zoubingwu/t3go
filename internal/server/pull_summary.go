@@ -42,10 +42,11 @@ type pullSummaryKey struct {
 }
 
 type pullSummaryCache struct {
-	mu                 sync.Mutex
-	next, projectFloor uint64
-	refs, projects     pullCacheWindow[string, uint64]
-	held               pullCacheWindow[pullSummaryKey, object]
+	mu                     sync.Mutex
+	next, projectFloor     uint64
+	refs, projects, merged pullCacheWindow[string, uint64]
+	states                 pullCacheWindow[string, object]
+	held, details          pullCacheWindow[pullSummaryKey, object]
 }
 
 func (c *pullSummaryCache) invalidate(scope string) {
@@ -68,6 +69,9 @@ func (c *pullSummaryCache) lookup(scope, project, account, credential string) (p
 	if epoch == 0 {
 		epoch = c.projectFloor
 	}
+	if merged, ok := c.merged.values[scope]; ok {
+		epoch = merged
+	}
 	key := pullSummaryKey{scope, account, credential, max(epoch, c.refs.values[scope])}
 	return key, c.held.values[key]
 }
@@ -82,16 +86,20 @@ func summaryObservation(v object) float64 {
 func (c *pullSummaryCache) record(key pullSummaryKey, next object) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if current := c.held.values[key]; current != nil {
-		if current["state"] == "merged" && next["state"] != "merged" {
-			return
-		}
-		a, b := str(current, "updatedAt"), str(next, "updatedAt")
-		if b < a || (a == b && summaryObservation(next) < summaryObservation(current)) {
-			return
-		}
+	if supersedesPullReading(c.held.values[key], next) {
+		c.held.put(key, next, 128, true)
 	}
-	c.held.put(key, next, 128, true)
+}
+
+func supersedesPullReading(current, next object) bool {
+	if current == nil {
+		return true
+	}
+	if current["state"] == "merged" && next["state"] != "merged" {
+		return false
+	}
+	a, b := str(current, "updatedAt"), str(next, "updatedAt")
+	return b > a || (b == a && summaryObservation(next) >= summaryObservation(current))
 }
 
 func (s *Server) pullSummary(ctx context.Context, input object) (object, error) {

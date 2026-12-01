@@ -95,6 +95,11 @@ func reviewCoreErrors(errs []any) (missing, refused bool) {
 func (r githubDiscussionRequest) readReviewCore(ctx context.Context, vars object) (object, error) {
 	const name, operation = "PullRequestCore", "getPullRequestDetail"
 	providerOp := r.detailOperation()
+	shape := storageContracts.Roots["GitHubInt"]
+	if _, ok := decodeStoredShape(shape, vars["number"], ""); !ok {
+		message := settingShapeError(shape, vars["number"], "[\"number\"]").Error()
+		return nil, githubPROperationError(r.operation, providerOp, prGraphReadError(operation, name, "EncodeError", message))
+	}
 	token, f := r.credential(ctx)
 	if f != nil {
 		return nil, githubPROperationError(r.operation, providerOp, f)
@@ -129,33 +134,43 @@ func workflowRateFailure(f *githubFailure) bool {
 	return f != nil && (f.cause["name"] == "GitHubApiRateLimitError" || f.cause["name"] == "SourceControlRateLimitPausedError")
 }
 
-func (r githubDiscussionRequest) unfinishedRuns(ctx context.Context, path string) error {
+func (r githubDiscussionRequest) unfinishedRuns(ctx context.Context, path string) ([]object, error) {
 	token, f := r.credential(ctx)
 	if f != nil {
-		return nil
+		return nil, nil
 	}
 	cache := &r.server.github.workflowEtags
 	key := githubTokenScope(token) + "\x00" + r.route.host + "\x00" + path
-	previous := cache.get(key)
+	previous := cache.entry(key)
 	var status int
 	var etag string
 	q, providerKey := &r.server.github.quota, r.providerKey()
 	lease, _ := q.providerLease(providerKey, true)
 	var retryAt float64
-	value, f := r.server.githubSend(ctx, r.route.host, token, path, nil, githubHTTPOptions{quota: githubQuotaOrdinary, ifNoneMatch: previous, status: &status, etag: &etag, retryAt: &retryAt})
+	value, f := r.server.githubSend(ctx, r.route.host, token, path, nil, githubHTTPOptions{quota: githubQuotaOrdinary, ifNoneMatch: previous.value, status: &status, etag: &etag, retryAt: &retryAt})
 	q.providerResult(providerKey, lease, workflowRateFailure(f), false, retryAt)
 	if workflowRateFailure(f) {
-		return githubPROperationError(r.operation, "getChangeRequest", f)
+		return nil, githubPROperationError(r.operation, r.detailOperation(), f)
 	}
-	if f == nil {
-		switch {
-		case status == 304:
-			cache.put(key, previous, time.Hour)
-		case validWorkflowPage(asObject(value)):
-			cache.put(key, etag, time.Hour)
+	if f != nil {
+		return nil, nil
+	}
+	body := asObject(value)
+	if status == 304 {
+		body, etag = previous.body, previous.value
+	} else if !validWorkflowPage(body) {
+		return nil, nil
+	}
+	cache.putBody(key, etag, body, time.Hour)
+	var runs []object
+	for _, raw := range arrayField(body, "workflow_runs") {
+		run := asObject(raw)
+		switch run["status"] {
+		case "requested", "queued", "pending", "waiting", "in_progress":
+			runs = append(runs, run)
 		}
 	}
-	return nil
+	return runs, nil
 }
 
 func validWorkflowPage(result object) bool {
@@ -178,14 +193,36 @@ func reviewParallel(ctx context.Context, a, b func(context.Context) error) error
 	return <-ch
 }
 
-func (r githubDiscussionRequest) reviewWorkflows(ctx context.Context, ref, pr object, sha string) error {
-	path := githubRepoPath(ref) + "/actions/runs?head_sha=" + formEncode(sha)
-	unfinished := func(ctx context.Context) error { return r.unfinishedRuns(ctx, path+"&per_page=100") }
-	if str(asObject(pr["headRepositoryOwner"]), "login") == "" {
-		return unfinished(ctx)
+type pullWorkflowChecks struct {
+	unfinished, approvals []object
+	unavailable           bool
+}
+
+func (r githubDiscussionRequest) reviewWorkflows(ctx context.Context, ref, pr object) (pullWorkflowChecks, error) {
+	var w pullWorkflowChecks
+	if githubPullState(pr) != "open" {
+		return w, nil
+	}
+	head := workflowHeadOf(pr)
+	if head.sha == "" {
+		w.unavailable = true
+		return w, nil
+	}
+	unfinished := func(ctx context.Context) error {
+		var err error
+		w.unfinished, err = r.unfinishedRuns(ctx, githubRepoPath(ref)+"/actions/runs?head_sha="+formEncode(head.sha)+"&per_page=100")
+		return err
 	}
 	approvals := func(ctx context.Context) error {
-		_, err := r.approvalRuns(ctx, ref, workflowHeadOf(pr))
+		if head.owner == "" {
+			w.unavailable = true
+			return nil
+		}
+		var err error
+		w.approvals, err = r.approvalRuns(ctx, ref, head)
+		if err == nil {
+			return nil
+		}
 		var rpc *rpcFailure
 		if errors.As(err, &rpc) {
 			cause := asObject(asObject(rpc.value["cause"])["cause"])
@@ -193,7 +230,9 @@ func (r githubDiscussionRequest) reviewWorkflows(ctx context.Context, ref, pr ob
 				return err
 			}
 		}
+		w.unavailable = true
 		return nil
 	}
-	return reviewParallel(ctx, approvals, unfinished)
+	err := reviewParallel(ctx, approvals, unfinished)
+	return w, err
 }

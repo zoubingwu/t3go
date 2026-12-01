@@ -68,6 +68,9 @@ func (r githubDiscussionRequest) detailOperation() string {
 	if r.detailProvider != "" {
 		return r.detailProvider
 	}
+	if r.operation == "checks" {
+		return "getChangeRequestChecks"
+	}
 	return "getChangeRequest"
 }
 

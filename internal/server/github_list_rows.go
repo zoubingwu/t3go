@@ -98,7 +98,7 @@ func decodeGithubListRow(host string, raw any) (githubListRow, bool) {
 	}
 	node := asObject(v)
 	fields := githubSummaryReading(node, host)
-	entry := object{"createdAt": node["createdAt"], "labels": []any{}}
+	entry := object{"createdAt": node["createdAt"], "labels": githubDetailLabels(node)}
 	for _, key := range []string{"number", "title", "url", "headBranch", "baseBranch", "state", "author", "isDraft", "updatedAt", "mergeability", "stack", "reviewDecision", "checksState", "additions", "deletions"} {
 		if val := fields[key]; val != nil {
 			entry[key] = val
@@ -111,12 +111,6 @@ func decodeGithubListRow(host string, raw any) (githubListRow, bool) {
 	}
 	if entry["author"] == nil {
 		entry["author"] = nil
-	}
-	for _, v := range arrayField(asObject(node["labels"]), "nodes") {
-		l := asObject(v)
-		if name := githubText(l, "name"); name != nil {
-			entry["labels"] = append(entry["labels"].([]any), object{"name": name, "color": githubText(l, "color"), "description": githubText(l, "description")})
-		}
 	}
 	row := githubListRow{repository: str(asObject(node["repository"]), "nameWithOwner"), entry: entry}
 	for _, v := range arrayField(asObject(node["reviewRequests"]), "nodes") {
