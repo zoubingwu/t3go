@@ -233,6 +233,7 @@ export async function viewedCases({
     ["nullable revision", [{ ...file("rev", true), revision: null }]],
   ])
     await write(label, files);
+  await read("addressed repository", { host: "github.com", repository: "Other/Repo" });
   await read("pre invalidation");
   for (const [label, input] of [
     ["other", { reference: { ...ref, number: 751 }, filesViewedOnly: true }],
@@ -292,6 +293,7 @@ export async function viewedCases({
   try {
     for (const [method, scope] of [
       ["filesViewed", "orchestration:read"],
+      ["preview", "orchestration:read"],
       ["setFilesViewed", "source-control:write"],
     ]) {
       const denied = await firstFrame(session, "pullRequests." + method, {

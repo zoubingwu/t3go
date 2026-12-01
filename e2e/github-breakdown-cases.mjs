@@ -72,6 +72,7 @@ export async function breakdownCases({
     docs: counts(2),
   });
   await call("cached", 741);
+  await call("addressed repository", 741, { host: "github.com", repository: "Other/Repo" });
   assert.equal(seen["file stats cached"].calls.length, 0);
   const paged = await call("paged", 742);
   assert.deepEqual(paged.value.code, { additions: 11, deletions: 5 });

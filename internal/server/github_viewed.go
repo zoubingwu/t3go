@@ -9,12 +9,12 @@ import (
 )
 
 func (s *Server) pullViewedFiles(ctx context.Context, input object) (object, error) {
-	r, err := s.pullRequestReader(ctx, "filesViewed", input)
+	r, err := s.cachedPullReader(ctx, "filesViewed", input)
 	if err != nil {
 		return nil, err
 	}
-	key, _ := r.fileCacheKey(input)
-	result, err := s.pullRevisions.viewed.get(ctx, key, 15*time.Second, func() (object, error) {
+	key, _ := r.memoryCacheKey(input)
+	result, err := s.pullRevisions.viewed.get(ctx, key, func() (object, time.Duration, error) {
 		files := []object{}
 		truncated, err := r.pullFilePages(ctx, input["number"], "PullRequestFilesViewed", "getFilesViewed", func(path string, node object) {
 			state := strings.ToLower(str(node, "viewerViewedState"))
@@ -23,7 +23,7 @@ func (s *Server) pullViewedFiles(ctx context.Context, input object) (object, err
 			}
 			files = append(files, object{"path": path, "state": state})
 		})
-		return object{"files": files, "truncated": truncated}, err
+		return object{"files": files, "truncated": truncated}, 15 * time.Second, err
 	})
 	if err != nil {
 		return nil, err

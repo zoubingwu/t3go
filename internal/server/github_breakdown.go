@@ -85,16 +85,15 @@ func (stats pullBreakdown) result() (pullBreakdown, error) {
 }
 
 func (s *Server) pullChangeBreakdown(ctx context.Context, input object) (pullBreakdown, error) {
-	r, err := s.pullRequestReader(ctx, "changeBreakdown", input)
+	r, err := s.cachedPullReader(ctx, "changeBreakdown", input)
 	if err != nil {
 		return nil, err
 	}
-	key, summary := r.fileCacheKey(input)
-	ttl := time.Minute
-	if summary["state"] == "merged" {
-		ttl = 10 * time.Minute
-	}
-	stats, err := s.pullRevisions.breakdowns.get(ctx, key, ttl, func() (pullBreakdown, error) { return r.readBreakdown(ctx, input["number"]) })
+	key, summary := r.memoryCacheKey(input)
+	stats, err := s.pullRevisions.breakdowns.get(ctx, key, func() (pullBreakdown, time.Duration, error) {
+		value, err := r.readBreakdown(ctx, input["number"])
+		return value, pullDetailTTL(summary), err
+	})
 	if err != nil {
 		return nil, err
 	}

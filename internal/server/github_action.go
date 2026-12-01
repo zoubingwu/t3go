@@ -232,17 +232,7 @@ func githubSummaryFields(pr object) object {
 	for _, k := range []string{"number", "title", "url", "isDraft", "updatedAt", "closedAt", "mergedAt"} {
 		summary[k] = pr[k]
 	}
-	switch strings.ToUpper(str(pr, "state")) {
-	case "CLOSED":
-		summary["state"] = "closed"
-	case "MERGED":
-		summary["state"] = "merged"
-	default:
-		summary["state"] = "open"
-	}
-	if str(pr, "mergedAt") != "" {
-		summary["state"] = "merged"
-	}
+	summary["state"] = githubPullState(pr)
 	summary["author"] = githubActor(asObject(pr["author"]))
 	return summary
 }

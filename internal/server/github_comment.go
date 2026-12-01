@@ -103,6 +103,8 @@ func (r githubDiscussionRequest) graph(ctx context.Context, name string, vars ob
 	switch name {
 	case "PullRequestBranchToDelete", "PullRequestSourceBranch", "DeletePullRequestBranch":
 		operation = "deletePullRequestBranch"
+	case "PullRequestPreview":
+		operation, providerOp, quota = "getPullRequestPreview", "getChangeRequestPreview", githubQuotaOrdinary
 	case "ReviewThreadComments":
 		operation, providerOp, quota = "getReviewThreadComments", "getReviewThreadComments", githubQuotaOrdinary
 	case "PullRequestFilesViewed":
@@ -117,6 +119,13 @@ func (r githubDiscussionRequest) graph(ctx context.Context, name string, vars ob
 		operation, providerOp, quota = "getPullRequestDetail", r.detailOperation(), r.detailQuota()
 	case "PullRequestHeads":
 		operation, providerOp = "listWorkflowRunsRequiringApproval", r.detailOperation()
+	}
+	if number, present := vars["number"]; present {
+		shape := storageContracts.Roots["GitHubInt"]
+		if _, valid := decodeStoredShape(shape, number, ""); !valid {
+			message := settingShapeError(shape, number, "[\"number\"]").Error()
+			return nil, githubPROperationError(r.operation, providerOp, prGraphReadError(operation, name, "EncodeError", message))
+		}
 	}
 	body := object{"operationName": name, "query": storageContracts.GraphDocuments[name], "variables": vars}
 	result, f := r.apiRequest(ctx, "", body, githubHTTPOptions{quota: quota, typedGraphQL: true})

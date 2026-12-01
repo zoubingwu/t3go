@@ -2,12 +2,14 @@ package server
 
 import (
 	"context"
+	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
 
-type pullFileRead[V any] struct {
+type pullMemoryResult[V any] struct {
 	done     chan struct{}
 	value    V
 	err      error
@@ -15,17 +17,25 @@ type pullFileRead[V any] struct {
 	canceled bool
 }
 
-type pullFileCache[V any] struct {
+type pullReadMemoryCache[V any] struct {
 	mu      sync.Mutex
-	entries pullCacheWindow[pullSummaryKey, *pullFileRead[V]]
+	entries pullCacheWindow[pullSummaryKey, *pullMemoryResult[V]]
 }
 
-func (r githubDiscussionRequest) fileCacheKey(input object) (pullSummaryKey, object) {
+// Cached reads reconstruct the repository name from a lower-case key. Project
+// resolution restores the checkout's spelling when it owns the repository.
+func (s *Server) cachedPullReader(ctx context.Context, operation string, input object) (githubDiscussionRequest, error) {
+	ref := maps.Clone(input)
+	ref["repository"] = strings.ToLower(rawString(input, "repository"))
+	return s.pullRequestReader(ctx, operation, ref)
+}
+
+func (r githubDiscussionRequest) memoryCacheKey(input object) (pullSummaryKey, object) {
 	scope := pullRefScope(r.route, input["number"])
 	return r.server.pullRevisions.summaries.lookup(scope, str(r.route.project, "id"), str(input, "expectedAccountId"), r.providerKey())
 }
 
-func (c *pullFileCache[V]) get(ctx context.Context, key pullSummaryKey, ttl time.Duration, fetch func() (V, error)) (V, error) {
+func (c *pullReadMemoryCache[V]) get(ctx context.Context, key pullSummaryKey, fetch func() (V, time.Duration, error)) (V, error) {
 	for {
 		c.mu.Lock()
 		read := c.entries.values[key]
@@ -43,10 +53,11 @@ func (c *pullFileCache[V]) get(ctx context.Context, key pullSummaryKey, ttl time
 				return read.value, read.err
 			}
 		}
-		read = &pullFileRead[V]{done: make(chan struct{})}
+		read = &pullMemoryResult[V]{done: make(chan struct{})}
 		c.entries.put(key, read, 128, true)
 		c.mu.Unlock()
-		read.value, read.err = fetch()
+		var ttl time.Duration
+		read.value, ttl, read.err = fetch()
 		c.mu.Lock()
 		read.canceled = ctx.Err() != nil
 		read.expires = time.Now()
@@ -59,7 +70,7 @@ func (c *pullFileCache[V]) get(ctx context.Context, key pullSummaryKey, ttl time
 	}
 }
 
-func (c *pullFileCache[V]) invalidate(scope string) {
+func (c *pullReadMemoryCache[V]) invalidate(scope string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.entries.order = slices.DeleteFunc(c.entries.order, func(key pullSummaryKey) bool {

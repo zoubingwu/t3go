@@ -1,3 +1,4 @@
+import { previewCases, previewResponse } from "./github-preview-cases.mjs";
 import { threadCommentCases, threadCommentResponse } from "./github-thread-comment-cases.mjs";
 import { viewedCases, viewedFixture } from "./github-viewed-cases.mjs";
 import { breakdownCases, breakdownResponse } from "./github-breakdown-cases.mjs";
@@ -296,6 +297,8 @@ async function exercise(binary, peer) {
             },
           },
         };
+      else if (op === "PullRequestPreview")
+        value = previewResponse(json.variables);
       else if (op === "ReviewThreadComments")
         value = threadCommentResponse(json.variables);
       else if (op === "PullRequestFilesViewed" || op === "SetFileViewed")
@@ -1216,6 +1219,9 @@ async function exercise(binary, peer) {
     await withServer(binary, base, async (db, _get, session) => {
       const c = await connect(session);
       try {
+        await previewCases({ capture: captureWith(c), c, seen, calls, block: blockStackRead,
+          fault: (op, kind) => { phase = op; mode = kind; },
+        });
         await threadCommentCases({ capture: captureWith(c), c, seen, calls, session, db, block: blockStackRead,
           fault: (op, kind) => { phase = op; mode = kind; },
         });
