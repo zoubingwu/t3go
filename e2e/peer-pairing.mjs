@@ -1,5 +1,6 @@
 // Compare both directions of a real pairing, renewal and revocation on loopback.
 import { peerMcpChecks, peerProvider } from "./peer-mcp-checks.mjs";
+import { answerAfterRestart } from "./peer-link-request-checks.mjs";
 import { outsideCall } from "./mcp-transport.mjs";
 import { peerThreadChecks } from "./peer-thread-checks.mjs";
 import assert from "node:assert/strict";
@@ -18,6 +19,10 @@ async function exercise(client, remote) {
   const observations = {};
   try {
     await Promise.all([mkdir(clientDir), mkdir(remoteDir)]);
+    const remoteEnv = {
+      ...(await peerProvider(remoteDir)),
+      T3CODE_ENVIRONMENT_LABEL: "Peer",
+    };
     await withServer(
       remote,
       remoteDir,
@@ -494,7 +499,13 @@ async function exercise(client, remote) {
           },
         );
       },
-      { ...(await peerProvider(remoteDir)), T3CODE_ENVIRONMENT_LABEL: "Peer" },
+      remoteEnv,
+    );
+    await withServer(
+      client,
+      remoteDir,
+      (db, _get, auth) => answerAfterRestart(auth, db, observations),
+      remoteEnv,
     );
     return observations;
   } finally {

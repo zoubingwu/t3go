@@ -70,7 +70,7 @@ func (s *Server) answerLinkRequest(ctx context.Context, input object) error {
 	}
 	defer tx.Rollback()
 	card, err = readLinkCard(tx, thread, id)
-	if err == nil && card != nil && card["linkStatus"] == "pending" {
+	if err == nil && card != nil {
 		err = s.recordLinkOutcome(tx, card, outcome, false)
 	}
 	if err != nil {
@@ -127,25 +127,35 @@ func (s *Server) recordLinkOutcome(tx *sql.Tx, card, outcome object, retry bool)
 		return err
 	}
 	ts := now()
-	maps.Copy(card, outcome)
-	status := rawString(card, "linkStatus")
-	card["status"] = map[string]string{"linked": "completed", "failed": "failed", "declined": "cancelled"}[status]
-	card["completedAt"], card["updatedAt"] = ts, ts
+	status := rawString(outcome, "linkStatus")
 	command := sidebarCommand{id: "link-request:" + rawString(card, "id") + ":" + status, op: "link_request.record", thread: thread}
 	if retry {
 		command.id += "-on-retry"
-	}
-	var changes []threadChange
-	if status == "linked" && shell["snoozedUntil"] != nil {
-		shell["snoozedUntil"], shell["snoozedAt"], shell["updatedAt"] = nil, nil, ts
-		changes = append(changes, threadChange{"thread.unsnoozed", ts, shell, changeMeta(nil, nil, shell["providerInstanceId"], nil), shell})
 	}
 	var instance string
 	err = tx.QueryRow("SELECT provider_instance_id FROM orchestration_v2_projection_runs WHERE thread_id=? AND run_id=?", thread, card["runId"]).Scan(&instance)
 	if err != nil {
 		return err
 	}
-	changes = append(changes, threadChange{"turn-item.updated", ts, card, changeMeta(card["runId"], card["nodeId"], instance, nil), nil})
+	update := threadChange{"turn-item.updated", ts, card, changeMeta(card["runId"], card["nodeId"], instance, nil), nil}
+	if card["linkStatus"] != "pending" {
+		// Stop can close the card while the peer is answering. Record the unchanged card without a second notification.
+		_, err := command.commitChanges(tx, []threadChange{update}, ts, 0)
+		if err == nil {
+			s.signalStream("thread/"+thread, false)
+			s.signalStream("shell", false)
+		}
+		return err
+	}
+	maps.Copy(card, outcome)
+	card["status"] = map[string]string{"linked": "completed", "failed": "failed", "declined": "cancelled"}[status]
+	card["completedAt"], card["updatedAt"] = ts, ts
+	var changes []threadChange
+	if status == "linked" && shell["snoozedUntil"] != nil {
+		shell["snoozedUntil"], shell["snoozedAt"], shell["updatedAt"] = nil, nil, ts
+		changes = append(changes, threadChange{"thread.unsnoozed", ts, shell, changeMeta(nil, nil, shell["providerInstanceId"], nil), shell})
+	}
+	changes = append(changes, update)
 	if status == "linked" {
 		older, err := storedObjects(tx, "OrchestrationV2TurnItemJson", `SELECT payload_json FROM orchestration_v2_projection_turn_items WHERE thread_id=? AND type='link_request' AND status='waiting' AND ordinal<? ORDER BY ordinal,turn_item_id`, thread, card["ordinal"])
 		if err != nil {

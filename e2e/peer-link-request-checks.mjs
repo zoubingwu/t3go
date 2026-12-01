@@ -1,5 +1,7 @@
 // The caller is a live provider in an isolated server. Answers use its user's WebSocket.
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { once } from "node:events";
 import { outsideCall } from "./mcp-transport.mjs";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -159,6 +161,7 @@ export async function linkRequestChecks(
   observations["missing card in existing thread"] = await answer("missing", {
     type: "decline",
   });
+  const racing = await ask("racing", { hint: "test host" });
   const late = await ask("late", { hint: "later" });
   const base = dirname(dirname(db.prepare("PRAGMA database_list").get().file));
   const log = join(base, "provider.log");
@@ -226,6 +229,51 @@ export async function linkRequestChecks(
   assert.equal(rendered.outcome, "cancelled");
   observations["idle notification visible in timeline"] =
     Object.keys(rendered).sort();
+  let accept;
+  const arrived = new Promise((resolve) => {
+    accept = resolve;
+  });
+  let reply;
+  const server = createServer((req, res) => {
+    reply = res;
+    accept();
+  }).listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const pending = answer(racing.id, {
+      type: "link",
+      urls: ["http://127.0.0.1:" + server.address().port],
+      access: "read-only",
+      pairingCode: "fixture",
+    });
+    await Promise.race([
+      arrived,
+      pending.then(() => {
+        throw Error("peer answered before discovery");
+      }),
+    ]);
+    const stopped = await firstFrame(auth, "orchestration.dispatchCommand", {
+      type: "thread.stop",
+      commandId: "stop-link-request",
+      threadId,
+    });
+    assert.equal(stopped._tag, "Success", JSON.stringify(stopped));
+    assert.equal(read(racing.id).linkStatus, "cancelled");
+    reply.writeHead(503);
+    reply.end();
+    const answered = await pending;
+    assert.equal(answered._tag, "Success", JSON.stringify(answered));
+    assert.equal(read(racing.id).linkStatus, "cancelled");
+    const rows = db
+      .prepare("SELECT event_type FROM orchestration_events WHERE command_id=?")
+      .all("link-request:" + racing.id + ":failed");
+    observations["late answer records stopped card without wake"] = rows.map(
+      (r) => r.event_type,
+    );
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
 }
 
 export async function pairFromCard(
@@ -330,4 +378,44 @@ export async function pairFromCard(
     answer: { type: "decline" },
   });
   observations["absent thread for card answer"] = lost;
+  await ask("persist through restart");
+  writeFileSync(join(base, "provider-gate"), "go");
+  await until(
+    () =>
+      !remoteDB
+        .prepare(
+          "SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id=? AND status IN ('preparing','starting','queued','running','waiting')",
+        )
+        .get(threadId),
+    "finish original provider before restart",
+  );
+}
+
+export async function answerAfterRestart(auth, db, observations) {
+  const card = db
+    .prepare(
+      "SELECT turn_item_id id, thread_id threadId, payload_json FROM orchestration_v2_projection_turn_items WHERE type='link_request' AND turn_item_id LIKE '%:persist%20through%20restart'",
+    )
+    .get();
+  assert.equal(JSON.parse(card.payload_json).linkStatus, "pending");
+  const ask = () =>
+    firstFrame(auth, "peerLinks.answerRequest", {
+      threadId: card.threadId,
+      turnItemId: card.id,
+      answer: { type: "decline" },
+    });
+  const answered = await ask();
+  assert.equal(answered._tag, "Success", JSON.stringify(answered));
+  const row = db
+    .prepare(
+      "SELECT payload_json FROM orchestration_v2_projection_messages WHERE message_id=?",
+    )
+    .get("message:link-request:" + card.id);
+  const msg = JSON.parse(row.payload_json);
+  assert.equal(msg.notification.outcome, "cancelled");
+  assert.equal((await ask()).cause[0].error.reason, "already_answered");
+  observations["answer persisted card after switching server binaries"] = [
+    msg.text,
+    msg.notification,
+  ];
 }
