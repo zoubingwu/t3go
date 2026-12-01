@@ -40,10 +40,8 @@ func (t *turn) acceptProviderTurn(native object) error {
 	if err = t.writeProviderTurn(tx, p, ts); err != nil {
 		return err
 	}
-	if t.startEffect != "" {
-		if _, err = tx.Exec("UPDATE orchestration_v2_effect_outbox SET status='succeeded',completed_at=?,updated_at=?,lease_owner=NULL WHERE effect_id=? AND status='running'", ts, ts, t.startEffect); err != nil {
-			return err
-		}
+	if err = t.completeStartEffect(tx, ts); err != nil {
+		return err
 	}
 	if err = tx.Commit(); err != nil {
 		return err
@@ -110,4 +108,12 @@ func (t *turn) idleProviderThread(tx *sql.Tx) error {
 	p["status"], p["updatedAt"] = "idle", ts
 	codexThreadEventFields(p)
 	return storeSystemThreadChange(tx, rawString(t.thread, "id"), threadChange{"provider-thread.updated", ts, p, changeMeta(nil, nil, p["providerInstanceId"], nil), nil})
+}
+
+func (t *turn) completeStartEffect(tx *sql.Tx, ts string) error {
+	if t.startEffect == "" {
+		return nil
+	}
+	_, err := tx.Exec("UPDATE orchestration_v2_effect_outbox SET status='succeeded',completed_at=?,updated_at=?,lease_owner=NULL WHERE effect_id=? AND status='running'", ts, ts, t.startEffect)
+	return err
 }

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"database/sql"
 	"errors"
 	"fmt"
 	"maps"
@@ -9,6 +10,25 @@ import (
 
 	"t3go/internal/codex"
 )
+
+type handoffStartError struct {
+	error
+	message string
+}
+
+func (t *turn) recordHandoffFailure(tx *sql.Tx, failure *handoffStartError) error {
+	ts := now()
+	providerTurn := "provider-turn:provider:codex:native-turn:" + launchIDPart("failed:"+rawString(t.run, "activeAttemptId"))
+	item := object{
+		"id":       "turn-item:provider:codex:native-item:" + launchIDPart("terminal-failure:"+providerTurn),
+		"threadId": t.thread["id"], "runId": t.run["id"], "nodeId": t.run["rootNodeId"],
+		"providerThreadId": t.run["providerThreadId"], "providerTurnId": providerTurn, "nativeItemRef": nil, "parentItemId": nil,
+		"type": "error", "title": "Provider error", "status": "failed", "startedAt": ts, "updatedAt": ts, "completedAt": ts,
+		"failure": object{"class": "provider_error", "message": failure.message, "code": nil, "retryable": nil},
+	}
+	meta := changeMeta(t.run["id"], t.run["rootNodeId"], t.run["providerInstanceId"], nil)
+	return storeSystemThreadChange(tx, rawString(t.thread, "id"), threadChange{"turn-item.updated", ts, item, meta, nil})
+}
 
 type handoffDelivery struct {
 	pending  []object
@@ -148,7 +168,8 @@ func (t *turn) deliverHistory(client *codex.Client, native, prompt string, slash
 		if slash {
 			return nil, nil
 		}
-		return nil, errors.New("The request leaves too little context for a provider handoff. Shorten the request or use a larger-context model; the current request has not been truncated.")
+		const message = "The request leaves too little context for a provider handoff. Shorten the request or use a larger-context model; the current request has not been truncated."
+		return nil, &handoffStartError{errors.New(message), message}
 	}
 	if err = t.saveHandoffDelivery(d, native, "pending"); err != nil {
 		return nil, err
@@ -158,8 +179,11 @@ func (t *turn) deliverHistory(client *codex.Client, native, prompt string, slash
 		return nil, t.saveHandoffDelivery(d, native, "injected")
 	}
 	var failure *codex.RequestError
-	if !errors.As(err, &failure) || failure.Code != -32601 {
+	if !errors.As(err, &failure) {
 		return nil, err
+	}
+	if failure.Code != -32601 {
+		return nil, &handoffStartError{err, "The provider could not start this turn. Retry the turn; if it keeps failing, check the provider setup and server logs."}
 	}
 	if slash {
 		return nil, t.saveHandoffDelivery(d, native, "")

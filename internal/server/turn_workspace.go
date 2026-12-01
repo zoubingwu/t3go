@@ -55,9 +55,5 @@ func (t *turn) recordWorkspaceFailure(tx *sql.Tx, failure *turnWorkspaceError) e
 			return err
 		}
 	}
-	if t.startEffect != "" {
-		_, err := tx.Exec("UPDATE orchestration_v2_effect_outbox SET status='succeeded',completed_at=?,updated_at=?,lease_owner=NULL WHERE effect_id=? AND status='running'", ts, ts, t.startEffect)
-		return err
-	}
-	return nil
+	return t.completeStartEffect(tx, ts)
 }
