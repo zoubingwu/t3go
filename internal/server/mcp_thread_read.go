@@ -141,22 +141,13 @@ func (s *Server) mcpThreadRead(ctx context.Context, caller mcpCaller, args, sett
 		return nil, err
 	}
 	if len(shells) == 0 {
-		msg := "Thread " + id + " is no longer available."
-		var exists bool
-		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_threads WHERE thread_id=? AND deleted_at IS NULL)", "mcp:"+id).Scan(&exists); err != nil {
-			return nil, err
+		var parent object
+		if caller.thread != "" {
+			parent, _ = threadRow(tx, caller.thread)
 		}
-		if exists {
-			msg += " Did you mean `mcp:" + id + "`?"
-		}
-		if settings["linkedEnvironmentsEnabled"] == true && caller.Peer != 1 {
-			parent, _ := threadRow(tx, caller.thread)
-			link := caller.queueLimits(parent).link
-			if link == nil || link["access"] == "full-access" {
-				msg += " Thread ids belong to one environment: for a thread on a linked one, find it with `t3_environment_links` and pass its `environmentId` to a tool that takes one."
-			}
-		}
-		return mcpToolFailure("thread_not_found", msg), nil
+		link := caller.queueLimits(parent).link
+		showLinks := settings["linkedEnvironmentsEnabled"] == true && caller.Peer != 1 && (link == nil || link["access"] == "full-access")
+		return s.mcpMissingThread(tx, id, "Thread "+id+" is no longer available.", showLinks), nil
 	}
 	idx, err := readHistoryIndex(tx, id, map[string]bool{})
 	if err != nil {

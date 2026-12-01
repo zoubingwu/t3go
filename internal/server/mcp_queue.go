@@ -269,14 +269,8 @@ func (s *Server) mcpQueue(ctx context.Context, args object, caller mcpCaller) ob
 		return mcpToolFailure("target_required", "Pass threadId: this MCP client is not running inside a T3 thread.")
 	}
 	if target == nil {
-		hint := ""
-		if suggested, err := s.mcpCallingThread(ctx, "mcp:"+id); err == nil && suggested != nil && suggested["deletedAt"] == nil {
-			hint = " Did you mean `mcp:" + id + "`?"
-		}
-		if settings["linkedEnvironmentsEnabled"] == true && caller.Peer != 1 && (limits.link == nil || limits.link["access"] == "full-access") {
-			hint += " Thread ids belong to one environment: for a thread on a linked one, find it with `t3_environment_links` and pass its `environmentId` to a tool that takes one."
-		}
-		return mcpToolFailure("thread_not_found", "The thread was not found."+hint)
+		showLinks := settings["linkedEnvironmentsEnabled"] == true && caller.Peer != 1 && (limits.link == nil || limits.link["access"] == "full-access")
+		return s.mcpMissingThread(s.exportReaders, id, "The thread was not found.", showLinks)
 	}
 	if !write {
 		tx, err := s.exportReaders.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})

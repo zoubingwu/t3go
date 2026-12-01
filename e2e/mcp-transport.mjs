@@ -400,6 +400,16 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
         { threadId: "list-deleted" },
       ])
         await read(input);
+      for (const link of [
+        "t3-thread://v1/list-b",
+        "[Thread](t3-thread://v1/list-b)",
+        "<t3-thread://v1/list%2Db>",
+        "t3-thread://v2/elsewhere/list-b",
+        "`<t3-thread://v1/list-b>`",
+      ]) {
+        await read({ threadId: link });
+        await project("t3_queue", { action: "list", threadId: link });
+      }
       await project("t3_thread_read", {});
       for (const [i, type, fields] of [
         [1, "assistant_message", { messageId: "a", text: "😀中文ABC", streaming: false }],
