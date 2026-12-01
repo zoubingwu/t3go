@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { withServer, firstFrame } from "./server-fixture.mjs";
+import { withServer, firstFrame, connect, until } from "./server-fixture.mjs";
 
 const [official, native] = process.argv.slice(2).map((p) => resolve(p));
 async function exercise(client, remote) {
@@ -88,6 +88,7 @@ async function exercise(client, remote) {
             );
             await reject("invalid code", {}, "pairing_rejected");
             let scenario = "missing fence";
+            let seenRegistration = false;
             const fake = createServer((req, res) => {
               res.setHeader("content-type", "application/json");
               if (req.url === "/.well-known/t3/environment") {
@@ -100,6 +101,8 @@ async function exercise(client, remote) {
                     },
                   }),
                 );
+              } else if (scenario === "stalled registration") {
+                seenRegistration = true;
               } else if (scenario === "registration refused") {
                 res.writeHead(400);
                 res.end(
@@ -161,6 +164,24 @@ async function exercise(client, remote) {
               ]) {
                 scenario = name;
                 await reject(name, { url: mock }, reason);
+              }
+              scenario = "stalled registration";
+              const socket = await connect(auth);
+              try {
+                const pending = socket.stream("peerLinks.link", {
+                  ...defaults,
+                  url: mock,
+                });
+                await until(() => seenRegistration, "pending peer request");
+                const other = await socket.call("peerLinks.names", {});
+                assert.deepEqual(other.value, { links: [] });
+                pending.stop();
+                const exit = await until(pending.exit, "pairing interrupt");
+                assert.equal(exit.cause[0]._tag, "Interrupt");
+                observations["concurrent request and cancel"] =
+                  exit.cause[0]._tag;
+              } finally {
+                socket.close();
               }
             } finally {
               fake.closeAllConnections();
