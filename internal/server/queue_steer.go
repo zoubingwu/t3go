@@ -9,6 +9,8 @@ import (
 	"reflect"
 	"strings"
 	"time"
+
+	"t3go/internal/codex"
 )
 
 const queuePromote = "queued-message.promote-to-steer"
@@ -284,7 +286,7 @@ func (s *Server) deliverQueuedSteer(thread string, req object) error {
 		return err
 	}
 	session := s.liveModelTarget(thread, run, provider)
-	if len(msgs) == 0 || session == nil || msgs[0]["runId"] != run["id"] || req["providerTurnId"] != "provider-turn:provider:codex:native-turn:"+launchIDPart(session.turn) {
+	if len(msgs) == 0 || session == nil || msgs[0]["runId"] != run["id"] || req["providerSessionId"] != provider["providerSessionId"] || req["providerThreadId"] != provider["id"] || req["providerTurnId"] != "provider-turn:provider:codex:native-turn:"+launchIDPart(session.turn) {
 		return errors.New("The provider turn ended before the steering message was delivered.")
 	}
 	if err = tx.Commit(); err != nil {
@@ -302,6 +304,56 @@ func (s *Server) deliverQueuedSteer(thread string, req object) error {
 		}
 	}
 	return session.client.Control(ctx, "turn/steer", object{"threadId": session.native, "expectedTurnId": session.turn, "input": input})
+}
+
+// Re-read the recorded target after an error: the provider can complete it while
+// turn/steer is in flight. Other errors on a running turn retain outbox retry behavior.
+func (s *Server) executeSteerEffect(id, thread string, req object) error {
+	err := s.deliverQueuedSteer(thread, req)
+	if err == nil || s.ctx.Err() != nil {
+		return err
+	}
+	messages, readErr := storedObjects(s.exportReaders, "OrchestrationV2ConversationMessageJson", `SELECT m.payload_json
+        FROM orchestration_v2_projection_messages m
+        JOIN orchestration_v2_projection_provider_turns t ON t.thread_id=m.thread_id AND t.provider_turn_id=?3
+        JOIN orchestration_v2_projection_provider_threads p ON p.provider_thread_id=t.provider_thread_id
+        WHERE m.thread_id=?1 AND m.message_id=?2 AND t.provider_thread_id=?4 AND p.provider_session_id=?5 AND t.status='completed'`,
+		thread, req["messageId"], req["providerTurnId"], req["providerThreadId"], req["providerSessionId"])
+	if readErr != nil {
+		return readErr
+	}
+	if len(messages) == 0 {
+		var rpc *codex.RequestError
+		if errors.As(err, &rpc) {
+			return fmt.Errorf(
+				"OrchestrationEffectExecutionError: {\n"+
+					"  [cause]: ProviderTurnControlError: {\n"+
+					"    [cause]: ProviderAdapterSteerRunError: Failed to steer active run %s on codex provider thread %s. {\n"+
+					"      [cause]: CodexAppServerRequestError: %s {\n"+
+					"        [cause]: Error: %w\n"+
+					"      }\n"+
+					"    }\n"+
+					"  }\n"+
+					"}", req["providerTurnId"], req["providerThreadId"], rpc.Message, rpc)
+		}
+		return err
+	}
+	msg := messages[0]
+	mode := "start_immediately"
+	if msg["notification"] != nil || msg["delegatedCompletion"] != nil {
+		mode = "queue_after_active"
+	}
+	cmd := object{"type": "message.dispatch", "threadId": thread, "commandId": "command:steer-follow-up:" + id, "messageId": msg["id"], "dispatchMode": object{"type": mode}}
+	for _, key := range strings.Fields("text context attachments createdBy creationSource scheduledTaskId senderThreadId linkedSender delegatedCompletion notification") {
+		if v, ok := msg[key]; ok {
+			cmd[key] = v
+		}
+	}
+	if after, ok := req["steerFollowUpAfterRunOrdinal"]; ok {
+		cmd["steerFollowUpAfterRunOrdinal"] = after
+	}
+	_, err = s.beginTurn(cmd)
+	return err
 }
 
 func (t *turn) deliverParkedSteers() {

@@ -7,6 +7,11 @@ import (
 	"fmt"
 )
 
+// RequestError is a negative JSON-RPC reply from the running app-server.
+type RequestError struct{ Message string }
+
+func (e *RequestError) Error() string { return e.Message }
+
 // Control sends a request while the turn loop continues reading notifications.
 func (c *Client) Control(ctx context.Context, method string, params Object) error {
 	c.mu.Lock()
@@ -41,7 +46,7 @@ func (c *Client) controlReply(f Frame) {
 	if reply != nil {
 		var err error
 		if f.Error != nil {
-			err = errors.New(f.Error.Message)
+			err = &RequestError{Message: f.Error.Message}
 		}
 		reply <- err
 	}

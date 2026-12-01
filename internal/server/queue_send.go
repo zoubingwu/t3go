@@ -213,12 +213,17 @@ func (q *queuedSubmission) plan(s *Server, tx *sql.Tx, ts string) ([]threadChang
 		pt = object{"id": "provider-thread:provider:" + launchIDPart(driver) + ":native-thread:" + launchIDPart("pending:"+rid), "driver": driver, "providerInstanceId": instance, "providerSessionId": nil, "appThreadId": id, "ownerNodeId": nil, "nativeThreadRef": nil, "nativeConversationHeadRef": nil, "status": "not_loaded", "firstRunOrdinal": nil, "lastRunOrdinal": nil, "handoffIds": []any{}, "forkedFrom": nil, "createdAt": ts, "updatedAt": ts}
 		changes = append(changes, threadChange{"provider-thread.updated", ts, pt, changeMeta(nil, nil, instance, nil), nil})
 	}
+	shifted, err := q.placeSteerFollowUp(tx, ts)
+	if err != nil {
+		return nil, err
+	}
 	run := q.newRun(rid, pt, held, ts)
 	root := run["rootNodeId"]
 	execution := newPendingExecution(run)
 	meta := changeMeta(rid, root, instance, nil)
 	add := func(kind string, value object) { changes = append(changes, threadChange{kind, ts, value, meta, nil}) }
 	add("run.created", run)
+	changes = append(changes, shifted...)
 	if plan != nil {
 		plan["status"] = "completed"
 		changes = append(changes, threadChange{"plan.updated", ts, plan, changeMeta(plan["runId"], plan["nodeId"], nil, nil), nil})
@@ -244,6 +249,35 @@ func (q *queuedSubmission) plan(s *Server, tx *sql.Tx, ts string) ([]threadChang
 		add("turn-item.updated", p)
 	}
 	return changes, nil
+}
+
+// A late delivery keeps its place behind older queued work and earlier
+// steering messages, even if those messages acquired new run ordinals.
+func (q *queuedSubmission) placeSteerFollowUp(tx *sql.Tx, ts string) ([]threadChange, error) {
+	after, ok := q.input["steerFollowUpAfterRunOrdinal"].(float64)
+	if !ok || len(q.queued) == 0 {
+		return nil, nil
+	}
+	err := tx.QueryRow(`SELECT coalesce(max(coalesce(json_extract(r.payload_json,'$.queuePosition'),r.ordinal)),0)+1
+        FROM orchestration_v2_projection_runs r WHERE r.thread_id=?1 AND r.status='queued'
+        AND (r.ordinal<=?2 OR json_extract(r.payload_json,'$.userMessageId') IN (
+          SELECT json_extract(i.payload_json,'$.messageId') FROM orchestration_v2_projection_turn_items i
+          WHERE i.thread_id=?1 AND i.type='user_message' AND i.ordinal < (
+            SELECT ordinal FROM orchestration_v2_projection_turn_items WHERE thread_id=?1 AND type='user_message'
+            AND json_extract(payload_json,'$.messageId')=?3 LIMIT 1)))`, q.thread, after, q.input["messageId"]).Scan(&q.position)
+	if err != nil {
+		return nil, err
+	}
+	var shifted []threadChange
+	for _, r := range q.queued {
+		pos := queueNumber(r, "queuePosition")
+		if pos >= q.position {
+			updated := maps.Clone(r)
+			updated["queuePosition"] = pos + 1
+			shifted = append(shifted, threadChange{"run.updated", ts, updated, changeMeta(r["id"], nil, r["providerInstanceId"], nil), nil})
+		}
+	}
+	return shifted, nil
 }
 
 func (q queuedSubmission) providerThread(tx *sql.Tx) (object, error) {

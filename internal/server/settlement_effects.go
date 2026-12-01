@@ -157,7 +157,7 @@ func (s *Server) completeLocalEffects() (time.Duration, error) {
 		if kind == "provider-turn.steer" {
 			var req object
 			if err = json.Unmarshal([]byte(payload), &req); err == nil {
-				err = s.deliverQueuedSteer(thread, req)
+				err = s.executeSteerEffect(id, thread, req)
 			}
 		}
 		if kind == "provider-turn.interrupt" {

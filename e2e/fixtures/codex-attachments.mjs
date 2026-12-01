@@ -14,6 +14,7 @@ const log = process.env.T3GO_FIXTURE_LOG,
   emit = (x) => console.log(JSON.stringify(x));
 const interrupted = new Set();
 const activeTurns = new Map();
+let rejectedSteer = false;
 for await (const line of readline.createInterface({ input: process.stdin })) {
   const { method, id, params } = JSON.parse(line);
   if (!method) continue;
@@ -107,6 +108,11 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
   } else if (method === "turn/steer") {
     if (!activeTurns.has(params.expectedTurnId) || activeTurns.get(params.expectedTurnId) !== params.threadId) {
       emit({ id, error: { code: -32000, message: "Unexpected steering target" } });
+      continue;
+    }
+    if (process.env.T3GO_FIXTURE_STEER_RETRY && params.input.some((p) => p.text === "refused-steer" || (!rejectedSteer && p.text === "retry-steer"))) {
+      rejectedSteer = true;
+      emit({ id, error: { code: -32000, message: "fixture temporary steering failure" } });
       continue;
     }
     result = { turnId: params.expectedTurnId };

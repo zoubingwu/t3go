@@ -290,6 +290,70 @@ async function run(binary, index, parked) {
         ).structuredContent.items.map((x) => x.text);
         assert.deepEqual(records.remaining, ["four"]);
         await call("cancel last", { action: "cancel", queuedRunId: runId("four") });
+        const send = (id, dispatchMode) =>
+          ok("orchestration.dispatchCommand", {
+            type: "message.dispatch",
+            threadId: "agent",
+            commandId: id,
+            messageId: id,
+            text: id,
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode,
+          });
+        const targeted = { type: "steer_active", targetRunId: runId("first") };
+        const effect = (id) =>
+          db
+            .prepare(
+              "SELECT effect_id,status,attempt_count,last_error FROM orchestration_v2_effect_outbox WHERE command_id=? AND effect_type='provider-turn.steer'",
+            )
+            .get(id);
+        await send("retry-steer", targeted);
+        await until(
+          () => effect("retry-steer")?.status === "succeeded",
+          "retry after provider error",
+        );
+        records.retry = effect("retry-steer").attempt_count;
+        assert.equal(records.retry, 2);
+        await send("refused-steer", targeted);
+        await until(() => effect("refused-steer").status === "failed", "persistent provider error");
+        const refused = effect("refused-steer");
+        records.refused = [
+          refused.attempt_count,
+          frames().filter(
+            ([m, p]) => m === "turn/steer" && p.input.some((i) => i.text === "refused-steer"),
+          ).length,
+        ];
+        assert.deepEqual(records.refused, [5, 5]);
+        for (const description of [
+          "OrchestrationEffectExecutionError:",
+          "ProviderTurnControlError:",
+          "ProviderAdapterSteerRunError: Failed to steer active run " +
+            JSON.parse(provider.payload_json).id,
+          "CodexAppServerRequestError: fixture temporary steering failure",
+          "[cause]: Error: fixture temporary steering failure",
+        ]) {
+          assert(refused.last_error.includes(description), refused.last_error);
+        }
+        assert(
+          !db
+            .prepare("SELECT 1 FROM orchestration_command_receipts WHERE command_id=?")
+            .get("command:steer-follow-up:" + refused.effect_id),
+        );
+        db.exec(`CREATE TRIGGER delay_steer AFTER INSERT ON orchestration_v2_effect_outbox WHEN NEW.command_id='late-steer' AND NEW.effect_type='provider-turn.steer' BEGIN
+          UPDATE orchestration_v2_effect_outbox SET available_at='2099-01-01T00:00:00.000Z' WHERE effect_id=NEW.effect_id;
+        END; CREATE TRIGGER release_steer AFTER UPDATE OF status ON orchestration_v2_projection_runs WHEN NEW.status='completed' AND json_extract(NEW.payload_json,'$.userMessageId')='first' BEGIN
+          UPDATE orchestration_v2_effect_outbox SET available_at='2000-01-01T00:00:00.000Z' WHERE command_id='late-steer' AND effect_type='provider-turn.steer' AND status='pending';
+        END`);
+        // Simulate losing the worker acknowledgment after the follow-up receipt commits.
+        db.exec(`CREATE TRIGGER replay_steer AFTER UPDATE OF status ON orchestration_v2_effect_outbox WHEN NEW.command_id='late-steer' AND NEW.effect_type='provider-turn.steer' AND NEW.status='succeeded' AND NEW.attempt_count=1 BEGIN
+          UPDATE orchestration_v2_effect_outbox SET status='pending',completed_at=NULL WHERE effect_id=NEW.effect_id;
+        END`);
+        const sent = await send("late-steer", targeted);
+        assert.equal(effect("late-steer").status, "pending");
+        await send("queued-later", { type: "queue_after_active" });
+        await send("queued-last", { type: "queue_after_active" });
         await writeFile(gate, "go");
         await until(
           () =>
@@ -297,6 +361,45 @@ async function run(binary, index, parked) {
               .prepare("SELECT status FROM orchestration_v2_projection_runs WHERE run_id=?")
               .get(runId("first")).status === "completed",
           "first turn completed",
+        );
+        const lateId = effect("late-steer").effect_id;
+        await until(
+          () => effect("late-steer").status === "succeeded",
+          "completed target follow-up",
+        );
+        const receiptId = "command:steer-follow-up:" + lateId;
+        const events = () =>
+          db
+            .prepare(
+              "SELECT event_type FROM orchestration_events WHERE command_id=? ORDER BY sequence",
+            )
+            .all(receiptId)
+            .map((e) => e.event_type);
+        records.late = events();
+        assert(records.late.includes("run.created"));
+        assert.deepEqual(await send("late-steer", targeted), sent);
+        await until(
+          () =>
+            db
+              .prepare(
+                "SELECT count(*) AS n FROM orchestration_v2_projection_runs WHERE json_extract(payload_json,'$.userMessageId') IN ('late-steer','queued-later','queued-last') AND status='completed'",
+              )
+              .get().n === 3,
+          "follow-ups completed",
+        );
+        records.order = frames()
+          .filter(([m]) => m === "turn/start")
+          .flatMap(([, p]) => p.input.map((i) => i.text))
+          .filter((v) => ["late-steer", "queued-later", "queued-last"].includes(v));
+        assert.deepEqual(records.order, ["queued-later", "late-steer", "queued-last"]);
+        assert.equal(effect("late-steer").attempt_count, 2);
+        assert.equal(
+          db
+            .prepare(
+              "SELECT count(*) AS n FROM orchestration_v2_projection_runs WHERE json_extract(payload_json,'$.userMessageId')='late-steer'",
+            )
+            .get().n,
+          1,
         );
         await until(
           () =>
@@ -364,6 +467,7 @@ async function run(binary, index, parked) {
       T3GO_FIXTURE_GATE: gate,
       ...(parked ? { T3GO_FIXTURE_THREAD_GATE: open } : {}),
       T3GO_FIXTURE_PARAMS: "1",
+      T3GO_FIXTURE_STEER_RETRY: "1",
     },
   );
   return records;
