@@ -524,7 +524,7 @@
 | `prepared-run.retry` | 待移植 | 按源码契约验收 | [orchestrationV2.ts L3690](https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/packages/contracts/src/orchestrationV2.ts#L3690) |
 | `subagent.stop` | 部分实现 | 按源码契约验收 | [orchestrationV2.ts L3696](https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/packages/contracts/src/orchestrationV2.ts#L3696) |
 | `run.interrupt` | 部分实现 | 按源码契约验收 | [orchestrationV2.ts L3703](https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/packages/contracts/src/orchestrationV2.ts#L3703) |
-| `queued-message.promote-to-steer` | 待移植 | 按源码契约验收 | [orchestrationV2.ts L3711](https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/packages/contracts/src/orchestrationV2.ts#L3711) |
+| `queued-message.promote-to-steer` | 部分实现 | 按源码契约验收 | [orchestrationV2.ts L3711](https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/packages/contracts/src/orchestrationV2.ts#L3711) |
 | `queue.resume` | 部分实现 | 按源码契约验收 | [orchestrationV2.ts L3718](https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/packages/contracts/src/orchestrationV2.ts#L3718) |
 | `queued-run.start` | 部分实现 | 按源码契约验收 | [orchestrationV2.ts L3723](https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/packages/contracts/src/orchestrationV2.ts#L3723) |
 | `queued-run.reorder` | 部分实现 | 按源码契约验收 | [orchestrationV2.ts L3729](https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/packages/contracts/src/orchestrationV2.ts#L3729) |

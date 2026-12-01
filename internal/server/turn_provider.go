@@ -49,6 +49,7 @@ func (t *turn) acceptProviderTurn(native object) error {
 		return err
 	}
 	t.providerTurn = p
+	t.deliverParkedSteers()
 	return nil
 }
 

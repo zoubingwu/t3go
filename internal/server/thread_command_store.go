@@ -15,6 +15,7 @@ type sidebarCommand struct {
 	provider       *providerCommand
 	rollback       *rollbackCommand
 	mcp            *queueCaller
+	steer          *queuedSteer
 }
 
 func (c sidebarCommand) dispatchCause(reason any) object {
@@ -166,7 +167,7 @@ func (s *Server) changeThreadSidebar(input object) (object, error) {
 	return s.changeThreadAs(input, nil)
 }
 
-func (s *Server) changeThreadAs(input object, caller *queueCaller) (object, error) {
+func (s *Server) prepareSidebarCommand(input object, caller *queueCaller) sidebarCommand {
 	c := sidebarCommand{id: rawString(input, "commandId"), op: rawString(input, "type"), thread: rawString(input, "threadId"), mcp: caller}
 	if c.op == "thread.stop" || c.op == "run.interrupt" || c.op == "subagent.stop" {
 		c.control = &runControl{}
@@ -175,14 +176,27 @@ func (s *Server) changeThreadAs(input object, caller *queueCaller) (object, erro
 	case "thread.model-selection.set", "thread.runtime-mode.set", "thread.interaction-mode.set", "provider.switch", "provider-session.detach":
 		c.provider = &providerCommand{server: s}
 	}
+	if c.op == queuePromote {
+		c.steer = &queuedSteer{server: s}
+		c.control = &runControl{}
+	}
 	if c.op == "checkpoint.rollback" {
 		c.rollback = &rollbackCommand{}
 	}
+	return c
+}
+
+func (s *Server) changeThreadAs(input object, caller *queueCaller) (object, error) {
+	c := s.prepareSidebarCommand(input, caller)
 	queueCommand := c.rollback != nil || c.provider != nil || c.control != nil || c.op == "queue.resume" || strings.HasPrefix(c.op, "queued-run.")
 	if queueCommand {
 		lock := s.lockQueue(c.thread)
 		defer lock.Unlock()
 	}
+	return s.applySidebarCommand(c, input)
+}
+
+func (s *Server) applySidebarCommand(c sidebarCommand, input object) (object, error) {
 	if c.control != nil {
 		s.mu.Lock()
 		if t := s.runs[c.thread]; t != nil {
@@ -230,7 +244,7 @@ func (s *Server) changeThreadAs(input object, caller *queueCaller) (object, erro
 	s.signalStream("shell", false)
 	s.signalStream("thread/"+c.thread, false)
 	c.control.notifyChildren(s)
-	if c.rollback != nil || c.provider != nil || c.op == "thread.settle" || c.op == "thread.auto-settle" || c.edit != nil && len(c.edit.dropped) > 0 {
+	if c.steer != nil || c.rollback != nil || c.provider != nil || c.op == "thread.settle" || c.op == "thread.auto-settle" || c.edit != nil && len(c.edit.dropped) > 0 {
 		select {
 		case s.effectWake <- struct{}{}:
 		default:
@@ -331,6 +345,12 @@ func (c sidebarCommand) recordChanges(tx *sql.Tx, changes []threadChange, ts str
 			if err = enqueueSessionDetach(tx, c, v.payload); err != nil {
 				return nil, c.writeFailure("outbox", v.kind, err, len(changes))
 			}
+		}
+	}
+	if c.steer != nil && c.steer.effect != nil {
+		req := c.steer.effect
+		if err = enqueueLocalEffect(tx, c, "provider-turn.steer", req, ":"+rawString(req, "providerTurnId"), ts); err != nil {
+			return nil, c.writeFailure("outbox", "", err, 0)
 		}
 	}
 	if c.rollback != nil && c.rollback.effect != nil {

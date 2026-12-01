@@ -1,0 +1,283 @@
+// Exercise the thread credential delivered to Codex and its queue while the turn is live.
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, writeFile, readFile, rm, realpath } from "node:fs/promises";
+import { readFileSync, existsSync } from "node:fs";
+import { join, delimiter, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { withServer, connect, until } from "./server-fixture.mjs";
+const [official, native] = process.argv.slice(2, 4).map((v) => resolve(v));
+const root = await realpath(await mkdtemp(join(tmpdir(), "t3go-thread-queue-")));
+async function run(binary, index, parked) {
+  const base = join(root, String(index)),
+    bin = join(base, "bin"),
+    log = join(base, "frames"),
+    gate = join(base, "gate"),
+    open = join(base, "open");
+  await mkdir(bin, { recursive: true });
+  await writeFile(
+    join(bin, "codex"),
+    "#!" +
+      process.execPath +
+      "\n" +
+      (await readFile(new URL("./fixtures/codex-attachments.mjs", import.meta.url), "utf8")),
+    { mode: 0o755 },
+  );
+  const records = {};
+  const frames = () =>
+    existsSync(log) ? readFileSync(log, "utf8").trim().split("\n").map(JSON.parse) : [];
+  await withServer(
+    binary,
+    base,
+    async (db, _get, auth) => {
+      const c = await connect(auth);
+      const ok = async (tag, p) => {
+        const r = await c.call(tag, p);
+        assert.equal(r._tag, "Success", JSON.stringify(r));
+        return r.value;
+      };
+      try {
+        await ok("projects.mutate", {
+          type: "project.create",
+          projectId: "p",
+          commandId: "p",
+          title: "Queue",
+          workspaceRoot: base,
+        });
+        await ok("orchestration.launchThread", {
+          threadId: "agent",
+          commandId: "first",
+          projectId: "p",
+          title: "Queue",
+          modelSelection: { instanceId: "codex", model: "fixture" },
+          runtimeMode: "auto",
+          interactionMode: "default",
+          workspaceStrategy: { type: "root" },
+          initialMessage: { messageId: "first", text: "first prompt", attachments: [] },
+        });
+        if (parked)
+          await until(
+            () => frames().some(([m]) => m === "thread/start"),
+            "provider opening thread",
+          );
+        else
+          await until(
+            () =>
+              db
+                .prepare(
+                  "SELECT 1 FROM orchestration_v2_projection_provider_turns WHERE status='running'",
+                )
+                .get(),
+            "running turn",
+          );
+        const config = frames().find(([m]) => m === "thread/start")[1].config[
+          "mcp_servers.t3-code"
+        ];
+        const call = async (label, args) => {
+          const version = "2026-07-28",
+            ns = "io.modelcontextprotocol/",
+            method = "tools/call",
+            name = "t3_queue";
+          const resp = await fetch(config.url, {
+            method: "POST",
+            headers: {
+              ...config.http_headers,
+              accept: "application/json, text/event-stream",
+              "content-type": "application/json",
+              "mcp-method": method,
+              "mcp-name": name,
+              "mcp-protocol-version": version,
+            },
+            body: JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              method,
+              params: {
+                name,
+                arguments: args,
+                _meta: { [ns + "protocolVersion"]: version, [ns + "clientCapabilities"]: {} },
+              },
+            }),
+          });
+          assert.equal(resp.status, 200);
+          const { result } = await resp.json();
+          if (result.structuredContent?.sequence !== undefined) {
+            const seq = result.structuredContent.sequence;
+            assert.equal(JSON.parse(result.content[0].text).sequence, seq);
+            const command = db
+              .prepare("SELECT command_id FROM orchestration_events WHERE sequence=?")
+              .get(seq).command_id;
+            records[label] = db
+              .prepare(
+                "SELECT event_type FROM orchestration_events WHERE command_id=? ORDER BY sequence",
+              )
+              .all(command)
+              .map((e) => e.event_type);
+          } else records[label] = result.content;
+          return result;
+        };
+        for (const id of ["two", "three", "four"]) {
+          await ok("orchestration.dispatchCommand", {
+            type: "message.dispatch",
+            threadId: "agent",
+            commandId: id,
+            messageId: id,
+            text: id,
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "queue_after_active" },
+            explicitQueue: true,
+          });
+        }
+        const runId = (message) =>
+          db
+            .prepare(
+              "SELECT run_id FROM orchestration_v2_projection_runs WHERE json_extract(payload_json,'$.userMessageId')=?",
+            )
+            .get(message).run_id;
+        const three = runId("three"),
+          two = runId("two");
+        const listed = await call("implicit list", { action: "list" });
+        assert.deepEqual(
+          listed.structuredContent.items.map((x) => x.text),
+          ["two", "three", "four"],
+        );
+        await call("implicit edit", { action: "edit", queuedRunId: two, text: "steer input" });
+        await call("implicit reorder", { action: "reorder", queuedRunId: three, beforeRunId: two });
+        await call("implicit cancel", { action: "cancel", queuedRunId: three });
+        await call("absent steer", {
+          action: "promote_to_steer",
+          queuedRunId: "missing",
+          targetRunId: "missing",
+        });
+        await call("missing target", {
+          action: "promote_to_steer",
+          queuedRunId: two,
+          targetRunId: "missing",
+        });
+        if (parked) {
+          const target = runId("first");
+          const limited = await call("limited park", {
+            action: "promote_to_steer",
+            queuedRunId: two,
+            targetRunId: target,
+          });
+          assert(limited.isError, JSON.stringify(limited));
+          const cmd = {
+            type: "queued-message.promote-to-steer",
+            threadId: "agent",
+            commandId: "park",
+            queuedRunId: two,
+            targetRunId: target,
+          };
+          const send = () => ok("orchestration.dispatchCommand", cmd);
+          const parkedTarget = () =>
+            JSON.parse(
+              db
+                .prepare("SELECT payload_json FROM orchestration_v2_projection_runs WHERE run_id=?")
+                .get(two).payload_json,
+            ).steerWhenReadyRunId;
+          const receipt = await send();
+          assert.deepEqual(await send(), receipt);
+          assert.equal(parkedTarget(), target);
+          await call("edit parked", { action: "edit", queuedRunId: two, text: "steer input" });
+          assert.equal(parkedTarget(), undefined);
+          cmd.commandId = "park-again";
+          await send();
+          assert.equal(parkedTarget(), target);
+          await writeFile(open, "go");
+        } else {
+          const patchMode = db.prepare(
+            "UPDATE orchestration_v2_projection_run_attempts SET payload_json=json_set(payload_json,'$.startedModes.runtimeMode',?) WHERE run_id=?",
+          );
+          patchMode.run("full-access", runId("first"));
+          const denied = await call("steer stronger attempt", {
+            action: "promote_to_steer",
+            queuedRunId: two,
+            targetRunId: runId("first"),
+          });
+          assert(denied.isError, JSON.stringify(denied));
+          patchMode.run("auto", runId("first"));
+          const result = await call("live steer", {
+            action: "promote_to_steer",
+            queuedRunId: two,
+            targetRunId: runId("first"),
+          });
+          assert.equal(result.isError, false, JSON.stringify(result));
+        }
+        await until(() => frames().some(([m]) => m === "turn/steer"), "delivered steer");
+        const steer = frames().find(([m]) => m === "turn/steer")[1];
+        const original = frames().find(([m]) => m === "turn/start")[1];
+        assert.equal(steer.threadId, original.threadId);
+        const provider = db
+          .prepare(
+            "SELECT payload_json FROM orchestration_v2_projection_provider_turns WHERE status='running'",
+          )
+          .get();
+        assert.equal(
+          steer.expectedTurnId,
+          JSON.parse(provider.payload_json).nativeTurnRef.nativeId,
+        );
+        records.delivery = steer.input;
+        assert(steer.input.some((p) => p.text === "steer input"));
+        await until(
+          () =>
+            db
+              .prepare(
+                "SELECT 1 FROM orchestration_v2_effect_outbox WHERE effect_type='provider-turn.steer' AND status='succeeded'",
+              )
+              .get(),
+          "persisted delivery",
+        );
+        records.item = JSON.parse(
+          db
+            .prepare(
+              "SELECT payload_json FROM orchestration_v2_projection_turn_items WHERE json_extract(payload_json,'$.messageId')='two'",
+            )
+            .get().payload_json,
+        ).inputIntent;
+        assert.equal(records.item, "promoted_queued_to_steer");
+        records.remaining = (
+          await call("after steer", { action: "list" })
+        ).structuredContent.items.map((x) => x.text);
+        assert.deepEqual(records.remaining, ["four"]);
+        await call("cancel last", { action: "cancel", queuedRunId: runId("four") });
+        await writeFile(gate, "go");
+        await until(
+          () =>
+            db
+              .prepare("SELECT status FROM orchestration_v2_projection_runs WHERE run_id=?")
+              .get(runId("first")).status === "completed",
+          "first turn completed",
+        );
+        const denied = await call("idle write", { action: "cancel", queuedRunId: "absent" });
+        assert.equal(JSON.parse(denied.content[0].text).code, "parent_not_active");
+        await call("idle read", { action: "list" });
+      } finally {
+        await writeFile(open, "go");
+        await writeFile(gate, "go");
+        c.close();
+      }
+    },
+    {
+      PATH: bin + delimiter + process.env.PATH,
+      T3GO_FIXTURE_LOG: log,
+      T3GO_FIXTURE_GATE: gate,
+      ...(parked ? { T3GO_FIXTURE_THREAD_GATE: open } : {}),
+      T3GO_FIXTURE_PARAMS: "1",
+    },
+  );
+  return records;
+}
+try {
+  let count = 0;
+  for (const parked of [false, true]) {
+    const a = await run(official, "official-" + parked, parked),
+      b = await run(native, "native-" + parked, parked);
+    assert.deepEqual(b, a);
+    count += Object.keys(a).length;
+  }
+  console.log(count + " thread MCP queue observations matched.");
+} finally {
+  await rm(root, { recursive: true, force: true });
+}

@@ -581,6 +581,8 @@ func (t *turn) bindNative(native string) error {
 		return e
 	}
 	if t.prepared != nil {
+		t.prepared.attempt["startedModes"] = object{"runtimeMode": t.thread["runtimeMode"], "interactionMode": t.thread["interactionMode"]}
+		t.prepared.attempt["nativeThreadId"] = native
 		if e = t.prepared.setExecution(tx, "", "running"); e != nil {
 			return e
 		}

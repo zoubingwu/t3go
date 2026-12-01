@@ -209,7 +209,7 @@ assert tool_count == sum(
 
 turn_code = "".join(
     (ROOT / "internal/server" / p).read_text()
-    for p in ["threads.go", "thread_read_state.go", "thread_sidebar.go", "thread_pull_requests.go", "thread_branch_pull.go", "thread_modes.go", "codex_session.go", "checkpoint_rollback.go", "thread_changes.go", "thread_settle.go", "thread_command_store.go", "turn.go", "approval.go", "projects.go"]
+    for p in ["threads.go", "thread_read_state.go", "thread_sidebar.go", "thread_pull_requests.go", "thread_branch_pull.go", "thread_modes.go", "codex_session.go", "checkpoint_rollback.go", "queue_steer.go", "thread_changes.go", "thread_settle.go", "thread_command_store.go", "turn.go", "approval.go", "projects.go"]
 )
 for name, path, symbol in [
     ("公开线程命令", orchestration, "OrchestrationV2Command"),

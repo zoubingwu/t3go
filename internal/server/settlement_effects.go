@@ -35,7 +35,7 @@ func enqueueLocalEffect(tx *sql.Tx, c sidebarCommand, kind string, request any, 
 
 const settleDetachRow = `c.effect_type IN ('provider-session.detach','provider-session.apply-model-selection') AND c.command_id IN (SELECT command_id FROM orchestration_command_receipts WHERE command_type IN ('thread.settle','thread.auto-settle','thread.runtime-mode.set','thread.model-selection.set','provider.switch','provider-session.detach'))`
 
-const ownedInterrupt = `c.effect_type='provider-turn.interrupt' AND c.command_id IN (SELECT command_id FROM orchestration_command_receipts WHERE command_type IN ('thread.stop','run.interrupt','subagent.stop'))`
+const ownedInterrupt = `c.effect_type='provider-turn.interrupt' AND c.command_id IN (SELECT command_id FROM orchestration_command_receipts WHERE command_type IN ('thread.stop','run.interrupt','subagent.stop','queued-message.promote-to-steer'))`
 
 func (s *Server) drainLocalEffects() {
 	if err := s.recoverMissingRemoteStops(); err != nil && s.ctx.Err() == nil {
@@ -61,7 +61,7 @@ func (s *Server) completeLocalEffects() (time.Duration, error) {
 	for s.ctx.Err() == nil {
 		ts := now()
 		var id string
-		eligibleKinds := settleDetachRow + " OR c.effect_type IN ('attachment.cleanup','delegated-tasks.stop') OR (" + ownedInterrupt + ")"
+		eligibleKinds := settleDetachRow + " OR c.effect_type IN ('attachment.cleanup','delegated-tasks.stop') OR (" + ownedInterrupt + ") OR (c.effect_type='provider-turn.steer' AND c.command_id IN (SELECT command_id FROM orchestration_command_receipts WHERE command_type='queued-message.promote-to-steer'))"
 		if len(s.captureSlots) < cap(s.captureSlots) {
 			eligibleKinds += " OR c.effect_type='checkpoint.capture' OR c.effect_type='provider-thread.rollback'"
 		}
@@ -140,6 +140,12 @@ func (s *Server) completeLocalEffects() (time.Duration, error) {
 				}
 			})
 			continue
+		}
+		if kind == "provider-turn.steer" {
+			var req object
+			if err = json.Unmarshal([]byte(payload), &req); err == nil {
+				err = s.deliverQueuedSteer(thread, req)
+			}
 		}
 		if kind == "provider-turn.interrupt" {
 			var request object

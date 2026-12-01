@@ -8,6 +8,9 @@ type threadChange struct {
 }
 
 func (c sidebarCommand) planChanges(tx *sql.Tx, t, input object, ts string) ([]threadChange, string, error) {
+	if c.steer != nil {
+		return c.promoteQueue(tx, t, input, ts)
+	}
 	if c.rollback != nil {
 		return c.requestRollback(tx, t, input, ts)
 	}

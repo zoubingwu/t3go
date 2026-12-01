@@ -96,7 +96,7 @@ func (c sidebarCommand) editQueue(tx *sql.Tx, thread, input object, ts string) (
 	}
 	meta := changeMeta(run["id"], run["rootNodeId"], run["providerInstanceId"], nil)
 	changes := []threadChange{}
-	unpark := run["steerWhenReadyRunId"] != nil && len(attachments) == 0 && queuedSlashCommand.MatchString(text)
+	unpark := run["steerWhenReadyRunId"] != nil && (c.mcp.forbidsParkedSteer() || len(attachments) == 0 && queuedSlashCommand.MatchString(text))
 	if selection != nil || unpark {
 		if selection != nil {
 			run["providerInstanceId"], run["modelSelection"] = selection["instanceId"], selection

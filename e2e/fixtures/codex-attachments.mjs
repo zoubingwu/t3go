@@ -104,6 +104,12 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     }
     activeTurns.set(turn.id, params.threadId);
     result = { turn };
+  } else if (method === "turn/steer") {
+    if (!activeTurns.has(params.expectedTurnId) || activeTurns.get(params.expectedTurnId) !== params.threadId) {
+      emit({ id, error: { code: -32000, message: "Unexpected steering target" } });
+      continue;
+    }
+    result = { turnId: params.expectedTurnId };
   } else if (method === "turn/interrupt") {
     if (params.threadId !== activeTurns.get(params.turnId) || process.env.T3GO_FIXTURE_STOP_ERROR) {
       emit({

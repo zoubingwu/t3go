@@ -159,6 +159,10 @@ func (c mcpCaller) queueLimits(thread object) queueCaller {
 	return limits
 }
 
+func (c *queueCaller) forbidsParkedSteer() bool {
+	return c != nil && (c.mode != "full-access" || c.interaction != "default")
+}
+
 func (c queueCaller) permit(thread object, recheck bool) error {
 	mode, interaction := rawString(thread, "runtimeMode"), rawString(thread, "interactionMode")
 	code := ""
@@ -292,7 +296,13 @@ func (s *Server) mcpQueue(ctx context.Context, args object, caller mcpCaller) ob
 			cmd["beforeRunId"] = str(args, "beforeRunId")
 		}
 	case "promote_to_steer":
-		return mcpToolFailure("orchestration_error", "The operation could not be completed.")
+		cmd["type"], cmd["queuedRunId"], cmd["targetRunId"] = queuePromote, cmd["runId"], str(args, "targetRunId")
+		delete(cmd, "runId")
+	}
+	if s.policy != nil {
+		if ceiling := rawString(asObject(s.policy.data["limits"]), "maxRuntimeMode"); ceiling != "" && slices.Index(mcpRuntimeModes, ceiling) < slices.Index(mcpRuntimeModes, limits.mode) {
+			limits.mode = ceiling
+		}
 	}
 	result, err := s.changeThreadAs(cmd, &limits)
 	if err != nil {
