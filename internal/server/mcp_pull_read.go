@@ -13,15 +13,15 @@ import (
 
 var mcpReadSections = []string{"body", "checks", "threads", "comments", "diff"}
 
-func mcpReadSectionIssues(v any) []string {
+func mcpPullEnumIssues(key string, v any, allowed []string) []string {
 	items, ok := v.([]any)
 	if !ok {
-		return []string{"Expected array | null\n  at [\"include\"]"}
+		return []string{fmt.Sprintf("Expected array | null\n  at [%q]", key)}
 	}
 	var issues []string
 	for i, item := range items {
-		if text, _ := item.(string); !slices.Contains(mcpReadSections, text) {
-			issues = append(issues, fmt.Sprintf("Expected \"%s\"\n  at [\"include\"][%d]", strings.Join(mcpReadSections, "\" | \""), i))
+		if text, _ := item.(string); !slices.Contains(allowed, text) {
+			issues = append(issues, fmt.Sprintf("Expected \"%s\"\n  at [%q][%d]", strings.Join(allowed, "\" | \""), key, i))
 		}
 	}
 	return issues

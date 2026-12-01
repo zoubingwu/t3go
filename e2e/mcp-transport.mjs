@@ -58,6 +58,7 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
           "t3_thread_read",
           "t3_thread_send",
           "t3_queue",
+          "list_thread_pull_requests",
           "pull_request_read",
           "pull_request_list",
           "pull_request_create",
@@ -67,7 +68,7 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
           "pull_request_merge",
         ].includes(t.name),
       );
-      assert.equal(data.result.tools.length, 13);
+      assert.equal(data.result.tools.length, 14);
     }
     for (const info of [data?.result?.serverInfo, data?.result?._meta?.[ns + "serverInfo"]]) {
       if (info) {
@@ -308,6 +309,10 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
   ]) {
     await project("pull_request_read", args);
     await modernCall("tools/call", { name: "pull_request_read", arguments: args }, { "mcp-name": "pull_request_read" });
+  }
+  for (const args of [{}, {threadId:"missing"}, {cursor:" "}, {states:["merged",2],cursor:1}, {unknown:true}]) {
+    await project("list_thread_pull_requests", args);
+    await modernCall("tools/call", {name:"list_thread_pull_requests", arguments:args}, {"mcp-name":"list_thread_pull_requests"});
   }
   for (const args of [{}, { title: " sample ", body: "" }, { title: 2, body: null, private: 1 }, { extra: true }]) {
     await project("pull_request_create", args);

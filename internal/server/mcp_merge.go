@@ -14,6 +14,9 @@ import (
 	"time"
 )
 
+//go:embed mcp_thread_pulls_tool.json
+var mcpThreadPullsSchema []byte
+
 //go:embed mcp_merge_tool.json
 var mcpMergeSchema []byte
 
@@ -37,7 +40,7 @@ var mcpPullListSchema []byte
 
 var mcpTools = sync.OnceValue(func() []object {
 	tools := slices.Clone(mcpThreadTools())
-	for _, schema := range [][]byte{mcpPullReadSchema, mcpPullListSchema, mcpPullCreateSchema, mcpPullUpdateSchema, mcpPullRespondSchema, mcpPullReviewSchema, mcpMergeSchema} {
+	for _, schema := range [][]byte{mcpThreadPullsSchema, mcpPullReadSchema, mcpPullListSchema, mcpPullCreateSchema, mcpPullUpdateSchema, mcpPullRespondSchema, mcpPullReviewSchema, mcpMergeSchema} {
 		var tool object
 		if err := json.Unmarshal(schema, &tool); err != nil {
 			panic(err)
@@ -48,7 +51,7 @@ var mcpTools = sync.OnceValue(func() []object {
 })
 
 func mcpForgeTool(name string) bool {
-	return mcpForgeWriteTool(name) || name == "pull_request_list" || name == "pull_request_read"
+	return name == "list_thread_pull_requests" || mcpForgeWriteTool(name) || name == "pull_request_list" || name == "pull_request_read"
 }
 
 func mcpForgeWriteTool(name string) bool {

@@ -33,17 +33,28 @@ func mcpPullListCursor(value string) (object, bool) {
 }
 
 func (s *Server) mcpReadForgeThread(ctx context.Context, caller mcpCaller) (object, object) {
-	if caller.thread == "" {
+	return s.readMcpForgeTargetThread(ctx, caller, caller.thread, "Could not read this thread's project.")
+}
+
+func (s *Server) readMcpForgeTargetThread(ctx context.Context, caller mcpCaller, id, readFailure string) (object, object) {
+	if id == "" {
 		return nil, mcpTextError("Pass threadId: this MCP client is not running inside a T3 thread.")
 	}
-	thread, err := s.mcpCallingThread(ctx, caller.thread)
+	thread, err := s.mcpCallingThread(ctx, id)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, mcpTextError("Could not read this thread's project.")
+		return nil, mcpTextError(readFailure)
 	}
 	if thread == nil || thread["deletedAt"] != nil {
-		link := caller.queueLimits(thread).link
+		owner := thread
+		if caller.thread != id {
+			owner = nil
+			if caller.thread != "" {
+				owner, _ = threadRow(s.exportReaders, caller.thread)
+			}
+		}
+		link := caller.queueLimits(owner).link
 		showLinks := s.linksEnabled() && caller.Peer != 1 && (link == nil || link["access"] == "full-access")
-		hint := s.missingThreadMessage(s.exportReaders, caller.thread, "Thread "+caller.thread+" was not found.", showLinks)
+		hint := s.missingThreadMessage(s.exportReaders, id, "Thread "+id+" was not found.", showLinks)
 		return nil, mcpTextError(hint)
 	}
 	return thread, nil
