@@ -56,11 +56,12 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
           "t3_project_list",
           "t3_thread_list",
           "t3_thread_read",
+          "t3_thread_send",
           "t3_queue",
           "pull_request_merge",
         ].includes(t.name),
       );
-      assert.equal(data.result.tools.length, 6);
+      assert.equal(data.result.tools.length, 7);
     }
     for (const info of [data?.result?.serverInfo, data?.result?._meta?.[ns + "serverInfo"]]) {
       if (info) {
@@ -240,6 +241,17 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
       rpc("tools/call", { name, arguments: args }),
       session,
     );
+  for (const args of [
+    {},
+    { threadId: "missing" },
+    { threadId: "", message: null },
+    { threadId: "x", message: "  " },
+    { threadId: "x", message: "ok", mode: "bad" },
+    { threadId: "x", message: "ok", freshContext: "yes", outputSchema: 1 },
+    { threadId: "missing", message: "hello" },
+    { threadId: "missing", message: "ok", clientRequestId: "x".repeat(257) },
+  ])
+    await project("t3_thread_send", args);
   for (const args of [
     { action: "list" },
     { action: "list", threadId: "missing" },

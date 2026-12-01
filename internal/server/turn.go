@@ -146,6 +146,10 @@ func (t *turn) message(tx *sql.Tx, who, text, id, itemID, created, cmd string, s
 	return putTurnItem(tx, cmd, item)
 }
 func (s *Server) beginTurn(cmd object) (object, error) {
+	return s.beginTurnAs(cmd, nil)
+}
+
+func (s *Server) beginTurnAs(cmd object, limits *queueCaller) (object, error) {
 	if cmd["guestMessageId"] != nil {
 		return nil, errors.New("guest message intake is not available")
 	}
@@ -180,12 +184,12 @@ func (s *Server) beginTurn(cmd object) (object, error) {
 			}
 		}
 	}
-	result, err := s.beginWorkspaceTurn(cmd, nil, nil, files)
+	result, err := s.beginWorkspaceTurn(cmd, nil, nil, files, limits)
 	return result, err
 }
 
 // A launch carrying its first message commits the claim, run and user input together.
-func (s *Server) beginWorkspaceTurn(cmd object, prep *launchWorkspace, claim object, files *attachmentClaim) (object, error) {
+func (s *Server) beginWorkspaceTurn(cmd object, prep *launchWorkspace, claim object, files *attachmentClaim, limits *queueCaller) (object, error) {
 	id, command := str(cmd, "threadId"), str(cmd, "commandId")
 	tx, e := s.db.Begin()
 	if e != nil {
@@ -195,6 +199,11 @@ func (s *Server) beginWorkspaceTurn(cmd object, prep *launchWorkspace, claim obj
 	receiptType := "message.dispatch"
 	if claim != nil {
 		receiptType = "thread.create"
+	}
+	if limits != nil {
+		if err := limits.checkWrite(tx, cmd); err != nil {
+			return nil, err
+		}
 	}
 	if claim == nil && prep == nil {
 		dispatch := sidebarCommand{id: command, thread: id, op: receiptType}
@@ -235,7 +244,7 @@ func (s *Server) beginWorkspaceTurn(cmd object, prep *launchWorkspace, claim obj
 				return c.reject(tx, now(), seq, c.dispatchCause(detail), detail)
 			}
 		}
-		result, handled, err := s.enqueueMessage(tx, cmd)
+		result, handled, err := s.enqueueMessage(tx, cmd, limits)
 		if handled || err != nil {
 			if err == nil {
 				if files != nil {

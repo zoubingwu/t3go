@@ -78,7 +78,7 @@ func (s *Server) reconcileUnreadSteers(thread, ended string) error {
 			}
 		}
 		// Stored attachments have already been claimed for this same message.
-		if _, err := s.beginWorkspaceTurn(cmd, nil, nil, nil); err != nil {
+		if _, err := s.beginWorkspaceTurn(cmd, nil, nil, nil, nil); err != nil {
 			fmt.Fprintln(os.Stderr, "requeue unread steering message:", err)
 			continue
 		}

@@ -256,7 +256,7 @@ func (w *launchWorkspace) claim(p object, message object, branch, worktree any, 
 	}
 	if message != nil && !reuse {
 		var result object
-		result, err = s.beginWorkspaceTurn(message, w, cmd, w.files)
+		result, err = s.beginWorkspaceTurn(message, w, cmd, w.files, nil)
 		if err == nil {
 			claimedSequence = result["sequence"]
 		}
@@ -301,7 +301,7 @@ func (w *launchWorkspace) finishInitialClaim(p, message, result object, claimedS
 		}
 		result["resumed"] = r.status == "accepted"
 		message["commandId"] = messageCommand
-		seq, e := s.beginWorkspaceTurn(message, w, nil, w.files)
+		seq, e := s.beginWorkspaceTurn(message, w, nil, w.files, nil)
 		if e != nil {
 			var failed *launchDispatchError
 			if errors.As(e, &failed) {

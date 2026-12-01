@@ -100,6 +100,7 @@ async function run(binary, index, parked, childReads = false) {
           });
           assert.equal(resp.status, 200);
           const { result } = await resp.json();
+          if (name === "t3_thread_send") return result;
           if (name === "t3_thread_read") {
             if (args.threadId !== "agent") return result;
             const page = result.structuredContent;
@@ -134,6 +135,56 @@ async function run(binary, index, parked, childReads = false) {
           } else records[label] = result.content;
           return result;
         };
+        if (childReads === "send") {
+          const send = async (key, args) => {
+            const r = await call(
+              key,
+              { threadId: "agent", clientRequestId: key, ...args },
+              "t3_thread_send",
+            );
+            assert.equal(r.isError, false, r.content[0].text);
+            assert.deepEqual(JSON.parse(r.content[0].text), r.structuredContent);
+            const sent = r.structuredContent;
+            const m = JSON.parse(
+              db
+                .prepare(
+                  "SELECT payload_json FROM orchestration_v2_projection_messages WHERE message_id=?",
+                )
+                .get(sent.messageId).payload_json,
+            );
+            assert.equal(m.createdBy, "agent");
+            assert.equal(m.creationSource, "mcp");
+            assert.equal(m.senderThreadId, "agent");
+            assert.equal(m.text, args.message.trim());
+            assert.equal(m.runId, sent.runId);
+            assert.match(sent.link, /^\[Queue\]\(t3-thread:\/\/v2\/[^/]+\/agent\)$/);
+            assert.match(
+              sent.messageId,
+              new RegExp(
+                "^message:mcp:[a-f0-9-]{36}:thread-send:" + encodeURIComponent(key.trim()) + "$",
+              ),
+            );
+            records[key] = { delivery: sent.delivery, status: sent.status };
+            return sent;
+          };
+          const first = await send("send :queue", { mode: "queue", message: "  later  " });
+          assert.equal(first.delivery, "queued");
+          const again = await send("send :queue", { mode: "queue", message: "later" });
+          assert.deepEqual(again, first);
+          for (const mode of ["steer", "auto"]) {
+            assert.equal(
+              (await send("send-" + mode, { mode, message: "send " + mode })).delivery,
+              "steered",
+            );
+          }
+          const missing = await call(
+            "missing",
+            { threadId: "absent", message: "hello" },
+            "t3_thread_send",
+          );
+          assert.equal(JSON.parse(missing.content[0].text).code, "thread_not_found");
+          return;
+        }
         if (childReads) {
           records.childRead = await checkChildReads(db, call, ok, () => writeFile(gate, "go"));
           return;
@@ -498,10 +549,13 @@ async function run(binary, index, parked, childReads = false) {
   return records;
 }
 try {
+  const sendA = await run(official, "official-send", false, "send");
+  const sendB = await run(native, "native-send", false, "send");
+  assert.deepEqual(sendB, sendA);
   const childA = await run(official, "official-child", false, true);
   const childB = await run(native, "native-child", false, true);
   assert.deepEqual(childA, childB);
-  let count = Object.keys(childA).length;
+  let count = Object.keys(childA).length + Object.keys(sendA).length;
   for (const parked of [false, true]) {
     const a = await run(official, "official-" + parked, parked),
       b = await run(native, "native-" + parked, parked);

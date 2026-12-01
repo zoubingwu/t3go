@@ -23,12 +23,12 @@ type queuedSubmission struct {
 	worktreePending, missingWorkspace bool
 }
 
-func (s *Server) enqueueMessage(tx *sql.Tx, input object) (object, bool, error) {
+func (s *Server) enqueueMessage(tx *sql.Tx, input object, limits *queueCaller) (object, bool, error) {
 	mode := rawString(asObject(input["dispatchMode"]), "type")
 	if mode != "queue_after_active" && mode != "start_immediately" && mode != "steer_active" {
 		return nil, false, nil
 	}
-	q := queuedSubmission{sidebarCommand: sidebarCommand{id: rawString(input, "commandId"), op: "message.dispatch", thread: rawString(input, "threadId")}, input: input}
+	q := queuedSubmission{sidebarCommand: sidebarCommand{mcp: limits, id: rawString(input, "commandId"), op: "message.dispatch", thread: rawString(input, "threadId")}, input: input}
 	loaded, err := q.load(tx)
 	if err != nil || !loaded {
 		return nil, false, err

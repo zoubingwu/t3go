@@ -124,6 +124,9 @@ func mcpToolArguments(name string, args object, body []byte) string {
 	case "t3_thread_read":
 		required = "threadId"
 		keys = strings.Fields("environmentId threadId itemId textOffset view afterPosition beforePosition limit runLimit maxCharsPerItem")
+	case "t3_thread_send":
+		required = "threadId"
+		keys = strings.Fields("environmentId threadId message mode freshContext outputSchema clientRequestId")
 	case "t3_thread_list":
 		keys = strings.Fields("environmentId projectId allProjects statuses titleContains settled snoozed includeSubagents cursor limit")
 	case "t3_project_read":
@@ -170,10 +173,11 @@ func mcpToolArguments(name string, args object, body []byte) string {
 	for _, k := range keys {
 		value, ok := args[k]
 		message := ""
+		needed := k == required || name == "t3_thread_send" && k == "message"
 		switch {
-		case k == required && !ok:
+		case needed && !ok:
 			message = "Missing key"
-		case value == nil && k != required:
+		case value == nil && !needed:
 			continue
 		case k == "cursor" || k == "limit" || k == "number" || k == "runLimit" || k == "maxCharsPerItem" || k == "afterPosition" || k == "beforePosition" || k == "textOffset":
 			minimum := 0
@@ -190,9 +194,21 @@ func mcpToolArguments(name string, args object, body []byte) string {
 			} else if n < float64(minimum) {
 				message = fmt.Sprintf("Expected a value greater than or equal to %d", minimum)
 			}
+		case k == "outputSchema":
+			if asObject(value) == nil {
+				message = "Expected object | null"
+			}
+		case k == "mode":
+			v, ok := value.(string)
+			if !slices.Contains([]string{"auto", "queue", "steer", "restart"}, v) {
+				message = `Expected "auto" | "queue" | "steer" | "restart"`
+				if !ok {
+					message += " | null"
+				}
+			}
 		case k == "statuses":
 			issues = append(issues, mcpStatusIssues(value)...)
-		case k == "allProjects" || k == "settled" || k == "snoozed" || k == "includeSubagents" || k == "auto" || k == "stack":
+		case k == "freshContext" || k == "allProjects" || k == "settled" || k == "snoozed" || k == "includeSubagents" || k == "auto" || k == "stack":
 			if _, ok := value.(bool); !ok {
 				message = "Expected boolean | null"
 			}
@@ -224,13 +240,19 @@ func mcpToolArguments(name string, args object, body []byte) string {
 		default:
 			if text, ok := value.(string); !ok {
 				message = "Expected string"
-				if k != required {
+				if !needed {
 					message += " | null"
 				}
 			} else if strings.Trim(text, jsWhitespace) == "" {
 				message = "Expected a non-blank string"
-			} else if k == "titleContains" && jsLength(strings.Trim(text, jsWhitespace)) > 256 {
-				message = "Expected a value with a length of at most 256"
+			} else {
+				n := jsLength(strings.Trim(text, jsWhitespace))
+				switch {
+				case (k == "titleContains" || k == "clientRequestId") && n > 256:
+					message = "Expected a value with a length of at most 256"
+				case k == "message" && n > 120000:
+					message = "Expected a value with a length of at most 120000"
+				}
 			}
 		}
 		if message != "" {
