@@ -322,26 +322,38 @@ func (c sidebarCommand) commitChanges(tx *sql.Tx, changes []threadChange, ts str
 	return result, nil
 }
 
-func (c sidebarCommand) recordChanges(tx *sql.Tx, changes []threadChange, ts string, seq int64) (object, error) {
+func (c sidebarCommand) applyChangeBatch(tx *sql.Tx, changes []threadChange, ts string, seq int64) (int64, error) {
 	var err error
 	var kind string
 	for _, change := range changes {
 		kind = change.kind
 		seq, err = change.append(tx, c)
 		if err != nil {
-			return nil, c.writeFailure("event", kind, err, len(changes))
+			return 0, c.writeFailure("event", kind, err, len(changes))
 		}
 	}
 	for _, change := range changes {
 		if err = change.project(tx, c); err != nil {
-			return nil, c.writeFailure("projection", change.kind, err, len(changes))
+			return 0, c.writeFailure("projection", change.kind, err, len(changes))
 		}
 	}
 	if len(changes) > 0 {
 		err = advanceThreadProjection(tx, seq, ts)
 		if err != nil {
-			return nil, c.writeFailure("projection", kind, err, len(changes))
+			return 0, c.writeFailure("projection", kind, err, len(changes))
 		}
+	}
+	return seq, nil
+}
+
+func (c sidebarCommand) recordChanges(tx *sql.Tx, changes []threadChange, ts string, seq int64) (object, error) {
+	seq, err := c.applyChangeBatch(tx, changes, ts, seq)
+	if err != nil {
+		return nil, err
+	}
+	var kind string
+	if len(changes) > 0 {
+		kind = changes[len(changes)-1].kind
 	}
 	for _, v := range changes {
 		if v.kind == "provider-session.detached" {

@@ -2,6 +2,7 @@
 import { thread } from "./thread-fixture.mjs";
 import { set } from "./queue-fixture.mjs";
 import { checkRestart } from "./mcp-thread-restart.mjs";
+import { checkChildFollowup } from "./mcp-child-followup.mjs";
 import { checkChildReads } from "./mcp-child-read-fixture.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, readFile, rm, realpath, rmdir } from "node:fs/promises";
@@ -138,6 +139,7 @@ async function run(binary, index, parked, childReads = false) {
           } else records[label] = result.content;
           return result;
         };
+        if (childReads === "followup") return Object.assign(records, await checkChildFollowup(db, call));
         if (typeof childReads === "string" && childReads.startsWith("restart")) {
           return Object.assign(records, await checkRestart({
             db, call, dispatch: ok, frames, gate, nextGate: open,
@@ -665,7 +667,7 @@ try {
   const childB = await run(native, "native-child", false, true);
   assert.deepEqual(childA, childB);
   let count = Object.keys(childA).length + Object.keys(sendA).length;
-  for (const mode of ["restart", "restart-refused", "restart-delayed"]) {
+  for (const mode of ["followup", "restart", "restart-refused", "restart-delayed"]) {
     const a = await run(official, "official-" + mode, false, mode);
     assert.deepEqual(await run(native, "native-" + mode, false, mode), a);
     count += Object.keys(a).length;

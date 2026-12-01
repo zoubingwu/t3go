@@ -63,6 +63,11 @@ func (v threadChange) eventThread(c sidebarCommand) string {
 			return owner
 		}
 	}
+	if c.op == "message.dispatch" {
+		if owner := rawString(v.payload, "threadId"); owner != "" {
+			return owner
+		}
+	}
 	if v.kind == "plan.updated" {
 		return rawString(v.payload, "threadId")
 	}
@@ -116,7 +121,8 @@ func (v threadChange) project(tx *sql.Tx, c sidebarCommand) error {
 	case "provider-turn.updated":
 		err = storeProviderTurn(tx, c.thread, p)
 	case "subagent.updated":
-		_, err = tx.Exec("UPDATE orchestration_v2_projection_subagents SET status=?,completed_at=?,updated_at=?,completion_delivery_state=?,payload_json=? WHERE subagent_id=?", p["status"], p["completedAt"], p["updatedAt"], asObject(p["completionDelivery"])["state"], raw, id)
+		_, err = tx.Exec(`INSERT INTO orchestration_v2_projection_subagents(subagent_id,thread_id,run_id,parent_node_id,provider,driver,provider_instance_id,provider_thread_id,child_thread_id,origin,status,started_at,completed_at,updated_at,completion_delivery_state,payload_json)
+ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(subagent_id) DO UPDATE SET thread_id=excluded.thread_id,run_id=excluded.run_id,parent_node_id=excluded.parent_node_id,provider=excluded.provider,driver=excluded.driver,provider_instance_id=excluded.provider_instance_id,provider_thread_id=excluded.provider_thread_id,child_thread_id=excluded.child_thread_id,origin=excluded.origin,status=excluded.status,started_at=excluded.started_at,completed_at=excluded.completed_at,updated_at=excluded.updated_at,completion_delivery_state=excluded.completion_delivery_state,payload_json=excluded.payload_json`, id, p["threadId"], p["runId"], p["parentNodeId"], p["providerInstanceId"], p["driver"], p["providerInstanceId"], p["providerThreadId"], p["childThreadId"], p["origin"], p["status"], p["startedAt"], p["completedAt"], p["updatedAt"], asObject(p["completionDelivery"])["state"], raw)
 	case "run.background-work-cancelled":
 		_, err = tx.Exec("UPDATE orchestration_v2_projection_runs SET payload_json=json_set(payload_json,'$.restartCancelledBackgroundWork',json(?)) WHERE run_id=? AND thread_id=?", jsonValue(p["restartCancelledBackgroundWork"]), p["runId"], c.thread)
 	case "provider-session.attached", "provider-session.updated":

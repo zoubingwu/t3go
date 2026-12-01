@@ -51,7 +51,31 @@ func (s *Server) enqueueMessage(tx *sql.Tx, input object, limits *queueCaller) (
 		}
 		return nil, true, err
 	}
+	parent := followupParent(q.shell, input)
+	var followup []threadChange
+	if parent != "" {
+		var run object
+		for _, change := range changes {
+			switch change.kind {
+			case "run.created", "run.updated":
+				if change.payload["userMessageId"] == input["messageId"] {
+					run = change.payload
+				}
+			case "run-attempt.created":
+				if run != nil && change.payload["runId"] == run["id"] {
+					followup, err = followupChanges(tx, parent, q.shell, input, run, ts)
+				}
+			}
+		}
+		if err != nil {
+			return nil, true, err
+		}
+		changes = append(changes, followup...)
+	}
 	result, err := q.commitChanges(tx, changes, ts, seq)
+	if err == nil && len(followup) > 0 {
+		s.signalStream("thread/"+parent, false)
+	}
 	if err == nil && q.steer != nil {
 		s.wakeEffects()
 	}

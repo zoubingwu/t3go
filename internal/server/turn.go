@@ -299,6 +299,30 @@ func (s *Server) beginWorkspaceTurn(cmd object, prep *launchWorkspace, claim obj
 		}
 		return nil, e
 	}
+	var parent string
+	if claim == nil && prep == nil {
+		parent = followupParent(t.thread, cmd)
+	}
+	if parent != "" {
+		ts := rawString(t.run, "requestedAt")
+		changes, err := followupChanges(tx, parent, t.thread, cmd, t.run, ts)
+		if err != nil {
+			return nil, err
+		}
+		c := sidebarCommand{id: command, thread: id, op: receiptType}
+		seq, err = c.applyChangeBatch(tx, changes, ts, seq)
+		if err != nil {
+			return nil, err
+		}
+		for _, change := range changes {
+			if change.kind == "run.updated" && change.payload["id"] == t.run["id"] {
+				t.run["delegatedTaskId"] = change.payload["delegatedTaskId"]
+			}
+		}
+		if len(changes) == 0 {
+			parent = ""
+		}
+	}
 	if claim != nil {
 		_, e = tx.Exec("UPDATE orchestration_command_receipts SET result_sequence=? WHERE command_id=?", seq, command)
 	} else {
@@ -312,6 +336,9 @@ func (s *Server) beginWorkspaceTurn(cmd object, prep *launchWorkspace, claim obj
 	}
 	if files != nil {
 		files.committed = true
+	}
+	if parent != "" {
+		s.signalStream("thread/"+parent, false)
 	}
 	s.startTurn(t, rawString(cmd, "text"), prep)
 	return object{"sequence": seq}, nil
