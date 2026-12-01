@@ -125,6 +125,30 @@ func (s *Server) mcpEnvironmentLink(ctx context.Context, caller mcpCaller, args 
 		return mcpToolFailure("parent_not_active", "Asking to link an environment requires an active run owned by this MCP provider session.")
 	}
 	r := runs[0]
+	command := sidebarCommand{id: "command:mcp:" + namespace + ":link-pending:" + key, op: "link_request.record", thread: caller.thread}
+	recordError := func(err error) object {
+		return mcpToolFailure("orchestration_error", "Could not record the link request: "+err.Error())
+	}
+	if replay, err := command.replay(tx); err != nil {
+		return recordError(err)
+	} else if replay != nil {
+		return linkCardResult(object{"linkStatus": "pending", "id": id})
+	}
+	var stopped bool
+	err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_turn_items
+	 WHERE thread_id=? AND run_id=? AND type='run_interrupt_request')`, caller.thread, r["id"]).Scan(&stopped)
+	if err != nil {
+		return recordError(err)
+	}
+	if stopped {
+		seq, err := threadSequence(tx, caller.thread)
+		if err != nil {
+			return recordError(err)
+		}
+		cause := command.dispatchCause("Run " + rawString(r, "id") + " is not active.")
+		_, err = command.reject(tx, now(), seq, cause, rawString(cause, "message"))
+		return recordError(err)
+	}
 	var turnID *string
 	err = tx.QueryRow(`SELECT provider_turn_id FROM orchestration_v2_projection_provider_turns
 		WHERE thread_id=?1 AND (run_attempt_id=?2 OR provider_turn_id=(
@@ -143,10 +167,9 @@ func (s *Server) mcpEnvironmentLink(ctx context.Context, caller mcpCaller, args 
 	if card["url"] != nil {
 		card["title"] = card["url"]
 	}
-	command := sidebarCommand{id: "command:mcp:" + namespace + ":link-pending:" + key, op: "link_request.record", thread: caller.thread}
 	changes := []threadChange{{"turn-item.updated", ts, card, changeMeta(r["id"], r["rootNodeId"], caller.provider, nil), nil}}
 	if _, err = command.commitChanges(tx, changes, ts, 0); err != nil {
-		return mcpToolFailure("orchestration_error", "Could not record the link request: "+err.Error())
+		return recordError(err)
 	}
 	s.signalStream("thread/"+caller.thread, false)
 	s.signalStream("shell", false)

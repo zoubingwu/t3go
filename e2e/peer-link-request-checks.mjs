@@ -95,6 +95,61 @@ export async function linkRequestChecks(
   );
   observations["pending card and idempotent replay"] = Object.keys(card).sort();
 
+  // An interrupt marker can be durable before the provider acknowledges Stop.
+  const marker = {
+    ...card,
+    id: "fixture-stop",
+    type: "run_interrupt_request",
+    status: "pending",
+    message: "Stop",
+  };
+  db.prepare(
+    "INSERT INTO orchestration_v2_projection_turn_items(turn_item_id,thread_id,run_id,node_id,ordinal,type,status,updated_at,payload_json) VALUES(?,?,?,?,?,?,?,?,?)",
+  ).run(
+    marker.id,
+    threadId,
+    card.runId,
+    card.nodeId,
+    card.ordinal + 7,
+    marker.type,
+    marker.status,
+    card.updatedAt,
+    JSON.stringify(marker),
+  );
+  const clean = (text) =>
+    text
+      .replaceAll(card.runId, "<run>")
+      .replaceAll(first.id.split(":").at(-2), "<namespace>");
+  for (const label of ["stopped", "replayed"]) {
+    const result = await call({ clientRequestId: "after-stop" });
+    if (!result.isError) throw Error("Stop must prevent another card");
+    observations["request after stop " + label] = clean(result.content[0].text);
+  }
+  db.prepare(
+    "DELETE FROM orchestration_v2_projection_turn_items WHERE turn_item_id=?",
+  ).run(marker.id);
+  const resultAfterMarker = await call({ clientRequestId: "after-stop" });
+  observations["rejected link key survives stop marker"] =
+    resultAfterMarker.isError
+      ? clean(resultAfterMarker.content[0].text)
+      : "pending";
+  const legacy = await ask("legacy", { url: "http://127.0.0.1:1" });
+  db.prepare(
+    "UPDATE orchestration_v2_projection_turn_items SET payload_json=json_set(payload_json,'$.environmentId','old-id') WHERE turn_item_id=?",
+  ).run(legacy.id);
+  const legacyAnswer = await answer(legacy.id, {
+    type: "link",
+    environmentId: "old-id",
+    urls: [auth.base],
+    access: "auto",
+    pairingCode: "unused-fixture",
+  });
+  assert.equal(legacyAnswer._tag, "Success");
+  assert.equal(
+    read(legacy.id).failure,
+    "This request is from before an update. Ask for the link again.",
+  );
+  observations["legacy address and identity never reused"] = true;
   for (const [tag, request, response, status, outcome] of [
     [
       "declined",
