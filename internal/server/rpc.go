@@ -93,6 +93,7 @@ type socket struct {
 }
 
 var rpcPayloadShapes = map[string]string{
+	"peerLinks.unlink":                    "PeerLinkRemoveInput",
 	"projectClone.start":                  "ProjectCloneStartInput",
 	"projectClone.cancel":                 "ProjectCloneActionInput",
 	"projectClone.retry":                  "ProjectCloneActionInput",
@@ -548,6 +549,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 	switch f.Tag {
 	case "peerLinks.list":
 		scope = "access:read"
+	case "peerLinks.unlink":
+		scope = "access:write"
 	case "workspace.approveLayoutCommands", "terminal.open", "terminal.write", "terminal.resize", "terminal.clear", "terminal.close":
 		scope = "terminal:operate"
 	case "pullRequests.runAction", "pullRequests.submitReview", "pullRequests.update", "pullRequests.comment", "pullRequests.updateComment", "pullRequests.replyToThread", "pullRequests.setThreadResolution", "pullRequests.setReaction", "sourceControl.star", "projectClone.start", "projectClone.cancel", "projectClone.retry", "sourceControl.cloneRepository", "git.preparePullRequestThread", "workspace.addTaskFolderRepository", "vcs.createWorktree", "vcs.removeWorktree", "vcs.pull", "vcs.createRef", "vcs.switchRef", "vcs.init":
@@ -651,6 +654,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		v = c.trace.diagnostics()
 	case "peerLinks.list", "peerLinks.names":
 		v, e = c.listPeerLinks(ctx, f.Tag == "peerLinks.names")
+	case "peerLinks.unlink":
+		v, e = c.unlinkPeer(ctx, rawString(f.Payload, "environmentId"))
 	case "server.probe":
 		v = object{"serverTime": now()}
 	case "server.getProviderRuntimeModeLimits":

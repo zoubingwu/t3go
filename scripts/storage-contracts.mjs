@@ -345,6 +345,7 @@ for (const name of ["queued-message.promote-to-steer", "notification.delivery.ac
   addNullableRpcFields(name, command);
 }
 roots.ExecutionEnvironmentDescriptor = describe(contracts.ExecutionEnvironmentDescriptor.ast);
+roots.PeerLinkRemoveInput = describe(contracts.PeerLinkRemoveInput.ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

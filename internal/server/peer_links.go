@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"sync"
 	"time"
@@ -140,39 +141,71 @@ func peerDescriptor(ctx context.Context, origin string) object {
 func (s *Server) probePeerLink(ctx context.Context, link *peerLink) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	answers := make(chan string, len(link.URLs))
-	for _, origin := range link.URLs {
+	_, descriptor := firstAnsweringPeer(ctx, link.EnvironmentID, link.URLs, nil)
+	if descriptor == nil {
+		return
+	}
+	link.Status = "reachable"
+	if label := rawString(descriptor, "label"); label != link.Label {
+		_, _ = s.db.ExecContext(ctx, "UPDATE peer_environment_links SET label=? WHERE environment_id=?", label, link.EnvironmentID)
+		link.Label = label
+	}
+}
+
+func firstAnsweringPeer(ctx context.Context, id string, urls []string, accept func(context.Context, string) bool) (string, object) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type answer struct {
+		origin     string
+		descriptor object
+	}
+	answers := make(chan answer, len(urls))
+	for _, address := range urls {
 		go func() {
-			desc := peerDescriptor(ctx, origin)
+			var found answer
+			defer func() { answers <- found }()
+			u, err := url.Parse(address)
+			if err != nil || u.User != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+				return
+			}
+			origin := u.Scheme + "://" + u.Host
+			timeout := 10 * time.Second
+			if loopback(u.Hostname()) {
+				timeout = 3 * time.Second
+			}
+			probe, stop := context.WithTimeout(ctx, timeout)
+			defer stop()
+			desc := peerDescriptor(probe, origin)
 			if desc == nil {
 				select {
-				case <-ctx.Done():
+				case <-probe.Done():
 					return
 				case <-time.After(time.Second):
 				}
-				desc = peerDescriptor(ctx, origin)
+				desc = peerDescriptor(probe, origin)
 			}
-			label := ""
-			if desc["environmentId"] == link.EnvironmentID {
-				label = rawString(desc, "label")
+			if desc == nil || desc["environmentId"] != id {
+				return
 			}
-			answers <- label
+			if accept != nil {
+				operation, finish := context.WithTimeout(ctx, timeout)
+				defer finish()
+				if !accept(operation, origin) {
+					return
+				}
+			}
+			found = answer{origin, desc}
 		}()
 	}
-	for range link.URLs {
+	for range urls {
 		select {
-		case label := <-answers:
-			if label == "" {
-				continue
+		case found := <-answers:
+			if found.descriptor != nil {
+				return found.origin, found.descriptor
 			}
-			link.Status = "reachable"
-			if label != link.Label {
-				_, _ = s.db.ExecContext(ctx, "UPDATE peer_environment_links SET label=? WHERE environment_id=?", label, link.EnvironmentID)
-				link.Label = label
-			}
-			return
 		case <-ctx.Done():
-			return
+			return "", nil
 		}
 	}
+	return "", nil
 }

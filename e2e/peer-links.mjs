@@ -1,7 +1,7 @@
 // Exercise paired-environment discovery using a descriptor server on loopback.
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { access, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -13,9 +13,19 @@ async function exercise(binary) {
     return await withServer(binary, home, async (db, get, auth) => {
       const descriptor = await (await get("/.well-known/t3/environment")).json();
       const requests = [];
-      const http = createServer((req, res) => {
+      let revocations = 0;
+      const http = createServer(async (req, res) => {
         requests.push(req.url);
         assert.equal(req.headers.authorization, undefined);
+        if (req.method === "POST") {
+          assert.equal(req.url, "/oauth/mcp/revoke");
+          let body = "";
+          for await (const part of req) body += part;
+          assert.equal(new URLSearchParams(body).get("token"), "test-peer-token");
+          revocations++;
+          res.end();
+          return;
+        }
         res.setHeader("content-type", "application/json");
         res.end(JSON.stringify({ ...descriptor, environmentId: "reachable", label: "New label" }));
       }).listen(0, "127.0.0.1");
@@ -97,6 +107,26 @@ async function exercise(binary) {
           alternate.closeAllConnections();
           await new Promise((done) => alternate.close(done));
         }
+        const remove = async (label, p) => records[label] = await firstFrame(auth, "peerLinks.unlink", p);
+        add("reachable", "Saved", [origin]);
+        const key = join(home, "userdata", "secrets", "unused-reachable.bin");
+        await writeFile(key, "test-peer-token", { mode: 0o600 });
+        assert.equal((await remove("removal requires write", {environmentId:"reachable"}))._tag, "Failure");
+        grant(["access:write"]);
+        assert.equal((await remove("missing identifier", {}))._tag, "Failure");
+        assert.deepEqual((await remove("end peer session", {environmentId:"reachable"})).value, {removed:true, endedThere:true});
+        await assert.rejects(access(key), {code:"ENOENT"});
+        assert.deepEqual((await remove("repeat removal", {environmentId:"reachable"})).value, {removed:false, endedThere:false});
+        add("foreign", "Foreign", [origin]);
+        await writeFile(join(home,"userdata/secrets/unused-foreign.bin"),"test-peer-token");
+        assert.deepEqual((await remove("mismatched identity", {environmentId:"foreign"})).value, {removed:true, endedThere:false});
+        assert.equal(revocations, 1);
+        add("lost", "Lost credential", [origin]);
+        assert.deepEqual((await remove("missing credential", {environmentId:"lost"})).value, {removed:true, endedThere:false});
+        add("corrupt","Bad name",[]);
+        db.prepare("UPDATE peer_environment_links SET secret_name='bad/name' WHERE environment_id='corrupt'").run();
+        assert.equal((await remove("invalid stored secret name", {environmentId:"corrupt"}))._tag, "Failure");
+        assert.equal(db.prepare("SELECT 1 FROM peer_environment_links WHERE environment_id='corrupt'").get(), undefined);
         return records;
       } finally {
         http.closeAllConnections();
