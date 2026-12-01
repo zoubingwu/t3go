@@ -289,7 +289,15 @@ async function exercise(client, remote) {
             const limitedHeader = {
               authorization: "Bearer " + (await readFile(first.key, "utf8")),
             };
-            await peerThreadChecks(remoteDB, peer, limitedHeader, observations);
+            await peerThreadChecks(
+              remoteDB,
+              peer,
+              limitedHeader,
+              observations,
+              db,
+              auth,
+              id,
+            );
             await direct("read-only session", limitedHeader, body, 403);
             await direct("cookie only", { cookie: peer.cookie }, body, 401);
             await direct(

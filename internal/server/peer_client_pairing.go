@@ -7,7 +7,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
 	"time"
@@ -142,25 +141,12 @@ func (c *socket) requestPeerPairing(ctx context.Context, input object) (object, 
 	if link.Access != "full-access" {
 		return unsupported("link_access")
 	}
-	if strings.ContainsAny(link.secretName, "/\\\x00") {
-		return unsupported("unreachable")
-	}
-	token, err := os.ReadFile(c.slotPath(link.secretName))
+	peer, err := c.resolvePeer(ctx, link)
 	if err != nil {
 		return unsupported("unreachable")
 	}
-	origin, desc := firstAnsweringPeer(ctx, id, link.URLs, nil)
-	if desc == nil {
-		return unsupported("unreachable")
-	}
-	caps := asObject(desc["capabilities"])
-	if caps["linkFence"] != true || caps["mcpModeLimitHeader"] != true {
-		return unsupported("unreachable")
-	}
-	if label := rawString(desc, "label"); label != link.Label {
-		_, _ = c.db.ExecContext(ctx, "UPDATE peer_environment_links SET label=? WHERE environment_id=?", label, id)
-		result["label"] = label
-	}
+	result["label"] = peer.label
+	caps := peer.capabilities
 	forLink := input["access"] != nil
 	if caps["linkClientPairing"] != true || forLink && caps["linkPairingForLink"] != true {
 		return unsupported("version")
@@ -170,15 +156,15 @@ func (c *socket) requestPeerPairing(ctx context.Context, input object) (object, 
 		request["scopes"] = []string{}
 		request["link"] = object{"access": input["access"]}
 	}
-	u, _ := url.Parse(origin)
+	u, _ := url.Parse(peer.origin)
 	ctx, cancel := context.WithTimeout(ctx, peerAddressTimeout(u.Hostname()))
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, origin+peerClientPairingPath, strings.NewReader(jsJSON(request)))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, peer.origin+peerClientPairingPath, strings.NewReader(jsJSON(request)))
 	if err != nil {
 		return unsupported("unreachable")
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+string(token))
+	req.Header.Set("Authorization", "Bearer "+peer.token)
 	resp, err := peerHTTP.Do(req)
 	if err != nil {
 		return unsupported("unreachable")

@@ -2,7 +2,15 @@ import assert from "node:assert/strict";
 import { at, item, thread } from "./thread-fixture.mjs";
 import { firstFrame } from "./server-fixture.mjs";
 
-export async function peerThreadChecks(db, peer, authHeaders, observations) {
+export async function peerThreadChecks(
+  db,
+  peer,
+  authHeaders,
+  observations,
+  local,
+  auth,
+  environmentId,
+) {
   const threadId = "peer-thread",
     itemId = "peer-message";
   thread(db, threadId);
@@ -72,6 +80,94 @@ export async function peerThreadChecks(db, peer, authHeaders, observations) {
     "history" + query + "&cursor=" + cursor,
     authHeaders,
     200,
+  );
+  const relay = (method, input) =>
+    firstFrame(auth, "peerLinks." + method, {
+      environmentId,
+      threadId,
+      ...input,
+    });
+  const remoteRead = async (key, method, input, expected) => {
+    const reply = await relay(method, input);
+    assert.equal(reply._tag, "Success", key + " " + JSON.stringify(reply));
+    assert.deepEqual(reply.value, observations[expected], key);
+    observations[key] = true;
+  };
+  const denied = async (key, input, reason) => {
+    const reply = await relay("threadItem", { itemId, ...input });
+    assert.equal(reply._tag, "Failure", key);
+    assert.equal(reply.cause[0].error.reason, reason, key);
+    observations[key] = reply;
+  };
+  await remoteRead("relayed item", "threadItem", { itemId }, "item detail");
+  await remoteRead(
+    "relayed history",
+    "threadHistoryPage",
+    { cursor },
+    "history page",
+  );
+  const invalidPage = await relay("threadHistoryPage", { cursor: "bad" });
+  assert.equal(invalidPage.cause[0].error.reason, "unreachable");
+  observations["relay invalid cursor"] = invalidPage;
+  const shortExpiry = new Date(Date.now() + 60_000).toISOString();
+  local
+    .prepare("UPDATE peer_environment_links SET expires_at=?")
+    .run(shortExpiry);
+  await remoteRead(
+    "relay refreshes expiry",
+    "threadItem",
+    { itemId },
+    "item detail",
+  );
+  assert(
+    local.prepare("SELECT expires_at FROM peer_environment_links").get()
+      .expires_at > shortExpiry,
+  );
+  await denied(
+    "missing relay target",
+    { environmentId: "absent" },
+    "unknown_link",
+  );
+  await denied(
+    "missing peer thread",
+    { threadId: "absent" },
+    "thread_not_found",
+  );
+  observations["absent thread still reachable"] = local
+    .prepare("SELECT last_error IS NULL AS ok FROM peer_environment_links")
+    .get().ok;
+  const settings = (which, on) =>
+    firstFrame(which, "server.updateSettings", {
+      patch: { linkedEnvironmentsEnabled: on },
+    });
+  await settings(peer, false);
+  await denied("relay rejected remotely", {}, "rejected");
+  assert.equal(
+    local.prepare("SELECT last_error FROM peer_environment_links").get()
+      .last_error,
+    observations["relay rejected remotely"].cause[0].error.message,
+  );
+  await settings(peer, true);
+  await settings(auth, false);
+  await denied("relay disabled locally", {}, "disabled");
+  await settings(auth, true);
+  const saved = local.prepare("SELECT * FROM peer_environment_links").get();
+  local.prepare("UPDATE peer_environment_links SET expires_at=linked_at").run();
+  await denied("relay expired", {}, "expired");
+  local
+    .prepare(
+      "UPDATE peer_environment_links SET expires_at=?,secret_name='missing-peer-key'",
+    )
+    .run(saved.expires_at);
+  await denied("relay lost credential", {}, "unknown_link");
+  local
+    .prepare("UPDATE peer_environment_links SET secret_name=?")
+    .run(saved.secret_name);
+  await remoteRead("relay recovers", "threadItem", { itemId }, "item detail");
+  assert.equal(
+    local.prepare("SELECT last_error FROM peer_environment_links").get()
+      .last_error,
+    null,
   );
   const controller = new AbortController();
   const stream = await fetch(root + "stream" + query, {

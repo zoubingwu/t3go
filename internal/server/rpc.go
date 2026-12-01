@@ -93,6 +93,8 @@ type socket struct {
 }
 
 var rpcPayloadShapes = map[string]string{
+	"peerLinks.threadHistoryPage":         "PeerLinkThreadHistoryInput",
+	"peerLinks.threadItem":                "PeerLinkThreadItemInput",
 	"peerLinks.pairClient":                "PeerLinkClientPairingInput",
 	"peerLinks.pairLink":                  "PeerLinkLinkPairingInput",
 	"peerLinks.link":                      "PeerLinkCreateInput",
@@ -433,7 +435,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 				}
 				topic := ""
 				switch f.Tag {
-				case "peerLinks.list", "peerLinks.link", "peerLinks.unlink", "peerLinks.pairClient", "peerLinks.pairLink":
+				case "peerLinks.list", "peerLinks.link", "peerLinks.unlink", "peerLinks.pairClient", "peerLinks.pairLink", "peerLinks.threadHistoryPage", "peerLinks.threadItem":
 					topic = "unary"
 				case "orchestration.searchThreadStream":
 					topic = "thread-find"
@@ -657,6 +659,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		return
 	case "server.getTraceDiagnostics":
 		v = c.trace.diagnostics()
+	case "peerLinks.threadHistoryPage", "peerLinks.threadItem":
+		v, e = c.readPeerThread(ctx, f.Tag, f.Payload)
 	case "peerLinks.list", "peerLinks.names":
 		v, e = c.listPeerLinks(ctx, f.Tag == "peerLinks.names")
 	case "peerLinks.pairClient", "peerLinks.pairLink":
