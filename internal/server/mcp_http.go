@@ -1,6 +1,8 @@
 package server
 
 import (
+	"database/sql"
+	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -28,10 +30,15 @@ func (s *Server) mcpSession(r *http.Request, token string) (mcpCaller, string, b
 	if caller, ok := s.mcpThreads.resolve(token); ok {
 		return caller, "", true
 	}
+	caller, expiry, err := s.mcpClientSession(r, token)
+	return caller, expiry, err == nil
+}
+
+func (s *Server) mcpClientSession(r *http.Request, token string) (mcpCaller, string, error) {
 	c, ok := decodeSignedClaims(s.key, token)
 	current := time.Now()
 	if !ok || c.Kind != "session" || c.Subject != "mcp-client" || c.Method != "bearer-access-token" || c.Key != "" || (c.Peer != 1 && c.Expires <= current.UnixMilli()) {
-		return mcpCaller{}, "", false
+		return mcpCaller{}, "", invalidGrant
 	}
 	var expiry, scopes, label string
 	err := s.db.QueryRowContext(r.Context(), "SELECT expires_at,scopes,COALESCE(client_label,'MCP client') FROM auth_sessions WHERE session_id=? AND revoked_at IS NULL", c.ID).Scan(&expiry, &scopes, &label)
@@ -40,17 +47,23 @@ func (s *Server) mcpSession(r *http.Request, token string) (mcpCaller, string, b
 	}
 	caller := mcpCaller{claims: c, label: label}
 	if err != nil || c.Peer != 1 {
-		return caller, "", err == nil
+		if errors.Is(err, sql.ErrNoRows) {
+			err = invalidGrant
+		}
+		return caller, "", err
 	}
 	if expiry <= iso(current) {
-		return mcpCaller{}, "", false
+		return mcpCaller{}, "", invalidGrant
 	}
 	if expiry <= iso(current.Add(29*24*time.Hour)) {
 		// A concurrent renewal keeps its deadline, while revocation always wins.
 		err = s.db.QueryRowContext(r.Context(), `UPDATE auth_sessions SET expires_at = CASE WHEN expires_at <= ? THEN ? ELSE expires_at END WHERE session_id=? AND revoked_at IS NULL AND expires_at>? RETURNING expires_at`,
 			iso(current.Add(29*24*time.Hour)), iso(current.Add(30*24*time.Hour)), c.ID, iso(current)).Scan(&expiry)
 	}
-	return caller, expiry, err == nil
+	if errors.Is(err, sql.ErrNoRows) {
+		err = invalidGrant
+	}
+	return caller, expiry, err
 }
 
 func mcpUnauthorized(w http.ResponseWriter, r *http.Request, token string) {

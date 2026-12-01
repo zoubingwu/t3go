@@ -346,7 +346,7 @@ for (const name of ["queued-message.promote-to-steer", "notification.delivery.ac
 }
 roots.ExecutionEnvironmentDescriptor = describe(contracts.ExecutionEnvironmentDescriptor.ast);
 roots.PeerLinkRemoveInput = describe(contracts.PeerLinkRemoveInput.ast);
-for (const name of ["PeerLinkCreateInput", "AuthMcpRegisteredClient", "AuthMcpApprovalRedirect", "AuthMcpTokenResult"]) roots[name] = describe(contracts[name].ast);
+for (const name of ["PeerLinkClientPairingInput", "PeerLinkLinkPairingInput", "PeerLinkClientPairingRequest", "PeerLinkClientPairingCredential", "PeerLinkCreateInput", "AuthMcpRegisteredClient", "AuthMcpApprovalRedirect", "AuthMcpTokenResult"]) roots[name] = describe(contracts[name].ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

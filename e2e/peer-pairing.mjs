@@ -22,14 +22,14 @@ async function exercise(client, remote) {
         const descriptor = await (
           await get("/.well-known/t3/environment")
         ).json();
-        async function credential() {
+        async function credential(access = "read-only") {
           const res = await fetch(peer.base + "/api/auth/pairing-token", {
             method: "POST",
             headers: {
               cookie: peer.cookie,
               "content-type": "application/json",
             },
-            body: JSON.stringify({ purpose: "peer-link", access: "read-only" }),
+            body: JSON.stringify({ purpose: "peer-link", access }),
           });
           assert.equal(res.status, 200);
           return (await res.json()).credential;
@@ -169,12 +169,13 @@ async function exercise(client, remote) {
             const stored = () =>
               db.prepare("SELECT * FROM peer_environment_links").get();
             assert.equal(stored(), undefined);
-            async function paired(name) {
-              const code = await credential();
+            async function paired(name, access = "read-only") {
+              const code = await credential(access);
               const reply = await link({
                 url: peer.base + "/some/path?secret=ignored",
                 alternateUrls: [peer.base + "/other"],
                 pairingCode: code,
+                access,
               });
               assert.equal(
                 reply._tag,
@@ -232,7 +233,163 @@ async function exercise(client, remote) {
             db.prepare("UPDATE peer_environment_links SET urls_json=?").run(
               JSON.stringify([peer.base]),
             );
-            const renewed = await paired("renewed pairing");
+            const id = descriptor.environmentId;
+            const pair = (method, extra = {}) =>
+              firstFrame(auth, "peerLinks." + method, {
+                environmentId: id,
+                ...extra,
+              });
+            const direct = async (name, headers, body, status) => {
+              const res = await fetch(
+                peer.base + "/api/peer-link/client-pairing",
+                {
+                  method: "POST",
+                  headers: { "content-type": "application/json", ...headers },
+                  body: JSON.stringify(body),
+                },
+              );
+              assert.equal(res.status, status, name);
+              const text = await res.text();
+              observations[name] = [
+                res.status,
+                res.headers.get("cache-control"),
+                res.headers.get("pragma"),
+                text ? JSON.parse(text) : null,
+              ];
+            };
+            const limited = await pair("pairClient");
+            assert.equal(limited.value.reason, "link_access");
+            observations["insufficient link access"] = limited.value.reason;
+            const body = {
+              scopes: ["orchestration:read"],
+              clientLabel: "Client",
+            };
+            const limitedHeader = {
+              authorization: "Bearer " + (await readFile(first.key, "utf8")),
+            };
+            await direct("read-only session", limitedHeader, body, 403);
+            await direct("cookie only", { cookie: peer.cookie }, body, 401);
+            await direct(
+              "browser origin",
+              { ...limitedHeader, origin: peer.base },
+              body,
+              403,
+            );
+            await direct("malformed body", limitedHeader, {}, 400);
+            const missing = await pair("pairClient", {
+              environmentId: "missing",
+            });
+            observations["missing saved peer"] = missing;
+            assert.equal(missing.cause[0].error.reason, "unknown_link");
+            const renewed = await paired("renewed pairing", "full-access");
+            const header = {
+              authorization: "Bearer " + (await readFile(renewed.key, "utf8")),
+            };
+            await direct(
+              "no permitted scope",
+              header,
+              { ...body, scopes: [] },
+              403,
+            );
+            const saved = stored();
+            db.prepare(
+              "UPDATE peer_environment_links SET expires_at=linked_at",
+            ).run();
+            const expired = await pair("pairClient");
+            assert.equal(expired.cause[0].error.reason, "expired");
+            observations["expired link"] = expired;
+            db.prepare(
+              "UPDATE peer_environment_links SET expires_at=?,secret_name='missing-key'",
+            ).run(saved.expires_at);
+            observations["lost link credential"] = (
+              await pair("pairClient")
+            ).value.reason;
+            assert.equal(observations["lost link credential"], "unreachable");
+            db.prepare(
+              "UPDATE peer_environment_links SET secret_name=?, urls_json='[]'",
+            ).run(saved.secret_name);
+            observations["no live address"] = (
+              await pair("pairLink", { access: "auto" })
+            ).value.reason;
+            assert.equal(observations["no live address"], "unreachable");
+            db.prepare("UPDATE peer_environment_links SET urls_json=?").run(
+              saved.urls_json,
+            );
+            for (const [method, extra] of [
+              ["pairClient", {}],
+              ["pairLink", { access: "auto" }],
+            ]) {
+              const reply = await pair(method, extra);
+              assert.equal(
+                reply.value?.type,
+                "credential",
+                method +
+                  " did not issue a credential: " +
+                  (reply.value?.reason ?? reply._tag),
+              );
+              const { credential, expiresAt, label, urls, environmentId } =
+                reply.value;
+              assert.equal(environmentId, id);
+              assert.equal(label, "Peer");
+              assert.deepEqual(urls, [peer.base, peer.base]);
+              const entry = remoteDB
+                .prepare(
+                  "SELECT expires_at,created_at,subject,scopes,label FROM auth_pairing_links WHERE credential=?",
+                )
+                .get(credential);
+              assert.equal(entry.expires_at, expiresAt);
+              observations[method + " grant"] = {
+                ttl: Date.parse(expiresAt) - Date.parse(entry.created_at),
+                subject: entry.subject,
+                scopes: JSON.parse(entry.scopes),
+                label: entry.label,
+              };
+              if (method === "pairClient") {
+                const login = await fetch(
+                  peer.base + "/api/auth/browser-session",
+                  {
+                    method: "POST",
+                    headers: { "content-type": "application/json" },
+                    body: JSON.stringify({ credential }),
+                  },
+                );
+                assert.equal(login.status, 200);
+              }
+            }
+            const settings = async (which, enabled) =>
+              assert.equal(
+                (
+                  await firstFrame(which, "server.updateSettings", {
+                    patch: { linkedEnvironmentsEnabled: enabled },
+                  })
+                )._tag,
+                "Success",
+              );
+            await settings(peer, false);
+            await direct("remote feature off", header, body, 403);
+            observations["remote refused"] = (
+              await pair("pairClient")
+            ).value.reason;
+            assert.equal(observations["remote refused"], "refused");
+            await settings(peer, true);
+            await settings(auth, false);
+            observations["local feature off"] = await pair("pairLink", {
+              access: "auto",
+            });
+            assert.equal(
+              observations["local feature off"].cause[0].error.reason,
+              "disabled",
+            );
+            await settings(auth, true);
+            db.prepare(
+              "UPDATE auth_sessions SET scopes=? WHERE method='browser-session-cookie'",
+            ).run(JSON.stringify(["access:write"]));
+            const denied = await pair("pairLink", { access: "read-only" });
+            observations["may only grant held scopes"] = denied;
+            assert.equal(
+              denied.cause[0].error.requiredPermission,
+              "orchestration:read",
+            );
             assert.notEqual(first.key, renewed.key);
             await assert.rejects(stat(first.key), { code: "ENOENT" });
             const removed = await firstFrame(auth, "peerLinks.unlink", {

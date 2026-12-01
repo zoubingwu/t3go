@@ -93,6 +93,8 @@ type socket struct {
 }
 
 var rpcPayloadShapes = map[string]string{
+	"peerLinks.pairClient":                "PeerLinkClientPairingInput",
+	"peerLinks.pairLink":                  "PeerLinkLinkPairingInput",
 	"peerLinks.link":                      "PeerLinkCreateInput",
 	"peerLinks.unlink":                    "PeerLinkRemoveInput",
 	"projectClone.start":                  "ProjectCloneStartInput",
@@ -550,7 +552,7 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 	switch f.Tag {
 	case "peerLinks.list":
 		scope = "access:read"
-	case "peerLinks.link", "peerLinks.unlink":
+	case "peerLinks.link", "peerLinks.unlink", "peerLinks.pairClient", "peerLinks.pairLink":
 		scope = "access:write"
 	case "workspace.approveLayoutCommands", "terminal.open", "terminal.write", "terminal.resize", "terminal.clear", "terminal.close":
 		scope = "terminal:operate"
@@ -655,6 +657,15 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		v = c.trace.diagnostics()
 	case "peerLinks.list", "peerLinks.names":
 		v, e = c.listPeerLinks(ctx, f.Tag == "peerLinks.names")
+	case "peerLinks.pairClient", "peerLinks.pairLink":
+		if f.Tag == "peerLinks.pairLink" {
+			for _, required := range accessLevelScopes(rawString(f.Payload, "access")) {
+				if !c.allowed(f.ID, required) {
+					return
+				}
+			}
+		}
+		v, e = c.requestPeerPairing(ctx, f.Payload)
 	case "peerLinks.link":
 		v, e = c.linkPeer(ctx, f.Payload)
 	case "peerLinks.unlink":

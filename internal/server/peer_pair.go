@@ -145,7 +145,7 @@ func (s *Server) signInPeer(ctx context.Context, origin string, input object) (o
 
 func (s *Server) linkPeer(ctx context.Context, input object) (*peerLink, error) {
 	if !s.linksEnabled() {
-		return nil, peerFailure("disabled", "Linked environments is off on this machine. Turn it on in Settings → Labs.")
+		return nil, peerFailure("disabled", linkedEnvironmentsOff)
 	}
 	addresses, err := selectPeerAddresses(ctx, input)
 	if err != nil {

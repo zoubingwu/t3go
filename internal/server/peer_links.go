@@ -25,6 +25,7 @@ func peerStorageError(cause object) error {
 }
 
 type peerLink struct {
+	secretName    string
 	EnvironmentID string   `json:"environmentId"`
 	Label         string   `json:"label"`
 	URLs          []string `json:"urls"`
@@ -37,7 +38,7 @@ type peerLink struct {
 }
 
 func (s *Server) readPeerLinks(ctx context.Context, filter ...string) ([]peerLink, error) {
-	query := `SELECT environment_id,label,urls_json,access,linked_at,CASE WHEN fenced=1 THEN expires_at ELSE linked_at END,last_reached_at,last_error FROM peer_environment_links`
+	query := `SELECT secret_name,environment_id,label,urls_json,access,linked_at,CASE WHEN fenced=1 THEN expires_at ELSE linked_at END,last_reached_at,last_error FROM peer_environment_links`
 	var args []any
 	if len(filter) > 0 {
 		query += " WHERE environment_id=?"
@@ -52,7 +53,7 @@ func (s *Server) readPeerLinks(ctx context.Context, filter ...string) ([]peerLin
 	for rows.Next() {
 		var link peerLink
 		var urls string
-		if err := rows.Scan(&link.EnvironmentID, &link.Label, &urls, &link.Access, &link.LinkedAt, &link.ExpiresAt, &link.LastReachedAt, &link.LastError); err != nil {
+		if err := rows.Scan(&link.secretName, &link.EnvironmentID, &link.Label, &urls, &link.Access, &link.LinkedAt, &link.ExpiresAt, &link.LastReachedAt, &link.LastError); err != nil {
 			return nil, peerStorageError(sqliteFailure(err))
 		}
 		var raw any
