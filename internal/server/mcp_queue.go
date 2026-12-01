@@ -15,6 +15,9 @@ import (
 	"github.com/google/uuid"
 )
 
+//go:embed mcp_pull_link_tools.json
+var mcpPullLinkSchemas []byte
+
 //go:embed mcp_queue_tool.json
 var mcpQueueSchema []byte
 
@@ -28,6 +31,11 @@ var mcpThreadTools = sync.OnceValue(func() []object {
 		catalogue = append(catalogue, tool)
 	}
 	catalogue = append(catalogue, mcpProjectTools()...)
+	var links []object
+	if err := json.Unmarshal(mcpPullLinkSchemas, &links); err != nil {
+		panic(err)
+	}
+	catalogue = append(catalogue, links...)
 	var linkedPulls object
 	if err := json.Unmarshal(mcpThreadPullsSchema, &linkedPulls); err != nil {
 		panic(err)

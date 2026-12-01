@@ -1,3 +1,4 @@
+import { linkToolNames } from "./github-mcp-link-tools.mjs";
 import {
   linkRequestChecks,
   pairFromCard,
@@ -192,7 +193,7 @@ export async function peerMcpChecks(
       assert(reply, label);
       const value = reply.content[0].text;
       const parsed =
-        ["list_thread_pull_requests", "pull_request_create", "pull_request_review", "pull_request_respond", "pull_request_update", "pull_request_read", "pull_request_merge", "pull_request_list"].includes(name) && reply.isError
+        [...linkToolNames, "list_thread_pull_requests", "pull_request_create", "pull_request_review", "pull_request_respond", "pull_request_update", "pull_request_read", "pull_request_merge", "pull_request_list"].includes(name) && reply.isError
           ? value
           : JSON.parse(value);
       if (!reply.isError)
@@ -283,11 +284,22 @@ export async function peerMcpChecks(
       body: " text ",
       comments: [{ path: "a", line: 2, body: "line" }],
     });
+    const url = "https://github.com/Org/Repo/pull/8001";
+    const linkCases = [
+      ["link_pull_request", { url }],
+      ["link_pull_requests", { urls: [" " + url + " ", "garbage"] }],
+      ["unlink_pull_requests", { states: ["closed"] }],
+      ["unlink_pull_request", { url }],
+    ];
     const beforeDenied = history.length;
     await call("refuse read-only PR create", "pull_request_create", createArgs, reader);
     await call("refuse read-only PR update", "pull_request_update", updateArgs, reader);
     await call("refuse read-only PR reply", "pull_request_respond", { body: "reply" }, reader);
     await call("refuse read-only PR review", "pull_request_review", { verdict: "approve" }, reader);
+    for (const [name, args] of linkCases) {
+      const reply = await call("read-only " + name, name, args, reader);
+      assert.equal(reply.isError, true);
+    }
     assert.equal(history.length, beforeDenied);
     await call("forward PR read from read-only client", "pull_request_read", { number: 5, include: ["body"] }, reader);
     assert.equal(history.at(-1).name, "pull_request_read");
@@ -350,8 +362,18 @@ export async function peerMcpChecks(
       assert.deepEqual(relayed.structuredContent, local.structuredContent);
       observations["direct and relayed " + tool] = true;
     }
+    for (const [name, args] of linkCases) {
+      const result = await call("relayed " + name, name, { threadId: "peer-thread", ...args });
+      assert.equal(result.isError, false, result.content[0].text);
+      if (name === "link_pull_requests") assert.equal(history.at(-1).args.urls[0], url);
+    }
     const tid = "forward-target",
       sourceId = "forward-source";
+    for (const [label, mode] of [["runtime", "approval-required/default"], ["interaction", "full-access/plan"]]) {
+      const reply = await call("linked PR " + label + " ceiling", "link_pull_request",
+        { threadId: "peer-thread", url }, account, { "T3-Mode-Limit": mode });
+      assert.equal(reply.isError, true, reply.content[0].text);
+    }
     const root = join(
       dirname(dirname(remoteDB.prepare("PRAGMA database_list").get().file)),
       "test-project",

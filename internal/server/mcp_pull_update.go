@@ -13,6 +13,20 @@ func mcpUpdateNameIssues(key string, value any) []string {
 	if !ok {
 		return []string{"Expected array | null" + path}
 	}
+	issues := mcpStringListIssues(key, values)
+	if len(issues) == 0 {
+		switch {
+		case len(values) == 0:
+			return []string{"Expected a value with a length of at least 1" + path}
+		case len(values) > 25:
+			return []string{"Expected a value with a length of at most 25" + path}
+		}
+	}
+	return issues
+}
+
+func mcpStringListIssues(key string, values []any) []string {
+	path := "\n  at [" + jsJSON(key) + "]"
 	var issues []string
 	for i, v := range values {
 		text, ok := v.(string)
@@ -20,14 +34,6 @@ func mcpUpdateNameIssues(key string, value any) []string {
 			issues = append(issues, fmt.Sprintf("Expected string%s[%d]", path, i))
 		} else if strings.Trim(text, jsWhitespace) == "" {
 			issues = append(issues, fmt.Sprintf("Expected a non-blank string%s[%d]", path, i))
-		}
-	}
-	if len(issues) == 0 {
-		switch {
-		case len(values) == 0:
-			return []string{"Expected a value with a length of at least 1" + path}
-		case len(values) > 25:
-			return []string{"Expected a value with a length of at most 25" + path}
 		}
 	}
 	return issues

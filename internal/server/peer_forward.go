@@ -59,7 +59,7 @@ func (s *Server) forwardMcpTool(ctx context.Context, caller mcpCaller, name, id 
 			delete(params, k)
 			continue
 		}
-		if list, ok := v.([]any); ok && name == "pull_request_update" {
+		if list, ok := v.([]any); ok && (name == "pull_request_update" || k == "urls" && name == "link_pull_requests") {
 			params[k] = mcpUpdateNames(list)
 			continue
 		}

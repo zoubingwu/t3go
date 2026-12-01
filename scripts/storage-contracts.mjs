@@ -446,6 +446,9 @@ roots.McpReviewLineComment = describe(ReviewLineComment.ast);
 roots["peer-result:pull_request_review"] = describe(PullRequestsToolkit.tools.pull_request_review.successSchema.ast);
 roots["peer-result:pull_request_create"] = describe(PullRequestsToolkit.tools.pull_request_create.successSchema.ast);
 roots["peer-result:list_thread_pull_requests"] = describe(PullRequestsToolkit.tools.list_thread_pull_requests.successSchema.ast);
+for (const name of ["link_pull_request", "link_pull_requests", "unlink_pull_request", "unlink_pull_requests"]) {
+  roots["peer-result:" + name] = describe(PullRequestsToolkit.tools[name].successSchema.ast);
+}
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

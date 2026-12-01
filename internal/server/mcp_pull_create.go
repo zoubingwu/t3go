@@ -3,12 +3,9 @@ package server
 import (
 	"context"
 	"fmt"
-	"maps"
-	"net/url"
+
 	"strconv"
 	"strings"
-
-	"github.com/google/uuid"
 )
 
 const childPRReport = "End your reply with: PR <full URL>, head <SHA>, checks and reviews <state>."
@@ -186,21 +183,13 @@ func (s *Server) mcpCreatePull(ctx context.Context, caller mcpCaller, thread, ar
 		return mcpTextError("The host accepted the PR but does not list it yet. Find it with pull_request_list.")
 	}
 	rawURL := rawString(pr.summary, "url")
-	u, err := url.Parse(rawURL)
-	const invalidURL = "This is not a recognised pull request URL. Pass repository and number instead."
-	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") {
-		return mcpTextError(invalidURL)
+	target, ok := parseLinkedPullURL(rawURL)
+	if !ok {
+		return mcpTextError(invalidMcpPullURL)
 	}
-	match := githubPullPath.FindStringSubmatch(u.EscapedPath())
-	if match == nil {
-		return mcpTextError(invalidURL)
-	}
-	number, err := strconv.ParseUint(match[3], 10, 53)
-	if err != nil {
-		return mcpTextError(invalidURL)
-	}
-	key := pullKey(u.Hostname(), match[1]+"/"+match[2], float64(number))
-	result := object{"host": key.host, "repository": key.repository, "number": key.number, "url": rawURL, "created": created}
+	key := target.key
+	result := target.identity()
+	result["created"] = created
 	if args["draft"] == true && !created {
 		ref := object{"host": key.host, "repository": key.repository, "number": key.number, "projectId": project["id"], "allowStale": false}
 		summary, err := s.pullSummary(ctx, ref)
@@ -214,11 +203,7 @@ func (s *Server) mcpCreatePull(ctx context.Context, caller mcpCaller, thread, ar
 	}
 	links := storedPullLinks(thread)
 	if index := pullLinkIndex(links, key); index < 0 || !visiblePullLink(links[index]) {
-		cmd := maps.Clone(result)
-		delete(cmd, "created")
-		cmd["type"], cmd["threadId"], cmd["source"] = "thread.pull-request.link", caller.thread, "created"
-		cmd["commandId"] = "mcp-pr-create:" + caller.thread + ":" + uuid.NewString()
-		if _, err := s.changeThreadSidebar(cmd); err != nil {
+		if err := s.changeMcpPullLink(target, caller.thread, "created", nil); err != nil {
 			return mcpTextError("Could not link the pull request to the thread.")
 		}
 	}

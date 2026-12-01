@@ -6,12 +6,13 @@ import (
 	_ "embed"
 	"encoding/json"
 	"errors"
-	"net/url"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"time"
+
+	weburl "github.com/nationallibraryofnorway/whatwg-url/url"
 )
 
 //go:embed mcp_thread_pulls_tool.json
@@ -55,7 +56,7 @@ func mcpForgeTool(name string) bool {
 }
 
 func mcpForgeWriteTool(name string) bool {
-	return name == "pull_request_create" || name == "pull_request_merge" || name == "pull_request_update" || name == "pull_request_respond" || name == "pull_request_review"
+	return isMcpPullLinkWrite(name) || name == "pull_request_create" || name == "pull_request_merge" || name == "pull_request_update" || name == "pull_request_respond" || name == "pull_request_review"
 }
 
 func mcpTextError(message string) object {
@@ -172,10 +173,14 @@ func mcpPullURL(route githubProjectRoute, repository string, number any) string 
 		return ""
 	}
 	origin := "https://" + route.host
-	if remote, err := url.Parse(route.remote); err == nil && (remote.Scheme == "http" || remote.Scheme == "https") && (strings.EqualFold(remote.Hostname(), route.host) || strings.EqualFold(remote.Host, route.host)) {
-		origin = remote.Scheme + "://" + remote.Host
+	if remote, err := weburl.Parse(route.remote); err == nil && (remote.Scheme() == "http" || remote.Scheme() == "https") && (strings.EqualFold(remote.Hostname(), route.host) || strings.EqualFold(remote.Host(), route.host)) {
+		origin = remote.Scheme() + "://" + remote.Host()
 	}
-	return origin + "/" + repository + "/pull/" + jsJSON(number)
+	u, err := weburl.ParseRef(origin, "/" + repository + "/pull/" + jsJSON(number))
+	if err != nil {
+		return ""
+	}
+	return u.Href(false)
 }
 
 func (s *Server) mcpCallingThread(ctx context.Context, id string) (object, error) {

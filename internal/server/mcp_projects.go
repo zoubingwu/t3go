@@ -139,6 +139,14 @@ func mcpToolArguments(name string, args object, body []byte) string {
 	case "t3_project_read":
 		required = "projectId"
 		keys = []string{"environmentId", required}
+	case "link_pull_request", "unlink_pull_request":
+		keys = strings.Fields("environmentId threadId url repository number host")
+	case "link_pull_requests":
+		required = "urls"
+		keys = strings.Fields("environmentId threadId urls")
+	case "unlink_pull_requests":
+		required = "states"
+		keys = strings.Fields("environmentId threadId states")
 	case "list_thread_pull_requests":
 		keys = strings.Fields("environmentId threadId states cursor")
 	case "pull_request_create":
@@ -282,6 +290,16 @@ func mcpToolArguments(name string, args object, body []byte) string {
 			issues = append(issues, mcpUpdateNameIssues(k, value)...)
 		case k == "include":
 			issues = append(issues, mcpPullEnumIssues(k, value, mcpReadSections)...)
+		case k == "urls" || k == "states" && needed:
+			if list, ok := value.([]any); !ok {
+				message = "Expected array"
+			} else if len(list) == 0 {
+				message = "Expected a value with a length of at least 1"
+			} else if k == "urls" {
+				issues = append(issues, mcpStringListIssues(k, list)...)
+			} else {
+				issues = append(issues, mcpPullEnumIssues(k, value, []string{"open", "closed", "merged"})...)
+			}
 		case k == "states":
 			issues = append(issues, mcpPullEnumIssues(k, value, []string{"open", "closed", "merged"})...)
 		case k == "statuses":

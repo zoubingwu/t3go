@@ -1,4 +1,5 @@
 // Exercise the MCP URL and credential actually delivered to a running Codex thread.
+import { linkToolNames, threadPullLinkCases } from "./github-mcp-link-tools.mjs";
 import { threadPullPages } from "./github-mcp-thread-pulls.mjs";
 import { mcpReviewCases } from "./github-mcp-review.mjs";
 import { mcpRespondCases } from "./github-mcp-respond.mjs";
@@ -121,7 +122,7 @@ export async function threadMergeCases(binary, root, repo, env, actions, calls, 
           ),
         ];
         seen["mcp agent discover"] = (await request()).tools.filter(
-          (t) => ["list_thread_pull_requests", "pull_request_read", "pull_request_list", "pull_request_create", "pull_request_update", "pull_request_respond", "pull_request_review", "pull_request_merge"].includes(t.name),
+          (t) => [...linkToolNames, "list_thread_pull_requests", "pull_request_read", "pull_request_list", "pull_request_create", "pull_request_update", "pull_request_respond", "pull_request_review", "pull_request_merge"].includes(t.name),
         );
         await mcpReadCases(request, seen, setReadScenario, fault);
         await mcpUpdateCases(request, actions, calls, seen);
@@ -297,6 +298,12 @@ export async function threadMergeCases(binary, root, repo, env, actions, calls, 
         } finally {
           change.run(original);
         }
+        actions.setState({ missing: true });
+        try {
+          await threadPullLinkCases(request, db, seen);
+        } finally {
+          actions.setState({});
+        }
         await threadPullPages(request, db, seen);
         await createPull({ request, credential, db, root, base, env, seen, session, calls, gate, actions });
         await writeFile(gate, "done");
@@ -310,6 +317,7 @@ export async function threadMergeCases(binary, root, repo, env, actions, calls, 
           "settled MCP caller",
         );
         seen["mcp PR linked list after run"] = await request("list_thread_pull_requests", {});
+        seen["mcp PR link after run"] = await request("link_pull_requests", { urls: ["garbage"] });
         seen["mcp PR create after run"] = await request("pull_request_create", { title: "title", body: "body" });
         seen["mcp PR review after run"] = await request("pull_request_review", { verdict: "approve" });
         seen["mcp PR respond after run"] = await request("pull_request_respond", { body: "blocked" });
@@ -407,6 +415,10 @@ export async function threadMergeCases(binary, root, repo, env, actions, calls, 
         });
         seen["mcp no forge PR linked list in catalogue"] = (await request()).tools.some(t=>t.name === "list_thread_pull_requests");
         seen["mcp no forge PR linked list"] = await request("list_thread_pull_requests", {});
+        seen["mcp no forge link catalogue"] = (await request()).tools.filter(t => linkToolNames.includes(t.name)).map(t => t.name);
+        seen["mcp no forge implicit host"] = await request("link_pull_request", { repository: "org/repo", number: 99 });
+        seen["mcp no forge explicit host"] = await request("link_pull_request", { repository: "org/repo", number: 99, host: "github.com" });
+        seen["mcp no forge unlink"] = await request("unlink_pull_request", { url: "https://github.com/org/repo/pull/99" });
         seen["mcp no forge PR create"] = await request("pull_request_create", { title: "title", body: "body" });
         seen["mcp no forge PR review"] = await request("pull_request_review", {});
         seen["mcp no forge PR respond"] = await request("pull_request_respond", {});

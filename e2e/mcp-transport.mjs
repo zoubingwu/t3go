@@ -1,4 +1,5 @@
 // Shared with the OAuth differential so every transport request uses a genuinely issued token.
+import { linkToolNames } from "./github-mcp-link-tools.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { binaryRelease, firstFrame } from "./server-fixture.mjs";
@@ -58,6 +59,7 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
           "t3_thread_read",
           "t3_thread_send",
           "t3_queue",
+          ...linkToolNames,
           "list_thread_pull_requests",
           "pull_request_read",
           "pull_request_list",
@@ -68,7 +70,7 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
           "pull_request_merge",
         ].includes(t.name),
       );
-      assert.equal(data.result.tools.length, 14);
+      assert.equal(data.result.tools.length, 18);
     }
     for (const info of [data?.result?.serverInfo, data?.result?._meta?.[ns + "serverInfo"]]) {
       if (info) {
@@ -309,6 +311,16 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
   ]) {
     await project("pull_request_read", args);
     await modernCall("tools/call", { name: "pull_request_read", arguments: args }, { "mcp-name": "pull_request_read" });
+  }
+  for (const name of linkToolNames) {
+    const valid = name === "link_pull_requests" ? { urls: [" url "] }
+      : name === "unlink_pull_requests" ? { states: ["open"] }
+      : { repository: "org/repo", number: 1 };
+    for (const args of [{}, { extra: true }, { ...valid, threadId: "missing" },
+      { number: null, urls: null, states: null }, { ...valid, threadId: 4 }]) {
+      await project(name, args);
+      await modernCall("tools/call", { name, arguments: args }, { "mcp-name": name });
+    }
   }
   for (const args of [{}, {threadId:"missing"}, {cursor:" "}, {states:["merged",2],cursor:1}, {unknown:true}]) {
     await project("list_thread_pull_requests", args);
