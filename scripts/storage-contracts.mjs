@@ -386,7 +386,7 @@ for (const operation of [pullReadQueries.PullRequestFilesViewed, viewedMutation.
 const commentsInput = contracts.PullRequestThreadCommentsInput;
 roots.PullRequestThreadCommentsInput = describe(commentsInput.ast);
 addNullableRpcFields("PullRequestThreadCommentsInput", commentsInput.ast);
-const { ReviewThreadComments } = await import(path.join(source, "packages/source-control-github/src/server/pullRequestReviews.graphql.ts"));
+const { ReviewThreadComments, ReviewThreads, ReviewThreadPages, ReviewDismissals } = await import(path.join(source, "packages/source-control-github/src/server/pullRequestReviews.graphql.ts"));
 roots.GitHubReviewThreadComments = describe(ReviewThreadComments.result.ast);
 graphDocuments.ReviewThreadComments = ReviewThreadComments.document;
 roots.PullRequestPreview = describe(contracts.PullRequestPreview.ast);
@@ -428,6 +428,11 @@ roots.GitHubConditionalRuns = describe(S.Struct({
     ...Object.fromEntries(["name", "html_url", "status", "conclusion", "head_branch"].map(key => [key, S.optional(S.NullOr(S.String))])),
   })),
 }).ast);
+roots.PullRequestActivity = describe(contracts.PullRequestActivity.ast);
+for (const op of [pullReadQueries.PullRequestActivity, pullReadQueries.PullRequestCommitStats, ReviewThreads, ReviewThreadPages, ReviewDismissals]) {
+  roots["GitHub" + op.name] = describe(op.result.ast);
+  graphDocuments[op.name] = op.document;
+}
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

@@ -18,8 +18,8 @@ func githubActor(raw object) any {
 	return actor
 }
 
-func githubReactions(comment object, viewer string) []object {
-	reactions := []object{}
+func githubReactions(comment object, viewer string) []any {
+	reactions := []any{}
 	for _, v := range arrayField(comment, "reactionGroups") {
 		group := asObject(v)
 		content := strings.ToLower(strings.Trim(rawString(group, "content"), jsWhitespace))
@@ -31,7 +31,7 @@ func githubReactions(comment object, viewer string) []object {
 			continue
 		}
 		reactors := asObject(group["reactors"])
-		actors := []string{}
+		actors := []any{}
 		listed := 0
 		for _, v := range arrayField(reactors, "nodes") {
 			login, ok := githubText(asObject(v), "login").(string)
@@ -90,10 +90,8 @@ func githubThreadCommentPage(connection object, viewer string) (object, error) {
 		if id == nil {
 			return nil, fmt.Errorf("Failed to encode response for RPC %q: Expected a non-blank string\n  at [\"value\"][\"comments\"][%d][\"id\"]", "pullRequests.threadComments", len(comments))
 		}
-		comment := object{"id": id, "author": githubActor(asObject(raw["author"])), "body": raw["body"], "createdAt": raw["createdAt"], "editedAt": raw["lastEditedAt"], "url": githubText(raw, "url"), "reactions": githubReactions(raw, viewer)}
-		if url := githubText(asObject(raw["pullRequestReview"]), "url"); url != nil {
-			comment["reviewUrl"] = url
-		}
+		comment := githubThreadComment(raw, viewer)
+		comment["id"] = id
 		comments = append(comments, comment)
 	}
 	page := asObject(connection["pageInfo"])
@@ -102,4 +100,12 @@ func githubThreadCommentPage(connection object, viewer string) (object, error) {
 		cursor = githubText(page, "endCursor")
 	}
 	return object{"comments": comments, "hiddenCount": hidden, "nextCursor": cursor}, nil
+}
+
+func githubThreadComment(raw object, viewer string) object {
+	comment := object{"id": raw["id"], "author": githubActor(asObject(raw["author"])), "body": raw["body"], "createdAt": raw["createdAt"], "editedAt": raw["lastEditedAt"], "url": githubText(raw, "url"), "reactions": githubReactions(raw, viewer)}
+	if url := githubText(asObject(raw["pullRequestReview"]), "url"); url != nil {
+		comment["reviewUrl"] = url
+	}
+	return comment
 }

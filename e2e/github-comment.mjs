@@ -1,3 +1,4 @@
+import {activityCases, activityResponse} from "./github-activity-cases.mjs";
 import {detailCases, detailCore, detailResponse} from "./github-detail-cases.mjs";
 import { listCases, listResponse } from "./github-list-cases.mjs";
 import { filterCases, filterResponse } from "./github-filter-cases.mjs";
@@ -176,6 +177,7 @@ async function exercise(binary, peer) {
   const calls = [],
     seen = {};
   let listingMode = "";
+  let activityScenario = "";
   let mode = "",
     phase = "",
     gate,
@@ -223,6 +225,7 @@ async function exercise(binary, peer) {
       return;
     }
     if (
+      activityResponse(activityScenario, req, res, json) ||
       detailResponse(detailScenario, req, res, json) ||
       workflows.respond(req, res, json) ||
       actions.respond(res, json, req.url, req.headers) ||
@@ -1295,6 +1298,12 @@ async function exercise(binary, peer) {
           capture: captureWith(c), seen, repo, c, calls, block: blockStackRead,
           setScenario(value) { detailScenario = value; review.setScenario(value); },
         });
+      } finally { c.close(); }
+    }, env);
+    await withServer(binary, base, async (db, _get, session) => {
+      const c = await connect(session);
+      try {
+        await activityCases({c, db, session, calls, seen, block: blockStackRead, capture: captureWith(c), set: value => { activityScenario = value; }});
       } finally { c.close(); }
     }, env);
     return seen;

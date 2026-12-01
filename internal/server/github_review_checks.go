@@ -93,8 +93,10 @@ func reviewCoreErrors(errs []any) (missing, refused bool) {
 }
 
 func (r githubDiscussionRequest) readReviewCore(ctx context.Context, vars object) (object, error) {
-	const name, operation = "PullRequestCore", "getPullRequestDetail"
-	providerOp := r.detailOperation()
+	return r.readRequestedReviewers(ctx, vars, "PullRequestCore", "getPullRequestDetail", r.detailOperation())
+}
+
+func (r githubDiscussionRequest) readRequestedReviewers(ctx context.Context, vars object, name, operation, providerOp string) (object, error) {
 	shape := storageContracts.Roots["GitHubInt"]
 	if _, ok := decodeStoredShape(shape, vars["number"], ""); !ok {
 		message := settingShapeError(shape, vars["number"], "[\"number\"]").Error()
@@ -115,12 +117,12 @@ func (r githubDiscussionRequest) readReviewCore(ctx context.Context, vars object
 		result, f := r.apiRequest(ctx, "", body, githubHTTPOptions{typedGraphQL: true, quota: r.detailQuota(), status: &status})
 		if status == 200 && f != nil {
 			missing, refused := reviewCoreErrors(arrayField(result, "errors"))
-			if missing {
+			if missing && name == "PullRequestCore" {
 				if data, ok := decodeStoredShape(storageContracts.Roots["GitHub"+name], result["data"], ""); ok {
 					return asObject(data), nil
 				}
 			}
-			if refused && vars["requestedReviewers"] != 0 {
+			if (refused || missing && name != "PullRequestCore") && vars["requestedReviewers"] != 0 {
 				cache.put(key, "refused", 10*time.Minute)
 				vars["requestedReviewers"] = 0
 				continue
