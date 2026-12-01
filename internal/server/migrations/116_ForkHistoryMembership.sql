@@ -1,1 +1,0 @@
-ALTER TABLE orchestration_v2_projection_threads ADD COLUMN fork_run_ids_json TEXT;

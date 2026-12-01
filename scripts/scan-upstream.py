@@ -353,16 +353,10 @@ for m in matches(forge, r'import \* as (\w+) from "@t3tools/source-control-([^/]
         "已接入主机与账号发现、设备码登录、会话刷新、安装范围查询、星标读写、仓库查询、同步克隆、合并请求查询与编辑、评论与回复、解决讨论、表情回应、提交审阅、单个 PR 合并与生命周期操作、源分支更新与删除、工作流批准、堆叠 PR 合并及自动合并、显式刷新和写入后的刷新通知、本地与独立工作树检出和分支 PR 状态" if pr_checkout else "仅记录上游定义。当前版本的代码托管集成仅支持 GitHub",
     )
 migration = server / "persistence/Migrations.ts"
-for m in matches(migration, r'^  \[(\d+), "([^"]+)", Migration\d+\]'):
-    native = (ROOT / "internal/server/migrations" / f"{int(m[1]):03d}_{m[2]}.sql").is_file()
-    add(
-        "数据库迁移",
-        m[1] + " " + m[2],
-        PARTIAL if native else PENDING,
-        link(migration, m.start()),
-        "已接入 Go 升级路径，历史数据对照见兼容性验收记录" if native else "旧库逐版本升级；新库已有最终结构",
-    )
-assert len(sections["数据库迁移"]) == 119
+add(
+    "持久化格式", "statev2.sqlite", "同版兼容", link(migration),
+    "新库直接采用 0.1.13 最终结构；同版数据目录在两端切换后可继续读写",
+)
 
 # Include behavior with no transport registration, and group its upstream regression suites.
 tests = [p.relative_to(up) for p in (up / server).rglob("*.test.ts")]
@@ -440,7 +434,7 @@ if out.exists():
 lines = [
     "# T3 Code 0.1.13 后端功能与实现进度",
     "",
-    f"上游固定提交 `{PIN}`。功能分组和验收口径见[兼容性总表](compatibility.md)。扫描状态依据源码生成；在对应行的“实现进度与验收”列记录当前工作、已验证场景、提交和剩余差异。刷新扫描会保留该列。",
+    f"上游固定提交 `{PIN}`。实现目标为服务端对外接口和配套 CLI 的可观察行为兼容。代码托管仅支持 GitHub。按 HTTP、WebSocket、MCP、公开命令及 CLI 入口推进，在对应行记录实现、对照结果、提交和剩余差异。内部模块、事件、驱动和存储用于定位依赖。刷新扫描会保留验收记录。详见[兼容性总表](compatibility.md)。",
     "",
     "| 范围 | 项数 |",
     "|---|---:|",

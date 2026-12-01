@@ -149,7 +149,7 @@ func openStore(dir string) (_ *store, err error) {
 	if err != nil {
 		return nil, err
 	}
-	s.migrationHead, err = migrateStore(s.db)
+	s.migrationHead, err = initializeSchema(s.db, func(message string) { fmt.Fprintln(os.Stderr, message) })
 	if err != nil {
 		return nil, err
 	}

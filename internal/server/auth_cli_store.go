@@ -31,7 +31,7 @@ func cliSchemaReady(path string) (bool, error) {
 	if err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='effect_sql_migrations' AND type='table')").Scan(&present); err != nil || !present {
 		return false, err
 	}
-	head, _, err := databaseHistory(db)
+	head, err := databaseHead(db)
 	return head >= len(migrationNames)-1, err
 }
 
@@ -63,9 +63,9 @@ func prepareCLIAuthDB(dir string, quiet bool) error {
 		return err
 	}
 	defer db.Close()
-	if _, err = migrateWithProgress(db, func(msg string, first, last int) {
+	if _, err = initializeSchema(db, func(msg string) {
 		if !quiet {
-			logAuthMigration(msg, first, last)
+			logAuthMigration(msg)
 		}
 	}); err != nil {
 		return err
@@ -73,20 +73,18 @@ func prepareCLIAuthDB(dir string, quiet bool) error {
 	return resetPlannerStats(db)
 }
 
-func logAuthMigration(msg string, first, last int) {
+func logAuthMigration(msg string) {
 	fmt.Printf("[%s] INFO (#27): %s", time.Now().Format("15:04:05.000"), msg)
-	switch {
-	case msg == "Migrations ran successfully":
+	if msg == "Migrations ran successfully" {
+		last := len(migrationNames) - 1
 		var names []string
-		for n := first; n <= last && len(names) < 100; n++ {
+		for n := 1; n <= last && len(names) < 100; n++ {
 			names = append(names, fmt.Sprintf("'%d_%s'", n, migrationNames[n]))
 		}
-		if extra := last - first + 1 - len(names); extra > 0 {
+		if extra := last - len(names); extra > 0 {
 			names = append(names, fmt.Sprintf("... %d more items", extra))
 		}
 		fmt.Print(" {\n  migrations: [\n    " + strings.Join(names, ",\n    ") + "\n  ]\n}")
-	case strings.HasPrefix(msg, "Upgrading database"):
-		fmt.Printf(" { migration: '%d_%s', progress: '%s' }", first, migrationNames[first], strings.TrimSuffix(strings.TrimPrefix(msg, "Upgrading database ("), ")"))
 	}
 	fmt.Println()
 }
