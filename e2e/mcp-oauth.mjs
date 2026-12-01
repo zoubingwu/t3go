@@ -4,6 +4,7 @@ import http from "node:http";
 import { createHash, createHmac } from "node:crypto";
 import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
+import { queueChecks } from "./mcp-queue.mjs";
 import { outsideMerge, transportChecks } from "./mcp-transport.mjs";
 import { withServer } from "./server-fixture.mjs";
 
@@ -369,6 +370,8 @@ async function visit(binary, prior) {
       res.data.expires_in = 2592000;
       await redeem("spent " + level, code);
       records.push(["merge " + level, await outsideMerge(base, token)]);
+      if (["read-only", "approval-required", "full-access"].includes(level))
+        records.push(...(await queueChecks({ db, base, token, level })));
       if (level === "full-access") {
         const update = db.prepare("UPDATE auth_sessions SET scopes=? WHERE session_id=?");
         update.run("[]", claims.sid);

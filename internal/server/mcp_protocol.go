@@ -234,9 +234,9 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 		result["prompts"] = []any{}
 	case method == "tools/list":
 		if s.mcpForgeVisible(r.Context(), caller.thread) {
-			result["tools"] = mcpTools()
+			result["tools"] = mcpCatalogue(mcpTools(), stateless)
 		} else {
-			result["tools"] = mcpProjectTools()
+			result["tools"] = mcpCatalogue(mcpThreadTools(), stateless)
 		}
 	case method == "tools/call":
 		name, ok := params["name"].(string)
@@ -244,7 +244,7 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 			rpc.fail(200, -32602, "Invalid method parameters", "")
 			return
 		}
-		if name == "t3_project_list" || name == "t3_project_read" || name == "pull_request_merge" && s.mcpForgeVisible(r.Context(), caller.thread) {
+		if name == "t3_queue" || name == "t3_project_list" || name == "t3_project_read" || name == "pull_request_merge" && s.mcpForgeVisible(r.Context(), caller.thread) {
 			args := asObject(params["arguments"])
 			if _, present := params["arguments"]; present && args == nil {
 				rpc.fail(200, -32602, "Invalid method parameters", "")
@@ -253,6 +253,8 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 			var issue string
 			if invalid := mcpToolArguments(name, args, body); invalid != "" {
 				issue = "Invalid parameters for tool '" + name + "': " + invalid
+			} else if name == "t3_queue" {
+				result = s.mcpQueue(r.Context(), args, caller)
 			} else if name == "pull_request_merge" {
 				result = s.mcpMerge(r.Context(), args, caller)
 			} else {

@@ -72,9 +72,7 @@ func (c *socket) editSignOutAllowed(f rpcFrame) (bool, error) {
 	if err != nil || replay {
 		return replay, err
 	}
-	rows, err := storedObjects(c.db, "OrchestrationV2ConversationMessageJson", `SELECT m.payload_json FROM orchestration_v2_projection_runs r
- JOIN orchestration_v2_projection_messages m ON m.thread_id=r.thread_id AND m.message_id=json_extract(r.payload_json,'$.userMessageId')
- WHERE r.thread_id=? AND r.run_id=? AND r.status='queued'`, f.Payload["threadId"], f.Payload["runId"])
+	rows, err := queuedSignOutMessages(c.db, f.Payload["threadId"], f.Payload["runId"])
 	if err != nil {
 		return false, err
 	}
@@ -83,6 +81,12 @@ func (c *socket) editSignOutAllowed(f rpcFrame) (bool, error) {
 	}
 	f.Payload["attachments"] = rows[0]["attachments"]
 	return true, nil
+}
+
+func queuedSignOutMessages(q queryer, thread, run any) ([]object, error) {
+	return storedObjects(q, "OrchestrationV2ConversationMessageJson", `SELECT m.payload_json FROM orchestration_v2_projection_runs r
+ JOIN orchestration_v2_projection_messages m ON m.thread_id=r.thread_id AND m.message_id=json_extract(r.payload_json,'$.userMessageId')
+ WHERE r.thread_id=? AND r.run_id=? AND r.status='queued'`, thread, run)
 }
 
 func (c sidebarCommand) enqueueAttachmentCleanup(tx *sql.Tx) error {

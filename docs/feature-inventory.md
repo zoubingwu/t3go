@@ -466,7 +466,7 @@
 | `t3_theme_read` | 待移植 | theme | [tools.ts L27](https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/apps/server/src/mcp/toolkits/theme/tools.ts#L27) |
 | `t3_theme_set` | 待移植 | theme | [tools.ts L55](https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/apps/server/src/mcp/toolkits/theme/tools.ts#L55) |
 | `t3_thread_organize` | 待移植 | thread | [tools.ts L34](https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/apps/server/src/mcp/toolkits/thread/tools.ts#L34) |
-| `t3_queue` | 待移植 | thread | [tools.ts L85](https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/apps/server/src/mcp/toolkits/thread/tools.ts#L85) |
+| `t3_queue` | 部分实现 | thread | [tools.ts L85](https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/apps/server/src/mcp/toolkits/thread/tools.ts#L85) |
 | `t3_pending_request` | 待移植 | thread | [tools.ts L130](https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/apps/server/src/mcp/toolkits/thread/tools.ts#L130) |
 | `t3_thread_configure` | 待移植 | thread | [tools.ts L156](https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/apps/server/src/mcp/toolkits/thread/tools.ts#L156) |
 | `t3_thread_transfer` | 待移植 | thread | [tools.ts L169](https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/apps/server/src/mcp/toolkits/thread/tools.ts#L169) |

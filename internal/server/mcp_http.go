@@ -17,7 +17,8 @@ func mcpBearer(r *http.Request) string {
 
 type mcpCaller struct {
 	claims
-	label, thread string
+	label, thread               string
+	limitMode, limitInteraction string
 }
 
 func (s *Server) mcpSession(r *http.Request, token string) (mcpCaller, string, bool) {
@@ -99,6 +100,7 @@ func (s *Server) mcpHTTP(w http.ResponseWriter, r *http.Request) {
 			response(w, 400, object{"error": "invalid_mode_limit", "message": "T3-Mode-Limit must be <runtimeMode>/<interactionMode>, e.g. auto/default."})
 			return
 		}
+		c.limitMode, c.limitInteraction = mode, interaction
 	}
 	if c.Peer == 1 {
 		settings, err := readSettingsData(s.settingsPath())

@@ -193,7 +193,8 @@ for verb, route, path, pos, detail in sorted(routes):
     add("HTTP 与升级路由", verb + " " + route, status, link(path, pos), detail)
 
 mcp_tools = {tool["name"] for tool in json.loads((ROOT / "internal/server/mcp_project_tools.json").read_text())}
-mcp_tools.add(json.loads((ROOT / "internal/server/mcp_merge_tool.json").read_text())["name"])
+for schema in (ROOT / "internal/server").glob("mcp_*_tool.json"):
+    mcp_tools.add(json.loads(schema.read_text())["name"])
 tool_count = 0
 for path in production:
     if server / "mcp/toolkits" not in path.parents:

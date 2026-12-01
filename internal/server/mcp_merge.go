@@ -22,7 +22,7 @@ var mcpTools = sync.OnceValue(func() []object {
 	if err := json.Unmarshal(mcpMergeSchema, &merge); err != nil {
 		panic(err)
 	}
-	return append(slices.Clone(mcpProjectTools()), merge)
+	return append(slices.Clone(mcpThreadTools()), merge)
 })
 
 func mcpTextError(message string) object {
@@ -128,16 +128,20 @@ func (s *Server) mcpCallingThread(ctx context.Context, id string) (object, error
 	return rows[0], tx.Commit()
 }
 
+func liveMcpThread(thread object) bool {
+	background := slices.ContainsFunc(arrayField(thread, "pendingBackgroundTasks"), func(v any) bool {
+		t := asObject(v)
+		return t["kind"] == "subagent" && t["providerInstanceId"] == "codex"
+	})
+	return thread["archivedAt"] == nil && thread["providerInstanceId"] == "codex" && (thread["activeRunId"] != nil || background)
+}
+
 func (s *Server) mcpThreadMerge(ctx context.Context, args object, threadID string) object {
 	thread, err := s.mcpCallingThread(ctx, threadID)
 	if err != nil {
 		return mcpTextError("The operation could not be completed.")
 	}
-	background := slices.ContainsFunc(arrayField(thread, "pendingBackgroundTasks"), func(v any) bool {
-		t := asObject(v)
-		return t["kind"] == "subagent" && t["providerInstanceId"] == "codex"
-	})
-	if thread["archivedAt"] != nil || thread["providerInstanceId"] != "codex" || (thread["activeRunId"] == nil && !background) {
+	if !liveMcpThread(thread) {
 		return mcpTextError("The calling provider no longer owns an active thread run.")
 	}
 	if link := asObject(thread["linkOrigin"]); link != nil && link["access"] != "full-access" {

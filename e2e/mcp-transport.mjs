@@ -50,9 +50,9 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
     }
     if (data?.result?.tools) {
       data.result.tools = data.result.tools.filter((t) =>
-        ["t3_project_read", "t3_project_list", "pull_request_merge"].includes(t.name),
+        ["t3_project_read", "t3_project_list", "t3_queue", "pull_request_merge"].includes(t.name),
       );
-      assert.equal(data.result.tools.length, 3);
+      assert.equal(data.result.tools.length, 4);
     }
     for (const info of [data?.result?.serverInfo, data?.result?._meta?.[ns + "serverInfo"]]) {
       if (info) {
@@ -232,6 +232,13 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
       rpc("tools/call", { name, arguments: args }),
       session,
     );
+  for (const args of [
+    { action: "list" },
+    { action: "list", threadId: "missing" },
+    { action: "cancel" },
+    { action: "unknown" },
+  ])
+    await project("t3_queue", args);
   for (const args of [
     {},
     { number: -1 },

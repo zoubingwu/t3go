@@ -14,6 +14,7 @@ type sidebarCommand struct {
 	control        *runControl
 	provider       *providerCommand
 	rollback       *rollbackCommand
+	mcp            *queueCaller
 }
 
 func (c sidebarCommand) dispatchCause(reason any) object {
@@ -162,7 +163,11 @@ func (c sidebarCommand) changes(tx *sql.Tx, input object, ts string) ([]threadCh
 }
 
 func (s *Server) changeThreadSidebar(input object) (object, error) {
-	c := sidebarCommand{id: rawString(input, "commandId"), op: rawString(input, "type"), thread: rawString(input, "threadId")}
+	return s.changeThreadAs(input, nil)
+}
+
+func (s *Server) changeThreadAs(input object, caller *queueCaller) (object, error) {
+	c := sidebarCommand{id: rawString(input, "commandId"), op: rawString(input, "type"), thread: rawString(input, "threadId"), mcp: caller}
 	if c.op == "thread.stop" || c.op == "run.interrupt" || c.op == "subagent.stop" {
 		c.control = &runControl{}
 	}
@@ -276,6 +281,11 @@ func (s *Server) planAndCommitSidebar(conn *sql.Conn, c sidebarCommand, input ob
 		return nil, false, c.failure(c.dispatchCause(cause), databaseErrorDetail(err))
 	}
 	defer tx.Rollback()
+	if c.mcp != nil {
+		if err := c.mcp.checkWrite(tx, input); err != nil {
+			return nil, false, err
+		}
+	}
 	if rejection != nil {
 		result, err := c.reject(tx, ts, seq, asObject(rejection.value["cause"]), rawString(rejection.value, "detail"))
 		return result, false, err

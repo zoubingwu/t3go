@@ -117,6 +117,9 @@ func mcpToolArguments(name string, args object, body []byte) string {
 	keys := []string{"environmentId", "cursor", "limit"}
 	required := ""
 	switch name {
+	case "t3_queue":
+		required = "action"
+		keys = strings.Fields("action environmentId threadId queuedRunId text beforeRunId targetRunId cursor limit")
 	case "t3_project_read":
 		required = "projectId"
 		keys = []string{"environmentId", required}
@@ -181,6 +184,17 @@ func mcpToolArguments(name string, args object, body []byte) string {
 		case k == "auto" || k == "stack":
 			if _, ok := value.(bool); !ok {
 				message = "Expected boolean | null"
+			}
+		case k == "action":
+			v, _ := value.(string)
+			if !slices.Contains(strings.Fields("list read edit cancel reorder promote_to_steer"), v) {
+				message = `Expected "list" | "read" | "edit" | "cancel" | "reorder" | "promote_to_steer"`
+			}
+		case k == "text":
+			if v, ok := value.(string); !ok {
+				message = "Expected string | null"
+			} else if jsLength(v) > 100000 {
+				message = "Expected a value with a length of at most 100000"
 			}
 		case k == "method":
 			v, ok := value.(string)
