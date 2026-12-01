@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { until } from "./server-fixture.mjs";
 
 const at = "2026-07-01T00:00:00Z";
 const sha = "abcdef1234567890abcdef1234567890abcdef12";
@@ -107,7 +108,60 @@ export function detailCore(repo) {
 }
 
 export function detailResponse(scenario, req, res, json) {
-  if (scenario !== "detailRich") return false;
+  const conditional = scenario.startsWith("validators");
+  if (!conditional && scenario !== "detailRich") return false;
+  const u = new URL(req.url, "http://fixture");
+  if (
+    conditional &&
+    json == null &&
+    (u.pathname.includes("/pulls/") ||
+      u.pathname.includes("/commits/") ||
+      (u.searchParams.get("event") === "pull_request" &&
+        !u.searchParams.has("status")))
+  ) {
+    const head = u.pathname.includes("/pulls/");
+    const runs = u.pathname.endsWith("/actions/runs");
+    const status = u.pathname.endsWith("/status");
+    const unsupported = head && scenario === "validators unsupported";
+    const broken = head && scenario === "validators invalid head";
+    const tag =
+      '"' +
+      u.pathname +
+      " " +
+      (u.searchParams.get("page") ?? "") +
+      (scenario === "validators changed" && status ? " new" : "") +
+      '"';
+    if (!broken && !unsupported && req.headers["if-none-match"] === tag) {
+      res.writeHead(304);
+      res.end();
+      return true;
+    }
+    const headers = { "content-type": "application/json", etag: tag };
+    const first = runs && u.searchParams.get("page") === "1";
+    if (first) headers.link = '<https://api.github.com/page2>; rel="next"';
+    res.writeHead(unsupported ? 405 : 200, headers);
+    const gated = {
+      id: 83,
+      conclusion: "action_required",
+      head_branch: "feature",
+      name: "known approval",
+      pull_requests: [{ number: 7371 }],
+    };
+    const data = head
+      ? {
+          head: { sha: broken ? "bad" : sha, repo: null },
+          base: { repo: { id: 4 } },
+        }
+      : runs
+        ? {
+            workflow_runs: first
+              ? [{ ...gated, id: 84, head_branch: "other" }]
+              : [gated],
+          }
+        : {};
+    res.end(JSON.stringify(data));
+    return true;
+  }
   const op = json?.operationName;
   const send = (v) => {
     res.writeHead(200, {
@@ -187,7 +241,15 @@ export function detailResponse(scenario, req, res, json) {
   return false;
 }
 
-export async function detailCases({ capture, seen, setScenario, repo, c }) {
+export async function detailCases({
+  capture,
+  seen,
+  setScenario,
+  repo,
+  c,
+  block,
+  calls,
+}) {
   const read = async (label, number, method = "detail", fields = {}) => {
     const result = await capture(
       "detail " + label,
@@ -274,6 +336,93 @@ export async function detailCases({ capture, seen, setScenario, repo, c }) {
     });
     assert.equal(invalidated._tag, "Success");
     observed(await read("after invalidation", 7501));
+    const pin = { host: "github.com", expectedAccountId: "1" };
+    const force = async (number) => {
+      const result = await c.call("pullRequests.invalidate", {
+        reference: { projectId: "local", repository: "Org/Repo", number },
+      });
+      assert.equal(result._tag, "Success");
+    };
+    const validated = async (label, number, scenario) => {
+      setScenario(scenario);
+      await force(number);
+      const v = await read(label, number, "checks", pin);
+      if (v) observed(v);
+      return v;
+    };
+    const fresh = await validated("pinned first", 7371, "validators");
+    assert.equal(fresh.checks.at(-1).name, "known approval");
+    const next = await validated("pinned unchanged", 7371, "validators");
+    assert.deepEqual(fresh, next);
+    assert.equal(
+      seen["detail pinned unchanged"].calls.some(
+        ([op]) => op === "PullRequestCore",
+      ),
+      false,
+    );
+    const changed = await validated(
+      "pinned changed",
+      7371,
+      "validators changed",
+    );
+    assert.deepEqual(fresh, changed);
+    assert.equal(
+      seen["detail pinned changed"].calls.some(
+        ([op]) => op === "PullRequestCore",
+      ),
+      true,
+    );
+    await validated("pinned invalid head", 7502, "validators invalid head");
+    await validated("pinned unsupported", 7503, "validators unsupported");
+    await validated("pinned fallback remembered", 7503, "validators");
+    assert.equal(
+      seen["detail pinned fallback remembered"].calls.some(([path]) =>
+        path.endsWith("/pulls/7503"),
+      ),
+      false,
+    );
+    setScenario("");
+    for (const method of ["detail", "checks"]) {
+      const base = {
+        projectId: "local",
+        repository: "Org/Repo",
+        number: method === "detail" ? 7504 : 7505,
+      };
+      await read(method + " wrong project", base.number, method, {
+        projectId: "missing",
+      });
+      await read(method + " wrong account", base.number, method, {
+        host: "github.com",
+        expectedAccountId: "wrong",
+      });
+      await block("PullRequestCore", async (entered, release) => {
+        const start = calls.length;
+        const fetch = () => c.call("pullRequests." + method, base);
+        const a = fetch();
+        await entered;
+        const b = fetch();
+        release();
+        const [one, two] = await Promise.all([a, b]);
+        assert.deepEqual(one, two);
+        assert.equal(one._tag, "Success");
+        seen["detail concurrent " + method] = calls
+          .slice(start)
+          .map(([op]) => op);
+        assert.deepEqual(seen["detail concurrent " + method], [
+          "PullRequestCore",
+        ]);
+      });
+      base.number += 10;
+      await block("PullRequestCore", async (entered, release) => {
+        const stream = c.stream("pullRequests." + method, base);
+        await entered;
+        stream.stop();
+        await until(() => stream.exit(), "interrupt " + method);
+        seen["detail cancel " + method] = stream.exit().cause[0]._tag;
+        release();
+      });
+      observed(await read("retry " + method, base.number, method));
+    }
   } finally {
     setScenario("");
   }

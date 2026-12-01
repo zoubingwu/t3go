@@ -196,6 +196,7 @@ async function exercise(binary, peer) {
       for (const [k, v] of Object.entries(quotaHeaders)) res.setHeader(k, v);
     const call = [op, token, json];
     if (
+      (detailScenario.startsWith("validators") && req.url.startsWith("/repos/")) ||
       req.url.includes("/merge-async") ||
       req.url.includes("/stacks?") ||
       req.url.endsWith("/approve") ||
@@ -225,7 +226,10 @@ async function exercise(binary, peer) {
       detailResponse(detailScenario, req, res, json) ||
       workflows.respond(req, res, json) ||
       actions.respond(res, json, req.url, req.headers) ||
-      review.respond(req, res, json, (repo) => { workflows.core(repo); if (detailScenario === "detailRich") detailCore(repo); })
+      review.respond(req, res, json, (repo) => {
+        workflows.core(repo);
+        if (detailScenario === "detailRich" || detailScenario.startsWith("validators")) detailCore(repo);
+      })
     )
       return;
     if (req.url === "/user/installations?per_page=100&page=1") {
@@ -1284,12 +1288,15 @@ async function exercise(binary, peer) {
         c.close();
       }
     }, env);
-    await withServer(binary,base,async(_db,_get,session)=>{
-      const c=await connect(session);
+    await withServer(binary, base, async (_db, _get, session) => {
+      const c = await connect(session);
       try {
-        await detailCases({capture:captureWith(c),seen,repo,c,setScenario:s=>{detailScenario=s;review.setScenario(s)}});
+        await detailCases({
+          capture: captureWith(c), seen, repo, c, calls, block: blockStackRead,
+          setScenario(value) { detailScenario = value; review.setScenario(value); },
+        });
       } finally { c.close(); }
-    },env);
+    }, env);
     return seen;
   } finally {
     api.closeAllConnections();

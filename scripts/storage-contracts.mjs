@@ -422,6 +422,12 @@ const { ListPullRequestsResult } = await import(path.join(source, "apps/server/s
 roots["peer-result:pull_request_list"] = describe(ListPullRequestsResult.ast);
 roots.PullRequestDetail = describe(contracts.PullRequestDetail.ast);
 roots.PullRequestChecks = describe(contracts.PullRequestChecks.ast);
+roots.GitHubConditionalRuns = describe(S.Struct({
+  workflow_runs: S.Array(S.Struct({
+    id: S.Int, pull_requests: S.optional(S.Array(S.Struct({ number: S.Int }))),
+    ...Object.fromEntries(["name", "html_url", "status", "conclusion", "head_branch"].map(key => [key, S.optional(S.NullOr(S.String))])),
+  })),
+}).ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

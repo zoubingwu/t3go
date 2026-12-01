@@ -75,6 +75,18 @@ func (r githubDiscussionRequest) approvalRuns(ctx context.Context, ref object, h
 	path := githubRepoPath(ref) + "/actions/runs?head_sha=" + formEncode(head.sha) + "&branch=" + formEncode(head.branch) + "&event=pull_request&status=action_required&per_page=100"
 	var rows []any
 	err := reviewParallel(ctx, func(ctx context.Context) error { return r.approvalHeads(ctx, ref, head) }, func(ctx context.Context) error {
+		if known := r.knownRuns; known != nil && known.sha == head.sha {
+			for _, v := range known.rows {
+				run := asObject(v)
+				if (run["status"] == "action_required" || run["conclusion"] == "action_required") && run["head_branch"] == head.branch {
+					rows = append(rows, run)
+				}
+			}
+			if len(rows) > workflowApprovalLimit {
+				return r.approvalError("GitHubWorkflowApprovalRefusedError", "GitHub returned more than 1000 workflow runs awaiting approval.")
+			}
+			return nil
+		}
 		for page := 1; ; page++ {
 			value, f := r.apiRequest(ctx, fmt.Sprintf("%s&page=%d", path, page), nil, githubHTTPOptions{quota: r.detailQuota(), internalRead: true})
 			if f != nil {

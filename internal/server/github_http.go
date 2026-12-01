@@ -39,6 +39,7 @@ type githubClient struct {
 	comments         githubComments
 	refusedReviewers readCacheEntries
 	workflowEtags    readCacheEntries
+	checkValidators  pullReadMemoryCache[string, *checkValidators]
 	quota            githubQuota
 	coverage         githubCoverageCache
 	identities       githubIdentityCache
@@ -133,6 +134,7 @@ type githubHTTPOptions struct {
 	statusOnly   bool
 	quota        githubQuotaUse
 	typedGraphQL bool
+	conditional  *checkRESTResponse
 	ifNoneMatch  string
 	etag         *string
 }
@@ -273,6 +275,11 @@ func (s *Server) githubSend(ctx context.Context, host, token, path string, body 
 		if details := githubRestErrors(info); len(details) > 0 {
 			return nil, githubError("GitHubApiResponseError", "GitHub returned an error: "+strings.Join(details, "; "))
 		}
+	}
+	if opts.conditional != nil && code >= 200 && code < 300 && e == nil {
+		opts.conditional.next = strings.Contains(res.Header.Get("Link"), `rel="next"`)
+		opts.conditional.truncated = len(raw) > limit
+		return value, nil
 	}
 	if opts.statusOnly && code >= 200 && code < 300 && e == nil {
 		return nil, nil

@@ -26,7 +26,7 @@ func (s *Server) pullChecks(ctx context.Context, input object) (object, error) {
 	}
 	key, _ := r.memoryCacheKey(input)
 	out, err := s.pullRevisions.checks.get(ctx, key, 128, func() (object, time.Duration, error) {
-		_, checks, err := r.coreChecks(ctx, input["number"])
+		checks, err := r.readChecks(ctx, input["number"])
 		if err != nil {
 			return nil, 0, err
 		}

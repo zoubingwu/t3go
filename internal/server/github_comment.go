@@ -57,6 +57,7 @@ func prGraphReadError(operation, query, phase, detail string) *githubFailure {
 }
 
 type githubDiscussionRequest struct {
+	knownRuns      *knownWorkflowRuns
 	detailProvider string
 	server         *Server
 	route          githubProjectRoute
