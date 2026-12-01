@@ -155,15 +155,18 @@ func (s *Server) mcpPost(w http.ResponseWriter, r *http.Request, caller mcpCalle
 		rpc.unsupported(ver)
 		return
 	}
+	var session *legacyMCPSession
 	if stateless && parseErr == nil {
 		if !rpc.admitStateless(r, params, method, isRPC && !hasID && method == "notifications/cancelled") {
 			return
 		}
 	} else if hasSession && !stateless {
-		if _, ok := s.mcpSessions.Load(r.Header.Get("Mcp-Session-Id")); !ok {
+		v, ok := s.mcpSessions.Load(r.Header.Get("Mcp-Session-Id"))
+		if !ok {
 			w.WriteHeader(404)
 			return
 		}
+		session = v.(*legacyMCPSession)
 	}
 	if !stateless && !init && unknownVersion {
 		rpc.unsupported(ver)
@@ -192,15 +195,18 @@ func (s *Server) mcpPost(w http.ResponseWriter, r *http.Request, caller mcpCalle
 	if !stateless && hasSession && request {
 		w.Header().Set("Mcp-Protocol-Version", mcpLegacy)
 	}
+	if isResponse && validID && session != nil {
+		session.answer(r, id, asObject(msg["result"]))
+	}
 	if !request || !hasID {
 		w.Header().Set("Content-Type", "application/json")
 		httpbody.Bytes(w, 202, nil)
 		return
 	}
-	s.mcpDispatch(rpc, r, method, params, stateless, body, caller)
+	s.mcpDispatch(rpc, r, method, params, stateless, body, caller, session)
 }
 
-func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params object, stateless bool, body []byte, caller mcpCaller) {
+func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params object, stateless bool, body []byte, caller mcpCaller, session *legacyMCPSession) {
 	info := object{"name": "T3 Code", "version": s.Version}
 	caps := object{"logging": object{}, "completions": object{}, "tools": object{"listChanged": true}}
 	result := object{}
@@ -217,7 +223,7 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 			return
 		}
 		id := uuid.NewString()
-		s.mcpSessions.Store(id, struct{}{})
+		s.mcpSessions.Store(id, &legacyMCPSession{form: supportsMCPForm(asObject(params["capabilities"])), done: make(chan struct{})})
 		rpc.w.Header().Set("Mcp-Session-Id", id)
 		rpc.w.Header().Set("Mcp-Protocol-Version", mcpLegacy)
 		result = object{"protocolVersion": mcpLegacy, "capabilities": caps, "serverInfo": info}
@@ -274,7 +280,21 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 			} else if name == "pull_request_list" {
 				result = s.mcpPullList(r.Context(), args, caller)
 			} else if mcpForgeWriteTool(name) {
+				if name == "pull_request_create" && stateless {
+					caller.hookForm = supportsMCPForm(asObject(asObject(params["_meta"])[mcpMeta+"clientCapabilities"]))
+					if state, ok := params["requestState"].(string); ok {
+						caller.hookState = state
+						caller.hookReply = rawString(asObject(asObject(params["inputResponses"])["push-hooks"]), "action")
+					}
+				}
+				if session != nil {
+					caller.hookForm = session.form
+				}
 				result = s.mcpPullWrite(r.Context(), name, args, caller)
+				if session != nil && result["resultType"] == "input_required" {
+					s.legacyPullElicitation(rpc, r, session, caller, args, result)
+					return
+				}
 			} else {
 				result, issue = s.mcpReadCall(r.Context(), caller, name, args)
 			}
@@ -304,7 +324,9 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 	}
 	if stateless {
 		result["_meta"] = object{mcpMeta + "serverInfo": info}
-		result["resultType"] = "complete"
+		if result["resultType"] == nil {
+			result["resultType"] = "complete"
+		}
 		if method != "tools/call" {
 			result["ttlMs"] = 0
 			result["cacheScope"] = "private"

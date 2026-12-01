@@ -60,13 +60,14 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
           "t3_queue",
           "pull_request_read",
           "pull_request_list",
+          "pull_request_create",
           "pull_request_update",
           "pull_request_respond",
           "pull_request_review",
           "pull_request_merge",
         ].includes(t.name),
       );
-      assert.equal(data.result.tools.length, 12);
+      assert.equal(data.result.tools.length, 13);
     }
     for (const info of [data?.result?.serverInfo, data?.result?._meta?.[ns + "serverInfo"]]) {
       if (info) {
@@ -307,6 +308,10 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
   ]) {
     await project("pull_request_read", args);
     await modernCall("tools/call", { name: "pull_request_read", arguments: args }, { "mcp-name": "pull_request_read" });
+  }
+  for (const args of [{}, { title: " sample ", body: "" }, { title: 2, body: null, private: 1 }, { extra: true }]) {
+    await project("pull_request_create", args);
+    await modernCall("tools/call", { name: "pull_request_create", arguments: args }, { "mcp-name": "pull_request_create" });
   }
   for (const args of [{}, { title: "sample" }, { body: "  " }, { extra: true }, { state: "merged", addLabels: [] }]) {
     await project("pull_request_update", args);

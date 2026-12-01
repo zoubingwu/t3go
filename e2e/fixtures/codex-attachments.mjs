@@ -1,5 +1,5 @@
 import readline from "node:readline";
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
 if (process.argv.includes("--version")) {
@@ -18,7 +18,10 @@ let rejectedSteer = false;
 let clientInfo;
 for await (const line of readline.createInterface({ input: process.stdin })) {
   const { method, id, params } = JSON.parse(line);
-  if (!method) continue;
+  if (!method) {
+    if (id === "fixture-hook" && process.env.T3GO_FIXTURE_GATE) writeFileSync(process.env.T3GO_FIXTURE_GATE+"-hook-answer", line);
+    continue;
+  }
   if (method === "initialize") clientInfo = params.clientInfo;
   if (method === "thread/start" && process.env.T3GO_INSTANCE) {
     appendFileSync(log, JSON.stringify(["fixture/launch", {
@@ -158,7 +161,18 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
       emit({ method: "turn/started", params: { threadId, turn } });
       const second = params.input?.some((item) => item.text === "second prompt" || item.text === "peer prompt" || (process.env.T3GO_FIXTURE_NEXT_TEXT && item.text?.endsWith(process.env.T3GO_FIXTURE_NEXT_TEXT)));
       const gate = (second && process.env.T3GO_FIXTURE_NEXT_GATE) || process.env.T3GO_FIXTURE_GATE;
-      while (gate && !existsSync(gate)) await delay(15);
+      const hookQuestion = gate + "-ask-hook";
+      while (gate && !existsSync(gate)) {
+        if (existsSync(hookQuestion)) {
+          const message = JSON.parse(readFileSync(hookQuestion, "utf8"));
+          unlinkSync(hookQuestion);
+          emit({ id: "fixture-hook", method: "mcpServer/elicitation/request", params: {
+            threadId, turnId: turn.id, serverName: "t3-code", mode: "form", message,
+            requestedSchema: { type: "object", properties: {} },
+          } });
+        }
+        await delay(15);
+      }
       if (process.env.T3GO_FIXTURE_REPORT && params.input?.some(item => item.text?.endsWith(process.env.T3GO_FIXTURE_REPORT))) {
         const item = { type: "agentMessage", id: randomUUID(), text: "Review complete.", phase: "final_answer" };
         emit({ method: "item/started", params: { threadId, turnId: turn.id, startedAtMs: Date.now(), item: { ...item, text: "" } } });

@@ -153,6 +153,7 @@ func gitRun(ctx context.Context, cwd string, timeout time.Duration, args ...stri
 }
 
 type gitOptions struct {
+	unsetEnv               []string
 	stdoutLine, stderrLine func(string)
 	limit                  int
 	stdin                  string
@@ -187,7 +188,11 @@ func gitProcess(ctx context.Context, dir string, timeout time.Duration, options 
 	if options.worktreeProcess {
 		isolateWorktreeProcess(cmd)
 	}
-	cmd.Env = append(serverGitEnvironment(options.config...), options.env...)
+	cmd.Env = serverGitEnvironment(options.config...)
+	if len(options.unsetEnv) > 0 {
+		cmd.Env = slices.DeleteFunc(cmd.Env, func(e string) bool { key, _, _ := strings.Cut(e, "="); return slices.Contains(options.unsetEnv, key) })
+	}
+	cmd.Env = append(cmd.Env, options.env...)
 	if options.stdin != "" {
 		cmd.Stdin = strings.NewReader(options.stdin)
 	}

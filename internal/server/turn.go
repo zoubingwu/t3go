@@ -911,6 +911,12 @@ func (t *turn) executeAttempt(ctx context.Context, client *codex.Client, native 
 			return nil
 		}
 		if len(f.ID) > 0 {
+			if f.Method == "mcpServer/elicitation/request" {
+				if rawString(f.Params, "threadId") != native || f.Params["turnId"] != nil && f.Params["turnId"] != asObject(t.providerTurn["nativeTurnRef"])["nativeId"] {
+					return client.Reply(f, object{"action": "cancel"})
+				}
+				return t.approval(ctx, client, f)
+			}
 			if strings.HasSuffix(f.Method, "/requestApproval") {
 				return t.approval(ctx, client, f)
 			}

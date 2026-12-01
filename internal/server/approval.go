@@ -45,14 +45,29 @@ func (s *Server) answer(cmd object) (object, error) {
 	return object{"sequence": seq}, e
 }
 func (t *turn) approval(ctx context.Context, client *codex.Client, f codex.Frame) error {
+	thread := str(t.thread, "id")
+	var hook pushHookApproval
+	elicit := f.Method == "mcpServer/elicitation/request"
+	if elicit {
+		name := rawString(f.Params, "serverName")
+		if (name != "t3-code" && name != "t3-code-direct") || f.Params["mode"] != "form" {
+			return client.Reply(f, object{"action": "cancel"})
+		}
+		var ok bool
+		hook, ok = t.s.mcpThreads.findHook(thread, rawString(f.Params, "message"))
+		if !ok {
+			return client.Reply(f, object{"action": "cancel"})
+		}
+	}
 	kind := "command"
 	if f.Method == "item/fileChange/requestApproval" {
 		kind = "file-change"
+	} else if elicit {
+		kind = "mcp-elicitation"
 	} else if f.Method != "item/commandExecution/requestApproval" {
 		return fmt.Errorf("unsupported Codex approval %q", f.Method)
 	}
 	id, node, itemID := uuid.NewString(), uuid.NewString(), uuid.NewString()
-	thread := str(t.thread, "id")
 	ts := now()
 	req := object{"id": id, "nodeId": node, "providerTurnId": nil, "nativeRequestRef": object{"driver": "codex", "nativeId": string(f.ID), "strength": "strong"}, "kind": kind, "status": "pending", "createdAt": ts, "resolvedAt": nil, "responseCapability": object{"type": "live", "providerSessionId": t.run["id"]}}
 	item := object{"id": itemID, "threadId": thread, "runId": t.run["id"], "nodeId": node, "providerThreadId": t.run["providerThreadId"], "providerTurnId": nil, "nativeItemRef": nil, "parentItemId": nil, "status": "waiting", "type": "approval_request", "title": nil, "startedAt": ts, "completedAt": nil, "updatedAt": ts, "requestId": id, "requestKind": kind}
@@ -61,6 +76,23 @@ func (t *turn) approval(ctx context.Context, client *codex.Client, f codex.Frame
 	}
 	if cmd := str(f.Params, "command"); cmd != "" {
 		item["prompt"] = cmd
+	}
+	if elicit {
+		nativeRef := object{"driver": "codex", "nativeId": "mcp-elicitation:" + rawString(f.Params, "serverName"), "strength": "strong"}
+		req["nativeRequestRef"], item["nativeItemRef"] = nativeRef, nativeRef
+		item["prompt"], item["pushHooks"] = hook.message, hook.hooks
+		item["options"] = []object{{"decision": "cancel", "label": "Cancel"}, {"decision": "decline", "label": "Decline"}, {"decision": "accept", "label": "Approve"}}
+	}
+	reply := func(decision string) error {
+		if !elicit {
+			return client.Reply(f, object{"decision": decision})
+		}
+		accepted := decision == "accept" || decision == "acceptForSession"
+		t.s.mcpThreads.decideHook(thread, hook.message, accepted)
+		if accepted {
+			return client.Reply(f, object{"action": "accept", "content": object{}})
+		}
+		return client.Reply(f, object{"action": decision})
 	}
 	a := &approval{thread: thread, answers: make(chan approvalAnswer), closed: make(chan struct{})}
 	t.s.mu.Lock()
@@ -104,7 +136,7 @@ func (t *turn) approval(ctx context.Context, client *codex.Client, f codex.Frame
 		if err := save("cancelled", ""); err != nil {
 			return err
 		}
-		return client.Reply(f, object{"decision": "cancel"})
+		return reply("cancel")
 	case <-ctx.Done():
 		req["resolvedAt"] = now()
 		item["status"] = "cancelled"
@@ -120,7 +152,7 @@ func (t *turn) approval(ctx context.Context, client *codex.Client, f codex.Frame
 		item["updatedAt"] = req["resolvedAt"]
 		e := save("resolved", response.cmd)
 		if e == nil {
-			e = client.Reply(f, object{"decision": response.decision})
+			e = reply(response.decision)
 		}
 		response.done <- e
 		return e

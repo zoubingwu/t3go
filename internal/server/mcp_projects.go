@@ -139,6 +139,9 @@ func mcpToolArguments(name string, args object, body []byte) string {
 	case "t3_project_read":
 		required = "projectId"
 		keys = []string{"environmentId", required}
+	case "pull_request_create":
+		required = "title"
+		keys = strings.Fields("environmentId title body base draft private")
 	case "pull_request_read":
 		keys = strings.Fields("environmentId number repository include includeResolved cursor")
 	case "pull_request_list":
@@ -195,7 +198,7 @@ func mcpToolArguments(name string, args object, body []byte) string {
 	for _, k := range keys {
 		value, ok := args[k]
 		message := ""
-		needed := k == required || name == "t3_thread_send" && k == "message"
+		needed := k == required || name == "pull_request_create" && k == "body" || name == "t3_thread_send" && k == "message"
 		switch {
 		case needed && !ok:
 			message = "Missing key"
@@ -262,9 +265,12 @@ func mcpToolArguments(name string, args object, body []byte) string {
 			if len(failures) == 0 {
 				args[k] = normalized
 			}
-		case k == "body" && (name == "pull_request_update" || name == "pull_request_review"):
+		case k == "body" && name != "pull_request_respond":
 			if _, ok := value.(string); !ok {
 				message = "Expected string | null"
+				if needed {
+					message = "Expected string"
+				}
 			}
 		case k == "addLabels" || k == "removeLabels" || k == "requestReviewers":
 			issues = append(issues, mcpUpdateNameIssues(k, value)...)
@@ -272,7 +278,7 @@ func mcpToolArguments(name string, args object, body []byte) string {
 			issues = append(issues, mcpReadSectionIssues(value)...)
 		case k == "statuses":
 			issues = append(issues, mcpStatusIssues(value)...)
-		case k == "resolved" || k == "ready" || k == "includeResolved" || k == "freshContext" || k == "allProjects" || k == "settled" || k == "snoozed" || k == "includeSubagents" || k == "auto" || k == "stack":
+		case k == "draft" || k == "private" || k == "resolved" || k == "ready" || k == "includeResolved" || k == "freshContext" || k == "allProjects" || k == "settled" || k == "snoozed" || k == "includeSubagents" || k == "auto" || k == "stack":
 			if _, ok := value.(bool); !ok {
 				message = "Expected boolean | null"
 			}

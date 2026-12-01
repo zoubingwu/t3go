@@ -1,3 +1,4 @@
+import { mcpCreateFixture } from "./github-mcp-create.mjs";
 import { mcpReviewDiff } from "./github-mcp-review.mjs";
 import { diffContentsCases, diffContentsResponse } from "./github-diff-contents-cases.mjs";
 import { diffCases, diffResponse } from "./github-diff-cases.mjs";
@@ -173,6 +174,7 @@ async function exercise(binary, peer) {
       '"; echo __T3CODE_ENV_PATH_END__\n',
     { mode: 0o755 },
   );
+  const create = mcpCreateFixture();
   const review = reviewFixture();
   const viewed = viewedFixture();
   const actions = actionFixture();
@@ -230,6 +232,7 @@ async function exercise(binary, peer) {
     }
     if (
       diffContentsResponse(contentsScenario, req, res) ||
+      create.respond(req,res,json) ||
       mcpReviewDiff(req, res) ||
       diffResponse(req, res) ||
       activityResponse(activityScenario, req, res, json) ||
@@ -1252,7 +1255,7 @@ async function exercise(binary, peer) {
     }, (op, kind) => {
       phase = op;
       mode = kind;
-    });
+    }, create.run);
     await withServer(binary, base, async (db, _get, session) => {
       const c = await connect(session);
       try {

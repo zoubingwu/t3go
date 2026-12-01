@@ -9,7 +9,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { firstFrame, until, withServer } from "./server-fixture.mjs";
 
-export async function threadMergeCases(binary, root, repo, env, actions, calls, seen, setReadScenario, fault) {
+export async function threadMergeCases(binary, root, repo, env, actions, calls, seen, setReadScenario, fault, createPull) {
   const base = root + "/merge-server",
     log = root + "/mcp-frames",
     gate = root + "/finish-turn";
@@ -24,6 +24,8 @@ export async function threadMergeCases(binary, root, repo, env, actions, calls, 
   );
   const environment = {
     ...env,
+    GIT_ALLOW_PROTOCOL: "file",
+    GIT_TERMINAL_PROMPT: "0",
     CODEX_HOME: base + "/codex",
     T3GO_FIXTURE_PARAMS: "1",
     T3GO_FIXTURE_REJECT_THREAD: "failed-attach",
@@ -38,7 +40,7 @@ export async function threadMergeCases(binary, root, repo, env, actions, calls, 
   };
   const ns = "io.modelcontextprotocol/";
   let credential;
-  const request = async (name, args) => {
+  const request = async (name, args, options = {}) => {
     const method = name ? "tools/call" : "tools/list";
     const resp = await fetch(credential.url, {
       method: "POST",
@@ -56,7 +58,8 @@ export async function threadMergeCases(binary, root, repo, env, actions, calls, 
         method,
         params: {
           ...(name ? { name, arguments: args } : {}),
-          _meta: { [ns + "protocolVersion"]: "2026-07-28", [ns + "clientCapabilities"]: {} },
+          ...(options.requestState ? {requestState:options.requestState,inputResponses:options.inputResponses}:{}),
+          _meta: { [ns + "protocolVersion"]: "2026-07-28", [ns + "clientCapabilities"]: options.capabilities ?? {} },
         },
       }),
     });
@@ -117,7 +120,7 @@ export async function threadMergeCases(binary, root, repo, env, actions, calls, 
           ),
         ];
         seen["mcp agent discover"] = (await request()).tools.filter(
-          (t) => ["pull_request_read", "pull_request_list", "pull_request_update", "pull_request_respond", "pull_request_review", "pull_request_merge"].includes(t.name),
+          (t) => ["pull_request_read", "pull_request_list", "pull_request_create", "pull_request_update", "pull_request_respond", "pull_request_review", "pull_request_merge"].includes(t.name),
         );
         await mcpReadCases(request, seen, setReadScenario, fault);
         await mcpUpdateCases(request, actions, calls, seen);
@@ -229,6 +232,7 @@ export async function threadMergeCases(binary, root, repo, env, actions, calls, 
         await merge("repository punctuation", { number: 710, repository: ".. /repo" });
         await merge("repository dot", { number: 710, repository: "org/.." });
         await merge("different branch", { repository: "Org/Repo" });
+        await createPull({ request, credential, db, root, env, seen, session, calls, gate });
         const original = db
           .prepare(
             "SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id='agent'",
@@ -277,6 +281,7 @@ export async function threadMergeCases(binary, root, repo, env, actions, calls, 
           replace({
             linkOrigin: { sessionId: "remote", label: "Team", access: "approval-required" },
           });
+          seen["mcp PR create fenced"] = await request("pull_request_create", { title: "title", body: "body" });
           seen["mcp PR review fenced"] = await request("pull_request_review", { verdict: "comment", body: "blocked" });
           seen["mcp PR respond fenced"] = await request("pull_request_respond", { body: "blocked" });
           seen["mcp PR update fenced"] = await request("pull_request_update", { title: "blocked" });
@@ -296,6 +301,7 @@ export async function threadMergeCases(binary, root, repo, env, actions, calls, 
               .get()?.status === "completed",
           "settled MCP caller",
         );
+        seen["mcp PR create after run"] = await request("pull_request_create", { title: "title", body: "body" });
         seen["mcp PR review after run"] = await request("pull_request_review", { verdict: "approve" });
         seen["mcp PR respond after run"] = await request("pull_request_respond", { body: "blocked" });
         seen["mcp PR update after run"] = await request("pull_request_update", { ready: true });
@@ -390,6 +396,7 @@ export async function threadMergeCases(binary, root, repo, env, actions, calls, 
           number: 710,
           expectedHeadSha: "abcdef1",
         });
+        seen["mcp no forge PR create"] = await request("pull_request_create", { title: "title", body: "body" });
         seen["mcp no forge PR review"] = await request("pull_request_review", {});
         seen["mcp no forge PR respond"] = await request("pull_request_respond", {});
         seen["mcp no forge PR update"] = await request("pull_request_update", {});

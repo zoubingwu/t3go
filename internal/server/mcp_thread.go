@@ -13,6 +13,7 @@ import (
 )
 
 type mcpThreadCredential struct {
+	hookRequests                       []pushHookApproval
 	forge                              bool
 	forgeUntil                         time.Time
 	token, thread, provider, namespace string

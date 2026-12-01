@@ -20,6 +20,10 @@ func mcpBearer(r *http.Request) string {
 }
 
 type mcpCaller struct {
+	hookAttempts         int
+	hookDigest           string
+	hookForm             bool
+	hookState, hookReply string
 	claims
 	label, thread, provider, namespace string
 	limitMode, limitInteraction        string
@@ -166,10 +170,12 @@ func (s *Server) mcpHTTP(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(400)
 			return
 		}
-		if _, ok := s.mcpSessions.LoadAndDelete(id); !ok {
+		session, ok := s.mcpSessions.LoadAndDelete(id)
+		if !ok {
 			w.WriteHeader(404)
 			return
 		}
+		close(session.(*legacyMCPSession).done)
 		w.WriteHeader(204)
 	default:
 		w.Header().Set("Allow", "POST, DELETE")

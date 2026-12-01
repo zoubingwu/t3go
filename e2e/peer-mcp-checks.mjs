@@ -192,7 +192,7 @@ export async function peerMcpChecks(
       assert(reply, label);
       const value = reply.content[0].text;
       const parsed =
-        ["pull_request_review", "pull_request_respond", "pull_request_update", "pull_request_read", "pull_request_merge", "pull_request_list"].includes(name) && reply.isError
+        ["pull_request_create", "pull_request_review", "pull_request_respond", "pull_request_update", "pull_request_read", "pull_request_merge", "pull_request_list"].includes(name) && reply.isError
           ? value
           : JSON.parse(value);
       if (!reply.isError)
@@ -265,6 +265,9 @@ export async function peerMcpChecks(
     await call("forward missing merge context", "pull_request_merge", {
       expectedHeadSha: "abc1234",
     });
+    const createArgs = { title: "  title ", body: " body ", draft: true };
+    await call("forward PR create", "pull_request_create", createArgs);
+    assert.deepEqual(history.at(-1).args, { title: "title", body: " body ", draft: true });
     const updateArgs = { number: 5, title: "  title  ", body: " body  ", addLabels: [" label "] };
     await call("forward PR update", "pull_request_update", updateArgs);
     assert.deepEqual(history.at(-1).args, { number: 5, title: "title", body: " body  ", addLabels: ["label"] });
@@ -281,6 +284,7 @@ export async function peerMcpChecks(
       comments: [{ path: "a", line: 2, body: "line" }],
     });
     const beforeDenied = history.length;
+    await call("refuse read-only PR create", "pull_request_create", createArgs, reader);
     await call("refuse read-only PR update", "pull_request_update", updateArgs, reader);
     await call("refuse read-only PR reply", "pull_request_respond", { body: "reply" }, reader);
     await call("refuse read-only PR review", "pull_request_review", { verdict: "approve" }, reader);

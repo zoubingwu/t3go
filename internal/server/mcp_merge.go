@@ -17,6 +17,9 @@ import (
 //go:embed mcp_merge_tool.json
 var mcpMergeSchema []byte
 
+//go:embed mcp_pull_create_tool.json
+var mcpPullCreateSchema []byte
+
 //go:embed mcp_pull_read_tool.json
 var mcpPullReadSchema []byte
 
@@ -34,7 +37,7 @@ var mcpPullListSchema []byte
 
 var mcpTools = sync.OnceValue(func() []object {
 	tools := slices.Clone(mcpThreadTools())
-	for _, schema := range [][]byte{mcpPullReadSchema, mcpPullListSchema, mcpPullUpdateSchema, mcpPullRespondSchema, mcpPullReviewSchema, mcpMergeSchema} {
+	for _, schema := range [][]byte{mcpPullReadSchema, mcpPullListSchema, mcpPullCreateSchema, mcpPullUpdateSchema, mcpPullRespondSchema, mcpPullReviewSchema, mcpMergeSchema} {
 		var tool object
 		if err := json.Unmarshal(schema, &tool); err != nil {
 			panic(err)
@@ -49,7 +52,7 @@ func mcpForgeTool(name string) bool {
 }
 
 func mcpForgeWriteTool(name string) bool {
-	return name == "pull_request_merge" || name == "pull_request_update" || name == "pull_request_respond" || name == "pull_request_review"
+	return name == "pull_request_create" || name == "pull_request_merge" || name == "pull_request_update" || name == "pull_request_respond" || name == "pull_request_review"
 }
 
 func mcpTextError(message string) object {
@@ -93,6 +96,9 @@ func (s *Server) mcpPullWrite(ctx context.Context, name string, args object, cal
 	}
 	if thread == nil {
 		return mcpTextError("Pass threadId: this MCP client is not running inside a T3 thread.")
+	}
+	if name == "pull_request_create" {
+		return s.mcpCreatePull(ctx, caller, thread, args)
 	}
 	if name == "pull_request_merge" {
 		return s.mcpThreadMerge(ctx, args, thread)
