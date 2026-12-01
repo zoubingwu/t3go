@@ -51,6 +51,15 @@ export function diffResponse(req, res) {
     return send(
       JSON.stringify({ message: query ? "files failed" : "raw failed" }),
     );
+  if (diff && id === "7809")
+    return send(
+      section +
+        "diff --git a/emoji b/emoji\n@@ -1 +1 @@\n-" +
+        "a".repeat(999) +
+        "🎨old\n+" +
+        "b".repeat(999) +
+        "🍎new\n",
+    );
   if (diff && id === "7808") return send("x".repeat((32 << 20) + 1));
   if (commit && query.endsWith("page=3")) return send('{"files":false}');
   if (commit && query.endsWith("page=4")) return send("null");
@@ -122,6 +131,7 @@ export async function diffCases({ session, db, calls, seen, setActivity }) {
     ["wrong page shape", 7805, { cursor: "1" }],
     ["upstream missing", 7806, {}],
     ["oversized page", 7807, { cursor: "2" }],
+    ["split Unicode hunk lines", 7809, { path: "emoji" }],
     ["oversized single file", 7808, { path: "a" }],
   ])
     await read(label, { number, ...params });

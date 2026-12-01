@@ -1,9 +1,12 @@
 package server
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"golang.org/x/text/language"
 	"golang.org/x/text/message"
@@ -137,7 +140,57 @@ func patchFileSides(section string) (string, string) {
 	return old, newPath
 }
 
-func diffSection(patch, path string) (string, bool) {
+// Go strings hold complete Unicode code points. At a UTF-16 truncation
+// boundary the wire patch can also contain one escaped high surrogate.
+type escapedDiffPatch struct {
+	json.RawMessage
+	units int
+}
+
+func clipDiffHunks(section string) any {
+	var clipped, wire strings.Builder
+	saved, offset, encoded := 0, 0, 0
+	halves := 0
+	inBody := false
+	quoteSegment := func(s string) { q := jsJSON(s); wire.WriteString(q[1 : len(q)-1]) }
+	for part := range strings.SplitAfterSeq(section, "\n") {
+		line := strings.TrimSuffix(part, "\n")
+		inBody = inBody || strings.HasPrefix(line, "@@")
+		if inBody && len(line) > 1001 {
+			if n := jsLength(line) - 1001; n > 0 {
+				clipped.WriteString(section[saved:offset])
+				prefix := utf16Prefix(line, 1001)
+				clipped.WriteString(prefix)
+				if jsLength(prefix) == 1000 {
+					if halves == 0 {
+						wire.WriteByte('"')
+					}
+					quoteSegment(clipped.String()[encoded:])
+					next, _ := utf8.DecodeRuneInString(line[len(prefix):])
+					high, _ := utf16.EncodeRune(next)
+					fmt.Fprintf(&wire, `\u%04x`, high)
+					halves++
+					encoded = clipped.Len()
+				}
+				clipped.WriteString(message.NewPrinter(language.AmericanEnglish).Sprintf(" …[%d more characters]", n))
+				saved = offset + len(line)
+			}
+		}
+		offset += len(part)
+	}
+	if saved == 0 {
+		return section
+	}
+	clipped.WriteString(section[saved:])
+	if halves == 0 {
+		return clipped.String()
+	}
+	quoteSegment(clipped.String()[encoded:])
+	wire.WriteByte('"')
+	return escapedDiffPatch{RawMessage: json.RawMessage(wire.String()), units: jsLength(clipped.String()) + halves}
+}
+
+func diffSection(patch, path string) (any, bool) {
 	const start = "diff --git "
 	for len(patch) > 0 {
 		i := strings.Index(patch, "\n"+start)
@@ -154,33 +207,11 @@ func diffSection(patch, path string) (string, bool) {
 		if next == "" {
 			next = old
 		}
-		if next != path {
-			continue
+		if next == path {
+			return clipDiffHunks(section), true
 		}
-		var clipped strings.Builder
-		inBody := false
-		saved := 0
-		offset := 0
-		for part := range strings.SplitAfterSeq(section, "\n") {
-			line := strings.TrimSuffix(part, "\n")
-			inBody = inBody || strings.HasPrefix(line, "@@")
-			if inBody && len(line) > 1001 {
-				if n := jsLength(line) - 1001; n > 0 {
-					clipped.WriteString(section[saved:offset])
-					clipped.WriteString(utf16Prefix(line, 1001))
-					clipped.WriteString(message.NewPrinter(language.AmericanEnglish).Sprintf(" …[%d more characters]", n))
-					saved = offset + len(line)
-				}
-			}
-			offset += len(part)
-		}
-		if saved == 0 {
-			return section, true
-		}
-		clipped.WriteString(section[saved:])
-		return clipped.String(), true
 	}
-	return "", false
+	return nil, false
 }
 
 func validDiffRow(row object) bool {

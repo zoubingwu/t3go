@@ -149,7 +149,7 @@ func (r githubDiscussionRequest) diffFilePage(ctx context.Context, base string, 
 	return diffPagePatch(rows, page), nil
 }
 
-func unifiedPatch(raw string) object {
+func unifiedPatch(raw any) object {
 	return object{"patch": raw, "truncated": false, "nextCursor": nil}
 }
 

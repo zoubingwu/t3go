@@ -36,7 +36,11 @@ func (c *pullDiffCache) serve(ctx, serverCtx context.Context, key pullDiffKey, f
 			if key.commit != "" {
 				ttl = 10 * time.Minute
 			}
-			return pullDiffSnapshot{value: v, size: 2 * jsLength(rawString(v, "patch"))}, max(0, ttl-time.Since(started)), nil
+			units := jsLength(rawString(v, "patch"))
+			if escaped, ok := v["patch"].(escapedDiffPatch); ok {
+				units = escaped.units
+			}
+			return pullDiffSnapshot{value: v, size: 2 * units}, max(0, ttl-time.Since(started)), nil
 		})
 		if err != nil {
 			return nil, err
