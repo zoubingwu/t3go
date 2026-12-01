@@ -56,6 +56,9 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
           "t3_project_read",
           "t3_project_list",
           "t3_project_clone",
+          "t3_project_create",
+          "t3_project_update",
+          "t3_project_delete",
           "t3_thread_list",
           "t3_thread_read",
           "t3_thread_send",
@@ -71,7 +74,7 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
           "pull_request_merge",
         ].includes(t.name),
       );
-      assert.equal(data.result.tools.length, 19);
+      assert.equal(data.result.tools.length, 22);
     }
     for (const info of [data?.result?.serverInfo, data?.result?._meta?.[ns + "serverInfo"]]) {
       if (info) {
@@ -368,6 +371,17 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
     { destinationPath: ".", protocol: null, remoteUrl: null }, { unknown: 1 }]) {
     await project("t3_project_clone", args);
     await modernCall("tools/call", { name: "t3_project_clone", arguments: args }, { "mcp-name": "t3_project_clone" });
+  }
+  for (const [name, args] of [
+    ["t3_project_create", {}],
+    ["t3_project_create", { title: "test", extra: 1 }],
+    ["t3_project_update", { projectId: 5, title: 4, defaultModelSelection: 3, scripts: 4 }],
+    ["t3_project_update", { projectId: "id", projectIcon: "x", scripts: [{}, { id: 2 }], defaultModelSelection: {} }],
+    ["t3_project_update", { projectId: "id", projectIcon: { kind: "bad" }, defaultThreadEnvMode: "bad", trackedFolders: [{ path: "  ", name: 1 }] }],
+    ["t3_project_delete", { projectId: "id", force: null }],
+  ]) {
+    await project(name, args);
+    await modernCall("tools/call", { name, arguments: args }, { "mcp-name": name });
   }
   const root = home + "/mcp-projects";
   await mkdir(root, { recursive: true });

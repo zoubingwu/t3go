@@ -396,6 +396,24 @@ export async function peerMcpChecks(
     assert.equal(execFileSync("git", ["-C", checkout, "config", "remote.origin.url"], { encoding: "utf8" }).trim(), sourceRepo);
     assert.equal(history.at(-1).name, "t3_project_clone");
     observations["relayed project clone created checkout"] = true;
+    const projectCall = (op, args) =>
+      outsideCall(auth.base, account, "t3_project_" + op, { environmentId: id, ...args });
+    const created = await projectCall("create", { title: "Relayed", workspaceRoot: checkout });
+    assert.equal(created.isError, false, created.content[0].text);
+    const projectId = created.structuredContent.id;
+    const exists = (database) => database.prepare(
+      "SELECT title FROM projection_projects WHERE project_id=? AND deleted_at IS NULL",
+    ).get(projectId)?.title;
+    assert.equal(exists(db), undefined);
+    assert.equal(exists(remoteDB), "Relayed");
+    const changed = await projectCall("update", { projectId, title: "Changed", projectIcon: null });
+    assert.equal(changed.isError, false, changed.content[0].text);
+    assert.equal(history.at(-1).args.projectIcon, null);
+    assert.equal(exists(remoteDB), "Changed");
+    const deleted = await projectCall("delete", { projectId });
+    assert.equal(deleted.isError, false, deleted.content[0].text);
+    assert.equal(exists(remoteDB), undefined);
+    observations["relayed project mutations"] = true;
     async function launch(which, database, threadId, title) {
       const create = await firstFrame(which, "projects.mutate", {
         type: "project.create",

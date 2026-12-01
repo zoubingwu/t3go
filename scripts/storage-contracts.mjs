@@ -450,6 +450,12 @@ for (const name of ["link_pull_request", "link_pull_requests", "unlink_pull_requ
   roots["peer-result:" + name] = describe(PullRequestsToolkit.tools[name].successSchema.ast);
 }
 roots["peer-result:t3_project_clone"] = describe(contracts.SourceControlCloneRepositoryResult.ast);
+const { ProjectToolkit } = await import(path.join(source, "apps/server/src/mcp/toolkits/project/tools.ts"));
+for (const name of ["t3_project_create", "t3_project_update", "t3_project_delete"]) {
+  const tool = ProjectToolkit.tools[name];
+  roots["mcp-input:" + name] = describe(tool.parametersSchema.ast);
+  roots["peer-result:" + name] = describe(tool.successSchema.ast);
+}
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

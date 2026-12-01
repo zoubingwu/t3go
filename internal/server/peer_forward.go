@@ -22,12 +22,13 @@ func (s *Server) forwardMcpTool(ctx context.Context, caller mcpCaller, name, id 
 	if !s.linksEnabled() {
 		return fail("capability_denied", "Linked environments is off on this machine, so no tool can act on another machine. Leave out environmentId to work here; the user can turn it on in Settings → Labs.")
 	}
-	write := name == "t3_project_clone" || name == "t3_thread_send" || mcpForgeWriteTool(name) || name == "t3_queue" && args["action"] != "list" && args["action"] != "read"
+	projectWrite := name == "t3_project_clone" || isMcpProjectMutation(name)
+	write := projectWrite || name == "t3_thread_send" || mcpForgeWriteTool(name) || name == "t3_queue" && args["action"] != "list" && args["action"] != "read"
 	thread, limits, refusal := s.mcpLinkCaller(ctx, caller, write)
 	if refusal != nil {
 		return fail(refusal.code, refusal.message)
 	}
-	if name == "t3_project_clone" && (limits.mode != "full-access" || limits.interaction != "default") {
+	if projectWrite && (limits.mode != "full-access" || limits.interaction != "default") {
 		return fail("capability_denied", mcpEnvironmentAccessRequired)
 	}
 	if link := limits.link; link != nil && link["access"] != "full-access" {
@@ -58,7 +59,7 @@ func (s *Server) forwardMcpTool(ctx context.Context, caller mcpCaller, name, id 
 	params := maps.Clone(args)
 	delete(params, "environmentId")
 	for k, v := range params {
-		if v == nil && k != "beforeRunId" {
+		if v == nil && k != "beforeRunId" && !isMcpProjectMutation(name) {
 			delete(params, k)
 			continue
 		}

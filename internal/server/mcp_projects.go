@@ -24,6 +24,11 @@ var mcpProjectTools = sync.OnceValue(func() []object {
 	}
 	listSchema := asObject(tools[0]["outputSchema"])
 	asObject(asObject(listSchema["properties"])["projects"])["items"] = tools[1]["outputSchema"]
+	for _, tool := range tools {
+		if tool["outputSchema"] == nil {
+			tool["outputSchema"] = tools[1]["outputSchema"]
+		}
+	}
 	return tools
 })
 
@@ -57,7 +62,7 @@ func mcpProjectFields(p object) string {
 			p[key] = json.RawMessage(orderedIdentityJSON(value, fields...))
 		}
 	}
-	return orderedIdentityJSON(p, strings.Fields("id title workspaceRoot repositoryIdentity faviconPath projectIcon defaultModelSelection defaultThreadEnvMode autoPull scripts trackedFolders pinnedAt archivedAt createdAt updatedAt deletedAt")...)
+	return orderedIdentityJSON(p, strings.Fields("id title workspaceRoot repositoryIdentity faviconPath projectIcon defaultModelSelection defaultThreadEnvMode autoPull scripts trackedFolders pinnedAt archivedAt createdAt updatedAt deletedAt commitError")...)
 }
 
 func (s *Server) mcpProjectRow(ctx context.Context, settings, p object, resolve bool) string {
@@ -82,6 +87,10 @@ func (s *Server) mcpProjectRow(ctx context.Context, settings, p object, resolve 
 			p["projectIcon"] = object{"kind": "monogram", "text": text, "color": icon["color"]}
 		}
 	}
+	return mcpSavedProjectRow(settings, p)
+}
+
+func mcpSavedProjectRow(settings, p object) string {
 	p["scripts"] = effectiveProjectScripts(settings, p)
 	if settings["projectSettingsFolded"] == true {
 		p["defaultModelSelection"] = nil
@@ -170,6 +179,10 @@ func mcpToolArguments(name string, args object, body []byte) string {
 		required = "expectedHeadSha"
 		keys = []string{"environmentId", "number", "repository", required, "method", "auto", "stack"}
 	}
+	shape, projectMutation := storageContracts.Roots["mcp-input:"+name]
+	if projectMutation {
+		keys = storageContracts.Nodes[shape].Order
+	}
 	var unknown []string
 	for k := range args {
 		if !slices.Contains(keys, k) {
@@ -206,6 +219,9 @@ func mcpToolArguments(name string, args object, body []byte) string {
 			accepted = "none"
 		}
 		return "Unknown " + label + " " + strings.Join(unknown, ", ") + more + ". Accepted arguments: " + accepted + "."
+	}
+	if projectMutation {
+		return decodeMcpProjectArguments(shape, args, body)
 	}
 	var issues []string
 	for _, k := range keys {
