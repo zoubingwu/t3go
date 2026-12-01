@@ -49,89 +49,107 @@ func graphAliasErrors(result object, count int, rootFields ...string) [][]any {
 	return groups
 }
 
-type githubSummaryKey struct {
+type githubLookupKey struct {
 	owner, name string
 	number      float64
 }
 
-type githubSummaryCall struct {
+type githubLookupCall struct {
 	input   object
-	done    chan struct{}
 	row     object
 	failure *githubFailure
 }
 
-type githubSummaryBatch struct {
+type githubLookupBatch struct {
+	done    chan struct{}
 	ctx     context.Context
 	cancel  context.CancelFunc
-	lookups map[githubSummaryKey]*githubSummaryCall
-	order   []*githubSummaryCall
+	lookups map[githubLookupKey]*githubLookupCall
+	order   []*githubLookupCall
 	waiters int
 }
 
-func (r githubDiscussionRequest) batchedSummary(ctx context.Context, number float64) (object, *githubFailure) {
+type lookupTicket struct {
+	call  *githubLookupCall
+	batch *githubLookupBatch
+}
+
+// Keep the caller's order while batching matching lookups from concurrent RPCs.
+func (r githubDiscussionRequest) queueLookups(name string, inputs []object) ([]lookupTicket, func()) {
 	g := &r.server.github
-	scope := r.providerKey()
-	input := r.variables(number)
-	input["stacks"] = r.route.host == "github.com"
-	key := githubSummaryKey{str(input, "owner"), str(input, "name"), number}
+	scope := name + "\x00" + r.providerKey()
 	g.mu.Lock()
-	b := g.summaryBatches[scope]
-	if b == nil {
-		if g.summaryBatches == nil {
-			g.summaryBatches = make(map[string]*githubSummaryBatch)
+	defer g.mu.Unlock()
+	if g.lookupBatches == nil {
+		g.lookupBatches = make(map[string]*githubLookupBatch)
+	}
+	tickets := make([]lookupTicket, 0, len(inputs))
+	for _, input := range inputs {
+		b := g.lookupBatches[scope]
+		if b == nil {
+			b = &githubLookupBatch{done: make(chan struct{}), lookups: make(map[githubLookupKey]*githubLookupCall)}
+			b.ctx, b.cancel = context.WithCancel(r.server.ctx)
+			g.lookupBatches[scope] = b
+			time.AfterFunc(10*time.Millisecond, func() { r.flushLookups(name, scope, b) })
 		}
-		b = &githubSummaryBatch{lookups: make(map[githubSummaryKey]*githubSummaryCall)}
-		b.ctx, b.cancel = context.WithCancel(r.server.ctx)
-		g.summaryBatches[scope] = b
-		time.AfterFunc(10*time.Millisecond, func() { r.flushSummaries(scope, b) })
+		key := githubLookupKey{str(input, "owner"), str(input, "name"), input["number"].(float64)}
+		call := b.lookups[key]
+		if call == nil {
+			call = &githubLookupCall{input: input}
+			b.lookups[key] = call
+			b.order = append(b.order, call)
+		}
+		b.waiters++
+		tickets = append(tickets, lookupTicket{call, b})
+		if len(b.order) == 25 {
+			delete(g.lookupBatches, scope)
+		}
 	}
-	call := b.lookups[key]
-	if call == nil {
-		call = &githubSummaryCall{input: input, done: make(chan struct{})}
-		b.lookups[key] = call
-		b.order = append(b.order, call)
-	}
-	b.waiters++
-	if len(b.order) == 25 {
-		delete(g.summaryBatches, scope)
-	}
-	g.mu.Unlock()
-	defer func() {
+	return tickets, func() {
 		g.mu.Lock()
 		defer g.mu.Unlock()
-		b.waiters--
-		if b.waiters == 0 {
-			if g.summaryBatches[scope] == b {
-				delete(g.summaryBatches, scope)
+		for _, ticket := range tickets {
+			b := ticket.batch
+			b.waiters--
+			if b.waiters == 0 {
+				if g.lookupBatches[scope] == b {
+					delete(g.lookupBatches, scope)
+				}
+				b.cancel()
 			}
-			b.cancel()
 		}
-	}()
+	}
+}
+
+func (r githubDiscussionRequest) batchedSummary(ctx context.Context, number float64) (object, *githubFailure) {
+	input := r.variables(number)
+	input["stacks"] = r.route.host == "github.com"
+	tickets, release := r.queueLookups("PullRequestSummary", []object{input})
+	defer release()
+	call := tickets[0].call
 	select {
-	case <-call.done:
+	case <-tickets[0].batch.done:
 		return call.row, call.failure
 	case <-ctx.Done():
 		return nil, githubError("GitHubApiRequestError", "Could not reach GitHub at "+r.route.host+".")
 	}
 }
 
-func (r githubDiscussionRequest) flushSummaries(scope string, b *githubSummaryBatch) {
+func (r githubDiscussionRequest) flushLookups(name, scope string, b *githubLookupBatch) {
 	g := &r.server.github
 	g.mu.Lock()
-	if g.summaryBatches[scope] == b {
-		delete(g.summaryBatches, scope)
+	if g.lookupBatches[scope] == b {
+		delete(g.lookupBatches, scope)
 	}
 	g.mu.Unlock()
 	defer b.cancel()
+	defer close(b.done)
 	if b.ctx.Err() != nil {
 		for _, call := range b.order {
 			call.failure = githubError("GitHubApiRequestError", "Could not reach GitHub at "+r.route.host+".")
-			close(call.done)
 		}
 		return
 	}
-	const name = "PullRequestSummary"
 	inputs := make([]object, len(b.order))
 	for i, call := range b.order {
 		inputs[i] = call.input
@@ -161,6 +179,5 @@ func (r githubDiscussionRequest) flushSummaries(scope string, b *githubSummaryBa
 			row["repository"] = repo
 		}
 		call.row, call.failure = object{"data": row}, f
-		close(call.done)
 	}
 }

@@ -28,16 +28,17 @@ func (s *Server) invalidatePulls(ctx context.Context, p object) {
 			steps++
 			scope := pullRefScope(route, ref["number"])
 			if filesOnly {
-				s.pullRevisions.viewed.invalidate(scope)
+				s.pullRevisions.invalidateViewed(scope)
 			} else {
 				s.invalidatePullScope(scope)
 			}
 		}
 	} else if !filesOnly {
+		s.pullRevisions.stats.listing.Add(1)
 		// Listings and file revisions each acquire a new epoch.
 		steps = 2
 	} else {
-		s.pullRevisions.viewed.invalidate("")
+		s.pullRevisions.invalidateViewed("")
 	}
 	if ctx.Err() != nil {
 		return

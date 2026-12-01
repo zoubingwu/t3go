@@ -90,7 +90,7 @@ func (s *Server) pullChangeBreakdown(ctx context.Context, input object) (pullBre
 		return nil, err
 	}
 	key, summary := r.memoryCacheKey(input)
-	stats, err := s.pullRevisions.breakdowns.get(ctx, key, func() (pullBreakdown, time.Duration, error) {
+	stats, err := s.pullRevisions.breakdowns.get(ctx, key, 128, func() (pullBreakdown, time.Duration, error) {
 		value, err := r.readBreakdown(ctx, input["number"])
 		return value, pullDetailTTL(summary), err
 	})

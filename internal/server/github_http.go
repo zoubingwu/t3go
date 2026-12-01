@@ -48,7 +48,7 @@ type githubClient struct {
 	loading          map[string]chan struct{}
 	mu               sync.Mutex
 	batches          map[githubHeadKey]*githubHeadBatch
-	summaryBatches   map[string]*githubSummaryBatch
+	lookupBatches    map[string]*githubLookupBatch
 	viewedBatches    map[string]*viewedBatch
 	credentials      map[string]githubCredential
 }

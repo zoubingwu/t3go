@@ -393,6 +393,11 @@ roots.PullRequestPreview = describe(contracts.PullRequestPreview.ast);
 roots.GitHubPullRequestPreview = describe(pullReadQueries.PullRequestPreview.result.ast);
 graphDocuments.PullRequestPreview = pullReadQueries.PullRequestPreview.document;
 roots.GitHubInt = describe(pullReadQueries.PullRequestPreview.variables.fields.number.ast);
+roots.PullRequestListStatsInput = describe(contracts.PullRequestListStatsInput.ast);
+roots.PullRequestListStatsResult = describe(contracts.PullRequestListStatsResult.ast);
+const { PullRequestStats } = await import(path.join(source, "packages/source-control-github/src/server/pullRequestBatches.graphql.ts"));
+roots.GitHubPullRequestStats = describe(PullRequestStats.result.ast);
+graphDocuments.PullRequestStats = PullRequestStats.document;
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

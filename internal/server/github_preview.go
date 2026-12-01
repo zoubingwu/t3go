@@ -53,7 +53,7 @@ func (s *Server) pullPreview(ctx context.Context, input object) (object, error) 
 		return nil, err
 	}
 	key, _ := r.memoryCacheKey(input)
-	result, err := s.pullRevisions.previews.get(ctx, key, func() (object, time.Duration, error) {
+	result, err := s.pullRevisions.previews.get(ctx, key, 128, func() (object, time.Duration, error) {
 		pr, err := r.readPreview(ctx, input["number"])
 		return pr, pullDetailTTL(pr), err
 	})

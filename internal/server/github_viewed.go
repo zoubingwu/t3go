@@ -14,7 +14,7 @@ func (s *Server) pullViewedFiles(ctx context.Context, input object) (object, err
 		return nil, err
 	}
 	key, _ := r.memoryCacheKey(input)
-	result, err := s.pullRevisions.viewed.get(ctx, key, func() (object, time.Duration, error) {
+	result, err := s.pullRevisions.viewed.get(ctx, key, 128, func() (object, time.Duration, error) {
 		files := []object{}
 		truncated, err := r.pullFilePages(ctx, input["number"], "PullRequestFilesViewed", "getFilesViewed", func(path string, node object) {
 			state := strings.ToLower(str(node, "viewerViewedState"))
@@ -49,7 +49,7 @@ func (s *Server) setPullViewedFiles(ctx context.Context, input object) error {
 	}
 	files := arrayField(input, "files")
 	defer func() {
-		s.pullRevisions.viewed.invalidate(pullRefScope(r.route, input["number"]))
+		s.pullRevisions.invalidateViewed(pullRefScope(r.route, input["number"]))
 		steps := int64(1)
 		if slices.ContainsFunc(files, func(v any) bool {
 			file := asObject(v)

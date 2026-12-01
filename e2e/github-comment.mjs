@@ -1,3 +1,4 @@
+import { listStatsCases, listStatsResponse } from "./github-list-stats-cases.mjs";
 import { previewCases, previewResponse } from "./github-preview-cases.mjs";
 import { threadCommentCases, threadCommentResponse } from "./github-thread-comment-cases.mjs";
 import { viewedCases, viewedFixture } from "./github-viewed-cases.mjs";
@@ -174,6 +175,7 @@ async function exercise(binary, peer) {
     phase = "",
     gate,
     entered,
+    blockMatches = () => true,
     covered = false,
     coverageFails = false,
     quotaHeaders = {},
@@ -204,7 +206,7 @@ async function exercise(binary, peer) {
     }
     calls.push(call);
     let value;
-    if (phase === op && mode === "block") {
+    if (phase === op && mode === "block" && blockMatches(json?.variables)) {
       entered.resolve();
       await bounded(gate.promise);
     }
@@ -297,6 +299,8 @@ async function exercise(binary, peer) {
             },
           },
         };
+      else if (op === "PullRequestStats")
+        value = listStatsResponse(json.variables);
       else if (op === "PullRequestPreview")
         value = previewResponse(json.variables);
       else if (op === "ReviewThreadComments")
@@ -1201,7 +1205,8 @@ async function exercise(binary, peer) {
       }
     }, env);
     review.setScenario("");
-    const blockStackRead = async (path, visit) => {
+    const blockStackRead = async (path, visit, matches = () => true) => {
+      blockMatches = matches;
       phase = path;
       mode = "block";
       entered = Promise.withResolvers();
@@ -1210,6 +1215,7 @@ async function exercise(binary, peer) {
         await visit(bounded(entered.promise), gate.resolve);
       } finally {
         gate.resolve();
+        blockMatches = () => true;
         phase = mode = "";
       }
     };
@@ -1234,6 +1240,23 @@ async function exercise(binary, peer) {
           fault: (op, kind) => { phase = op; mode = kind; },
         });
         await breakdownCases({session, db, c, capture: captureWith(c), seen, calls, block: blockStackRead});
+      } finally {
+        c.close();
+      }
+    }, env);
+    await withServer(binary, base, async (db, _get, session) => {
+      const c = await connect(session);
+      try {
+        await listStatsCases({ c, session, db, root, capture: captureWith(c), seen, calls, block:blockStackRead });
+      } finally {
+        c.close();
+      }
+    }, { ...env, GH_ENTERPRISE_TOKEN: "enterprise" });
+    await withServer(binary, base, async (_db, _get, session) => {
+      const c = await connect(session);
+      try {
+        await captureWith(c)("list stats after restart", { refs: [{ projectId: "local", repository: "Org/Repo", number: 863 }] }, "listStats");
+        assert.equal(seen["list stats after restart"].calls.length, 1);
       } finally {
         c.close();
       }

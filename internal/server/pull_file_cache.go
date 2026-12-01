@@ -17,9 +17,9 @@ type pullMemoryResult[V any] struct {
 	canceled bool
 }
 
-type pullReadMemoryCache[V any] struct {
+type pullReadMemoryCache[K comparable, V any] struct {
 	mu      sync.Mutex
-	entries pullCacheWindow[pullSummaryKey, *pullMemoryResult[V]]
+	entries pullCacheWindow[K, *pullMemoryResult[V]]
 }
 
 // Cached reads reconstruct the repository name from a lower-case key. Project
@@ -35,12 +35,12 @@ func (r githubDiscussionRequest) memoryCacheKey(input object) (pullSummaryKey, o
 	return r.server.pullRevisions.summaries.lookup(scope, str(r.route.project, "id"), str(input, "expectedAccountId"), r.providerKey())
 }
 
-func (c *pullReadMemoryCache[V]) get(ctx context.Context, key pullSummaryKey, fetch func() (V, time.Duration, error)) (V, error) {
+func (c *pullReadMemoryCache[K, V]) get(ctx context.Context, key K, limit int, fetch func() (V, time.Duration, error)) (V, error) {
 	for {
 		c.mu.Lock()
 		read := c.entries.values[key]
 		if read != nil && (read.expires.IsZero() || time.Now().Before(read.expires)) {
-			c.entries.put(key, read, 128, true)
+			c.entries.put(key, read, limit, true)
 			c.mu.Unlock()
 			select {
 			case <-ctx.Done():
@@ -54,7 +54,7 @@ func (c *pullReadMemoryCache[V]) get(ctx context.Context, key pullSummaryKey, fe
 			}
 		}
 		read = &pullMemoryResult[V]{done: make(chan struct{})}
-		c.entries.put(key, read, 128, true)
+		c.entries.put(key, read, limit, true)
 		c.mu.Unlock()
 		var ttl time.Duration
 		read.value, ttl, read.err = fetch()
@@ -70,7 +70,8 @@ func (c *pullReadMemoryCache[V]) get(ctx context.Context, key pullSummaryKey, fe
 	}
 }
 
-func (c *pullReadMemoryCache[V]) invalidate(scope string) {
+func (r *pullRevisions) invalidateViewed(scope string) {
+	c := &r.viewed
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.entries.order = slices.DeleteFunc(c.entries.order, func(key pullSummaryKey) bool {
