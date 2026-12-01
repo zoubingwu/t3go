@@ -418,7 +418,7 @@ addNullableRpcFields("PullRequestListInput", contracts.PullRequestListInput.ast)
 addNullableRpcFields("PullRequestListFilters", contracts.PullRequestListFilters.ast, describe(contracts.PullRequestListFilters.ast));
 roots.PullRequestListResult = describe(contracts.PullRequestListResult.ast);
 addNullableRpcFields("PullRequestProviderSummary", contracts.PullRequestProviderSummary.ast, describe(contracts.PullRequestProviderSummary.ast));
-const { ListPullRequestsResult } = await import(path.join(source, "apps/server/src/mcp/toolkits/pullRequests/tools.ts"));
+const { ListPullRequestsResult, ReadPullRequestResult } = await import(path.join(source, "apps/server/src/mcp/toolkits/pullRequests/tools.ts"));
 roots["peer-result:pull_request_list"] = describe(ListPullRequestsResult.ast);
 roots.PullRequestDetail = describe(contracts.PullRequestDetail.ast);
 roots.PullRequestChecks = describe(contracts.PullRequestChecks.ast);
@@ -438,6 +438,8 @@ roots.PullRequestDiffFileContentsInput = describe(contracts.PullRequestDiffFileC
 addNullableRpcFields("PullRequestDiffFileContentsInput", contracts.PullRequestDiffFileContentsInput.ast);
 const diffRevision = S.Struct({sha: S.String});
 roots.GitHubDiffRevisions = describe(S.Struct({sha: S.optional(S.String), parents: S.optional(S.Array(diffRevision)), base: S.optional(diffRevision), head: S.optional(diffRevision)}).ast);
+roots["peer-result:pull_request_read"] = describe(ReadPullRequestResult.ast);
+roots.PullRequestThreadCommentsResult = describe(contracts.PullRequestThreadCommentsResult.ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

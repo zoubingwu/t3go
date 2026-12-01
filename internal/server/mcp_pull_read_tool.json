@@ -1,0 +1,536 @@
+{
+  "name": "pull_request_read",
+  "title": "Read pull request",
+  "description": "Read a PR's state and check counts. `include` adds detail.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "environmentId": {
+        "type": "string"
+      },
+      "number": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Default: the branch's PR."
+      },
+      "repository": {
+        "type": "string"
+      },
+      "include": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "enum": [
+            "body",
+            "checks",
+            "threads",
+            "comments",
+            "diff"
+          ]
+        },
+        "description": "threads: unresolved review threads."
+      },
+      "includeResolved": {
+        "type": "boolean"
+      },
+      "cursor": {
+        "type": "string"
+      }
+    }
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "host": {
+        "type": "string"
+      },
+      "repository": {
+        "type": "string"
+      },
+      "number": {
+        "type": "integer",
+        "minimum": -9007199254740991,
+        "maximum": 9007199254740991
+      },
+      "url": {
+        "type": "string"
+      },
+      "title": {
+        "type": "string"
+      },
+      "state": {
+        "type": "string",
+        "enum": [
+          "open",
+          "closed",
+          "merged"
+        ]
+      },
+      "isDraft": {
+        "type": "boolean"
+      },
+      "visibility": {
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "public",
+              "private"
+            ]
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "Only on a host with private PRs."
+      },
+      "author": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "headBranch": {
+        "type": "string"
+      },
+      "baseBranch": {
+        "type": "string"
+      },
+      "headSha": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "mergeability": {
+        "type": "string",
+        "enum": [
+          "mergeable",
+          "conflicting",
+          "unknown"
+        ]
+      },
+      "behindBy": {
+        "anyOf": [
+          {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "autoMergeEnabled": {
+        "anyOf": [
+          {
+            "type": "boolean"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "checks": {
+        "type": "object",
+        "properties": {
+          "passed": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "pending": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "failed": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "incomplete": {
+            "anyOf": [
+              {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The host could not list some checks; checkRuns says which."
+          }
+        },
+        "required": [
+          "passed",
+          "pending",
+          "failed"
+        ],
+        "additionalProperties": true
+      },
+      "unresolvedThreads": {
+        "type": "integer",
+        "minimum": -9007199254740991,
+        "maximum": 9007199254740991
+      },
+      "unresolvedThreadsTruncated": {
+        "anyOf": [
+          {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "description": "unresolvedThreads is a lower bound."
+      },
+      "body": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "checkRuns": {
+        "anyOf": [
+          {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "pending",
+                    "action-required",
+                    "success",
+                    "failure",
+                    "skipped",
+                    "neutral",
+                    "cancelled"
+                  ]
+                },
+                "description": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "url": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "required": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "placeholder": {
+                  "anyOf": [
+                    {
+                      "type": "boolean"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "name",
+                "status",
+                "description",
+                "url"
+              ],
+              "additionalProperties": true
+            }
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "conversation": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "reviewThreads": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "path": {
+                          "type": "string"
+                        },
+                        "line": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": -9007199254740991,
+                              "maximum": 9007199254740991
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "isResolved": {
+                          "type": "boolean"
+                        },
+                        "isOutdated": {
+                          "type": "boolean"
+                        },
+                        "comments": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "author": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "body": {
+                                "type": "string"
+                              },
+                              "createdAt": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "author",
+                              "body",
+                              "createdAt"
+                            ],
+                            "additionalProperties": true
+                          }
+                        },
+                        "moreComments": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "path",
+                        "line",
+                        "isResolved",
+                        "isOutdated",
+                        "comments",
+                        "moreComments"
+                      ],
+                      "additionalProperties": true
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "comments": {
+                "anyOf": [
+                  {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "author": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "body": {
+                          "type": "string"
+                        },
+                        "createdAt": {
+                          "type": "string"
+                        },
+                        "id": {
+                          "type": "string"
+                        },
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "issue-comment",
+                            "review-comment",
+                            "review"
+                          ]
+                        },
+                        "path": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        },
+                        "reviewState": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "null"
+                            }
+                          ]
+                        }
+                      },
+                      "required": [
+                        "author",
+                        "body",
+                        "createdAt",
+                        "id",
+                        "kind",
+                        "path",
+                        "reviewState"
+                      ],
+                      "additionalProperties": true
+                    }
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "truncated": {
+                "type": "boolean"
+              },
+              "nextCursor": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "truncated",
+              "nextCursor"
+            ],
+            "additionalProperties": true
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "diff": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "patch": {
+                "type": "string"
+              },
+              "truncated": {
+                "type": "boolean"
+              },
+              "nextCursor": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "patch",
+              "truncated",
+              "nextCursor"
+            ],
+            "additionalProperties": true
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "host",
+      "repository",
+      "number",
+      "url",
+      "title",
+      "state",
+      "isDraft",
+      "author",
+      "headBranch",
+      "baseBranch",
+      "headSha",
+      "mergeability",
+      "behindBy",
+      "autoMergeEnabled",
+      "checks",
+      "unresolvedThreads"
+    ],
+    "additionalProperties": true
+  },
+  "annotations": {
+    "title": "Read pull request",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": true
+  }
+}

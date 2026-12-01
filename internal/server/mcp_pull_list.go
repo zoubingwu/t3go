@@ -32,19 +32,27 @@ func mcpPullListCursor(value string) (object, bool) {
 	return result, true
 }
 
-func (s *Server) mcpPullList(ctx context.Context, args object, caller mcpCaller) object {
+func (s *Server) mcpReadForgeThread(ctx context.Context, caller mcpCaller) (object, object) {
 	if caller.thread == "" {
-		return mcpTextError("Pass threadId: this MCP client is not running inside a T3 thread.")
+		return nil, mcpTextError("Pass threadId: this MCP client is not running inside a T3 thread.")
 	}
 	thread, err := s.mcpCallingThread(ctx, caller.thread)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return mcpTextError("Could not read this thread's project.")
+		return nil, mcpTextError("Could not read this thread's project.")
 	}
 	if thread == nil || thread["deletedAt"] != nil {
 		link := caller.queueLimits(thread).link
 		showLinks := s.linksEnabled() && caller.Peer != 1 && (link == nil || link["access"] == "full-access")
 		hint := s.missingThreadMessage(s.exportReaders, caller.thread, "Thread "+caller.thread+" was not found.", showLinks)
-		return mcpTextError(hint)
+		return nil, mcpTextError(hint)
+	}
+	return thread, nil
+}
+
+func (s *Server) mcpPullList(ctx context.Context, args object, caller mcpCaller) object {
+	thread, failure := s.mcpReadForgeThread(ctx, caller)
+	if failure != nil {
+		return failure
 	}
 	input := object{"projectId": thread["projectId"], "state": "open", "involvement": "all", "limit": float64(30)}
 	for _, key := range []string{"state", "involvement", "limit"} {

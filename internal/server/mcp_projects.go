@@ -139,6 +139,8 @@ func mcpToolArguments(name string, args object, body []byte) string {
 	case "t3_project_read":
 		required = "projectId"
 		keys = []string{"environmentId", required}
+	case "pull_request_read":
+		keys = strings.Fields("environmentId number repository include includeResolved cursor")
 	case "pull_request_list":
 		keys = strings.Fields("environmentId state involvement query limit cursor")
 	case "pull_request_merge":
@@ -204,7 +206,7 @@ func mcpToolArguments(name string, args object, body []byte) string {
 					message += " | null"
 				}
 			}
-		case k == "cursor" && name != "pull_request_list" || k == "limit" || k == "number" || k == "runLimit" || k == "maxCharsPerItem" || k == "afterPosition" || k == "beforePosition" || k == "textOffset":
+		case k == "cursor" && name != "pull_request_list" && name != "pull_request_read" || k == "limit" || k == "number" || k == "runLimit" || k == "maxCharsPerItem" || k == "afterPosition" || k == "beforePosition" || k == "textOffset":
 			minimum := 0
 			switch k {
 			case "limit", "number", "runLimit", "maxCharsPerItem":
@@ -241,9 +243,11 @@ func mcpToolArguments(name string, args object, body []byte) string {
 					message += " | null"
 				}
 			}
+		case k == "include":
+			issues = append(issues, mcpReadSectionIssues(value)...)
 		case k == "statuses":
 			issues = append(issues, mcpStatusIssues(value)...)
-		case k == "freshContext" || k == "allProjects" || k == "settled" || k == "snoozed" || k == "includeSubagents" || k == "auto" || k == "stack":
+		case k == "includeResolved" || k == "freshContext" || k == "allProjects" || k == "settled" || k == "snoozed" || k == "includeSubagents" || k == "auto" || k == "stack":
 			if _, ok := value.(bool); !ok {
 				message = "Expected boolean | null"
 			}

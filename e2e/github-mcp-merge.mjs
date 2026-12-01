@@ -1,11 +1,12 @@
 // Exercise the MCP URL and credential actually delivered to a running Codex thread.
+import { mcpReadCases } from "./github-mcp-read.mjs";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { firstFrame, until, withServer } from "./server-fixture.mjs";
 
-export async function threadMergeCases(binary, root, repo, env, actions, calls, seen) {
+export async function threadMergeCases(binary, root, repo, env, actions, calls, seen, setReadScenario) {
   const base = root + "/merge-server",
     log = root + "/mcp-frames",
     gate = root + "/finish-turn";
@@ -113,8 +114,9 @@ export async function threadMergeCases(binary, root, repo, env, actions, calls, 
           ),
         ];
         seen["mcp agent discover"] = (await request()).tools.filter(
-          (t) => ["pull_request_list", "pull_request_merge"].includes(t.name),
+          (t) => ["pull_request_read", "pull_request_list", "pull_request_merge"].includes(t.name),
         );
+        await mcpReadCases(request, seen, setReadScenario);
         const list = async (label, args) => {
           const result = await request("pull_request_list", args);
           seen["mcp PR list " + label] = result;
@@ -249,18 +251,29 @@ export async function threadMergeCases(binary, root, repo, env, actions, calls, 
           await merge("damaged stored link", { number: 710 });
           replace({ branchPullRequest: identity });
           await merge("branch default", {});
+          setReadScenario("rich");
+          try {
+            const read = await request("pull_request_read", {});
+            assert.equal(read.structuredContent.number, identity.number);
+            seen["mcp PR read branch default"] = read;
+          } finally {
+            setReadScenario("");
+          }
           replace({ archivedAt: "2026-01-01T00:00:00Z" });
           await merge("archived", { number: 710 });
           await list("archived thread", {});
           replace({deletedAt:"2026-01-01T00:00:00Z"});
           await list("deleted thread", {});
+          seen["mcp PR read deleted thread"] = await request("pull_request_read", {});
           change.run("{}");
           await list("damaged thread", {});
+          seen["mcp PR read damaged thread"] = await request("pull_request_read", {});
           replace({
             linkOrigin: { sessionId: "remote", label: "Team", access: "approval-required" },
           });
           await merge("fenced", { number: 710 });
           await list("read in fenced thread", {});
+          seen["mcp PR read in fenced thread"] = await request("pull_request_read", {});
         } finally {
           change.run(original);
         }
@@ -276,6 +289,7 @@ export async function threadMergeCases(binary, root, repo, env, actions, calls, 
         );
         await merge("after run", { number: 710 });
         await list("settled thread", {});
+        seen["mcp PR read settled thread"] = await request("pull_request_read", {});
         if (process.env.T3GO_SLOW_MCP_IDLE) {
           const started = Date.now();
           let response;
@@ -364,6 +378,7 @@ export async function threadMergeCases(binary, root, repo, env, actions, calls, 
           number: 710,
           expectedHeadSha: "abcdef1",
         });
+        seen["mcp no forge PR read"] = await request("pull_request_read", {});
         seen["mcp no forge PR list"] = await request("pull_request_list", {});
         const accepted = await firstFrame(session, "orchestration.launchThread", {
           commandId: "fail-open",

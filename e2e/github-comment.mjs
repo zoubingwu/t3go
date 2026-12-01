@@ -1243,7 +1243,11 @@ async function exercise(binary, peer) {
     };
     await summaryReadCases({ binary, peer, base, env, actions, calls, seen, block: blockStackRead });
     await stackReadCases({ binary, peer, base, repo, env, actions, calls, seen, blockStackRead });
-    await threadMergeCases(binary, root, repo, env, actions, calls, seen);
+    await threadMergeCases(binary, root, repo, env, actions, calls, seen, (value) => {
+      activityScenario = value;
+      detailScenario = value ? "detailRich" : "";
+      review.setScenario(detailScenario);
+    });
     await withServer(binary, base, async (db, _get, session) => {
       const c = await connect(session);
       try {

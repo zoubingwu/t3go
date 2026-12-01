@@ -192,7 +192,7 @@ export async function peerMcpChecks(
       assert(reply, label);
       const value = reply.content[0].text;
       const parsed =
-        ["pull_request_merge", "pull_request_list"].includes(name) && reply.isError
+        ["pull_request_read", "pull_request_merge", "pull_request_list"].includes(name) && reply.isError
           ? value
           : JSON.parse(value);
       if (!reply.isError)
@@ -265,6 +265,8 @@ export async function peerMcpChecks(
     await call("forward missing merge context", "pull_request_merge", {
       expectedHeadSha: "abc1234",
     });
+    await call("forward PR read from read-only client", "pull_request_read", { number: 5, include: ["body"] }, reader);
+    assert.equal(history.at(-1).name, "pull_request_read");
     await call("forward PR list from read-only client", "pull_request_list", { limit: 2 }, reader);
     assert.equal(history.at(-1).name, "pull_request_list");
     mode = "restart";

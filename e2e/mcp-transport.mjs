@@ -58,11 +58,12 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
           "t3_thread_read",
           "t3_thread_send",
           "t3_queue",
+          "pull_request_read",
           "pull_request_list",
           "pull_request_merge",
         ].includes(t.name),
       );
-      assert.equal(data.result.tools.length, 8);
+      assert.equal(data.result.tools.length, 9);
     }
     for (const info of [data?.result?.serverInfo, data?.result?._meta?.[ns + "serverInfo"]]) {
       if (info) {
@@ -293,6 +294,16 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
   ]) {
     await project("pull_request_list", args);
     await modernCall("tools/call", { name: "pull_request_list", arguments: args }, { "mcp-name": "pull_request_list" });
+  }
+  for (const args of [
+    {},
+    { cursor: "bad" },
+    { include: [4, "bad"], number: -1, repository: " " },
+    { extra: true },
+    { include: null, includeResolved: null },
+  ]) {
+    await project("pull_request_read", args);
+    await modernCall("tools/call", { name: "pull_request_read", arguments: args }, { "mcp-name": "pull_request_read" });
   }
   await project("absent");
   for (const args of [

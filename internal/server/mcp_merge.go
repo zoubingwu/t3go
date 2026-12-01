@@ -17,12 +17,15 @@ import (
 //go:embed mcp_merge_tool.json
 var mcpMergeSchema []byte
 
+//go:embed mcp_pull_read_tool.json
+var mcpPullReadSchema []byte
+
 //go:embed mcp_pull_list_tool.json
 var mcpPullListSchema []byte
 
 var mcpTools = sync.OnceValue(func() []object {
 	tools := slices.Clone(mcpThreadTools())
-	for _, schema := range [][]byte{mcpPullListSchema, mcpMergeSchema} {
+	for _, schema := range [][]byte{mcpPullReadSchema, mcpPullListSchema, mcpMergeSchema} {
 		var tool object
 		if err := json.Unmarshal(schema, &tool); err != nil {
 			panic(err)
@@ -132,22 +135,22 @@ func (caller mcpCaller) liveThread(thread object) bool {
 	return thread["archivedAt"] == nil && thread["providerInstanceId"] == caller.provider && (thread["activeRunId"] != nil || background)
 }
 
-func (s *Server) mcpThreadMerge(ctx context.Context, args object, caller mcpCaller) object {
-	threadID := caller.thread
-	thread, err := s.mcpCallingThread(ctx, threadID)
-	if err != nil {
-		return mcpTextError("The operation could not be completed.")
-	}
-	if !caller.liveThread(thread) {
-		return mcpTextError("The calling provider no longer owns an active thread run.")
-	}
-	if link := asObject(thread["linkOrigin"]); link != nil && link["access"] != "full-access" {
-		return mcpTextError("This work was started from " + rawString(link, "label") + " through a linked environment, so it cannot start work here that is not its link's. A link paired with full access is not limited this way.")
-	}
+type mcpPullTarget struct {
+	ref      object
+	route    githubProjectRoute
+	url      string
+	unsynced bool
+}
+
+func (t mcpPullTarget) identity() object {
+	return object{"host": t.ref["host"], "repository": t.ref["repository"], "number": t.ref["number"], "url": t.url}
+}
+
+func (s *Server) mcpPullTarget(ctx context.Context, thread, args object) (mcpPullTarget, object) {
 	projectID := rawString(thread, "projectId")
 	project, err := projectFrom(s.exportReaders, projectID)
 	if err != nil || project["deletedAt"] != nil {
-		return mcpTextError("No project in this environment is a checkout of " + str(args, "repository") + ", so its pull requests cannot be read here. Add one with t3_project_create.")
+		return mcpPullTarget{}, mcpTextError("No project in this environment is a checkout of " + str(args, "repository") + ", so its pull requests cannot be read here. Add one with t3_project_create.")
 	}
 	own := s.githubProjectRoute(ctx, project)
 	repo, number := str(args, "repository"), args["number"]
@@ -165,7 +168,7 @@ func (s *Server) mcpThreadMerge(ctx context.Context, args object, caller mcpCall
 			unsynced = link != nil && link["snapshot"] == nil
 		}
 		if link == nil {
-			return mcpTextError(mcpBranchNoPR)
+			return mcpPullTarget{}, mcpTextError(mcpBranchNoPR)
 		}
 		repo, number = str(link, "repository"), link["number"]
 	}
@@ -175,15 +178,36 @@ func (s *Server) mcpThreadMerge(ctx context.Context, args object, caller mcpCall
 	repo = strings.ToLower(repo)
 	pullURL := mcpPullURL(own, repo, number)
 	if pullURL == "" {
-		return mcpTextError("Pass repository as owner/repo, without the host.")
+		return mcpPullTarget{}, mcpTextError("Pass repository as owner/repo, without the host.")
 	}
 	ref := object{"host": own.host, "repository": repo, "number": number, "projectId": projectID}
 	route, err := s.resolvePullRoute(ctx, ref, false)
 	if err != nil {
-		return mcpPullFailure(err)
+		return mcpPullTarget{}, mcpPullFailure(err)
 	}
-	r := githubDiscussionRequest{server: s, route: route, operation: "summary"}
-	if unsynced {
+	return mcpPullTarget{ref: ref, route: route, url: pullURL, unsynced: unsynced}, nil
+}
+
+func (s *Server) mcpThreadMerge(ctx context.Context, args object, caller mcpCaller) object {
+	threadID := caller.thread
+	thread, err := s.mcpCallingThread(ctx, threadID)
+	if err != nil {
+		return mcpTextError("The operation could not be completed.")
+	}
+	if !caller.liveThread(thread) {
+		return mcpTextError("The calling provider no longer owns an active thread run.")
+	}
+	if link := asObject(thread["linkOrigin"]); link != nil && link["access"] != "full-access" {
+		return mcpTextError("This work was started from " + rawString(link, "label") + " through a linked environment, so it cannot start work here that is not its link's. A link paired with full access is not limited this way.")
+	}
+	target, failure := s.mcpPullTarget(ctx, thread, args)
+	if failure != nil {
+		return failure
+	}
+	ref := target.ref
+	number := ref["number"]
+	r := githubDiscussionRequest{server: s, route: target.route, operation: "summary"}
+	if target.unsynced {
 		summary, err := r.readActionSummary(ctx, number)
 		if err != nil {
 			return mcpPullFailure(err)
@@ -213,7 +237,8 @@ func (s *Server) mcpThreadMerge(ctx context.Context, args object, caller mcpCall
 	if err != nil {
 		return mcpPullFailure(err)
 	}
-	result := object{"host": own.host, "repository": repo, "number": number, "url": pullURL, "state": stackLayerState(object{"state": summary["state"], "merged_at": summary["mergedAt"]})}
+	result := target.identity()
+	result["state"] = stackLayerState(object{"state": summary["state"], "merged_at": summary["mergedAt"]})
 	return mcpToolResult(orderedIdentityJSON(result, "host", "repository", "number", "url", "state"))
 }
 

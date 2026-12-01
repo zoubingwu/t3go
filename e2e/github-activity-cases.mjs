@@ -242,6 +242,14 @@ export function activityResponse(scenario, req, res, json) {
     comments: page(),
     reviews: page(),
   };
+  if (scenario === "mcp long comments")
+    pr.comments = page(
+      [0, 1, 2].map((i) => ({
+        ...remark,
+        id: "long" + i,
+        body: "中🎨".repeat(5100),
+      })),
+    );
   if (rich || scenario === "thread failure") {
     pr.author = actor("helper");
     pr.commits = page([

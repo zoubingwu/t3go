@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"fmt"
 	"strings"
 )
 
@@ -51,6 +50,14 @@ func githubReactions(comment object, viewer string) []any {
 }
 
 func (s *Server) pullThreadComments(ctx context.Context, input object) (object, error) {
+	page, err := s.readThreadComments(ctx, input)
+	if err != nil {
+		return nil, err
+	}
+	return checkedPullResponse("threadComments", "PullRequestThreadCommentsResult", page)
+}
+
+func (s *Server) readThreadComments(ctx context.Context, input object) (object, error) {
 	const provider = "getReviewThreadComments"
 	r, err := s.pullRequestReader(ctx, "threadComments", input)
 	if err != nil {
@@ -71,11 +78,11 @@ func (s *Server) pullThreadComments(ctx context.Context, input object) (object, 
 		return nil, githubPROperationError(r.operation, provider, githubError("GitHubSubjectScopeError", "The named subject did not belong to the named pull request."))
 	}
 	viewer := strings.ToLower(strings.Trim(rawString(asObject(page["viewer"]), "login"), jsWhitespace))
-	return githubThreadCommentPage(asObject(thread["comments"]), viewer)
+	return githubThreadCommentPage(asObject(thread["comments"]), viewer), nil
 }
 
-func githubThreadCommentPage(connection object, viewer string) (object, error) {
-	comments := []object{}
+func githubThreadCommentPage(connection object, viewer string) object {
+	comments := []any{}
 	hidden := 0
 	for _, v := range arrayField(connection, "nodes") {
 		raw := asObject(v)
@@ -86,20 +93,14 @@ func githubThreadCommentPage(connection object, viewer string) (object, error) {
 			hidden++
 			continue
 		}
-		id := githubText(raw, "id")
-		if id == nil {
-			return nil, fmt.Errorf("Failed to encode response for RPC %q: Expected a non-blank string\n  at [\"value\"][\"comments\"][%d][\"id\"]", "pullRequests.threadComments", len(comments))
-		}
-		comment := githubThreadComment(raw, viewer)
-		comment["id"] = id
-		comments = append(comments, comment)
+		comments = append(comments, githubThreadComment(raw, viewer))
 	}
 	page := asObject(connection["pageInfo"])
 	var cursor any
 	if page["hasNextPage"] == true {
 		cursor = githubText(page, "endCursor")
 	}
-	return object{"comments": comments, "hiddenCount": hidden, "nextCursor": cursor}, nil
+	return object{"comments": comments, "hiddenCount": float64(hidden), "nextCursor": cursor}
 }
 
 func githubThreadComment(raw object, viewer string) object {
