@@ -20,12 +20,15 @@ var mcpMergeSchema []byte
 //go:embed mcp_pull_read_tool.json
 var mcpPullReadSchema []byte
 
+//go:embed mcp_pull_update_tool.json
+var mcpPullUpdateSchema []byte
+
 //go:embed mcp_pull_list_tool.json
 var mcpPullListSchema []byte
 
 var mcpTools = sync.OnceValue(func() []object {
 	tools := slices.Clone(mcpThreadTools())
-	for _, schema := range [][]byte{mcpPullReadSchema, mcpPullListSchema, mcpMergeSchema} {
+	for _, schema := range [][]byte{mcpPullReadSchema, mcpPullListSchema, mcpPullUpdateSchema, mcpMergeSchema} {
 		var tool object
 		if err := json.Unmarshal(schema, &tool); err != nil {
 			panic(err)
@@ -35,21 +38,49 @@ var mcpTools = sync.OnceValue(func() []object {
 	return tools
 })
 
+func mcpForgeTool(name string) bool {
+	return name == "pull_request_merge" || name == "pull_request_list" || name == "pull_request_read" || name == "pull_request_update"
+}
+
 func mcpTextError(message string) object {
 	return object{"isError": true, "content": []object{{"type": "text", "text": message}}}
 }
 
-func (s *Server) mcpMerge(ctx context.Context, args object, caller mcpCaller) object {
+func (s *Server) mcpPullWrite(ctx context.Context, name string, args object, caller mcpCaller) object {
 	if caller.thread == "" && !slices.Contains(caller.Scopes, "orchestration:operate") {
 		return mcpTextError("This tool changes the environment, and this MCP client was approved for read-only access.")
 	}
 	if caller.Peer == 1 && caller.Ceiling != "full-access" {
 		return mcpTextError("This work was started from " + caller.label + " through a linked environment, so it cannot start work here that is not its link's. A link paired with full access is not limited this way.")
 	}
+	var thread object
 	if caller.thread != "" {
-		return s.mcpThreadMerge(ctx, args, caller)
+		var err error
+		thread, err = s.mcpCallingThread(ctx, caller.thread)
+		if err != nil {
+			return mcpTextError("The operation could not be completed.")
+		}
+		if !caller.liveThread(thread) {
+			return mcpTextError("The calling provider no longer owns an active thread run.")
+		}
+		if link := asObject(thread["linkOrigin"]); link != nil && link["access"] != "full-access" {
+			return mcpTextError("This work was started from " + rawString(link, "label") + " through a linked environment, so it cannot start work here that is not its link's. A link paired with full access is not limited this way.")
+		}
 	}
-	return mcpTextError("Pass threadId: this MCP client is not running inside a T3 thread.")
+	if name == "pull_request_update" && mcpUpdateEmpty(args) {
+		return mcpTextError("Pass title, body, ready, state, addLabels, removeLabels, or requestReviewers.")
+	}
+	if thread == nil {
+		return mcpTextError("Pass threadId: this MCP client is not running inside a T3 thread.")
+	}
+	if name == "pull_request_update" {
+		target, failure := s.mcpLocatedPull(ctx, thread, args)
+		if failure != nil {
+			return failure
+		}
+		return s.mcpUpdatePull(ctx, target, args)
+	}
+	return s.mcpThreadMerge(ctx, args, thread)
 }
 
 func mcpPullFailure(err error) object {
@@ -188,18 +219,7 @@ func (s *Server) mcpPullTarget(ctx context.Context, thread, args object) (mcpPul
 	return mcpPullTarget{ref: ref, route: route, url: pullURL, unsynced: unsynced}, nil
 }
 
-func (s *Server) mcpThreadMerge(ctx context.Context, args object, caller mcpCaller) object {
-	threadID := caller.thread
-	thread, err := s.mcpCallingThread(ctx, threadID)
-	if err != nil {
-		return mcpTextError("The operation could not be completed.")
-	}
-	if !caller.liveThread(thread) {
-		return mcpTextError("The calling provider no longer owns an active thread run.")
-	}
-	if link := asObject(thread["linkOrigin"]); link != nil && link["access"] != "full-access" {
-		return mcpTextError("This work was started from " + rawString(link, "label") + " through a linked environment, so it cannot start work here that is not its link's. A link paired with full access is not limited this way.")
-	}
+func (s *Server) mcpThreadMerge(ctx context.Context, args, thread object) object {
 	target, failure := s.mcpPullTarget(ctx, thread, args)
 	if failure != nil {
 		return failure
@@ -230,7 +250,7 @@ func (s *Server) mcpThreadMerge(ctx context.Context, args object, caller mcpCall
 			return failure
 		}
 	}
-	if _, err = s.mutatePullDiscussion(ctx, "runAction", ref); err != nil {
+	if _, err := s.mutatePullDiscussion(ctx, "runAction", ref); err != nil {
 		return mcpPullFailure(err)
 	}
 	summary, err := r.readActionSummary(ctx, number)

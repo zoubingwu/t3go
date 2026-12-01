@@ -143,6 +143,8 @@ func mcpToolArguments(name string, args object, body []byte) string {
 		keys = strings.Fields("environmentId number repository include includeResolved cursor")
 	case "pull_request_list":
 		keys = strings.Fields("environmentId state involvement query limit cursor")
+	case "pull_request_update":
+		keys = strings.Fields("environmentId number repository title body ready state addLabels removeLabels requestReviewers")
 	case "pull_request_merge":
 		required = "expectedHeadSha"
 		keys = []string{"environmentId", "number", "repository", required, "method", "auto", "stack"}
@@ -194,9 +196,11 @@ func mcpToolArguments(name string, args object, body []byte) string {
 			message = "Missing key"
 		case value == nil && !needed:
 			continue
-		case name == "pull_request_list" && (k == "state" || k == "involvement"):
+		case k == "state" || k == "involvement":
 			allowed := strings.Fields("all open closed merged")
-			if k == "involvement" {
+			if name == "pull_request_update" {
+				allowed = []string{"open", "closed"}
+			} else if k == "involvement" {
 				allowed = strings.Fields("all reviewing authored")
 			}
 			text, isString := value.(string)
@@ -243,11 +247,17 @@ func mcpToolArguments(name string, args object, body []byte) string {
 					message += " | null"
 				}
 			}
+		case k == "body":
+			if _, ok := value.(string); !ok {
+				message = "Expected string | null"
+			}
+		case k == "addLabels" || k == "removeLabels" || k == "requestReviewers":
+			issues = append(issues, mcpUpdateNameIssues(k, value)...)
 		case k == "include":
 			issues = append(issues, mcpReadSectionIssues(value)...)
 		case k == "statuses":
 			issues = append(issues, mcpStatusIssues(value)...)
-		case k == "includeResolved" || k == "freshContext" || k == "allProjects" || k == "settled" || k == "snoozed" || k == "includeSubagents" || k == "auto" || k == "stack":
+		case k == "ready" || k == "includeResolved" || k == "freshContext" || k == "allProjects" || k == "settled" || k == "snoozed" || k == "includeSubagents" || k == "auto" || k == "stack":
 			if _, ok := value.(bool); !ok {
 				message = "Expected boolean | null"
 			}

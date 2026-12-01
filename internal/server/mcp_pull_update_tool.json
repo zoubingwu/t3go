@@ -1,0 +1,95 @@
+{
+  "name": "pull_request_update",
+  "title": "Update pull request",
+  "description": "Edit a PR's title, body, labels, or reviewers, close or reopen it, or set ready (false: back to draft).",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "environmentId": {
+        "type": "string"
+      },
+      "number": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Default: the branch's PR."
+      },
+      "repository": {
+        "type": "string"
+      },
+      "title": {
+        "type": "string"
+      },
+      "body": {
+        "type": "string"
+      },
+      "ready": {
+        "type": "boolean"
+      },
+      "state": {
+        "type": "string",
+        "enum": [
+          "open",
+          "closed"
+        ]
+      },
+      "addLabels": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "minItems": 1,
+        "maxItems": 25
+      },
+      "removeLabels": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "minItems": 1,
+        "maxItems": 25
+      },
+      "requestReviewers": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "minItems": 1,
+        "maxItems": 25,
+        "description": "Logins, or org/team for a team."
+      }
+    }
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "host": {
+        "type": "string"
+      },
+      "repository": {
+        "type": "string"
+      },
+      "number": {
+        "type": "integer",
+        "minimum": -9007199254740991,
+        "maximum": 9007199254740991
+      },
+      "url": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "host",
+      "repository",
+      "number",
+      "url"
+    ],
+    "additionalProperties": true
+  },
+  "annotations": {
+    "title": "Update pull request",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": true
+  }
+}

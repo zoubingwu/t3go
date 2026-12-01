@@ -14,7 +14,7 @@ var peerBeforePositionRefused = regexp.MustCompile(`^Invalid parameters for tool
 
 func (s *Server) forwardMcpTool(ctx context.Context, caller mcpCaller, name, id string, args object) object {
 	fail := func(code, msg string) object {
-		if name == "pull_request_merge" || name == "pull_request_list" || name == "pull_request_read" {
+		if mcpForgeTool(name) {
 			return mcpTextError(msg)
 		}
 		return mcpToolFailure(code, msg)
@@ -22,7 +22,7 @@ func (s *Server) forwardMcpTool(ctx context.Context, caller mcpCaller, name, id 
 	if !s.linksEnabled() {
 		return fail("capability_denied", "Linked environments is off on this machine, so no tool can act on another machine. Leave out environmentId to work here; the user can turn it on in Settings → Labs.")
 	}
-	write := name == "t3_thread_send" || name == "pull_request_merge" || name == "t3_queue" && args["action"] != "list" && args["action"] != "read"
+	write := name == "t3_thread_send" || name == "pull_request_merge" || name == "pull_request_update" || name == "t3_queue" && args["action"] != "list" && args["action"] != "read"
 	thread, limits, refusal := s.mcpLinkCaller(ctx, caller, write)
 	if refusal != nil {
 		return fail(refusal.code, refusal.message)
@@ -59,7 +59,11 @@ func (s *Server) forwardMcpTool(ctx context.Context, caller mcpCaller, name, id 
 			delete(params, k)
 			continue
 		}
-		if text, ok := v.(string); ok && k != "text" {
+		if list, ok := v.([]any); ok && name == "pull_request_update" {
+			params[k] = mcpUpdateNames(list)
+			continue
+		}
+		if text, ok := v.(string); ok && k != "text" && k != "body" {
 			params[k] = strings.Trim(text, jsWhitespace)
 		}
 	}

@@ -76,6 +76,23 @@ func mcpPullReadWindowOf(args object) (mcpPullReadWindow, bool) {
 	return page, ok && threadsOK && commentsOK
 }
 
+func (s *Server) mcpLocatedPull(ctx context.Context, thread, args object) (mcpPullTarget, object) {
+	target, failure := s.mcpPullTarget(ctx, thread, args)
+	if failure != nil {
+		return mcpPullTarget{}, failure
+	}
+	if target.unsynced {
+		summary, err := s.pullSummary(ctx, target.ref)
+		if err != nil {
+			return mcpPullTarget{}, mcpPullFailure(err)
+		}
+		if summary["headBranch"] != thread["branch"] {
+			return mcpPullTarget{}, mcpTextError(mcpBranchNoPR)
+		}
+	}
+	return target, nil
+}
+
 func (s *Server) mcpPullRead(ctx context.Context, args object, caller mcpCaller) object {
 	page, ok := mcpPullReadWindowOf(args)
 	if !ok {
@@ -85,18 +102,9 @@ func (s *Server) mcpPullRead(ctx context.Context, args object, caller mcpCaller)
 	if failure != nil {
 		return failure
 	}
-	target, failure := s.mcpPullTarget(ctx, thread, args)
+	target, failure := s.mcpLocatedPull(ctx, thread, args)
 	if failure != nil {
 		return failure
-	}
-	if target.unsynced {
-		summary, err := s.pullSummary(ctx, target.ref)
-		if err != nil {
-			return mcpPullFailure(err)
-		}
-		if summary["headBranch"] != thread["branch"] {
-			return mcpTextError(mcpBranchNoPR)
-		}
 	}
 	include := arrayField(args, "include")
 	if str(args, "cursor") != "" {
