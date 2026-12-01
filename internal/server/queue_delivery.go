@@ -259,15 +259,20 @@ func (s *Server) startQueuedEffect(id, threadID, runID string) (bool, error) {
 	if err = tx.Commit(); err != nil {
 		return false, err
 	}
+	t := s.restoreTurn(thread, run, provider, msg, execution, cwd)
+	t.startEffect = id
+	s.startTurn(t, rawString(msg, "text"), nil)
+	return true, nil
+}
+
+func (s *Server) restoreTurn(thread, run, provider, msg object, execution *preparedRun, cwd string) *turn {
 	model := asObject(run["modelSelection"])
 	thread["activeProviderThreadId"] = provider["id"]
 	t := &turn{s: s, thread: thread, selection: model, run: run, cwd: cwd, messageID: uuid.NewString(), itemID: uuid.NewString(), messageOrigin: messageOrigin(msg), messageContext: asObject(msg["context"]), attachments: arrayField(msg, "attachments"), native: rawString(asObject(provider["nativeThreadRef"]), "nativeId"), prepared: execution}
 	if run["freshContext"] == true {
 		t.native = ""
 	}
-	t.startEffect = id
-	s.startTurn(t, rawString(msg, "text"), nil)
-	return true, nil
+	return t
 }
 
 func advanceQueuedOrdinal(tx *sql.Tx, id string, run object) error {

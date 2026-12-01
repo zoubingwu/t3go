@@ -20,6 +20,7 @@ type taskRepository struct {
 	Checkout string `json:"worktreePath"`
 }
 type taskCheckout struct {
+	layoutRefusal     func() string
 	Root              string           `json:"root"`
 	ProjectID         string           `json:"projectId"`
 	ProjectRoot       string           `json:"projectRoot"`

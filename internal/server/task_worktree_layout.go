@@ -38,6 +38,11 @@ func (s *Server) layoutText(t taskCheckout, kind string, allowed bool) (string, 
 	if !allowed {
 		return "", errors.New(prefix + "which this request is not permitted to run.")
 	}
+	if t.layoutRefusal != nil {
+		if reason := t.layoutRefusal(); reason != "" {
+			return "", errors.New(prefix + reason)
+		}
+	}
 	if s.policy != nil && asObject(s.policy.data["limits"])["worktreeLayoutCommands"] == false {
 		return "", fmt.Errorf("%sand %s's policy does not allow project worktree layout commands.", prefix, s.policy.data["organization"])
 	}

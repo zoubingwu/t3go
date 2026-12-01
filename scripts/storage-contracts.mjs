@@ -361,6 +361,9 @@ for (const [dir, toolkit, names] of [
 }
 roots.PeerMcpFailureCode = describe(contracts.OrchestratorMcpFailure.fields.code.ast);
 roots.PeerLinkRequestAnswerInput = describe(contracts.PeerLinkRequestAnswerInput.ast);
+const retryPreparation = commandShape("prepared-run.retry");
+roots["prepared-run.retry"] = describe(retryPreparation);
+addNullableRpcFields("prepared-run.retry", retryPreparation);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

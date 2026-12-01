@@ -16,6 +16,7 @@ type sidebarCommand struct {
 	rollback       *rollbackCommand
 	mcp            *queueCaller
 	steer          *queuedSteer
+	retry          *preparationRetry
 }
 
 func (c sidebarCommand) dispatchCause(reason any) object {
@@ -145,7 +146,7 @@ func (c sidebarCommand) changes(tx *sql.Tx, input object, ts string) ([]threadCh
 	if t["deletedAt"] != nil && c.op == "checkpoint.rollback.fail" {
 		return nil, nil
 	}
-	if t["deletedAt"] != nil && c.control == nil && c.op != "provider-session.detach" && c.op != "queue.resume" && !strings.HasPrefix(c.op, "queued-run.") {
+	if t["deletedAt"] != nil && c.control == nil && c.op != "provider-session.detach" && c.op != "queue.resume" && c.op != retryPreparation && !strings.HasPrefix(c.op, "queued-run.") {
 		detail := "Thread " + c.thread + " is deleted."
 		return nil, c.failure(mutation.dispatchCause(detail), detail)
 	}
@@ -173,6 +174,8 @@ func (s *Server) prepareSidebarCommand(input object, caller *queueCaller) sideba
 		c.control = &runControl{}
 	}
 	switch c.op {
+	case retryPreparation:
+		c.retry = &preparationRetry{}
 	case "thread.model-selection.set", "thread.runtime-mode.set", "thread.interaction-mode.set", "provider.switch", "provider-session.detach":
 		c.provider = &providerCommand{server: s}
 	}
@@ -188,7 +191,7 @@ func (s *Server) prepareSidebarCommand(input object, caller *queueCaller) sideba
 
 func (s *Server) changeThreadAs(input object, caller *queueCaller) (object, error) {
 	c := s.prepareSidebarCommand(input, caller)
-	queueCommand := c.rollback != nil || c.provider != nil || c.control != nil || c.op == "queue.resume" || strings.HasPrefix(c.op, "queued-run.")
+	queueCommand := c.retry != nil || c.rollback != nil || c.provider != nil || c.control != nil || c.op == "queue.resume" || strings.HasPrefix(c.op, "queued-run.")
 	if queueCommand {
 		lock := s.lockQueue(c.thread)
 		defer lock.Unlock()
@@ -240,6 +243,9 @@ func (s *Server) applySidebarCommand(c sidebarCommand, input object) (object, er
 	}
 	if err != nil || !changed {
 		return result, err
+	}
+	if c.retry != nil {
+		c.retry.start(s, c)
 	}
 	if c.control != nil && c.control.cancelStart {
 		s.interruptTurn(c.thread, c.control.target, true)

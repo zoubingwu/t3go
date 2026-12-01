@@ -13,6 +13,9 @@ func (c sidebarCommand) planChanges(tx *sql.Tx, t, input object, ts string) ([]t
 		err := d.settleTaskDelivery(input["messageId"], ts, false)
 		return d.changes, "", err
 	}
+	if c.retry != nil {
+		return c.retry.plan(tx, t, rawString(input, "runId"), ts)
+	}
 	if c.steer != nil {
 		return c.promoteQueue(tx, t, input, ts)
 	}

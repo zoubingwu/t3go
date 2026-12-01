@@ -20,7 +20,7 @@ type launchWorkspace struct {
 	files                                 *attachmentClaim
 	setup                                 *worktreeSetup
 	createdPath, createdBranch            string
-	setupTerminal                         string
+	setupTerminal, reuseBase, asker       string
 	createdPlan                           *taskPlan
 }
 
@@ -143,6 +143,9 @@ func (w launchWorkspace) branchName(settings object) string {
 }
 
 func (w *launchWorkspace) provision(ctx context.Context) (string, error) {
+	if w.reuseBase != "" {
+		return rawString(w.strategy, "worktreePath"), nil
+	}
 	if w.strategy["type"] != "worktree" {
 		branch := w.strategy["branch"]
 		if branch == nil && w.strategy["type"] == "root" {
@@ -202,6 +205,7 @@ func (w *launchWorkspace) provision(ctx context.Context) (string, error) {
 	w.setup.stage("checkout", "running", nil)
 	var result object
 	if p != nil {
+		p.layoutRefusal = w.projectCommandRefusal
 		result, err = w.s.createPlannedWorktree(ctx, p, r, true, settings, origin, base)
 	} else {
 		common := gitRead(ctx, w.root, "rev-parse", "--path-format=absolute", "--git-common-dir")
@@ -268,7 +272,7 @@ func (w launchWorkspace) prepare(ctx context.Context, t *turn) (path string, err
 			w.rollback(context.WithoutCancel(ctx), recorded)
 		}
 	}()
-	if t != nil && track != nil {
+	if t != nil && w.strategy["type"] == "worktree" {
 		if err = t.recordPreparation(w.command, "checkout", nil); err != nil {
 			return "", err
 		}
@@ -330,12 +334,34 @@ func scriptStageResult(track *worktreeSetup, err error) error {
 	return errors.New(message + ".")
 }
 
-func (w *launchWorkspace) setupScript(ctx context.Context, path string) (<-chan error, error) {
+func (w launchWorkspace) projectCommandRefusal() string {
 	thread, err := threadRow(w.s.exportReaders, w.thread)
-	if err != nil {
-		return nil, err
+	if err != nil || thread["deletedAt"] != nil {
+		return "which this request is not permitted to run."
 	}
 	if origin := asObject(thread["linkOrigin"]); origin != nil && origin["access"] != "full-access" {
+		return "which this request is not permitted to run."
+	}
+	if w.asker == "" {
+		return ""
+	}
+	const agentOnly = "which an agent can only have run from a thread in Full access. "
+	if w.s.policy != nil {
+		mode := rawString(asObject(w.s.policy.data["limits"]), "maxRuntimeMode")
+		if mode != "" && mode != "full-access" {
+			label := map[string]string{"approval-required": "Supervised", "auto-accept-edits": "Auto-accept edits", "auto": "Auto"}[mode]
+			return fmt.Sprintf("%s%s limits threads to %s. Start the worktree thread yourself.", agentOnly, w.s.policy.data["organization"], label)
+		}
+	}
+	asker, err := threadRow(w.s.exportReaders, w.asker)
+	if err != nil || asker["deletedAt"] != nil || asker["runtimeMode"] != "full-access" || asker["interactionMode"] != "default" {
+		return agentOnly + "Switch the calling thread to Full access, or start the worktree thread yourself."
+	}
+	return ""
+}
+
+func (w *launchWorkspace) setupScript(ctx context.Context, path string) (<-chan error, error) {
+	if w.projectCommandRefusal() != "" {
 		w.setup.stage("setup-script", "skipped", nil)
 		return nil, nil
 	}

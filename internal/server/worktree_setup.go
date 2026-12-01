@@ -36,13 +36,18 @@ type worktreeSetup struct {
 }
 
 func (w launchWorkspace) beginSetup(ctx context.Context) (context.Context, *worktreeSetup) {
-	if w.strategy["type"] != "worktree" {
+	if w.strategy["type"] != "worktree" && w.reuseBase == "" {
 		return ctx, nil
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	t := &worktreeSetup{server: w.s, thread: w.thread, cancel: cancel, done: make(chan struct{}), stages: map[string]object{}}
 	stages := []object{}
-	for _, id := range []string{"fetch", "checkout", "submodules", "setup-script", "agent"} {
+	ids := []string{"fetch", "checkout", "submodules", "setup-script", "agent"}
+	base := rawString(w.strategy, "baseRef")
+	if w.reuseBase != "" {
+		ids, base = ids[3:], w.reuseBase
+	}
+	for _, id := range ids {
 		stage := object{"id": id, "status": "pending", "startedAt": nil, "endedAt": nil, "detail": nil, "percent": nil, "tail": []string{}}
 		t.stages[id] = stage
 		stages = append(stages, stage)
@@ -56,7 +61,7 @@ func (w launchWorkspace) beginSetup(ctx context.Context) (context.Context, *work
 	if prev := r.byThread[w.thread]; prev != nil {
 		seq = prev.view["sequence"].(int) + 1
 	}
-	t.view = object{"threadId": w.thread, "phase": "running", "startedAt": now(), "endedAt": nil, "branch": w.strategy["branch"], "baseRef": w.strategy["baseRef"], "worktreePath": nil, "setupScript": nil, "error": nil, "sequence": seq, "stages": stages}
+	t.view = object{"threadId": w.thread, "phase": "running", "startedAt": now(), "endedAt": nil, "branch": w.strategy["branch"], "baseRef": base, "worktreePath": nil, "setupScript": nil, "error": nil, "sequence": seq, "stages": stages}
 	r.byThread[w.thread] = t
 	r.notifyLocked()
 	r.Unlock()
@@ -248,5 +253,7 @@ func (t *worktreeSetup) submoduleProgress(line string) {
 		return
 	}
 	t.lastProgress = time.Now()
-	t.update(func() { t.stages["submodules"]["detail"] = clampProgressText(strings.Join(strings.Fields(line), " "), 200) })
+	t.update(func() {
+		t.stages["submodules"]["detail"] = clampProgressText(strings.Join(strings.Fields(line), " "), 200)
+	})
 }

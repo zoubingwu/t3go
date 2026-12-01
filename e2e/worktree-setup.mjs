@@ -2,10 +2,18 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { addRun, set } from "./queue-fixture.mjs";
 import { connect, until, withServer } from "./server-fixture.mjs";
 
 const binaries = process.argv.slice(2);
@@ -34,7 +42,26 @@ async function exercise(binary) {
       "-m",
       "base",
     );
-    return await withServer(binary, dir, async (db, http, auth) => {
+    const bin = path.join(dir, "bin"),
+      log = path.join(dir, "provider.ndjson");
+    await mkdir(bin);
+    await writeFile(
+      path.join(bin, "codex"),
+      "#!" +
+        process.execPath +
+        "\n" +
+        (await readFile(
+          new URL("./fixtures/codex-attachments.mjs", import.meta.url),
+          "utf8",
+        )),
+      { mode: 0o755 },
+    );
+    const env = {
+      PATH: bin + path.delimiter + process.env.PATH,
+      CODEX_HOME: path.join(dir, "codex-home"),
+      T3GO_FIXTURE_LOG: log,
+    };
+    const visit = async (db, http, auth) => {
       const c = await connect(auth),
         results = {};
       const launch = (id, strategy, message) =>
@@ -81,6 +108,14 @@ async function exercise(binary) {
           await until(() => sub.exit(), "invalid subscribe");
           results["subscribe " + JSON.stringify(invalid)] = sub.exit();
         }
+        const retry = (threadId, runId, commandId) =>
+          c.call("orchestration.dispatchCommand", {
+            type: "prepared-run.retry",
+            threadId,
+            runId,
+            commandId,
+          });
+        results.missingRetry = await retry("absent", "missing", "no-thread");
         const sleeping = subscribe("not-involved");
         const first = subscribe("normal");
         await until(
@@ -88,7 +123,14 @@ async function exercise(binary) {
           "initial snapshots",
         );
         assert.deepEqual(first.list, [null]);
-        for (const id of ["normal", "cancel", "shared", "fail", "async", "multi"]) {
+        for (const id of [
+          "normal",
+          "cancel",
+          "shared",
+          "fail",
+          "async",
+          "multi",
+        ]) {
           const stream = id === "normal" ? first : subscribe(id);
           const command =
             'printf "line1\\nline2\\nline3\\nline4\\n"; touch "$T3CODE_PROJECT_ROOT/started-' +
@@ -183,8 +225,12 @@ async function exercise(binary) {
           );
           assert.equal(
             final.phase,
-            { cancel: "cancelled", shared: "cancelled", multi: "cancelled", fail: "failed" }[id] ??
-              "done",
+            {
+              cancel: "cancelled",
+              shared: "cancelled",
+              multi: "cancelled",
+              fail: "failed",
+            }[id] ?? "done",
           );
           const snapshot = JSON.parse(
             JSON.stringify(final, (k, v) =>
@@ -246,6 +292,162 @@ async function exercise(binary) {
                 "SELECT json_extract(payload_json,'$.failure.message') AS message FROM orchestration_v2_projection_turn_items WHERE thread_id=? AND type='error'",
               )
               .all(id);
+            const run = db
+              .prepare(
+                "SELECT run_id AS id FROM orchestration_v2_projection_runs WHERE thread_id=?",
+              )
+              .get(id);
+            const commandId = "retry-" + id;
+            if (id === "cancel") {
+              for (const field of ["archivedAt", "deletedAt"]) {
+                const column =
+                  field === "archivedAt" ? "archived_at" : "deleted_at";
+                const update = db.prepare(
+                  "UPDATE orchestration_v2_projection_threads SET " +
+                    column +
+                    "=?, payload_json=json_set(payload_json,?,?) WHERE thread_id=?",
+                );
+                const at = new Date().toISOString();
+                update.run(at, "$." + field, at, id);
+                results[field + " retry"] = await retry(
+                  id,
+                  run.id,
+                  "retry-" + field,
+                );
+                assert.equal(results[field + " retry"]._tag, "Failure");
+                update.run(null, "$." + field, null, id);
+              }
+              addRun(db, id, "next", 2, "queued", { queueHeld: true });
+              addRun(db, id, "busy", 3, "running");
+              results.busyRun = await retry(id, run.id, "busy-run");
+              assert.equal(results.busyRun._tag, "Failure");
+              db.prepare(
+                "DELETE FROM orchestration_v2_projection_runs WHERE run_id='busy'",
+              ).run();
+            }
+            await rm(path.join(root, "release-" + id));
+            const accepted = await retry(id, run.id, commandId);
+            assert.equal(accepted._tag, "Success", JSON.stringify(accepted));
+            assert.ok(accepted.value.sequence > 0);
+            const eventRows = db
+              .prepare(
+                "SELECT event_type,metadata_json,payload_json FROM orchestration_events WHERE command_id=? ORDER BY sequence",
+              )
+              .all(commandId);
+            results[id + " retry events"] = eventRows.map((row) => {
+              const v = JSON.parse(row.payload_json);
+              return [
+                row.event_type,
+                JSON.parse(row.metadata_json),
+                v.id,
+                v.status,
+                v.title,
+                v.completedAt != null,
+                "output" in v,
+                "exitCode" in v,
+              ];
+            });
+            if (id === "cancel")
+              assert.equal(eventRows.at(-1).event_type, "run.updated");
+            const active = await until(
+              () =>
+                stream.list.findLast(
+                  (v) =>
+                    v?.phase === "running" &&
+                    v.sequence > final.sequence &&
+                    v.setupScript &&
+                    v.stages
+                      .find((st) => st.id === "setup-script")
+                      ?.tail.includes("line4"),
+                ),
+              "retry preparing " + id,
+            );
+            results[id + " retry stages"] = [
+              active.baseRef,
+              active.branch,
+              active.worktreePath !== null,
+              active.stages.map((v) => v.id),
+            ];
+            assert.deepEqual(await retry(id, run.id, commandId), accepted);
+            const rejected = await retry(id, run.id, commandId + "-busy");
+            assert.equal(rejected._tag, "Failure");
+            results[id + " retry rejection"] = rejected;
+            results[id + " retry rejected replay"] = await retry(
+              id,
+              run.id,
+              commandId + "-busy",
+            );
+            if (id === "cancel")
+              assert.equal((await cancel(id)).value.cancelled, true);
+            await writeFile(path.join(root, "release-" + id), "go");
+            const ended = await until(
+              () =>
+                stream.list.findLast(
+                  (v) =>
+                    v?.sequence > active.sequence &&
+                    ["failed", "cancelled"].includes(v.phase),
+                ),
+              "retry finished",
+            );
+            await until(
+              () =>
+                db
+                  .prepare(
+                    "SELECT status FROM orchestration_v2_projection_runs WHERE run_id=?",
+                  )
+                  .get(run.id).status === "failed",
+              "retried run settled",
+            );
+            results[id + " retry completion"] = [
+              ended.phase,
+              ended.error,
+              db
+                .prepare(
+                  "SELECT count(*) n FROM orchestration_v2_projection_run_attempts WHERE run_id=?",
+                )
+                .get(run.id).n,
+              existsSync(checkout),
+            ];
+            if (id === "fail") {
+              // Restore an agent-origin message in an Auto thread. Its failed setup script
+              // must be skipped on retry, while the original input still reaches the provider.
+              set(db, "messages", "message_id", "msg-" + id, {
+                createdBy: "agent",
+                creationSource: "mcp",
+                senderThreadId: "normal",
+              });
+              await rm(path.join(root, "started-" + id));
+              const recovered = await retry(id, run.id, commandId + "-recover");
+              assert.equal(
+                recovered._tag,
+                "Success",
+                JSON.stringify(recovered),
+              );
+              await until(
+                () =>
+                  db
+                    .prepare(
+                      "SELECT status FROM orchestration_v2_projection_runs WHERE run_id=?",
+                    )
+                    .get(run.id).status === "completed",
+                "provider finished recovered run",
+              );
+              assert.equal(existsSync(path.join(root, "started-" + id)), false);
+              const sent = (await readFile(log, "utf8"))
+                .trim()
+                .split("\n")
+                .map((line) => JSON.parse(line))
+                .filter((v) => v[0] === "turn/start");
+              assert.equal(sent.length, 1);
+              results.recovered = [
+                sent[0],
+                db
+                  .prepare(
+                    "SELECT status FROM orchestration_v2_projection_turn_items WHERE run_id=? AND type='error'",
+                  )
+                  .get(run.id).status,
+              ];
+            }
           }
           if (id !== "normal") stream.stop();
         }
@@ -374,7 +576,8 @@ async function exercise(binary) {
       } finally {
         c.close();
       }
-    });
+    };
+    return await withServer(binary, dir, visit, env);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
