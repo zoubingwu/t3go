@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-const sidebarEventList = "('thread.visit-recorded','thread.marked-unread','thread.tags-updated','thread.issue-synced','thread.pinned','thread.unpinned','thread.pin-reordered','thread.active-reordered','thread.snoozed','thread.unsnoozed','thread.settled','thread.unsettled','thread.auto-settle-set','thread.interaction-mode-updated','thread.runtime-mode-updated','thread.model-selection-updated','thread.provider-switched')"
+const sidebarEventList = "('thread.unarchived','thread.visit-recorded','thread.marked-unread','thread.tags-updated','thread.issue-synced','thread.pinned','thread.unpinned','thread.pin-reordered','thread.active-reordered','thread.snoozed','thread.unsnoozed','thread.settled','thread.unsettled','thread.auto-settle-set','thread.interaction-mode-updated','thread.runtime-mode-updated','thread.model-selection-updated','thread.provider-switched')"
 
 // Settlement and process recovery can update several records under one command receipt.
 // A queued send has a run.created event but no provider start in its command batch.

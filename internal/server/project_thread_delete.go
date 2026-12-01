@@ -81,7 +81,7 @@ func (s *Server) deleteProjectThread(c sidebarCommand, project string) error {
 	if err != nil {
 		return err
 	}
-	if _, err = c.writeThreadDeletions(tx, []threadDeletion{plan}, stamp, 0, false); err != nil {
+	if _, err = c.writeLifecyclePlans(tx, []threadLifecyclePlan{plan}, stamp, 0, false); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {

@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { connect, firstFrame, until, withServer } from "./server-fixture.mjs";
-import { at, runRow, thread } from "./thread-fixture.mjs";
+import { at, forkThread, runRow, thread } from "./thread-fixture.mjs";
 import { message, set } from "./queue-fixture.mjs";
 
 const future = "2099-01-01T00:00:00.000Z";
@@ -21,33 +21,6 @@ const command = (commandId, threadId, opts) => ({
   ...opts,
 });
 
-function bind(db, source, target, side) {
-  const point = { type: "run", threadId: source, runId: "fork-point" };
-  thread(db, target, point, side);
-  const transfer = {
-    id: "transfer-" + target,
-    type: "fork",
-    sourceThreadId: source,
-    targetThreadId: target,
-    sourcePoint: point,
-    basePoint: null,
-    sourceProviderInstanceId: "codex",
-    targetProviderInstanceId: "codex",
-    targetRunId: null,
-    status: "consumed",
-    resolution: null,
-    createdBy: "system",
-    error: null,
-    createdAt: at,
-    updatedAt: at,
-    consumedAt: at,
-  };
-  db.prepare(
-    `INSERT INTO orchestration_v2_projection_context_transfers
-    (context_transfer_id,source_thread_id,target_thread_id,type,status,updated_at,payload_json)
-    VALUES(?,?,?,'fork','consumed',?,?)`,
-  ).run(transfer.id, source, target, at, JSON.stringify(transfer));
-}
 function effect(db, id, tid, type, status = "pending") {
   db.prepare(
     `INSERT INTO orchestration_v2_effect_outbox(effect_id,command_id,thread_id,effect_type,payload_json,status,attempt_count,available_at,created_at,updated_at)
@@ -76,7 +49,7 @@ async function exercise(binary) {
           ["old-side", true],
           ["ordinary", false],
         ])
-          bind(db, "root", id, side);
+          forkThread(db, "root", id, side);
         for (const [id, key, col] of [
           ["old-side", "deletedAt", "deleted_at"],
           ["archived-side", "archivedAt", "archived_at"],
@@ -126,7 +99,7 @@ async function exercise(binary) {
         await send("invalid-root", "damaged");
         await send("invalid-root", "damaged");
         set(db, "threads", "thread_id", "damaged", { title: "repaired" });
-        bind(db, "damaged", "damaged-side", true);
+        forkThread(db, "damaged", "damaged-side", true);
         set(db, "threads", "thread_id", "damaged-side", { runtimeMode: 123 });
         await send("invalid-child", "damaged");
         set(db, "threads", "thread_id", "damaged-side", { runtimeMode: "auto" });

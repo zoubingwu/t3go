@@ -301,8 +301,8 @@ func (s *Server) threadHTTP(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) dispatch(cmd object) (object, error) {
 	id, command, op := str(cmd, "threadId"), str(cmd, "commandId"), str(cmd, "type")
-	if op == "thread.delete" {
-		return s.deleteThread(cmd)
+	if op == "thread.delete" || op == "thread.unarchive" {
+		return s.dispatchThreadCascade(cmd)
 	}
 	if isProjectedThreadCommand(op) {
 		return s.changeThreadSidebar(cmd)
@@ -414,9 +414,6 @@ func (s *Server) dispatchThreadTx(tx *sql.Tx, cmd object) (object, error) {
 			t["archivedAt"] = ts
 			t["guestShare"] = nil
 			t["titleRegeneration"] = nil
-		case "thread.unarchive":
-			event = "thread.unarchived"
-			t["archivedAt"] = nil
 		case "thread.metadata.update":
 			for k := range cmd {
 				if !slices.Contains([]string{"commandId", "threadId", "type", "title", "branch", "worktreePath", "expectedEmpty", "expectedWorktreePath"}, k) {

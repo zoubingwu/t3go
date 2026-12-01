@@ -121,3 +121,31 @@ export function item(
     JSON.stringify(payload),
   );
 }
+
+export function forkThread(db, source, target, side) {
+  const point = { type: "run", threadId: source, runId: "fork-point" };
+  thread(db, target, point, side);
+  const transfer = {
+    id: "transfer-" + target,
+    type: "fork",
+    sourceThreadId: source,
+    targetThreadId: target,
+    sourcePoint: point,
+    basePoint: null,
+    sourceProviderInstanceId: "codex",
+    targetProviderInstanceId: "codex",
+    targetRunId: null,
+    status: "consumed",
+    resolution: null,
+    createdBy: "system",
+    error: null,
+    createdAt: at,
+    updatedAt: at,
+    consumedAt: at,
+  };
+  db.prepare(
+    `INSERT INTO orchestration_v2_projection_context_transfers
+    (context_transfer_id,source_thread_id,target_thread_id,type,status,updated_at,payload_json)
+    VALUES(?,?,?,'fork','consumed',?,?)`,
+  ).run(transfer.id, source, target, at, JSON.stringify(transfer));
+}
