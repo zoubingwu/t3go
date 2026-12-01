@@ -55,20 +55,30 @@ func (s *Server) pullDiff(ctx context.Context, input object) (object, error) {
 		return nil, err
 	}
 	r := githubDiscussionRequest{server: s, route: route, operation: "diff"}
-	key, summary := r.memoryCacheKey(input)
-	k := pullDiffKey{ref: key, host: strings.ToLower(str(input, "host")), cursor: str(input, "cursor"), path: str(input, "path"), commit: str(input, "commit")}
-	if k.commit != "" {
-		k.commit, err = r.listedCommit(ctx, input, k.commit)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		k.updated = str(summary, "updatedAt")
+	k, err := r.diffKey(ctx, input)
+	if err != nil {
+		return nil, err
 	}
 	return s.pullRevisions.diffs.serve(ctx, s.ctx, k, func(ctx context.Context) (object, error) { return r.diffSlice(ctx, input["number"], k) })
 }
 
+func (r githubDiscussionRequest) diffKey(ctx context.Context, input object) (pullDiffKey, error) {
+	key, summary := r.memoryCacheKey(input)
+	k := pullDiffKey{ref: key, host: strings.ToLower(str(input, "host")), cursor: str(input, "cursor"), path: str(input, "path"), commit: str(input, "commit")}
+	if k.commit != "" {
+		var err error
+		k.commit, err = r.listedCommit(ctx, input, k.commit)
+		if err != nil {
+			return k, err
+		}
+	} else {
+		k.updated = str(summary, "updatedAt")
+	}
+	return k, nil
+}
+
 func (r githubDiscussionRequest) listedCommit(ctx context.Context, input object, wanted string) (string, error) {
+	operation := r.operation
 	r.operation = "activity"
 	activity, err := r.cachedActivity(ctx, input)
 	if err != nil {
@@ -88,7 +98,7 @@ func (r githubDiscussionRequest) listedCommit(ctx context.Context, input object,
 		}
 	}
 	if oid == "" {
-		return "", &rpcFailure{object{"_tag": "PullRequestOperationError", "operation": "diff", "reason": "not-found", "detail": "This commit is not part of the change request."}}
+		return "", &rpcFailure{object{"_tag": "PullRequestOperationError", "operation": operation, "reason": "not-found", "detail": "This commit is not part of the change request."}}
 	}
 	return oid, nil
 }

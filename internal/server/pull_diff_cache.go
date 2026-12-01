@@ -21,38 +21,50 @@ type pullDiffSnapshot struct {
 type pullDiffCache struct {
 	active pullReadMemoryCache[pullDiffKey, pullDiffSnapshot]
 	mu     sync.Mutex
+	paths  pullReadMemoryCache[pullDiffKey, pullDiffPaths]
 	stale  pullCacheWindow[pullDiffKey, pullDiffSnapshot]
+}
+
+func (c *pullDiffCache) read(ctx context.Context, key pullDiffKey, fetch func(context.Context) (object, error)) (pullDiffSnapshot, error) {
+	snap, err := c.active.get(ctx, key, 128, func() (pullDiffSnapshot, time.Duration, error) {
+		started := time.Now()
+		v, err := fetch(ctx)
+		if err != nil {
+			return pullDiffSnapshot{}, 0, err
+		}
+		ttl := time.Minute
+		if key.commit != "" {
+			ttl = 10 * time.Minute
+		}
+		units := jsLength(rawString(v, "patch"))
+		if escaped, ok := v["patch"].(escapedDiffPatch); ok {
+			units = escaped.units
+		}
+		if key.path == "" {
+			c.recordPaths(key, v, started)
+		}
+		return pullDiffSnapshot{value: v, at: started, size: 2 * units}, max(0, ttl-time.Since(started)), nil
+	})
+	if err != nil {
+		return snap, err
+	}
+	c.active.mu.Lock()
+	trimDiffs(&c.active.entries, func(r *pullMemoryResult[pullDiffSnapshot]) int {
+		if r.expires.IsZero() {
+			return 0
+		}
+		return r.value.size
+	})
+	c.active.mu.Unlock()
+	return snap, nil
 }
 
 func (c *pullDiffCache) serve(ctx, serverCtx context.Context, key pullDiffKey, fetch func(context.Context) (object, error)) (object, error) {
 	read := func(ctx context.Context) (object, error) {
-		snap, err := c.active.get(ctx, key, 128, func() (pullDiffSnapshot, time.Duration, error) {
-			started := time.Now()
-			v, err := fetch(ctx)
-			if err != nil {
-				return pullDiffSnapshot{}, 0, err
-			}
-			ttl := time.Minute
-			if key.commit != "" {
-				ttl = 10 * time.Minute
-			}
-			units := jsLength(rawString(v, "patch"))
-			if escaped, ok := v["patch"].(escapedDiffPatch); ok {
-				units = escaped.units
-			}
-			return pullDiffSnapshot{value: v, size: 2 * units}, max(0, ttl-time.Since(started)), nil
-		})
+		snap, err := c.read(ctx, key, fetch)
 		if err != nil {
 			return nil, err
 		}
-		c.active.mu.Lock()
-		trimDiffs(&c.active.entries, func(r *pullMemoryResult[pullDiffSnapshot]) int {
-			if r.expires.IsZero() {
-				return 0
-			}
-			return r.value.size
-		})
-		c.active.mu.Unlock()
 		snap.at = time.Now()
 		c.mu.Lock()
 		c.stale.put(key, snap, 128, true)

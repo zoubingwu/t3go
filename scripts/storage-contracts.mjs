@@ -434,6 +434,10 @@ for (const op of [pullReadQueries.PullRequestActivity, pullReadQueries.PullReque
   graphDocuments[op.name] = op.document;
 }
 roots.PullRequestDiffInput = describe(contracts.PullRequestDiffInput.ast);
+roots.PullRequestDiffFileContentsInput = describe(contracts.PullRequestDiffFileContentsInput.ast);
+addNullableRpcFields("PullRequestDiffFileContentsInput", contracts.PullRequestDiffFileContentsInput.ast);
+const diffRevision = S.Struct({sha: S.String});
+roots.GitHubDiffRevisions = describe(S.Struct({sha: S.optional(S.String), parents: S.optional(S.Array(diffRevision)), base: S.optional(diffRevision), head: S.optional(diffRevision)}).ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

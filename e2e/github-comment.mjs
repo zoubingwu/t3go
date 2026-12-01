@@ -1,3 +1,4 @@
+import { diffContentsCases, diffContentsResponse } from "./github-diff-contents-cases.mjs";
 import { diffCases, diffResponse } from "./github-diff-cases.mjs";
 import {activityCases, activityResponse} from "./github-activity-cases.mjs";
 import {detailCases, detailCore, detailResponse} from "./github-detail-cases.mjs";
@@ -179,6 +180,7 @@ async function exercise(binary, peer) {
     seen = {};
   let listingMode = "";
   let activityScenario = "";
+  let contentsScenario = "";
   let mode = "",
     phase = "",
     gate,
@@ -226,6 +228,7 @@ async function exercise(binary, peer) {
       return;
     }
     if (
+      diffContentsResponse(contentsScenario, req, res) ||
       diffResponse(req, res) ||
       activityResponse(activityScenario, req, res, json) ||
       detailResponse(detailScenario, req, res, json) ||
@@ -1310,6 +1313,9 @@ async function exercise(binary, peer) {
       try {
         await activityCases({c, db, session, calls, seen, block: blockStackRead, capture: captureWith(c), set: value => { activityScenario = value; }});
       } finally { c.close(); }
+    }, env);
+    await withServer(binary, base, async (db, _get, session) => {
+      await diffContentsCases({session, db, calls, seen, set: value => { contentsScenario = value; }, setActivity: value => { activityScenario = value; }});
     }, env);
     return seen;
   } finally {

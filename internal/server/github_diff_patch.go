@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"iter"
 	"strconv"
 	"strings"
 	"unicode/utf16"
@@ -190,19 +191,29 @@ func clipDiffHunks(section string) any {
 	return escapedDiffPatch{RawMessage: json.RawMessage(wire.String()), units: jsLength(clipped.String()) + halves}
 }
 
+func patchSections(patch string) iter.Seq[string] {
+	return func(yield func(string) bool) {
+		const start = "diff --git "
+		for len(patch) > 0 {
+			i := strings.Index(patch, "\n"+start)
+			section := patch
+			if i >= 0 {
+				section, patch = patch[:i+1], patch[i+1:]
+			} else {
+				patch = ""
+			}
+			if !strings.HasPrefix(section, start) {
+				continue
+			}
+			if !yield(section) {
+				return
+			}
+		}
+	}
+}
+
 func diffSection(patch, path string) (any, bool) {
-	const start = "diff --git "
-	for len(patch) > 0 {
-		i := strings.Index(patch, "\n"+start)
-		section := patch
-		if i >= 0 {
-			section, patch = patch[:i+1], patch[i+1:]
-		} else {
-			patch = ""
-		}
-		if !strings.HasPrefix(section, start) {
-			continue
-		}
+	for section := range patchSections(patch) {
 		old, next := patchFileSides(section)
 		if next == "" {
 			next = old
