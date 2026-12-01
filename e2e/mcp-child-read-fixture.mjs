@@ -277,5 +277,25 @@ export async function checkChildReads(db, call, dispatch, releaseProvider) {
   assert.equal(received.creationSource, "server");
   assert.equal(get("runs", "run_id", received.runId).status, "completed");
   assert.equal(get("runs", "run_id", parentRun).delegatedCompletion.delivery, null);
+  await dispatch("server.updateSettings", {
+    patch: {
+      projectSettingsOverrides: { p: { providerInstances: { codex: { enabled: false } } } },
+    },
+  });
+  outstanding("disabled", 7);
+  await read({ itemId: "disabled-answer" });
+  await until(
+    () => get("subagents", "subagent_id", "disabled").completionDelivery?.state === "disposed",
+    "disabled provider released reservation",
+  );
+  assert.equal(get("runs", "run_id", parentRun).delegatedCompletion.delivery, null);
+  assert.equal(
+    db
+      .prepare(
+        "SELECT count(*) n FROM orchestration_events WHERE command_id LIKE 'command:fixture:delegated-completion:dispose-disabled:%' AND event_type='subagent.updated'",
+      )
+      .get().n,
+    1,
+  );
   return events();
 }

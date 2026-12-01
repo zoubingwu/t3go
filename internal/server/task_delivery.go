@@ -31,7 +31,7 @@ func (s *Server) acknowledgeTask(ctx context.Context, caller mcpCaller, id strin
 	}
 	d := threadSettlement{tx: tx, thread: parent}
 	ts := now()
-	if err := d.resolveTaskRead(tasks[0], observer, ts); err != nil {
+	if err := d.resolveTaskDelivery(tasks[0], observer, false, ts); err != nil {
 		return err
 	}
 	c := sidebarCommand{thread: caller.thread, op: "delegated_task.completion-delivery.acknowledge", id: "command:mcp:" + caller.namespace + ":thread-read-acknowledge:" + uuid.NewString()}
@@ -65,7 +65,7 @@ func (s *threadSettlement) deliveryRecord(query string, key any) (object, error)
 
 const deliveryRunSQL = "SELECT payload_json FROM orchestration_v2_projection_runs WHERE thread_id=? AND run_id=?"
 
-func (s *threadSettlement) resolveTaskRead(task object, observer *string, ts string) error {
+func (s *threadSettlement) resolveTaskDelivery(task object, observer *string, dispose bool, ts string) error {
 	parent, err := s.deliveryRecord(deliveryRunSQL, task["runId"])
 	if err != nil {
 		return err
@@ -80,12 +80,17 @@ func (s *threadSettlement) resolveTaskRead(task object, observer *string, ts str
 	cohort := asObject(parent["delegatedCompletion"])
 	delivery := asObject(cohort["delivery"])
 	ids := arrayField(delivery, "taskIds")
-	if observer != nil {
-		if state == "acknowledged" || state == "disposed" {
+	resolved := observer != nil || dispose
+	if resolved {
+		next := "acknowledged"
+		if dispose {
+			next = "disposed"
+		}
+		if state == next || state == "disposed" {
 			s.add("subagent.updated", ts, task, meta)
 			return nil
 		}
-		updateTask("acknowledged")
+		updateTask(next)
 		if !slices.Contains(ids, task["id"]) {
 			return nil
 		}
@@ -122,7 +127,7 @@ func (s *threadSettlement) resolveTaskRead(task object, observer *string, ts str
 	if err != nil {
 		return err
 	}
-	if observer == nil {
+	if !resolved {
 		if wake != nil && (wake["status"] != "queued" || wake["userMessageId"] != delivery["messageId"]) {
 			return nil
 		}
@@ -155,7 +160,7 @@ func (s *threadSettlement) resolveTaskRead(task object, observer *string, ts str
 	msg["text"], msg["updatedAt"] = wakeDetail(ids, tasks), ts
 	msg["delegatedCompletion"] = object{"parentRunId": parent["id"], "generation": delivery["generation"], "taskIds": ids}
 	messageMeta := changeMeta(wake["id"], wake["rootNodeId"], wake["providerInstanceId"], nil)
-	if observer == nil {
+	if !resolved {
 		messageMeta = changeMeta(msg["runId"], msg["nodeId"], parent["providerInstanceId"], nil)
 	}
 	s.add("message.updated", ts, msg, messageMeta)

@@ -38,7 +38,7 @@ func (s *Server) deliverTaskWakes() {
 }
 
 func (s *Server) offerTaskWakes() error {
-	rows, err := objects(s.exportReaders, `SELECT DISTINCT json_object('threadId',r.thread_id,'parentRunId',r.run_id,'generation',json_extract(r.payload_json,'$.delegatedCompletion.delivery.generation'),
+	rows, err := objects(s.exportReaders, `SELECT DISTINCT json_object('threadId',r.thread_id,'projectId',t.project_id,'instance',t.provider_instance_id,'parentRunId',r.run_id,'generation',json_extract(r.payload_json,'$.delegatedCompletion.delivery.generation'),
  'messageId',json_extract(r.payload_json,'$.delegatedCompletion.delivery.messageId')) FROM orchestration_v2_projection_subagents a
  JOIN orchestration_v2_projection_runs r ON r.run_id=a.run_id AND r.thread_id=a.thread_id
  JOIN orchestration_v2_projection_threads t ON t.thread_id=r.thread_id
@@ -54,6 +54,10 @@ func (s *Server) offerTaskWakes() error {
 	for _, r := range rows {
 		if s.ctx.Err() != nil {
 			return s.ctx.Err()
+		}
+		if !s.launchProviderEnabled(rawString(r, "projectId"), rawString(r, "instance")) {
+			failure = errors.Join(failure, s.disposeDisabledTaskWake(r))
+			continue
 		}
 		owner := object{"parentRunId": r["parentRunId"], "generation": r["generation"]}
 		cmd := object{"type": "message.dispatch", "commandId": "command:fixture:delegated-completion:dispatch:" + uuid.NewString(), "threadId": r["threadId"], "messageId": r["messageId"], "attachments": []any{}, "createdBy": "agent", "creationSource": "server", "dispatchMode": object{"type": "queue_after_active"}, "delegatedCompletion": owner}
@@ -115,4 +119,60 @@ func stampTaskWork(tx *sql.Tx, thread string, run object) error {
 		run["workStartedAt"] = *started
 	}
 	return err
+}
+
+func (s *Server) disposeDisabledTaskWake(reservation object) error {
+	tx, err := s.db.BeginTx(s.ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	thread := rawString(reservation, "threadId")
+	t, err := threadRow(tx, thread)
+	if err != nil {
+		return err
+	}
+	if s.launchProviderEnabled(rawString(t, "projectId"), rawString(t, "providerInstanceId")) {
+		s.requestTaskWakes()
+		return nil
+	}
+	d := threadSettlement{tx: tx, thread: t}
+	parent, err := d.deliveryRecord(deliveryRunSQL, reservation["parentRunId"])
+	if err != nil {
+		return err
+	}
+	delivery := asObject(asObject(parent["delegatedCompletion"])["delivery"])
+	if delivery["messageId"] != reservation["messageId"] || delivery["generation"] != reservation["generation"] {
+		return nil
+	}
+	tasks, err := d.read("OrchestrationV2SubagentJson", `SELECT payload_json FROM orchestration_v2_projection_subagents WHERE thread_id=? AND origin='app_owned'
+ AND subagent_id IN (SELECT value FROM json_each(?))`, jsonValue(delivery["taskIds"]))
+	if err != nil {
+		return err
+	}
+	seq, err := threadSequence(tx, thread)
+	if err != nil {
+		return err
+	}
+	for _, id := range arrayField(delivery, "taskIds") {
+		task := recordWithField(tasks, "id", id)
+		if task == nil {
+			continue
+		}
+		ts := now()
+		d.changes = nil
+		if err := d.resolveTaskDelivery(task, nil, true, ts); err != nil {
+			return err
+		}
+		c := sidebarCommand{thread: thread, id: "command:fixture:delegated-completion:dispose-disabled:" + uuid.NewString(), op: "delegated_task.completion-delivery.dispose"}
+		if _, err := c.recordChanges(tx, d.changes, ts, seq); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.signalStream("shell", false)
+	s.signalStream("thread/"+thread, false)
+	return nil
 }
