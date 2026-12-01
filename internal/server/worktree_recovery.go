@@ -101,6 +101,11 @@ func (s *Server) restoreSendWorkspace(ctx context.Context, thread object) error 
 		return err
 	}
 	defer release()
+	return s.restoreThreadWorkspace(ctx, thread, work)
+}
+
+// The caller holds the lease for work.
+func (s *Server) restoreThreadWorkspace(ctx context.Context, thread object, work string) error {
 	if thread["branch"] == nil {
 		s.restoreScratchFolder(thread)
 		return nil
@@ -120,14 +125,14 @@ func (s *Server) restoreSendWorkspace(ctx context.Context, thread object) error 
 		return nil
 	}
 	var leftovers []string
-	if _, err = os.Stat(work); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(work); !errors.Is(err, os.ErrNotExist) {
 		var eligible bool
 		if leftovers, eligible = leftoverEntries(work); !eligible {
 			return nil
 		}
 	}
 	var source string
-	err = s.exportReaders.QueryRowContext(ctx, "SELECT workspace_root FROM projection_projects WHERE project_id=? AND deleted_at IS NULL", project).Scan(&source)
+	err := s.exportReaders.QueryRowContext(ctx, "SELECT workspace_root FROM projection_projects WHERE project_id=? AND deleted_at IS NULL", project).Scan(&source)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}

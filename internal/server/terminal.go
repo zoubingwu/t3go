@@ -344,41 +344,61 @@ func (m *terminalManager) closeThread(thread string, remove bool) {
 		}
 	}
 }
-func (c *socket) prepareTerminal(r *terminalInput, p object) error {
+func withTerminalWorkspace[T any](ctx context.Context, c *socket, r terminalInput, p object, launch func() (T, error)) (T, error) {
 	if r.cwd == "" {
-		return nil
+		return launch()
 	}
-	if e := c.terminalProviderEnvironment(r, str(p, "providerInstanceId")); e != nil {
-		return e
-	}
-	var work string
-	if e := c.exportReaders.QueryRow("SELECT json_extract(payload_json,'$.worktreePath') FROM orchestration_v2_projection_threads WHERE thread_id=? AND deleted_at IS NULL", r.thread).Scan(&work); e == nil && work != "" && inDirectory(absDir(work), absDir(r.cwd)) {
+	thread, _ := threadRow(c.exportReaders, r.thread)
+	work := rawString(thread, "worktreePath")
+	canRecover := thread["deletedAt"] == nil && work != "" && inDirectory(absDir(work), absDir(r.cwd))
+	if canRecover {
 		p["worktreePath"] = work
 	}
-	return nil
+	path := rawString(p, "worktreePath")
+	if path == "" {
+		path = r.cwd
+	}
+	release, err := c.worktreeLeases.acquire(ctx, reservationPath(path))
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	defer release()
+	result, err := launch()
+	var failure *rpcFailure
+	if !canRecover || !errors.As(err, &failure) || failure.value["_tag"] != "TerminalCwdNotFoundError" {
+		return result, err
+	}
+	if cause := c.restoreThreadWorkspace(ctx, thread, work); cause != nil {
+		return result, err
+	}
+	return launch()
 }
-func (c *socket) terminalCall(tag string, r terminalInput, p object) (any, error) {
+func (c *socket) terminalCall(ctx context.Context, tag string, r terminalInput, p object) (any, error) {
 	var e error
 	m := c.terminals
 	if tag == "terminal.write" {
 		return nil, c.terminalWrite(r, p)
 	}
 	if tag == "terminal.open" {
-		if e = c.prepareTerminal(&r, p); e != nil {
+		if e = c.terminalProviderEnvironment(&r, str(p, "providerInstanceId")); e != nil {
 			return nil, e
 		}
+		return withTerminalWorkspace(ctx, c, r, p, func() (any, error) {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			r.terminalGrid = m.sharedGrid(r.terminalKey, r.terminalGrid)
+			t, err := m.open(r, p)
+			if err != nil {
+				return nil, err
+			}
+			return t.snapshot(-1, false), nil
+		})
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	t := m.sessions[r.terminalKey]
 	switch tag {
-	case "terminal.open":
-		r.terminalGrid = m.sharedGrid(r.terminalKey, r.terminalGrid)
-		t, e = m.open(r, p)
-		if e != nil {
-			return nil, e
-		}
-		return t.snapshot(-1, false), nil
 	case "terminal.resize":
 		for l := range m.listeners {
 			if l.viewer == c && l.key == r.terminalKey {

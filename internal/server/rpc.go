@@ -609,7 +609,7 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 	case "git.resolvePullRequest":
 		v, e = c.resolvePullRequest(ctx, rawString(f.Payload, "cwd"), rawString(f.Payload, "reference"))
 	case "terminal.open", "terminal.write", "terminal.resize", "terminal.clear", "terminal.close":
-		v, e = c.terminalCall(f.Tag, f.terminal, f.Payload)
+		v, e = c.terminalCall(ctx, f.Tag, f.terminal, f.Payload)
 	case "vcs.createWorktree", "vcs.removeWorktree":
 		v, e = c.worktreeCall(ctx, f.Tag, f.git, c.scope("terminal:operate") || c.scope("orchestration:operate"))
 	case "vcs.pull", "vcs.refreshStatus":

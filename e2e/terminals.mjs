@@ -9,6 +9,9 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { thread } from "./thread-fixture.mjs";
+import { set } from "./queue-fixture.mjs";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -403,6 +406,42 @@ async function exercise(binary) {
           record("read-only " + method, result);
         }
         db.prepare("UPDATE auth_sessions SET scopes=?").run(original);
+        const project = await a.call("projects.mutate", {
+          type: "project.create", commandId: "paper", projectId: "p", title: "Paper", workspaceRoot: cwd,
+        });
+        assert.equal(project._tag, "Success");
+        const git = (...args) => execFileSync("git", ["-C", cwd, "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", ...args], { stdio: "pipe" });
+        git("init", "-b", "main");
+        await mkdir(path.join(cwd, "src"));
+        await writeFile(path.join(cwd, "src", "entry"), "content");
+        git("add", "src");
+        git("commit", "-m", "initial");
+        for (const [id, tag, subdir] of [
+          ["root", "terminal.open", ""],
+          ["nested", "terminal.attach", "src"],
+          ["absent", "terminal.open", "missing"],
+          ["outside", "terminal.open", ""],
+        ]) {
+          const worktreePath = path.join(base, "worktrees", "paper", id);
+          thread(db, id);
+          set(db, "threads", "thread_id", id, { branch: id, worktreePath });
+          const terminalCwd = id === "outside" ? path.join(cwd, "unknown") : path.join(worktreePath, subdir);
+          const frame = await firstFrame(conn, tag, { ...launch, threadId: id, cwd: terminalCwd });
+          if (id === "root" || id === "nested") {
+            const snapshot = tag === "terminal.open" ? frame.value : frame.snapshot;
+            assert.equal(snapshot.status, "running");
+            assert.equal(snapshot.cwd, terminalCwd);
+            assert.equal(snapshot.worktreePath, worktreePath);
+            record("recreated " + id, snapshot.cwd);
+            await firstFrame(conn, "terminal.close", { threadId: id, deleteHistory: true });
+          } else {
+            assert.equal(frame._tag, "Failure");
+            record("unavailable " + id, frame);
+          }
+          const entry = readFile(path.join(worktreePath, "src", "entry"), "utf8");
+          if (id === "outside") await assert.rejects(entry, { code: "ENOENT" });
+          else assert.equal(await entry, "content");
+        }
       } finally {
         a.close();
         b.close();

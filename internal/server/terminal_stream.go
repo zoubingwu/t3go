@@ -158,7 +158,7 @@ func (c *socket) terminalSubscribe(f rpcFrame) (*terminalListener, error) {
 		if t == nil && !(p["resume"] == true && m.closed[l.key]) || (t != nil && t.process == nil && r.cwd != "" && p["restartIfNotRunning"] == true && p["resume"] != true) {
 			if r.cwd == "" {
 				e = r.failure("TerminalSessionLookupError")
-			} else if e = c.prepareTerminal(&r, p); e == nil {
+			} else if e = c.terminalProviderEnvironment(&r, str(p, "providerInstanceId")); e == nil {
 				_, e = m.open(r, p)
 			}
 		} else if t != nil {
@@ -183,7 +183,14 @@ func (c *socket) terminalStream(ctx context.Context, f rpcFrame, acks <-chan str
 	if !c.allowed(f.ID, scope) {
 		return
 	}
-	l, e := c.terminalSubscribe(f)
+	subscribe := func() (*terminalListener, error) { return c.terminalSubscribe(f) }
+	var l *terminalListener
+	var e error
+	if f.Tag == "terminal.attach" {
+		l, e = withTerminalWorkspace(ctx, c, f.terminal, f.Payload, subscribe)
+	} else {
+		l, e = subscribe()
+	}
 	if e != nil {
 		var typed *rpcFailure
 		if errors.As(e, &typed) {
