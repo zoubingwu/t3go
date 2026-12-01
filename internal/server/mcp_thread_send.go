@@ -72,7 +72,7 @@ func (s *Server) sendMcpMessage(caller mcpCaller, limits queueCaller, thread, ar
 	if caller.thread == "" {
 		namespace = "client:" + caller.ID
 	}
-	key := str(args, "clientRequestId")
+	key := strings.Trim(rawString(args, "clientRequestId"), jsWhitespace)
 	if key == "" {
 		key = uuid.NewString()
 	}
@@ -172,4 +172,20 @@ func (s *Server) sendMcpMessage(caller mcpCaller, limits queueCaller, thread, ar
 		result["taskId"] = *task
 	}
 	return mcpToolResult(orderedIdentityJSON(result, "threadId", "link", "messageId", "runId", "taskId", "status", "delivery")), nil
+}
+
+// Paired escape sequences are Unicode scalars after canonicalization. A
+// remaining surrogate escape would collide with a literal replacement rune.
+func mcpUnpairedKey(raw []byte) bool {
+	key := canonicalJSONString(raw)
+	for i := 1; i < len(key)-1; i++ {
+		if key[i] != '\\' {
+			continue
+		}
+		i++
+		if key[i] == 'u' && i+4 < len(key) && key[i+1] == 'd' && strings.ContainsRune("89abcdef", rune(key[i+2])) {
+			return true
+		}
+	}
+	return false
 }

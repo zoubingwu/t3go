@@ -250,6 +250,8 @@ func mcpToolArguments(name string, args object, body []byte) string {
 				switch {
 				case (k == "titleContains" || k == "clientRequestId") && n > 256:
 					message = "Expected a value with a length of at most 256"
+				case k == "clientRequestId" && strings.ContainsRune(text, '\ufffd') && mcpUnpairedKey(rawObjectField(rawObjectField(rawObjectField(body, "params"), "arguments"), k)):
+					message = "clientRequestId must contain valid paired Unicode surrogates."
 				case k == "message" && n > 120000:
 					message = "Expected a value with a length of at most 120000"
 				}

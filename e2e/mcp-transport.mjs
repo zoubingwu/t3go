@@ -249,6 +249,9 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
     { threadId: "x", message: "ok", mode: "bad" },
     { threadId: "x", message: "ok", freshContext: "yes", outputSchema: 1 },
     { threadId: "missing", message: "hello" },
+    { threadId: "missing", message: "hello", clientRequestId: "\ud800" },
+    { threadId: "missing", message: "hello", clientRequestId: "\ufffd" },
+    { threadId: "missing", message: "hello", clientRequestId: "\\udc00" },
     { threadId: "missing", message: "ok", clientRequestId: "x".repeat(257) },
   ])
     await project("t3_thread_send", args);
