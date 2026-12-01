@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { until } from "./server-fixture.mjs";
 import { thread } from "./thread-fixture.mjs";
 import { set } from "./queue-fixture.mjs";
 
@@ -103,6 +104,62 @@ export async function checkWorktreeRecovery(db, call, base, dispatch) {
     const saved = db.prepare("SELECT repositories_json FROM task_folders WHERE root=?").get(root);
     assert.deepEqual(JSON.parse(saved.repositories_json), kind === "dependency-clone" ? [] : repositories);
     assert.equal(existsSync(join(base, "layout-ran")), kind === "approved-layout");
+  }
+  return records;
+}
+
+export async function checkWorktreeSetup(db, call, base, dispatch, frames) {
+  git(base, "init", "-b", "main");
+  git(base, "commit", "--allow-empty", "-m", "base");
+  const records = {};
+  for (const kind of ["occupied", "sync-fail", "sync-send", "async-send"]) {
+    const target = join(base, "worktrees", "project", kind);
+    const branch = kind === "occupied" ? "main" : kind;
+    const asynchronous = kind === "async-send";
+    const script = {
+      id: "setup", name: "Setup", icon: "play", async: asynchronous, runOnWorktreeCreate: true,
+      command: 'printf x >> setup-started; while [ ! -f proceed ]; do sleep 0.1; done; exit ' + (kind === "sync-fail" ? 7 : 0),
+    };
+    await dispatch("server.updateSettings", { patch: { projectSettingsOverrides: { p: { defaultProjectScripts: [script] } } } });
+    thread(db, kind);
+    set(db, "threads", "thread_id", kind, { branch, worktreePath: target });
+    const sends = kind.endsWith("-send");
+    if (sends) {
+      const result = await call(kind, { threadId: kind, clientRequestId: kind, message: kind }, "t3_thread_send");
+      assert.equal(result.isError, false, result.content[0].text);
+    } else {
+      await dispatch("orchestration.dispatchCommand", {
+        type: "message.dispatch", threadId: kind, commandId: kind, messageId: kind,
+        text: kind, createdBy: "user", creationSource: "web", attachments: [], dispatchMode: { type: "start_immediately" },
+      });
+    }
+    const provider = () => frames().some(([m, p]) => m === "turn/start" && (p.cwd === target || p.input.some((v) => v.text?.includes(kind))));
+    if (kind !== "occupied") {
+      try {
+        await until(() => existsSync(join(target, "setup-started")), "setup terminal for " + kind);
+        if (asynchronous) await until(provider, "async provider start");
+        else assert.equal(provider(), false);
+      } finally {
+        if (existsSync(target)) await writeFile(join(target, "proceed"), "");
+      }
+      assert.equal(await readFile(join(target, "setup-started"), "utf8"), "x");
+    }
+    if (sends) {
+      await until(provider, "provider after setup");
+      records[kind] = "started";
+    } else {
+      const item = await until(() => db.prepare("SELECT payload_json FROM orchestration_v2_projection_turn_items WHERE thread_id=? AND type='error'").get(kind), "failure on " + kind);
+      const p = JSON.parse(item.payload_json);
+      assert.equal(provider(), false);
+      assert.equal(p.status, "failed");
+      assert.equal(p.failure.class, "provider_error");
+      assert(p.failure.message.includes(target));
+      const changes = db.prepare(`SELECT event_type FROM orchestration_events WHERE stream_id=? AND sequence >=
+        (SELECT sequence FROM orchestration_events WHERE stream_id=? AND event_type='turn-item.updated' AND json_extract(payload_json,'$.id')=? LIMIT 1)
+        ORDER BY sequence LIMIT 4`).all(kind, kind, p.id).map((e) => e.event_type);
+      assert.deepEqual(changes, ["turn-item.updated", "run.updated", "run-attempt.updated", "node.updated"]);
+      records[kind] = [p.title, p.failure.message.replace(target, "<checkout>"), p.id.split(":signal:").at(-1), p.failure.code, p.failure.retryable];
+    }
   }
   return records;
 }

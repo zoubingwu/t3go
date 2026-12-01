@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -157,23 +158,67 @@ func (s *Server) startPullSetup(ctx context.Context, thread, root, path string) 
 	if err != nil || len(projects) == 0 {
 		return
 	}
+	script, err := s.worktreeSetupScript(projects[0])
+	if err == nil && script != nil {
+		_ = s.launchProjectScript(thread, root, path, script, true, nil)
+	}
+}
+
+func (s *Server) worktreeSetupScript(project object) (object, error) {
 	settings, err := s.settings()
 	if err != nil {
-		return
+		return nil, err
 	}
-	for _, v := range effectiveProjectScripts(settings, projects[0]) {
-		script := asObject(v)
-		if script["runOnWorktreeCreate"] == true {
-			_ = s.launchProjectScript(thread, root, path, script, true)
-			return
+	for _, v := range effectiveProjectScripts(settings, project) {
+		if script := asObject(v); script["runOnWorktreeCreate"] == true {
+			return script, nil
 		}
+	}
+	return nil, nil
+}
+
+func (s *Server) runRestoredSetup(ctx context.Context, thread object, restored *restoredWorktree) error {
+	id := rawString(thread, "id")
+	current, err := threadRow(s.exportReaders, id)
+	if err != nil {
+		return err
+	}
+	if origin := asObject(current["linkOrigin"]); origin != nil && origin["access"] != "full-access" {
+		return nil
+	}
+	script, err := s.worktreeSetupScript(restored.project)
+	if err != nil || script == nil {
+		return err
+	}
+	done := make(chan error, 1)
+	release, err := s.worktreeLeases.acquire(ctx, reservationPath(restored.path))
+	if err != nil {
+		return err
+	}
+	err = s.launchProjectScript(id, rawString(restored.project, "workspaceRoot"), restored.path, script, true, done)
+	release()
+	if err != nil {
+		return err
+	}
+	if script["async"] != false {
+		return nil
+	}
+	select {
+	case result := <-done:
+		return result
+	case <-ctx.Done():
+		m := s.terminals
+		m.mu.Lock()
+		m.closeTerm(terminalKey{id, "setup-" + rawString(script, "id")}, false)
+		m.mu.Unlock()
+		return ctx.Err()
 	}
 }
 
 func (s *Server) launchSettlementScript(thread, root, path string, script object) error {
-	return s.launchProjectScript(thread, root, path, script, false)
+	return s.launchProjectScript(thread, root, path, script, false, nil)
 }
-func (s *Server) launchProjectScript(thread, root, path string, script object, setup bool) error {
+func (s *Server) launchProjectScript(thread, root, path string, script object, setup bool, completion chan<- error) error {
 	m := s.terminals
 	key := terminalKey{thread, "setup-" + rawString(script, "id")}
 	if !setup {
@@ -187,13 +232,27 @@ func (s *Server) launchProjectScript(thread, root, path string, script object, s
 	t, err := m.open(r, object{"worktreePath": path, "stopOnSettle": script["stopOnSettle"]})
 	if err != nil || t.process == nil {
 		m.mu.Unlock()
+		if err == nil && completion != nil {
+			completion <- fmt.Errorf("Setup script exited with no exit code in '%s'.", path)
+		}
 		return err
 	}
 	proc := t.process
+	shell := strings.TrimSuffix(strings.ToLower(filepath.Base(proc.shell)), ".exe")
+	if shell == "cmd" && completion != nil {
+		m.mu.Unlock()
+		m.closeIdleShells(thread, key.id, false)
+		return errors.New("Project script completion is not supported in cmd.exe. Install PowerShell and retry.")
+	}
 	w := &scriptMonitor{token: "__T3_SETUP_DONE___" + strings.ReplaceAll(uuid.NewString(), "-", "") + ":", wake: make(chan struct{}, 1), activity: time.Now()}
 	t.script = w
 	m.mu.Unlock()
 	s.jobs.Go(func() {
+		var result error
+		if completion != nil {
+			result = fmt.Errorf("Setup script exited with no exit code in '%s'.", path)
+			defer func() { completion <- result }()
+		}
 		defer func() {
 			m.mu.Lock()
 			if t.script == w {
@@ -201,13 +260,12 @@ func (s *Server) launchProjectScript(thread, root, path string, script object, s
 			}
 			m.mu.Unlock()
 		}()
-		shell := strings.TrimSuffix(strings.ToLower(filepath.Base(proc.shell)), ".exe")
 		if shell == "cmd" && !setup {
 			m.closeIdleShells(thread, key.id, false)
 			return
 		}
 		cmd := rawString(script, "command")
-		if !setup {
+		if !setup || completion != nil {
 			cmd = projectScriptCommand(shell, cmd, w.token)
 		}
 		written := false
@@ -219,7 +277,7 @@ func (s *Server) launchProjectScript(thread, root, path string, script object, s
 			closed := w.closed || t.process != proc || m.stopped
 			ready, busy, at, done, prompt, exit := w.ready, w.busy, w.activity, w.done, w.prompt, w.exit
 			m.mu.Unlock()
-			if closed {
+			if closed && !done {
 				return
 			}
 			if !written && (shell == "cmd" || shell == "pwsh" || shell == "powershell" || ready || !busy && time.Since(at) >= 3*time.Second) {
@@ -229,7 +287,7 @@ func (s *Server) launchProjectScript(thread, root, path string, script object, s
 				proc.writeMu.Lock()
 				_, err := proc.Write([]byte(" " + cmd + "\r"))
 				proc.writeMu.Unlock()
-				if err != nil || setup {
+				if err != nil || setup && completion == nil {
 					return
 				}
 				written = true
@@ -238,9 +296,12 @@ func (s *Server) launchProjectScript(thread, root, path string, script object, s
 				if finished.IsZero() {
 					finished = time.Now()
 				}
-				if prompt || time.Since(finished) >= time.Second {
+				if closed || prompt || time.Since(finished) >= time.Second {
 					if exit == 0 {
+						result = nil
 						m.closeIdleShells(thread, key.id, false)
+					} else if completion != nil {
+						result = fmt.Errorf("Setup script exited with %d in '%s'.", exit, path)
 					}
 					return
 				}

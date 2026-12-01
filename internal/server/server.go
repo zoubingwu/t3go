@@ -83,6 +83,7 @@ type Server struct {
 	captureLocks        workspaceCaptureLocks
 	captureSlots        chan struct{}
 	worktreeLeases      workspaceCaptureLocks
+	recreatedWorktrees  sync.Map // thread ID -> *restoredWorktree awaiting setup
 	reservations        workspaceReservations
 	checkpointStates    sync.Map // scope ID -> repositoryBaseline, protected by the workspace lock
 	taskLeases          [64]sync.Mutex

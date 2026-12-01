@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"os"
@@ -101,14 +100,23 @@ func (s *Server) restoreSendWorkspace(ctx context.Context, thread object) error 
 		return err
 	}
 	defer release()
-	return s.restoreThreadWorkspace(ctx, thread, work)
+	restored, err := s.restoreThreadWorkspace(ctx, thread, work)
+	if restored != nil {
+		s.recreatedWorktrees.Store(thread["id"], restored)
+	}
+	return err
+}
+
+type restoredWorktree struct {
+	project object
+	path    string
 }
 
 // The caller holds the lease for work.
-func (s *Server) restoreThreadWorkspace(ctx context.Context, thread object, work string) error {
+func (s *Server) restoreThreadWorkspace(ctx context.Context, thread object, work string) (*restoredWorktree, error) {
 	if thread["branch"] == nil {
 		s.restoreScratchFolder(thread)
-		return nil
+		return nil, nil
 	}
 	settings, _ := readSettingsData(s.settingsPath())
 	project, branch := rawString(thread, "projectId"), rawString(thread, "branch")
@@ -117,32 +125,31 @@ func (s *Server) restoreThreadWorkspace(ctx context.Context, thread object, work
 		err := s.restoreTaskWorkspace(ctx, task, thread, modules)
 		var noBase *worktreeNoBase
 		if err != nil && !errors.As(err, &noBase) {
-			return fmt.Errorf("Could not recreate the worktree for branch '%s' at %s.", branch, work)
+			return nil, fmt.Errorf("Could not recreate the worktree for branch '%s' at %s.", branch, work)
 		}
-		return err
+		return nil, err
 	}
 	if !s.managedRestorePath(settings, work) {
-		return nil
+		return nil, nil
 	}
 	var leftovers []string
 	if _, err := os.Stat(work); !errors.Is(err, os.ErrNotExist) {
 		var eligible bool
 		if leftovers, eligible = leftoverEntries(work); !eligible {
-			return nil
+			return nil, nil
 		}
 	}
-	var source string
-	err := s.exportReaders.QueryRowContext(ctx, "SELECT workspace_root FROM projection_projects WHERE project_id=? AND deleted_at IS NULL", project).Scan(&source)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	}
-	if err != nil {
-		return err
+	projects, err := objects(s.exportReaders, "SELECT "+projectFields+" FROM projection_projects WHERE project_id=? AND deleted_at IS NULL", project)
+	if err != nil || len(projects) == 0 {
+		return nil, err
 	}
 	for _, path := range leftovers {
 		if err := os.RemoveAll(path); err != nil {
-			return fmt.Errorf("Could not recreate the worktree for branch '%s' at %s.", branch, work)
+			return nil, fmt.Errorf("Could not recreate the worktree for branch '%s' at %s.", branch, work)
 		}
 	}
-	return recreateThreadCheckout(ctx, source, work, branch, modules)
+	if err := recreateThreadCheckout(ctx, rawString(projects[0], "workspaceRoot"), work, branch, modules); err != nil {
+		return nil, err
+	}
+	return &restoredWorktree{project: projects[0], path: work}, nil
 }

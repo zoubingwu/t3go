@@ -545,26 +545,13 @@ func (t *turn) finish(state string, problem error) error {
 	} else if err != nil {
 		return err
 	}
-	if e = t.finishProviderTurn(tx, state, now()); e != nil {
+	var workspaceErr *turnWorkspaceError
+	if state == "failed" && errors.As(problem, &workspaceErr) && t.prepared != nil {
+		if e = t.recordWorkspaceFailure(tx, workspaceErr); e != nil {
+			return e
+		}
+	} else if e = t.finishExecution(tx, state); e != nil {
 		return e
-	}
-	if t.prepared != nil {
-		if e = t.prepared.writeAttempt(tx, "", state); e != nil {
-			return e
-		}
-	}
-	if state == "interrupted" {
-		if e = t.saveInterruptResult(tx); e != nil {
-			return e
-		}
-	}
-	if _, e = t.setRun(tx, state, ""); e != nil {
-		return e
-	}
-	if t.prepared != nil {
-		if e = t.prepared.writeNode(tx, ""); e != nil {
-			return e
-		}
 	}
 	var control runControl
 	if t.providerTurn != nil {
@@ -583,7 +570,7 @@ func (t *turn) finish(state string, problem error) error {
 	if problem != nil && state == "failed" {
 		fmt.Fprintln(os.Stderr, "Codex turn:", problem)
 	}
-	if t.startEffect != "" && problem != nil {
+	if t.startEffect != "" && problem != nil && workspaceErr == nil {
 		if _, e = tx.Exec("UPDATE orchestration_v2_effect_outbox SET status='failed',lease_owner=NULL,last_error=?,updated_at=?,completed_at=? WHERE effect_id=? AND status='running'", problem.Error(), now(), now(), t.startEffect); e != nil {
 			return e
 		}
@@ -613,6 +600,32 @@ func (t *turn) finish(state string, problem error) error {
 	t.s.settlement.wakeThread(rawString(t.thread, "id"))
 	return nil
 }
+func (t *turn) finishExecution(tx *sql.Tx, state string) error {
+	var e error
+	if e = t.finishProviderTurn(tx, state, now()); e != nil {
+		return e
+	}
+	if t.prepared != nil {
+		if e = t.prepared.writeAttempt(tx, "", state); e != nil {
+			return e
+		}
+	}
+	if state == "interrupted" {
+		if e = t.saveInterruptResult(tx); e != nil {
+			return e
+		}
+	}
+	if _, e = t.setRun(tx, state, ""); e != nil {
+		return e
+	}
+	if t.prepared != nil {
+		if e = t.prepared.writeNode(tx, ""); e != nil {
+			return e
+		}
+	}
+	return nil
+}
+
 func (t *turn) changed() { t.s.notify("thread/" + str(t.thread, "id")); t.s.notify("shell") }
 func (t *turn) bindNative(native string) error {
 	tx, e := t.s.db.Begin()
@@ -680,7 +693,7 @@ func (t *turn) startInWorkspace(ctx context.Context, input string) error {
 	defer release()
 	started := release
 	if rawString(t.thread, "worktreePath") != "" {
-		done, err := t.s.worktreeLeases.acquire(ctx, reservationPath(t.cwd))
+		done, err := t.acquireRestoredWorkspace(ctx)
 		if err != nil {
 			return err
 		}

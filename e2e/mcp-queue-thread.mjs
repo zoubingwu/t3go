@@ -1,7 +1,7 @@
 // Exercise the thread credential delivered to Codex and its queue while the turn is live.
 import { thread } from "./thread-fixture.mjs";
 import { set } from "./queue-fixture.mjs";
-import { checkWorktreeRecovery } from "./mcp-worktree-recovery.mjs";
+import { checkWorktreeRecovery, checkWorktreeSetup } from "./mcp-worktree-recovery.mjs";
 import { checkRestart } from "./mcp-thread-restart.mjs";
 import { checkChildFollowup } from "./mcp-child-followup.mjs";
 import { checkChildReads } from "./mcp-child-read-fixture.mjs";
@@ -140,6 +140,7 @@ async function run(binary, index, parked, childReads = false) {
           } else records[label] = result.content;
           return result;
         };
+        if (childReads === "setup") return Object.assign(records, await checkWorktreeSetup(db, call, base, ok, frames));
         if (childReads === "worktrees") return Object.assign(records, await checkWorktreeRecovery(db, call, base, ok));
         if (childReads === "followup") return Object.assign(records, await checkChildFollowup(db, call, () => writeFile(gate, "go")));
         if (typeof childReads === "string" && childReads.startsWith("restart")) {
@@ -670,7 +671,7 @@ try {
   const childB = await run(native, "native-child", false, true);
   assert.deepEqual(childA, childB);
   let count = Object.keys(childA).length + Object.keys(sendA).length;
-  for (const mode of ["worktrees", "followup", "restart", "restart-refused", "restart-delayed"]) {
+  for (const mode of ["worktrees", "setup", "followup", "restart", "restart-refused", "restart-delayed"]) {
     const a = await run(official, "official-" + mode, false, mode);
     assert.deepEqual(await run(native, "native-" + mode, false, mode), a);
     count += Object.keys(a).length;

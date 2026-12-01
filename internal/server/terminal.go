@@ -369,7 +369,7 @@ func withTerminalWorkspace[T any](ctx context.Context, c *socket, r terminalInpu
 	if !canRecover || !errors.As(err, &failure) || failure.value["_tag"] != "TerminalCwdNotFoundError" {
 		return result, err
 	}
-	if cause := c.restoreThreadWorkspace(ctx, thread, work); cause != nil {
+	if _, cause := c.restoreThreadWorkspace(ctx, thread, work); cause != nil {
 		return result, err
 	}
 	return launch()
