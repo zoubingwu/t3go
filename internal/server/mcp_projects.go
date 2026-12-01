@@ -121,6 +121,8 @@ func mcpToolArguments(name string, args object, body []byte) string {
 	case "t3_queue":
 		required = "action"
 		keys = strings.Fields("action environmentId threadId queuedRunId text beforeRunId targetRunId cursor limit")
+	case "t3_thread_list":
+		keys = strings.Fields("environmentId projectId allProjects statuses titleContains settled snoozed includeSubagents cursor limit")
 	case "t3_project_read":
 		required = "projectId"
 		keys = []string{"environmentId", required}
@@ -182,7 +184,9 @@ func mcpToolArguments(name string, args object, body []byte) string {
 			} else if n < float64(minimum) {
 				message = fmt.Sprintf("Expected a value greater than or equal to %d", minimum)
 			}
-		case k == "auto" || k == "stack":
+		case k == "statuses":
+			issues = append(issues, mcpStatusIssues(value)...)
+		case k == "allProjects" || k == "settled" || k == "snoozed" || k == "includeSubagents" || k == "auto" || k == "stack":
 			if _, ok := value.(bool); !ok {
 				message = "Expected boolean | null"
 			}
@@ -213,6 +217,8 @@ func mcpToolArguments(name string, args object, body []byte) string {
 				}
 			} else if strings.Trim(text, jsWhitespace) == "" {
 				message = "Expected a non-blank string"
+			} else if k == "titleContains" && jsLength(strings.Trim(text, jsWhitespace)) > 256 {
+				message = "Expected a value with a length of at most 256"
 			}
 		}
 		if message != "" {
@@ -222,7 +228,7 @@ func mcpToolArguments(name string, args object, body []byte) string {
 	return strings.Join(issues, "\n")
 }
 
-func (s *Server) mcpProjectCall(ctx context.Context, name string, args object) (object, string) {
+func (s *Server) mcpReadCall(ctx context.Context, caller mcpCaller, name string, args object) (object, string) {
 	unavailable := func() (object, string) {
 		return mcpToolFailure("orchestration_error", "The operation could not be completed."), ""
 	}
@@ -235,6 +241,13 @@ func (s *Server) mcpProjectCall(ctx context.Context, name string, args object) (
 			return mcpToolFailure("capability_denied", "Linked environments is off on this machine, so no tool can act on another machine. Leave out environmentId to work here; the user can turn it on in Settings → Labs."), ""
 		}
 		return mcpToolFailure("orchestration_error", "This environment is not linked to "+target+". t3_environment_links lists the linked ones."), ""
+	}
+	if name == "t3_thread_list" {
+		page, err := s.mcpThreadList(ctx, caller, args)
+		if err != nil {
+			return mcpQueueError(err), ""
+		}
+		return page, ""
 	}
 	if name == "t3_project_read" {
 		p, err := projectFrom(s.db, str(args, "projectId"))

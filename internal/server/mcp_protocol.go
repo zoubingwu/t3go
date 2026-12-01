@@ -244,7 +244,7 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 			rpc.fail(200, -32602, "Invalid method parameters", "")
 			return
 		}
-		if name == "t3_queue" || name == "t3_project_list" || name == "t3_project_read" || name == "pull_request_merge" && s.mcpForgeVisible(r.Context(), caller.thread) {
+		if name == "t3_thread_list" || name == "t3_queue" || name == "t3_project_list" || name == "t3_project_read" || name == "pull_request_merge" && s.mcpForgeVisible(r.Context(), caller.thread) {
 			args := asObject(params["arguments"])
 			if _, present := params["arguments"]; present && args == nil {
 				rpc.fail(200, -32602, "Invalid method parameters", "")
@@ -258,7 +258,7 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 			} else if name == "pull_request_merge" {
 				result = s.mcpMerge(r.Context(), args, caller)
 			} else {
-				result, issue = s.mcpProjectCall(r.Context(), name, args)
+				result, issue = s.mcpReadCall(r.Context(), caller, name, args)
 			}
 			if issue != "" {
 				if stateless {

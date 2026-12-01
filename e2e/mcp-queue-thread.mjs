@@ -72,11 +72,10 @@ async function run(binary, index, parked) {
         const config = frames().find(([m]) => m === "thread/start")[1].config[
           "mcp_servers.t3-code"
         ];
-        const call = async (label, args) => {
+        const call = async (label, args, name = "t3_queue") => {
           const version = "2026-07-28",
             ns = "io.modelcontextprotocol/",
-            method = "tools/call",
-            name = "t3_queue";
+            method = "tools/call";
           const resp = await fetch(config.url, {
             method: "POST",
             headers: {
@@ -100,6 +99,16 @@ async function run(binary, index, parked) {
           });
           assert.equal(resp.status, 200);
           const { result } = await resp.json();
+          if (name === "t3_thread_list") {
+            const page = result.structuredContent;
+            assert.deepEqual(JSON.parse(result.content[0].text), page);
+            assert.equal(page.projectId, "p");
+            assert.equal(page.currentThreadId, "agent");
+            assert.equal(page.total, 1);
+            assert.equal(page.threads[0].threadId, "agent");
+            assert.match(page.threads[0].link, /^\[Queue\]\(t3-thread:\/\/v2\/[^/]+\/agent\)$/);
+            return result;
+          }
           if (result.structuredContent?.sequence !== undefined) {
             const seq = result.structuredContent.sequence;
             assert.equal(JSON.parse(result.content[0].text).sequence, seq);
@@ -115,6 +124,7 @@ async function run(binary, index, parked) {
           } else records[label] = result.content;
           return result;
         };
+        await call("caller project", {}, "t3_thread_list");
         for (const id of ["two", "three", "four"]) {
           await ok("orchestration.dispatchCommand", {
             type: "message.dispatch",

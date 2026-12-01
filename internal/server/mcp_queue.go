@@ -23,7 +23,11 @@ var mcpThreadTools = sync.OnceValue(func() []object {
 	if err := json.Unmarshal(mcpQueueSchema, &queue); err != nil {
 		panic(err)
 	}
-	return append([]object{queue}, mcpProjectTools()...)
+	var list object
+	if err := json.Unmarshal(mcpThreadListSchema, &list); err != nil {
+		panic(err)
+	}
+	return append([]object{list, queue}, mcpProjectTools()...)
 })
 
 // Legacy MCP only publishes object-root output schemas.
