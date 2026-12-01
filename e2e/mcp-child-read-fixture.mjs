@@ -3,7 +3,7 @@ import { at, item, runRow, thread } from "./thread-fixture.mjs";
 import { message, set } from "./queue-fixture.mjs";
 import { childTask } from "./native-stop-fixture.mjs";
 
-export async function checkChildReads(db, call) {
+export async function checkChildReads(db, call, dispatch) {
   const parent = "agent",
     child = "review";
   const get = (table, key, id) =>
@@ -175,6 +175,34 @@ export async function checkChildReads(db, call) {
   assert.equal(reserved.nextGeneration, 3);
   assert.deepEqual(reserved.delivery.taskIds, ["late"]);
   assert.match(reserved.delivery.messageId, /^message:thread:agent:ordinal:[0-9]+:[a-f0-9-]{36}$/);
+  const accept = (commandId, messageId) =>
+    dispatch("orchestration.dispatchCommand", {
+      type: "notification.delivery.accept",
+      threadId: parent,
+      commandId,
+      messageId,
+    });
+  const changes = (id) =>
+    db
+      .prepare("SELECT event_type FROM orchestration_events WHERE command_id=? ORDER BY sequence")
+      .all(id)
+      .map((e) => e.event_type);
+  await accept("missing-delivery", "missing");
+  assert.deepEqual(changes("missing-delivery"), ["thread.metadata-updated"]);
+  outstanding("sibling", 5);
+  const ownership = { parentRunId: parentRun, generation: 2, taskIds: ["late"] };
+  message(db, parent, wake, { id: reserved.delivery.messageId, delegatedCompletion: ownership });
+  const receipt = await accept("accept-late", reserved.delivery.messageId);
+  assert.deepEqual(await accept("accept-late", reserved.delivery.messageId), receipt);
+  assert.deepEqual(changes("accept-late"), ["subagent.updated", "subagent.updated", "run.updated"]);
+  assert.equal(get("subagents", "subagent_id", "late").completionDelivery.state, "delivered");
+  assert.equal(get("subagents", "subagent_id", "sibling").completionDelivery.state, "claimed");
+  const successor = get("runs", "run_id", parentRun).delegatedCompletion;
+  assert.equal(successor.nextGeneration, 4);
+  assert.deepEqual(successor.delivery.taskIds, ["sibling"]);
+  assert.equal(successor.delivery.generation, 3);
+  await accept("old-delivery", reserved.delivery.messageId);
+  assert.deepEqual(changes("old-delivery"), ["thread.metadata-updated"]);
   set(db, "runs", "run_id", parentRun, {
     delegatedCompletion: { ...reserved, disposition: "disposed", delivery: null },
   });

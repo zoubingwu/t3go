@@ -9,7 +9,7 @@ import (
 
 func isProjectedThreadCommand(op string) bool {
 	_, ok := storageContracts.Roots[op]
-	return (op == "checkpoint.rollback" || op == "provider.switch" || op == "provider-session.detach" || op == "subagent.stop" || op == "run.interrupt" || op == queuePromote || op == "queue.resume" || strings.HasPrefix(op, "thread.") || strings.HasPrefix(op, "queued-run.")) && ok
+	return (op == "notification.delivery.accept" || op == "checkpoint.rollback" || op == "provider.switch" || op == "provider-session.detach" || op == "subagent.stop" || op == "run.interrupt" || op == queuePromote || op == "queue.resume" || strings.HasPrefix(op, "thread.") || strings.HasPrefix(op, "queued-run.")) && ok
 }
 
 func (c sidebarCommand) apply(tx *sql.Tx, t, input object, ts string) (string, object, string, error) {

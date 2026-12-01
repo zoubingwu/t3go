@@ -135,7 +135,7 @@ async function run(binary, index, parked, childReads = false) {
           return result;
         };
         if (childReads) {
-          records.childRead = await checkChildReads(db, call);
+          records.childRead = await checkChildReads(db, call, ok);
           return;
         }
         await call("live thread", { threadId: "agent" }, "t3_thread_read");

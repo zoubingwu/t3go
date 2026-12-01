@@ -339,9 +339,11 @@ for (const [file, names] of [
     graphDocuments[name] = operations[name].document;
   }
 }
-const promote = commandShape("queued-message.promote-to-steer");
-roots["queued-message.promote-to-steer"] = describe(promote);
-addNullableRpcFields("queued-message.promote-to-steer",promote);
+for (const name of ["queued-message.promote-to-steer", "notification.delivery.accept"]) {
+  const command = commandShape(name);
+  roots[name] = describe(command);
+  addNullableRpcFields(name, command);
+}
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

@@ -100,17 +100,11 @@ func (s *threadSettlement) resolveTaskRead(task object, observer *string, ts str
 			return nil
 		}
 		if delivery == nil {
-			var ordinal int
-			if err := s.tx.QueryRow("SELECT count(*)+1 FROM orchestration_v2_projection_messages WHERE thread_id=?", s.thread["id"]).Scan(&ordinal); err != nil {
+			cohort, err = s.reserveTaskDelivery(cohort, nil)
+			if err != nil {
 				return err
 			}
-			generation := mcpInt(cohort, "nextGeneration", 1, 1<<52)
-			message := fmt.Sprintf("message:thread:%s:ordinal:%d:%s", launchIDPart(rawString(s.thread, "id")), ordinal, uuid.NewString())
-			if cohort == nil {
-				cohort = object{}
-			}
-			delivery = object{"generation": generation, "messageId": message}
-			cohort["disposition"], cohort["nextGeneration"], cohort["delivery"] = "open", generation+1, delivery
+			delivery = asObject(cohort["delivery"])
 			parent["delegatedCompletion"] = cohort
 		}
 		if !slices.Contains(ids, task["id"]) {
@@ -191,4 +185,66 @@ func wakeDetail(ids []any, tasks []object) string {
 		}
 	}
 	return strings.Join(lines, "\n\n")
+}
+
+func (s *threadSettlement) reserveTaskDelivery(cohort object, ids []any) (object, error) {
+	var ordinal int
+	if err := s.tx.QueryRow("SELECT count(*)+1 FROM orchestration_v2_projection_messages WHERE thread_id=?", s.thread["id"]).Scan(&ordinal); err != nil {
+		return nil, err
+	}
+	generation := mcpInt(cohort, "nextGeneration", 1, 1<<52)
+	messageID := fmt.Sprintf("message:thread:%s:ordinal:%d:%s", launchIDPart(rawString(s.thread, "id")), ordinal, uuid.NewString())
+	if cohort == nil {
+		cohort = object{}
+	}
+	cohort["disposition"], cohort["nextGeneration"] = "open", generation+1
+	cohort["delivery"] = object{"generation": generation, "messageId": messageID, "taskIds": ids}
+	return cohort, nil
+}
+
+func (s *threadSettlement) acceptTaskDelivery(messageID any, ts string) error {
+	msg, err := s.deliveryRecord("SELECT payload_json FROM orchestration_v2_projection_messages WHERE thread_id=? AND message_id=?", messageID)
+	if err != nil {
+		return err
+	}
+	owner := asObject(msg["delegatedCompletion"])
+	parent, err := s.deliveryRecord(deliveryRunSQL, owner["parentRunId"])
+	if err != nil {
+		return err
+	}
+	cohort := asObject(parent["delegatedCompletion"])
+	delivery := asObject(cohort["delivery"])
+	if cohort["disposition"] != "open" || delivery == nil || delivery["messageId"] != messageID || delivery["generation"] != owner["generation"] {
+		s.changes = append(s.changes, threadChange{"thread.metadata-updated", ts, s.thread, object{}, s.thread})
+		return nil
+	}
+	tasks, err := s.read("OrchestrationV2SubagentJson", "SELECT payload_json FROM orchestration_v2_projection_subagents WHERE thread_id=? AND run_id=? ORDER BY coalesce(started_at,''),subagent_id", parent["id"])
+	if err != nil {
+		return err
+	}
+	accepted := arrayField(delivery, "taskIds")
+	var pending []any
+	live := activeRun(parent) && parent["status"] != "waiting" && parent["status"] != "queued"
+	for _, task := range tasks {
+		state := asObject(task["completionDelivery"])["state"]
+		switch {
+		case state == "pending" && task["origin"] == "app_owned" && terminalTaskOutcome(task["status"]) && s.thread["archivedAt"] == nil && s.thread["deletedAt"] == nil && (!live || task["completionWake"] == "always"):
+			pending = append(pending, task["id"])
+			state = "claimed"
+		case state == "claimed" && slices.Contains(accepted, task["id"]):
+			state = "delivered"
+		default:
+			continue
+		}
+		task["completionDelivery"], task["updatedAt"] = object{"state": state, "observedByRunId": nil}, ts
+		s.add("subagent.updated", ts, task, changeMeta(parent["id"], task["id"], task["providerInstanceId"], task["driver"]))
+	}
+	cohort["delivery"] = nil
+	if len(pending) > 0 {
+		if _, err := s.reserveTaskDelivery(cohort, pending); err != nil {
+			return err
+		}
+	}
+	s.add("run.updated", ts, parent, changeMeta(parent["id"], nil, parent["providerInstanceId"], nil))
+	return nil
 }
