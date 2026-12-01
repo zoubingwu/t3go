@@ -1,3 +1,4 @@
+import { viewedCases, viewedFixture } from "./github-viewed-cases.mjs";
 import { breakdownCases, breakdownResponse } from "./github-breakdown-cases.mjs";
 // Observe public PR comment requests, including the identity and bearer token at each GitHub call.
 import { summaryReadCases } from "./github-summary-read-cases.mjs";
@@ -162,6 +163,7 @@ async function exercise(binary, peer) {
     { mode: 0o755 },
   );
   const review = reviewFixture();
+  const viewed = viewedFixture();
   const actions = actionFixture();
   const workflows = workflowFixture();
   const calls = [],
@@ -293,6 +295,8 @@ async function exercise(binary, peer) {
             },
           },
         };
+      else if (op === "PullRequestFilesViewed" || op === "SetFileViewed")
+        value = viewed.response(op, json.variables, phase === op ? mode : "");
       else if (op === "PullRequestFileStats")
         value = breakdownResponse(json.variables);
       else if (op === "LabelCandidates" || op === "ReviewerCandidates")
@@ -1212,6 +1216,10 @@ async function exercise(binary, peer) {
         await candidateCases({
           capture: captureWith(c), setPermission: value => { viewerPermission = value; },
           fault: (op, kind) => { phase = op; mode = kind; }, db, session, seen,
+        });
+        await viewedCases({
+          capture: captureWith(c), c, session, db, seen, calls, block: blockStackRead,
+          fault: (op, kind) => { phase = op; mode = kind; },
         });
         await breakdownCases({session, db, c, capture: captureWith(c), seen, calls, block: blockStackRead});
       } finally {

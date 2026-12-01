@@ -26,13 +26,18 @@ func (s *Server) invalidatePulls(ctx context.Context, p object) {
 	if ref := asObject(p["reference"]); ref != nil {
 		if route, err := s.resolvePullRoute(ctx, ref, false); err == nil {
 			steps++
-			if !filesOnly {
-				s.invalidatePullScope(pullRefScope(route, ref["number"]))
+			scope := pullRefScope(route, ref["number"])
+			if filesOnly {
+				s.pullRevisions.viewed.invalidate(scope)
+			} else {
+				s.invalidatePullScope(scope)
 			}
 		}
 	} else if !filesOnly {
 		// Listings and file revisions each acquire a new epoch.
 		steps = 2
+	} else {
+		s.pullRevisions.viewed.invalidate("")
 	}
 	if ctx.Err() != nil {
 		return

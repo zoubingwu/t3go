@@ -49,6 +49,7 @@ type githubClient struct {
 	mu               sync.Mutex
 	batches          map[githubHeadKey]*githubHeadBatch
 	summaryBatches   map[string]*githubSummaryBatch
+	viewedBatches    map[string]*viewedBatch
 	credentials      map[string]githubCredential
 }
 

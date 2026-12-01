@@ -2,30 +2,35 @@ package server
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
 )
 
-func aliasedRepositoryQuery(name string, inputs []object) object {
+func aliasedGraphRequest(name string, inputs []object, rootFields ...string) object {
 	doc := storageContracts.GraphDocuments[name]
 	arguments, selection, _ := strings.Cut(doc, "){")
-	_, arguments, _ = strings.Cut(arguments, "(")
+	header, arguments, _ := strings.Cut(arguments, "(")
 	selection = strings.TrimSuffix(selection, "}")
 	var params, fields strings.Builder
 	vars := object{}
 	for i, input := range inputs {
 		prefix := "_" + strconv.Itoa(i) + "_"
 		params.WriteString(strings.ReplaceAll(arguments, "$", "$"+prefix))
-		fields.WriteString(prefix + "repository:" + strings.ReplaceAll(selection, "$", "$"+prefix))
+		replacements := []string{"$", "$" + prefix}
+		for _, field := range rootFields {
+			replacements = append(replacements, field+"(", prefix+field+":"+field+"(")
+		}
+		fields.WriteString(strings.NewReplacer(replacements...).Replace(selection))
 		for k, v := range input {
 			vars[prefix+k] = v
 		}
 	}
-	return object{"operationName": name, "query": "query " + name + "(" + params.String() + "){" + fields.String() + "}", "variables": vars}
+	return object{"operationName": name, "query": header + "(" + params.String() + "){" + fields.String() + "}", "variables": vars}
 }
 
-func repositoryAliasErrors(result object, count int) [][]any {
+func graphAliasErrors(result object, count int, rootFields ...string) [][]any {
 	groups := make([][]any, count)
 	for _, v := range arrayField(result, "errors") {
 		e := asObject(v)
@@ -36,7 +41,7 @@ func repositoryAliasErrors(result object, count int) [][]any {
 		field, _ := path[0].(string)
 		index, rest, _ := strings.Cut(strings.TrimPrefix(field, "_"), "_")
 		n, err := strconv.Atoi(index)
-		if err != nil || n < 0 || n >= count || rest != "repository" || field != "_"+strconv.Itoa(n)+"_"+rest {
+		if err != nil || n < 0 || n >= count || (len(rootFields) != 0 && !slices.Contains(rootFields, rest)) || field != "_"+strconv.Itoa(n)+"_"+rest {
 			return nil
 		}
 		groups[n] = append(groups[n], object{"message": e["message"], "type": e["type"], "path": append([]any{rest}, path[1:]...)})
@@ -131,12 +136,12 @@ func (r githubDiscussionRequest) flushSummaries(scope string, b *githubSummaryBa
 	for i, call := range b.order {
 		inputs[i] = call.input
 	}
-	result, failure := r.apiRequest(b.ctx, "", aliasedRepositoryQuery(name, inputs), githubHTTPOptions{typedGraphQL: true, quota: githubQuotaOrdinary})
+	result, failure := r.apiRequest(b.ctx, "", aliasedGraphRequest(name, inputs, "repository"), githubHTTPOptions{typedGraphQL: true, quota: githubQuotaOrdinary})
 	data := asObject(result["data"])
 	errs := arrayField(result, "errors")
 	var groups [][]any
 	if data != nil && len(errs) > 0 {
-		groups = repositoryAliasErrors(result, len(inputs))
+		groups = graphAliasErrors(result, len(inputs), "repository")
 	}
 	for i, call := range b.order {
 		f, issues := failure, errs

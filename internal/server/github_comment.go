@@ -88,6 +88,8 @@ func (r githubDiscussionRequest) providerOperation() string {
 func (r githubDiscussionRequest) graph(ctx context.Context, name string, vars object) (object, error) {
 	operation, providerOp := r.operation, r.providerOperation()
 	switch r.operation {
+	case "setFilesViewed":
+		operation = "setPullRequestFilesViewed"
 	case "update":
 		operation = "updatePullRequest"
 	case "comment":
@@ -101,6 +103,8 @@ func (r githubDiscussionRequest) graph(ctx context.Context, name string, vars ob
 	switch name {
 	case "PullRequestBranchToDelete", "PullRequestSourceBranch", "DeletePullRequestBranch":
 		operation = "deletePullRequestBranch"
+	case "PullRequestFilesViewed":
+		operation, providerOp, quota = "getPullRequestFilesViewed", "getFilesViewed", githubQuotaOrdinary
 	case "PullRequestFileStats":
 		operation, providerOp, quota = "getPullRequestFileStats", "getFileStats", githubQuotaOrdinary
 	case "ReviewerCandidates", "LabelCandidates":

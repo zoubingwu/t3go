@@ -6,7 +6,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -52,52 +51,25 @@ type changedLineCounts struct {
 type pullBreakdown map[string]*changedLineCounts
 
 func (r githubDiscussionRequest) readBreakdown(ctx context.Context, number any) (pullBreakdown, error) {
-	if _, ok := r.server.github.quota.providerLease(r.providerKey(), false); !ok {
-		return nil, githubPROperationError(r.operation, "getFileStats", pausedGitHub(r.route.host))
-	}
-	ref := r.variables(number)
 	stats := pullBreakdown{"code": {}, "tests": {}, "mocks": {}, "generated": {}, "docs": {}}
-	for range 5 {
-		page, err := r.graph(ctx, "PullRequestFileStats", ref)
-		if err != nil {
-			return nil, err
-		}
-		files := asObject(asObject(asObject(page["repository"])["pullRequest"])["files"])
-		for _, item := range arrayField(files, "nodes") {
-			node := asObject(item)
-			if path := rawString(node, "path"); path != "" {
-				counts := stats[changedFileKind(path)]
-				counts.Additions += node["additions"].(float64)
-				counts.Deletions += node["deletions"].(float64)
-			}
-		}
-		next := pageCursor(files)
-		if next == "" {
-			return stats, nil
-		}
-		if next == ref["after"] {
-			break
-		}
-		ref["after"] = next
+	truncated, err := r.pullFilePages(ctx, number, "PullRequestFileStats", "getFileStats", func(path string, node object) {
+		counts := stats[changedFileKind(path)]
+		counts.Additions += node["additions"].(float64)
+		counts.Deletions += node["deletions"].(float64)
+	})
+	if err != nil || truncated {
+		return nil, err
 	}
-	return nil, nil
+	return stats, nil
 }
 
-type pullBreakdownRead struct {
-	done     chan struct{}
-	value    pullBreakdown
-	expires  time.Time
-	err      error
-	canceled bool
-}
-
-func (read *pullBreakdownRead) result() (pullBreakdown, error) {
-	if read.err != nil || read.value == nil {
-		return read.value, read.err
+func (stats pullBreakdown) result() (pullBreakdown, error) {
+	if stats == nil {
+		return nil, nil
 	}
 	// The RPC checks the totals after the provider result has entered the cache.
 	for _, kind := range []string{"code", "tests", "mocks", "generated", "docs"} {
-		counts := read.value[kind]
+		counts := stats[kind]
 		field := ""
 		switch {
 		case counts.Additions < 0:
@@ -109,12 +81,7 @@ func (read *pullBreakdownRead) result() (pullBreakdown, error) {
 		}
 		return nil, fmt.Errorf("Failed to encode response for RPC %q: Expected a value greater than or equal to 0\n  at [\"value\"][%q][%q]", "pullRequests.changeBreakdown", kind, field)
 	}
-	return read.value, nil
-}
-
-type pullBreakdownCache struct {
-	mu      sync.Mutex
-	entries pullCacheWindow[pullSummaryKey, *pullBreakdownRead]
+	return stats, nil
 }
 
 func (s *Server) pullChangeBreakdown(ctx context.Context, input object) (pullBreakdown, error) {
@@ -122,41 +89,14 @@ func (s *Server) pullChangeBreakdown(ctx context.Context, input object) (pullBre
 	if err != nil {
 		return nil, err
 	}
-	scope := pullRefScope(r.route, input["number"])
-	key, summary := s.pullRevisions.summaries.lookup(scope, str(r.route.project, "id"), str(input, "expectedAccountId"), r.providerKey())
-	cache := &s.pullRevisions.breakdowns
-	for {
-		cache.mu.Lock()
-		read := cache.entries.values[key]
-		if read != nil && (read.expires.IsZero() || time.Now().Before(read.expires)) {
-			cache.entries.put(key, read, 128, true)
-			cache.mu.Unlock()
-			select {
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			case <-read.done:
-				if read.canceled && ctx.Err() == nil {
-					continue
-				}
-				return read.result()
-			}
-		}
-		read = &pullBreakdownRead{done: make(chan struct{})}
-		cache.entries.put(key, read, 128, true)
-		cache.mu.Unlock()
-		read.value, read.err = r.readBreakdown(ctx, input["number"])
-		cache.mu.Lock()
-		read.canceled = ctx.Err() != nil
-		read.expires = time.Now()
-		if read.err == nil {
-			ttl := time.Minute
-			if summary["state"] == "merged" {
-				ttl = 10 * time.Minute
-			}
-			read.expires = read.expires.Add(ttl)
-		}
-		close(read.done)
-		cache.mu.Unlock()
-		return read.result()
+	key, summary := r.fileCacheKey(input)
+	ttl := time.Minute
+	if summary["state"] == "merged" {
+		ttl = 10 * time.Minute
 	}
+	stats, err := s.pullRevisions.breakdowns.get(ctx, key, ttl, func() (pullBreakdown, error) { return r.readBreakdown(ctx, input["number"]) })
+	if err != nil {
+		return nil, err
+	}
+	return stats.result()
 }

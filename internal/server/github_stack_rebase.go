@@ -20,7 +20,7 @@ func (r githubDiscussionRequest) stackBranchAccess(ctx context.Context, ref obje
 	for i, layer := range layers {
 		inputs[i] = object{"owner": ref["owner"], "name": ref["name"], "number": layer.number}
 	}
-	body := aliasedRepositoryQuery(name, inputs)
+	body := aliasedGraphRequest(name, inputs, "repository")
 	result, f := r.apiRequest(ctx, "", body, githubHTTPOptions{typedGraphQL: true, quota: githubQuotaReserve})
 	invalid := func(cause object) error {
 		return r.stackError("GitHubStackResponseInvalidError", "GitHub returned an unreadable stack operation response.", cause)
@@ -58,7 +58,7 @@ func (r githubDiscussionRequest) stackBranchAccess(ctx context.Context, ref obje
 // A batch-level error retains its original path. A layer-level error names the
 // field in that layer's query, without the transport alias.
 func stackAliasFailure(result object, count int, original *githubFailure) *githubFailure {
-	groups := repositoryAliasErrors(result, count)
+	groups := graphAliasErrors(result, count, "repository")
 	for _, group := range groups {
 		if f := githubGraphErrors(group); f != nil {
 			return f

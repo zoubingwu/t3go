@@ -373,6 +373,16 @@ for (const name of ["ReviewerCandidates", "LabelCandidates", "PullRequestFileSta
   roots["GitHub" + name] = describe(pullReadQueries[name].result.ast);
   graphDocuments[name] = pullReadQueries[name].document;
 }
+const viewedInput = contracts.PullRequestSetFilesViewedInput;
+roots.PullRequestSetFilesViewedInput = describe(viewedInput.ast);
+addNullableRpcFields("PullRequestSetFilesViewedInput", viewedInput.ast);
+const viewedFile = viewedInput.fields.files.ast.rest[0];
+addNullableRpcFields("ViewedFile", viewedFile, describe(viewedFile));
+const viewedMutation = await import(path.join(source, "packages/source-control-github/src/server/pullRequestMutations.graphql.ts"));
+for (const operation of [pullReadQueries.PullRequestFilesViewed, viewedMutation.SetFileViewed]) {
+  roots["GitHub" + operation.name] = describe(operation.result.ast);
+  graphDocuments[operation.name] = operation.document;
+}
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),
