@@ -132,10 +132,7 @@ func (s *Server) withPeerThread(ctx context.Context, input object, route, extra 
 		return failure
 	}
 	s.recordPeerRead(ctx, id, nil)
-	if ms, ok := legacyTime(resp.Header.Get("T3-Link-Expires-At")); ok {
-		expiry := iso(time.UnixMilli(ms))
-		_, _ = s.db.ExecContext(ctx, "UPDATE peer_environment_links SET expires_at=? WHERE environment_id=? AND expires_at<?", expiry, id, expiry)
-	}
+	s.recordPeerExpiry(ctx, id, resp.Header.Get("T3-Link-Expires-At"))
 	return receive(peerReadResponse{resp, label, timeout, cancel})
 }
 

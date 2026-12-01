@@ -1,4 +1,5 @@
 // Compare both directions of a real pairing, renewal and revocation on loopback.
+import { peerMcpChecks, peerProvider } from "./peer-mcp-checks.mjs";
 import { peerThreadChecks } from "./peer-thread-checks.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, stat, rm, mkdir, readFile } from "node:fs/promises";
@@ -313,6 +314,15 @@ async function exercise(client, remote) {
             observations["missing saved peer"] = missing;
             assert.equal(missing.cause[0].error.reason, "unknown_link");
             const renewed = await paired("renewed pairing", "full-access");
+            await peerMcpChecks(
+              auth,
+              peer,
+              db,
+              remoteDB,
+              id,
+              await readFile(renewed.key, "utf8"),
+              observations,
+            );
             const header = {
               authorization: "Bearer " + (await readFile(renewed.key, "utf8")),
             };
@@ -435,17 +445,20 @@ async function exercise(client, remote) {
             await assert.rejects(stat(renewed.key), { code: "ENOENT" });
             observations["remote revocation"] = removed.value;
           },
-          { T3CODE_ENVIRONMENT_LABEL: "Client" },
+          {
+            ...(await peerProvider(clientDir)),
+            T3CODE_ENVIRONMENT_LABEL: "Client",
+          },
         );
       },
-      { T3CODE_ENVIRONMENT_LABEL: "Peer" },
+      { ...(await peerProvider(remoteDir)), T3CODE_ENVIRONMENT_LABEL: "Peer" },
     );
     return observations;
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 }
-const [baseline, ...paired] = await Promise.all(
+const runs = await Promise.allSettled(
   [
     [official, official],
     [native, official],
@@ -453,6 +466,8 @@ const [baseline, ...paired] = await Promise.all(
     [native, native],
   ].map(([client, remote]) => exercise(client, remote)),
 );
+for (const run of runs) if (run.status === "rejected") throw run.reason;
+const [baseline, ...paired] = runs.map((run) => run.value);
 for (const result of paired) assert.deepEqual(result, baseline);
 console.log(
   Object.keys(baseline).length +

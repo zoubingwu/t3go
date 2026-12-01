@@ -350,6 +350,16 @@ for (const name of ["PeerLinkThreadHistoryInput","PeerLinkThreadItemInput","Orch
 addNullableRpcFields("PeerLinkThreadItemInput",contracts.PeerLinkThreadItemInput.ast);
 for (const name of ["PeerLinkThreadInput", "OrchestrationV2ThreadStreamItem"])
   roots[name] = describe(contracts[name].ast);
+for (const [dir, toolkit, names] of [
+  ["orchestrator", "OrchestratorToolkit", ["t3_thread_read", "t3_thread_list", "t3_thread_send"]],
+  ["project", "ProjectToolkit", ["t3_project_read", "t3_project_list"]],
+  ["thread", "ThreadToolkit", ["t3_queue"]],
+  ["pullRequests", "PullRequestsToolkit", ["pull_request_merge"]],
+]) {
+  const module = await import(path.join(source, "apps/server/src/mcp/toolkits", dir, "tools.ts"));
+  for (const name of names) roots["peer-result:" + name] = describe(module[toolkit].tools[name].successSchema.ast);
+}
+roots.PeerMcpFailureCode = describe(contracts.OrchestratorMcpFailure.fields.code.ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

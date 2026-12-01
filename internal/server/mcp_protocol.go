@@ -257,6 +257,8 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 			var issue string
 			if invalid := mcpToolArguments(name, args, body); invalid != "" {
 				issue = "Invalid parameters for tool '" + name + "': " + invalid
+			} else if target := str(args, "environmentId"); target != "" && target != s.id {
+				result = s.forwardMcpTool(r.Context(), caller, name, target, args)
 			} else if name == "t3_environment_links" {
 				result = s.mcpEnvironmentLinks(r.Context(), caller)
 			} else if name == "t3_thread_send" {

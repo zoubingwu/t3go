@@ -278,12 +278,6 @@ func (s *Server) mcpReadCall(ctx context.Context, caller mcpCaller, name string,
 	if err != nil {
 		return unavailable()
 	}
-	if target := str(args, "environmentId"); target != "" && target != s.id {
-		if settings["linkedEnvironmentsEnabled"] != true {
-			return mcpToolFailure("capability_denied", "Linked environments is off on this machine, so no tool can act on another machine. Leave out environmentId to work here; the user can turn it on in Settings → Labs."), ""
-		}
-		return mcpToolFailure("orchestration_error", "This environment is not linked to "+target+". t3_environment_links lists the linked ones."), ""
-	}
 	if name == "t3_thread_read" {
 		page, err := s.mcpThreadRead(ctx, caller, args, settings)
 		if err != nil {

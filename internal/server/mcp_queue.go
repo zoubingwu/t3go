@@ -215,10 +215,6 @@ func (s *Server) mcpQueue(ctx context.Context, args object, caller mcpCaller) ob
 	if err != nil {
 		return mcpQueueError(err)
 	}
-	remote := str(args, "environmentId")
-	if remote != "" && remote != s.id && settings["linkedEnvironmentsEnabled"] != true {
-		return mcpToolFailure("capability_denied", "Linked environments is off on this machine, so no tool can act on another machine. Leave out environmentId to work here; the user can turn it on in Settings → Labs.")
-	}
 	if write && caller.thread == "" && !slices.Contains(caller.Scopes, "orchestration:operate") {
 		return mcpToolFailure("capability_denied", "This tool changes the environment, and this MCP client was approved for read-only access.")
 	}
@@ -234,9 +230,6 @@ func (s *Server) mcpQueue(ctx context.Context, args object, caller mcpCaller) ob
 		if write && !liveMcpThread(source) {
 			return mcpToolFailure("parent_not_active", "The calling provider no longer owns an active thread run.")
 		}
-	}
-	if remote != "" && remote != s.id {
-		return mcpToolFailure("orchestration_error", "This environment is not linked to "+remote+". t3_environment_links lists the linked ones.")
 	}
 	limits := caller.queueLimits(source)
 	id := str(args, "threadId")

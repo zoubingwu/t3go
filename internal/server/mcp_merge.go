@@ -30,19 +30,8 @@ func mcpTextError(message string) object {
 }
 
 func (s *Server) mcpMerge(ctx context.Context, args object, caller mcpCaller) object {
-	target := str(args, "environmentId")
-	remote := target != "" && target != s.id
-	if remote {
-		settings, err := s.settings()
-		if err != nil || settings["linkedEnvironmentsEnabled"] != true {
-			return mcpTextError("Linked environments is off on this machine, so no tool can act on another machine. Leave out environmentId to work here; the user can turn it on in Settings → Labs.")
-		}
-	}
 	if caller.thread == "" && !slices.Contains(caller.Scopes, "orchestration:operate") {
 		return mcpTextError("This tool changes the environment, and this MCP client was approved for read-only access.")
-	}
-	if remote {
-		return mcpTextError("This environment is not linked to " + target + ". t3_environment_links lists the linked ones.")
 	}
 	if caller.Peer == 1 && caller.Ceiling != "full-access" {
 		return mcpTextError("This work was started from " + caller.label + " through a linked environment, so it cannot start work here that is not its link's. A link paired with full access is not limited this way.")

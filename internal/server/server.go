@@ -38,6 +38,7 @@ type Server struct {
 	appLogin          githubAppLogin
 	mcpThreads        mcpThreadRegistry
 	mcpEndpoint       string
+	peerMcpSessions   sync.Map            // Outbound transport sessions, keyed by environment ID and origin.
 	mcpSessions       sync.Map            // Transport session IDs live until DELETE or restart.
 	mcpCodes          map[string]mcpGrant // guarded by accessWrites
 	mcpKey            []byte

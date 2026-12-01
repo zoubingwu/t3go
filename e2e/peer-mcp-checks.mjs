@@ -1,0 +1,472 @@
+import { readFileSync } from "node:fs";
+import { mkdir, writeFile, readFile } from "node:fs/promises";
+import { join, dirname } from "node:path";
+import assert from "node:assert/strict";
+import { createHash, randomBytes } from "node:crypto";
+import { createServer } from "node:http";
+import { once } from "node:events";
+import { outsideCall } from "./mcp-transport.mjs";
+import { firstFrame, until } from "./server-fixture.mjs";
+
+export async function peerProvider(dir) {
+  const bin = join(dir, "bin");
+  await mkdir(bin);
+  const script = await readFile(
+    new URL("./fixtures/codex-attachments.mjs", import.meta.url),
+    "utf8",
+  );
+  await writeFile(join(bin, "codex"), "#!" + process.execPath + "\n" + script, {
+    mode: 0o755,
+  });
+  return {
+    PATH: bin + ":" + process.env.PATH,
+    T3GO_FIXTURE_LOG: join(dir, "provider.log"),
+    T3GO_FIXTURE_GATE: join(dir, "provider-gate"),
+    T3GO_FIXTURE_PARAMS: "1",
+  };
+}
+async function mcpClient(auth, access) {
+  const redirect = "http://127.0.0.1/example",
+    resource = auth.base + "/mcp";
+  async function post(path, payload, cookie = false) {
+    const response = await fetch(auth.base + path, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        ...(cookie && { cookie: auth.cookie }),
+      },
+      body: JSON.stringify(payload),
+    });
+    assert(response.ok, path);
+    return response.json();
+  }
+  const registration = await post("/oauth/mcp/register", {
+    client_name: "Forwarding test",
+    redirect_uris: [redirect],
+  });
+  const { credential } = await post(
+    "/api/auth/pairing-token",
+    { access },
+    true,
+  );
+  const verifier = randomBytes(32).toString("base64url"),
+    challenge = createHash("sha256").update(verifier).digest("base64url");
+  const { redirectTo } = await post("/oauth/mcp/decision", {
+    authorization: {
+      client_id: registration.client_id,
+      response_type: "code",
+      redirect_uri: redirect,
+      resource,
+      code_challenge: challenge,
+      code_challenge_method: "S256",
+    },
+    decision: { _tag: "pairing-code", code: credential, access },
+  });
+  const token = await fetch(auth.base + "/oauth/mcp/token", {
+    method: "POST",
+    body: new URLSearchParams({
+      client_id: registration.client_id,
+      grant_type: "authorization_code",
+      resource,
+      redirect_uri: redirect,
+      code_verifier: verifier,
+      code: new URL(redirectTo).searchParams.get("code"),
+    }),
+  });
+  assert.equal(token.status, 200);
+  return (await token.json()).access_token;
+}
+
+export async function peerMcpChecks(
+  auth,
+  peer,
+  db,
+  remoteDB,
+  id,
+  peerToken,
+  observations,
+) {
+  const account = await mcpClient(auth, "full-access");
+  const reader = await mcpClient(auth, "read-only");
+  const history = [],
+    original = db
+      .prepare(
+        "SELECT urls_json FROM peer_environment_links WHERE environment_id=?",
+      )
+      .get(id).urls_json;
+  let mode = "";
+  const proxy = createServer(async (req, res) => {
+    try {
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      const payload = chunks.length ? Buffer.concat(chunks) : undefined;
+      const msg = payload ? JSON.parse(payload) : {};
+      if (req.url === "/mcp") {
+        history.push({
+          method: msg.method,
+          name: msg.params?.name,
+          args: msg.params?.arguments,
+          mode: req.headers["t3-mode-limit"],
+          session: req.headers["mcp-session-id"],
+        });
+        if (msg.method === "tools/call" && mode === "restart") {
+          mode = "";
+          res.writeHead(404);
+          res.end();
+          return;
+        }
+        if (
+          msg.method === "tools/call" &&
+          mode === "old reader" &&
+          "beforePosition" in msg.params.arguments
+        ) {
+          res.setHeader("content-type", "application/json");
+          res.end(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: 1,
+              error: {
+                code: -32602,
+                message:
+                  "Invalid parameters for tool 't3_thread_read': Unknown argument \"beforePosition\". Accepted arguments: threadId.",
+              },
+            }),
+          );
+          return;
+        }
+        if (msg.method === "tools/call" && mode === "bad result") {
+          res.end(
+            JSON.stringify({
+              result: {
+                content: [{ type: "text", text: '{"unrelated":true}' }],
+              },
+            }),
+          );
+          return;
+        }
+      }
+      const headers = { ...req.headers };
+      delete headers.host;
+      delete headers.connection;
+      delete headers["content-length"];
+      const reply = await fetch(peer.base + req.url, {
+        method: req.method,
+        headers,
+        body: payload,
+      });
+      const outgoing = Object.fromEntries(reply.headers);
+      delete outgoing["transfer-encoding"];
+      delete outgoing["content-encoding"];
+      delete outgoing["content-length"];
+      res.writeHead(reply.status, outgoing);
+      res.end(Buffer.from(await reply.arrayBuffer()));
+    } catch {
+      res.writeHead(502);
+      res.end();
+    }
+  }).listen(0, "127.0.0.1");
+  await once(proxy, "listening");
+  const setUrls = db.prepare(
+    "UPDATE peer_environment_links SET urls_json=? WHERE environment_id=?",
+  );
+  setUrls.run(JSON.stringify(["http://127.0.0.1:" + proxy.address().port]), id);
+  try {
+    const call = async (
+      label,
+      name,
+      args = {},
+      token = account,
+      headers = {},
+    ) => {
+      const reply = await outsideCall(
+        auth.base,
+        token,
+        name,
+        { environmentId: id, ...args },
+        headers,
+      );
+      assert(reply, label);
+      const value = reply.content[0].text;
+      const parsed =
+        name === "pull_request_merge" && reply.isError
+          ? value
+          : JSON.parse(value);
+      if (!reply.isError)
+        assert.deepEqual(reply.structuredContent, parsed, label);
+      observations[label] = JSON.parse(
+        JSON.stringify({ error: reply.isError, value: parsed }).replaceAll(
+          id,
+          "<peer>",
+        ),
+      );
+      return reply;
+    };
+    assert.equal(
+      (await call("forward project list", "t3_project_list", {}, reader))
+        .isError,
+      false,
+    );
+    assert.deepEqual(
+      history.map((v) => v.method),
+      ["initialize", "notifications/initialized", "tools/call"],
+    );
+    assert.equal(history.at(-1).mode, "approval-required/default");
+    assert.deepEqual(history.at(-1).args, {});
+    const initial = history.at(-1).session;
+    assert.equal(
+      (
+        await call(
+          "forward read-only client write",
+          "t3_thread_send",
+          { threadId: "absent", message: "x" },
+          reader,
+        )
+      ).isError,
+      true,
+    );
+    assert.equal(history.length, 3);
+    assert.equal(
+      (
+        await call("forward missing project", "t3_project_read", {
+          projectId: "absent",
+        })
+      ).isError,
+      true,
+    );
+    assert.equal(history.at(-1).session, initial);
+    assert.equal(
+      db
+        .prepare(
+          "SELECT last_error FROM peer_environment_links WHERE environment_id=?",
+        )
+        .get(id).last_error,
+      null,
+    );
+    await call(
+      "forward queue list",
+      "t3_queue",
+      { action: "list", threadId: "peer-thread" },
+      account,
+      { "T3-Mode-Limit": "auto/plan" },
+    );
+    assert.equal(history.at(-1).mode, "auto/plan");
+    await call("forward missing environment", "t3_queue", {
+      action: "list",
+      environmentId: "other",
+    });
+    await call("forward unknown thread", "t3_thread_read", {
+      threadId: "absent",
+    });
+    assert.equal(history.at(-1).args.beforePosition, Number.MAX_SAFE_INTEGER);
+    await call("forward missing merge context", "pull_request_merge", {
+      expectedHeadSha: "abc1234",
+    });
+    mode = "restart";
+    await call("forward after lost transport session", "t3_project_list");
+    assert.notEqual(history.at(-1).session, initial);
+    assert.deepEqual(
+      history.slice(-4).map((v) => v.method),
+      ["tools/call", "initialize", "notifications/initialized", "tools/call"],
+    );
+    mode = "old reader";
+    await call("forward legacy read fallback", "t3_thread_read", {
+      threadId: "absent",
+    });
+    assert.equal(history.at(-2).args.beforePosition, Number.MAX_SAFE_INTEGER);
+    assert.equal(history.at(-1).args.beforePosition, undefined);
+    mode = "bad result";
+    await call("forward invalid success shape", "t3_queue", { action: "list" });
+    assert(
+      db
+        .prepare(
+          "SELECT last_error FROM peer_environment_links WHERE environment_id=?",
+        )
+        .get(id).last_error,
+    );
+    mode = "";
+    await call("forward send key", "t3_thread_send", {
+      threadId: "absent",
+      message: "hello",
+      clientRequestId: " abc ",
+    });
+    const sid = JSON.parse(Buffer.from(account.split(".")[0], "base64url")).sid;
+    assert.equal(
+      history.at(-1).args.clientRequestId,
+      "fwd:" +
+        createHash("sha256")
+          .update("client:" + sid + "\nabc")
+          .digest("hex"),
+    );
+    for (const [tool, input] of [
+      ["t3_thread_list", { allProjects: true }],
+      ["t3_thread_read", { threadId: "peer-thread" }],
+    ]) {
+      const local = await outsideCall(peer.base, peerToken, tool, input);
+      const relayed = await outsideCall(auth.base, account, tool, {
+        environmentId: id,
+        ...input,
+      });
+      assert.equal(
+        relayed.isError,
+        false,
+        tool + " " + relayed.content[0].text,
+      );
+      assert.deepEqual(relayed.content, local.content);
+      assert.deepEqual(relayed.structuredContent, local.structuredContent);
+      observations["direct and relayed " + tool] = true;
+    }
+    const tid = "forward-target",
+      sourceId = "forward-source";
+    const root = join(
+      dirname(dirname(remoteDB.prepare("PRAGMA database_list").get().file)),
+      "test-project",
+    );
+    await mkdir(root);
+    async function launch(which, database, threadId, title) {
+      const create = await firstFrame(which, "projects.mutate", {
+        type: "project.create",
+        commandId: "forward-project",
+        projectId: "target",
+        title: "Target",
+        workspaceRoot: root,
+      });
+      assert.equal(create._tag, "Success");
+      const started = await firstFrame(which, "orchestration.launchThread", {
+        commandId: "forward-thread",
+        threadId,
+        projectId: "target",
+        title,
+        runtimeMode: "auto",
+        interactionMode: "default",
+        modelSelection: { instanceId: "codex", model: "fixture" },
+        workspaceStrategy: { type: "root" },
+        initialMessage: {
+          messageId: threadId + "-first",
+          text: "test turn",
+          attachments: [],
+        },
+      });
+      assert.equal(started._tag, "Success");
+      await until(
+        () =>
+          database
+            .prepare(
+              "SELECT 1 FROM orchestration_v2_projection_provider_turns WHERE thread_id=? AND status='running'",
+            )
+            .get(threadId),
+        "test provider turn",
+      );
+    }
+    await launch(peer, remoteDB, tid, "Peer queue");
+    const project = await outsideCall(auth.base, account, "t3_project_read", {
+      environmentId: id,
+      projectId: "target",
+    });
+    assert.equal(project.structuredContent?.workspaceRoot, root);
+    observations["forward project workspace"] = true;
+
+    const queued = async (client, key) =>
+      outsideCall(auth.base, client, "t3_thread_send", {
+        environmentId: id,
+        threadId: tid,
+        message: "forwarded message",
+        mode: "queue",
+        clientRequestId: key,
+      });
+    const sent = await queued(account, "same");
+    assert.equal(sent.isError, false, sent.content[0].text);
+    assert.equal(sent.structuredContent.delivery, "queued");
+    const replay = await queued(account, "same");
+    assert.deepEqual(replay.content, sent.content);
+    const another = await mcpClient(auth, "full-access");
+    const second = await queued(another, "same");
+    assert.equal(second.isError, false, second.content[0].text);
+    assert.notEqual(
+      second.structuredContent.messageId,
+      sent.structuredContent.messageId,
+    );
+    assert.equal(
+      remoteDB
+        .prepare(
+          "SELECT COUNT(*) AS n FROM orchestration_v2_projection_runs WHERE thread_id=? AND status='queued'",
+        )
+        .get(tid).n,
+      2,
+    );
+    assert.equal(
+      db
+        .prepare(
+          "SELECT COUNT(*) AS n FROM orchestration_v2_projection_runs WHERE thread_id=?",
+        )
+        .get(tid).n,
+      0,
+    );
+    observations["remote queue receipts isolated by caller"] = true;
+    const edit = await outsideCall(auth.base, account, "t3_queue", {
+      action: "edit",
+      queuedRunId: sent.structuredContent.runId,
+      threadId: tid,
+      environmentId: id,
+      text: "edited remotely",
+    });
+    assert.equal(edit.isError, false, edit.content[0].text);
+    const detail = await outsideCall(auth.base, account, "t3_queue", {
+      action: "read",
+      queuedRunId: sent.structuredContent.runId,
+      threadId: tid,
+      environmentId: id,
+    });
+    assert.equal(detail.structuredContent.text, "edited remotely");
+    observations["remote queue edit and read"] = true;
+    const title = "Source / 代理 🙂";
+    await launch(auth, db, sourceId, title);
+    const log = join(
+      dirname(dirname(db.prepare("PRAGMA database_list").get().file)),
+      "provider.log",
+    );
+    const frames = readFileSync(log, "utf8").trim().split("\n").map(JSON.parse);
+    const config = frames.find(([op]) => op === "thread/start")[1].config[
+      "mcp_servers.t3-code"
+    ];
+    const bearer = Object.entries(config.http_headers)
+      .find(([k]) => k.toLowerCase() === "authorization")[1]
+      .slice(7);
+    const threadSent = await queued(bearer, "same");
+    assert.equal(threadSent.isError, false, threadSent.content[0].text);
+    const source = JSON.parse(
+      remoteDB
+        .prepare(
+          "SELECT payload_json FROM orchestration_v2_projection_messages WHERE message_id=?",
+        )
+        .get(threadSent.structuredContent.messageId).payload_json,
+    ).linkedSender;
+    assert.equal(source.threadId, sourceId);
+    assert.equal(source.title, title);
+    assert.equal(
+      source.environmentId,
+      (await (await fetch(auth.base + "/.well-known/t3/environment")).json())
+        .environmentId,
+    );
+    assert.equal(history.at(-1).mode, "auto/default");
+    observations["forwarding thread identity persisted on peer"] = true;
+    const enabled = async (value) =>
+      assert.equal(
+        (
+          await firstFrame(peer, "server.updateSettings", {
+            patch: { linkedEnvironmentsEnabled: value },
+          })
+        )._tag,
+        "Success",
+      );
+    await enabled(false);
+    try {
+      await call("forward disabled on peer", "t3_project_list");
+    } finally {
+      await enabled(true);
+    }
+  } finally {
+    setUrls.run(original, id);
+    proxy.closeAllConnections();
+    await new Promise((done) => proxy.close(done));
+  }
+}
