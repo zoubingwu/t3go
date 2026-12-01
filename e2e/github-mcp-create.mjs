@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, unlink, writeFile } from "node:fs/promises";
+import { mkdir, rename, unlink, writeFile } from "node:fs/promises";
 import { firstFrame, until } from "./server-fixture.mjs";
 
 async function declineLegacyPush(credential, args) {
@@ -127,6 +127,7 @@ export function mcpCreateFixture() {
     credential,
     db,
     root,
+    base,
     env,
     seen,
     session,
@@ -368,6 +369,28 @@ export function mcpCreateFixture() {
         JSON.stringify(accepted),
       );
       assert.equal(readFileSync(marker, "utf8"), "approved\n");
+      makeBranch("unavailable-hook-directory");
+      const unavailable = await ask();
+      await approve(unavailable, 3);
+      const hookDir = base + "/userdata/push-hooks";
+      await rename(hookDir, hookDir + "-saved");
+      try {
+        await writeFile(hookDir, "occupied");
+        const failed = await read(
+          "cannot prepare approved hooks",
+          args,
+          reply(unavailable, "accept"),
+        );
+        assert.equal(failed.isError, true);
+        assert.match(
+          failed.content[0].text,
+          /Could not prepare the approved push hooks/,
+        );
+        assert.equal(readFileSync(marker, "utf8"), "approved\n");
+      } finally {
+        await unlink(hookDir);
+        await rename(hookDir + "-saved", hookDir);
+      }
     } finally {
       active = false;
       save.run(original);

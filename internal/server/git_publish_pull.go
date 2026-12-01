@@ -97,30 +97,26 @@ func (c *createPullCheckout) publish(ctx context.Context, p pullPublication, cal
 	opts := gitOptions{limit: 1 << 20, worktreeProcess: true}
 	skipped := false
 	var configs [][2]string
-	w := launchWorkspace{s: c.s, thread: caller.thread, asker: caller.thread}
-	if w.projectCommandRefusal() != "" {
+	restricted := (launchWorkspace{s: c.s, thread: caller.thread, asker: caller.thread}).projectCommandRefusal() != ""
+	inspect := func() (pullPushHooks, object) {
 		hooks, err := readPullPushHooks(ctx, c.cwd)
 		if err != nil {
-			return false, mcpTextError(createGitError("createPullRequest", "Could not read the repository's push hooks. Nothing was pushed.").Error())
+			return hooks, mcpTextError(createGitError("createPullRequest", "Could not read the repository's push hooks. Nothing was pushed.").Error())
 		}
-		configs = hooks.off
-		if hooks.digest != "" {
-			switch {
-			case hooks.digest == caller.hookDigest:
-				approved, cleanup, err := hooks.approvedConfig()
-				if err != nil {
-					return false, mcpTextError(createGitError("createPullRequest", "Could not prepare the approved push hooks. Nothing was pushed.").Error())
-				}
-				defer cleanup()
-				configs = approved
-			case caller.hookForm:
-				if caller.hookAttempts >= 3 {
-					return false, mcpTextError("This repository's push hooks kept changing while approval was asked. Nothing was pushed.")
-				}
-				return false, hooks.request(&c.s.mcpThreads, caller.thread, c.cwd, c.branch, caller.hookAttempts+1)
-			default:
-				skipped = true
+		if hooks.digest != "" && hooks.digest != caller.hookDigest {
+			if caller.hookAttempts >= 3 {
+				return hooks, mcpTextError("This repository's push hooks kept changing while approval was asked. Nothing was pushed.")
 			}
+			if caller.hookForm {
+				return hooks, hooks.request(&c.s.mcpThreads, caller.thread, c.cwd, c.branch, caller.hookAttempts+1)
+			}
+			skipped = true
+		}
+		return hooks, nil
+	}
+	if restricted {
+		if _, failure := inspect(); failure != nil {
+			return false, failure
 		}
 	}
 	configKey := "branch." + c.branch + "."
@@ -132,6 +128,21 @@ func (c *createPullCheckout) publish(ctx context.Context, p pullPublication, cal
 			if out := gitRun(ctx, c.cwd, 0, "config", configKey+"t3-merge-base-ref", p.upstreamRef); out.code != 0 {
 				return false, mcpTextError(createGitError("createPullRequest", pushFailure(out)).Error())
 			}
+		}
+	}
+	if restricted {
+		hooks, failure := inspect()
+		if failure != nil {
+			return false, failure
+		}
+		configs = hooks.off
+		if !skipped && hooks.digest != "" {
+			approved, cleanup, err := hooks.approvedConfig(ctx, c.s.dir)
+			if err != nil {
+				return false, mcpTextError(createGitError("createPullRequest", fmt.Sprintf("Could not push %s: %s", c.branch, err)).Error())
+			}
+			defer cleanup()
+			configs = approved
 		}
 	}
 	var push []string

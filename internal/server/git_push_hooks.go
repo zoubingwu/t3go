@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -178,10 +179,15 @@ func (h pullPushHooks) request(registry *mcpThreadRegistry, thread, cwd, branch 
 }
 
 // Only the two hook events named in a push approval may run during that push.
-func (h pullPushHooks) approvedConfig() ([][2]string, func(), error) {
-	dir, err := os.MkdirTemp("", "t3go-push-hooks-")
+func (h pullPushHooks) approvedConfig(ctx context.Context, stateDir string) ([][2]string, func(), error) {
+	parent := filepath.Join(stateDir, "push-hooks")
+	const prepare = "Could not prepare the approved push hooks. Nothing was pushed."
+	if err := os.MkdirAll(parent, 0700); err != nil {
+		return nil, nil, errors.New(prepare)
+	}
+	dir, err := os.MkdirTemp(parent, "push-")
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, errors.New(prepare)
 	}
 	cleanup := func() { _ = os.RemoveAll(dir) }
 	for _, file := range h.runnable {
@@ -189,7 +195,23 @@ func (h pullPushHooks) approvedConfig() ([][2]string, func(), error) {
 		script := "#!/bin/sh\nexec '" + path + "' \"$@\"\n"
 		if err := os.WriteFile(filepath.Join(dir, filepath.Base(file)), []byte(script), 0700); err != nil {
 			cleanup()
-			return nil, nil, err
+			return nil, nil, errors.New(prepare)
+		}
+	}
+	if runtime.GOOS != "windows" {
+		probe := filepath.Join(dir, "started")
+		probeCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		defer cancel()
+		err := os.WriteFile(probe, []byte("#!/bin/sh\nexit 0\n"), 0700)
+		if err == nil {
+			command := exec.CommandContext(probeCtx, probe)
+			command.Dir = dir
+			command.Env = []string{}
+			err = command.Run()
+		}
+		if err != nil || os.Remove(probe) != nil {
+			cleanup()
+			return nil, nil, errors.New("Could not start the repository's push hooks from the server's state directory. Nothing was pushed.")
 		}
 	}
 	config := slices.Clone(h.off)

@@ -162,7 +162,12 @@ export async function threadMergeCases(binary, root, repo, env, actions, calls, 
           // The upstream thread sync independently polls its branch while this request is running.
           seen["mcp agent " + label] = {
             result,
-            calls: calls.slice(at).filter(([op]) => op !== "PullRequestsByHead"),
+            calls: calls.slice(at).filter(([op, , payload]) => {
+              if (op === "PullRequestsByHead") return false;
+              if (op !== "PullRequestSummary") return true;
+              const targets = Object.entries(payload.variables).filter(([key]) => key.endsWith("_number"));
+              return targets.some(([, number]) => number === 709 || number === 710);
+            }),
           };
           return result;
         };
@@ -232,7 +237,6 @@ export async function threadMergeCases(binary, root, repo, env, actions, calls, 
         await merge("repository punctuation", { number: 710, repository: ".. /repo" });
         await merge("repository dot", { number: 710, repository: "org/.." });
         await merge("different branch", { repository: "Org/Repo" });
-        await createPull({ request, credential, db, root, env, seen, session, calls, gate });
         const original = db
           .prepare(
             "SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id='agent'",
@@ -291,6 +295,7 @@ export async function threadMergeCases(binary, root, repo, env, actions, calls, 
         } finally {
           change.run(original);
         }
+        await createPull({ request, credential, db, root, base, env, seen, session, calls, gate });
         await writeFile(gate, "done");
         await until(
           () =>
