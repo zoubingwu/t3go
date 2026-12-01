@@ -129,6 +129,8 @@ func (s *Server) startIdentityWorkers() {
 						}
 						s.signalIdentity(identityChange{task.cwd, value})
 					}
+					close(task.entry.ready)
+					task.entry.ready = nil
 					p.mu.Unlock()
 				}
 			}
@@ -160,7 +162,7 @@ func (p *projectIdentities) available(cwd string, request bool) (object, bool) {
 		}
 	}
 	if request && (e == nil || !e.until.IsZero()) {
-		entry := &identityEntry[object]{used: now}
+		entry := &identityEntry[object]{used: now, ready: make(chan struct{})}
 		select {
 		case p.queue <- identityTask{cwd, entry}:
 			p.visible.insert(cwd, entry)
@@ -171,6 +173,36 @@ func (p *projectIdentities) available(cwd string, request bool) (object, bool) {
 		return last.value, false
 	}
 	return nil, false
+}
+
+// A paged project read waits for the same lookup that populates subsequent shell reads.
+func (s *Server) projectPageIdentity(ctx context.Context, root string) object {
+	p := &s.identities
+	for {
+		if value, ready := p.available(root, true); ready || value != nil {
+			return value
+		}
+		p.mu.Lock()
+		e := p.visible[root]
+		if e == nil || e.ready == nil {
+			if e != nil && time.Now().Before(e.until) {
+				value := e.value
+				p.mu.Unlock()
+				return value
+			}
+			p.mu.Unlock()
+			return s.resolveIdentity(ctx, root, false)
+		}
+		pending := e.ready
+		p.mu.Unlock()
+		select {
+		case <-pending:
+		case <-ctx.Done():
+			return nil
+		case <-s.ctx.Done():
+			return nil
+		}
+	}
 }
 
 func (s *Server) enrichProject(p object) bool {

@@ -62,9 +62,10 @@ func mcpProjectFields(p object) string {
 
 func (s *Server) mcpProjectRow(ctx context.Context, settings, p object, resolve bool) string {
 	root := rawString(p, "workspaceRoot")
-	s.enrichProject(p)
-	if resolve && asObject(p["repositoryIdentity"]) == nil {
-		p["repositoryIdentity"] = s.resolveIdentity(ctx, root, false)
+	if resolve {
+		p["repositoryIdentity"] = s.projectPageIdentity(ctx, root)
+	} else {
+		s.enrichProject(p)
 	}
 	if p["faviconPath"] == nil {
 		if path, _ := s.faviconPath(root, ""); path != "" {
