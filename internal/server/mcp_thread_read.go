@@ -13,6 +13,10 @@ import (
 //go:embed mcp_thread_read_tool.json
 var mcpThreadReadSchema []byte
 
+func mcpReadFailure(id string) error {
+	return &mcpRefusal{"orchestration_error", "Failed to load orchestration projection for thread " + id + "."}
+}
+
 func mcpInt(args object, key string, fallback, ceiling int) int {
 	if v, ok := args[key].(float64); ok {
 		return int(min(v, float64(ceiling)))

@@ -446,6 +446,21 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
         assert.deepEqual(result.structuredContent, JSON.parse(result.content[0].text));
         assert(!result.content[0].text.includes("fixture-secret"));
       }
+      item(
+        db,
+        "list-b",
+        "malformed",
+        6,
+        "error",
+        { failure: { class: "unknown", message: "broken" } },
+        "list-completed",
+      );
+      const malformed = (await read({ itemId: "malformed" })).result;
+      assert.equal(malformed.isError, true);
+      assert.equal((await read({ itemId: "entry-1" })).result.isError, false);
+      db.prepare(
+        "DELETE FROM orchestration_v2_projection_turn_items WHERE turn_item_id='malformed'",
+      ).run();
       const page = await list({ projectId: " mcp-a ", limit: 1 });
       assert.equal(page.result.structuredContent.total, 3);
       assert.equal(page.result.structuredContent.nextCursor, 1);

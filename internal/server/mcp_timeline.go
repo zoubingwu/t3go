@@ -167,12 +167,15 @@ func mcpTimelineEntry(tx *sql.Tx, row, args object) (mcpTextItem, error) {
 		}
 		v, _ = decodeStoredJSON("OrchestrationV2TurnItemJson", raw).(object)
 		if v == nil {
-			return mcpTextItem{}, fmt.Errorf("invalid turn item %v", row["sourceItemId"])
+			return mcpTextItem{}, mcpReadFailure(rawString(row, "sourceThreadId"))
 		}
 	}
 	var msg object
 	if msgRaw != nil {
 		msg, _ = decodeStoredJSON("OrchestrationV2ConversationMessageJson", msgRaw).(object)
+		if msg == nil {
+			return mcpTextItem{}, mcpReadFailure(rawString(row, "sourceThreadId"))
+		}
 	}
 	actor := msg["createdBy"]
 	if msg["role"] == "user" && strings.EqualFold(strings.Trim(rawString(msg, "text"), jsWhitespace), "/compact") && len(arrayField(msg, "attachments")) == 0 && (msg["idleCompaction"] != nil || actor == "agent" && msg["creationSource"] == "server") {
