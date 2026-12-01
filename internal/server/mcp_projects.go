@@ -143,6 +143,9 @@ func mcpToolArguments(name string, args object, body []byte) string {
 		keys = strings.Fields("environmentId number repository include includeResolved cursor")
 	case "pull_request_list":
 		keys = strings.Fields("environmentId state involvement query limit cursor")
+	case "pull_request_review":
+		required = "verdict"
+		keys = strings.Fields("environmentId number repository verdict expectedHeadSha body comments")
 	case "pull_request_respond":
 		keys = strings.Fields("environmentId number repository reviewThreadId body resolved")
 	case "pull_request_update":
@@ -249,7 +252,17 @@ func mcpToolArguments(name string, args object, body []byte) string {
 					message += " | null"
 				}
 			}
-		case k == "body" && name == "pull_request_update":
+		case k == "verdict":
+			if text, ok := value.(string); !ok || !slices.Contains([]string{"comment", "approve", "request-changes"}, text) {
+				message = `Expected "comment" | "approve" | "request-changes"`
+			}
+		case k == "comments":
+			normalized, failures := mcpReviewCommentArgs(value)
+			issues = append(issues, failures...)
+			if len(failures) == 0 {
+				args[k] = normalized
+			}
+		case k == "body" && (name == "pull_request_update" || name == "pull_request_review"):
 			if _, ok := value.(string); !ok {
 				message = "Expected string | null"
 			}

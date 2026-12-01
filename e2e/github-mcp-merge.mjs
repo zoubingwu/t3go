@@ -1,4 +1,5 @@
 // Exercise the MCP URL and credential actually delivered to a running Codex thread.
+import { mcpReviewCases } from "./github-mcp-review.mjs";
 import { mcpRespondCases } from "./github-mcp-respond.mjs";
 import { mcpUpdateCases } from "./github-mcp-update.mjs";
 import { mcpReadCases } from "./github-mcp-read.mjs";
@@ -116,11 +117,12 @@ export async function threadMergeCases(binary, root, repo, env, actions, calls, 
           ),
         ];
         seen["mcp agent discover"] = (await request()).tools.filter(
-          (t) => ["pull_request_read", "pull_request_list", "pull_request_update", "pull_request_respond", "pull_request_merge"].includes(t.name),
+          (t) => ["pull_request_read", "pull_request_list", "pull_request_update", "pull_request_respond", "pull_request_review", "pull_request_merge"].includes(t.name),
         );
         await mcpReadCases(request, seen, setReadScenario, fault);
         await mcpUpdateCases(request, actions, calls, seen);
         await mcpRespondCases(request, actions, calls, seen, fault);
+        await mcpReviewCases(request, actions, calls, seen);
         const list = async (label, args) => {
           const result = await request("pull_request_list", args);
           seen["mcp PR list " + label] = result;
@@ -275,6 +277,7 @@ export async function threadMergeCases(binary, root, repo, env, actions, calls, 
           replace({
             linkOrigin: { sessionId: "remote", label: "Team", access: "approval-required" },
           });
+          seen["mcp PR review fenced"] = await request("pull_request_review", { verdict: "comment", body: "blocked" });
           seen["mcp PR respond fenced"] = await request("pull_request_respond", { body: "blocked" });
           seen["mcp PR update fenced"] = await request("pull_request_update", { title: "blocked" });
           await merge("fenced", { number: 710 });
@@ -293,6 +296,7 @@ export async function threadMergeCases(binary, root, repo, env, actions, calls, 
               .get()?.status === "completed",
           "settled MCP caller",
         );
+        seen["mcp PR review after run"] = await request("pull_request_review", { verdict: "approve" });
         seen["mcp PR respond after run"] = await request("pull_request_respond", { body: "blocked" });
         seen["mcp PR update after run"] = await request("pull_request_update", { ready: true });
         await merge("after run", { number: 710 });
@@ -386,6 +390,7 @@ export async function threadMergeCases(binary, root, repo, env, actions, calls, 
           number: 710,
           expectedHeadSha: "abcdef1",
         });
+        seen["mcp no forge PR review"] = await request("pull_request_review", {});
         seen["mcp no forge PR respond"] = await request("pull_request_respond", {});
         seen["mcp no forge PR update"] = await request("pull_request_update", {});
         seen["mcp no forge PR read"] = await request("pull_request_read", {});

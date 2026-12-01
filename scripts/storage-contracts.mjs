@@ -418,7 +418,7 @@ addNullableRpcFields("PullRequestListInput", contracts.PullRequestListInput.ast)
 addNullableRpcFields("PullRequestListFilters", contracts.PullRequestListFilters.ast, describe(contracts.PullRequestListFilters.ast));
 roots.PullRequestListResult = describe(contracts.PullRequestListResult.ast);
 addNullableRpcFields("PullRequestProviderSummary", contracts.PullRequestProviderSummary.ast, describe(contracts.PullRequestProviderSummary.ast));
-const { ListPullRequestsResult, ReadPullRequestResult, PullRequestsToolkit } = await import(path.join(source, "apps/server/src/mcp/toolkits/pullRequests/tools.ts"));
+const { ListPullRequestsResult, ReadPullRequestResult, ReviewLineComment, PullRequestsToolkit } = await import(path.join(source, "apps/server/src/mcp/toolkits/pullRequests/tools.ts"));
 roots["peer-result:pull_request_list"] = describe(ListPullRequestsResult.ast);
 roots.PullRequestDetail = describe(contracts.PullRequestDetail.ast);
 roots.PullRequestChecks = describe(contracts.PullRequestChecks.ast);
@@ -442,6 +442,8 @@ roots["peer-result:pull_request_read"] = describe(ReadPullRequestResult.ast);
 roots.PullRequestThreadCommentsResult = describe(contracts.PullRequestThreadCommentsResult.ast);
 roots["peer-result:pull_request_update"] = describe(PullRequestsToolkit.tools.pull_request_update.successSchema.ast);
 roots["peer-result:pull_request_respond"] = describe(PullRequestsToolkit.tools.pull_request_respond.successSchema.ast);
+roots.McpReviewLineComment = describe(ReviewLineComment.ast);
+roots["peer-result:pull_request_review"] = describe(PullRequestsToolkit.tools.pull_request_review.successSchema.ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

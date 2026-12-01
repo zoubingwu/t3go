@@ -1,3 +1,4 @@
+import { mcpReviewDiff } from "./github-mcp-review.mjs";
 import { diffContentsCases, diffContentsResponse } from "./github-diff-contents-cases.mjs";
 import { diffCases, diffResponse } from "./github-diff-cases.mjs";
 import {activityCases, activityResponse} from "./github-activity-cases.mjs";
@@ -229,6 +230,7 @@ async function exercise(binary, peer) {
     }
     if (
       diffContentsResponse(contentsScenario, req, res) ||
+      mcpReviewDiff(req, res) ||
       diffResponse(req, res) ||
       activityResponse(activityScenario, req, res, json) ||
       detailResponse(detailScenario, req, res, json) ||

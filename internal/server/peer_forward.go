@@ -63,7 +63,7 @@ func (s *Server) forwardMcpTool(ctx context.Context, caller mcpCaller, name, id 
 			params[k] = mcpUpdateNames(list)
 			continue
 		}
-		if text, ok := v.(string); ok && k != "text" && (k != "body" || name != "pull_request_update") {
+		if text, ok := v.(string); ok && k != "text" && (k != "body" || name == "pull_request_respond") {
 			params[k] = strings.Trim(text, jsWhitespace)
 		}
 	}

@@ -1,0 +1,107 @@
+{
+  "name": "pull_request_review",
+  "title": "Review pull request",
+  "description": "Submit a review: approve, request changes, or comment, with optional line comments. Approving needs expectedHeadSha (headSha in pull_request_read). Refuses if the head moved from it.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "environmentId": {
+        "type": "string"
+      },
+      "number": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Default: the branch's PR."
+      },
+      "repository": {
+        "type": "string"
+      },
+      "verdict": {
+        "type": "string",
+        "enum": [
+          "comment",
+          "approve",
+          "request-changes"
+        ]
+      },
+      "expectedHeadSha": {
+        "type": "string"
+      },
+      "body": {
+        "type": "string"
+      },
+      "comments": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string"
+            },
+            "line": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "startLine": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "side": {
+              "type": "string",
+              "enum": [
+                "new",
+                "old"
+              ],
+              "description": "Default new. old: line numbers in the base, for removed lines."
+            },
+            "body": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "path",
+            "line",
+            "body"
+          ]
+        },
+        "maxItems": 50
+      }
+    },
+    "required": [
+      "verdict"
+    ]
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "host": {
+        "type": "string"
+      },
+      "repository": {
+        "type": "string"
+      },
+      "number": {
+        "type": "integer",
+        "minimum": -9007199254740991,
+        "maximum": 9007199254740991
+      },
+      "url": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "host",
+      "repository",
+      "number",
+      "url"
+    ],
+    "additionalProperties": true
+  },
+  "annotations": {
+    "title": "Review pull request",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": true
+  }
+}

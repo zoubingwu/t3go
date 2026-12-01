@@ -20,6 +20,9 @@ var mcpMergeSchema []byte
 //go:embed mcp_pull_read_tool.json
 var mcpPullReadSchema []byte
 
+//go:embed mcp_pull_review_tool.json
+var mcpPullReviewSchema []byte
+
 //go:embed mcp_pull_respond_tool.json
 var mcpPullRespondSchema []byte
 
@@ -31,7 +34,7 @@ var mcpPullListSchema []byte
 
 var mcpTools = sync.OnceValue(func() []object {
 	tools := slices.Clone(mcpThreadTools())
-	for _, schema := range [][]byte{mcpPullReadSchema, mcpPullListSchema, mcpPullUpdateSchema, mcpPullRespondSchema, mcpMergeSchema} {
+	for _, schema := range [][]byte{mcpPullReadSchema, mcpPullListSchema, mcpPullUpdateSchema, mcpPullRespondSchema, mcpPullReviewSchema, mcpMergeSchema} {
 		var tool object
 		if err := json.Unmarshal(schema, &tool); err != nil {
 			panic(err)
@@ -46,7 +49,7 @@ func mcpForgeTool(name string) bool {
 }
 
 func mcpForgeWriteTool(name string) bool {
-	return name == "pull_request_merge" || name == "pull_request_update" || name == "pull_request_respond"
+	return name == "pull_request_merge" || name == "pull_request_update" || name == "pull_request_respond" || name == "pull_request_review"
 }
 
 func mcpTextError(message string) object {
@@ -85,6 +88,9 @@ func (s *Server) mcpPullWrite(ctx context.Context, name string, args object, cal
 			return mcpTextError("resolved needs reviewThreadId.")
 		}
 	}
+	if name == "pull_request_review" && args["verdict"] == "approve" && args["expectedHeadSha"] == nil {
+		return mcpTextError("Approving needs expectedHeadSha: the headSha pull_request_read reported for the commits you reviewed.")
+	}
 	if thread == nil {
 		return mcpTextError("Pass threadId: this MCP client is not running inside a T3 thread.")
 	}
@@ -94,6 +100,9 @@ func (s *Server) mcpPullWrite(ctx context.Context, name string, args object, cal
 	target, failure := s.mcpLocatedPull(ctx, thread, args)
 	if failure != nil {
 		return failure
+	}
+	if name == "pull_request_review" {
+		return s.mcpReviewPull(ctx, target, args)
 	}
 	if name == "pull_request_respond" {
 		return s.mcpRespondPull(ctx, target, args)
