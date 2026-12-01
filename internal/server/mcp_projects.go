@@ -121,6 +121,9 @@ func mcpToolArguments(name string, args object, body []byte) string {
 	case "t3_queue":
 		required = "action"
 		keys = strings.Fields("action environmentId threadId queuedRunId text beforeRunId targetRunId cursor limit")
+	case "t3_thread_read":
+		required = "threadId"
+		keys = strings.Fields("environmentId threadId itemId textOffset view afterPosition beforePosition limit runLimit maxCharsPerItem")
 	case "t3_thread_list":
 		keys = strings.Fields("environmentId projectId allProjects statuses titleContains settled snoozed includeSubagents cursor limit")
 	case "t3_project_read":
@@ -172,10 +175,13 @@ func mcpToolArguments(name string, args object, body []byte) string {
 			message = "Missing key"
 		case value == nil && k != required:
 			continue
-		case k == "cursor" || k == "limit" || k == "number":
+		case k == "cursor" || k == "limit" || k == "number" || k == "runLimit" || k == "maxCharsPerItem" || k == "afterPosition" || k == "beforePosition" || k == "textOffset":
 			minimum := 0
-			if k != "cursor" {
+			switch k {
+			case "limit", "number", "runLimit", "maxCharsPerItem":
 				minimum = 1
+			case "afterPosition":
+				minimum = -1
 			}
 			if n, num := value.(float64); !num {
 				message = "Expected number | null"
@@ -200,6 +206,12 @@ func mcpToolArguments(name string, args object, body []byte) string {
 				message = "Expected string | null"
 			} else if jsLength(v) > 100000 {
 				message = "Expected a value with a length of at most 100000"
+			}
+		case k == "view":
+			if v, ok := value.(string); !ok {
+				message = `Expected "messages" | "activity" | null`
+			} else if v != "messages" && v != "activity" {
+				message = `Expected "messages" | "activity"`
 			}
 		case k == "method":
 			v, ok := value.(string)
@@ -241,6 +253,13 @@ func (s *Server) mcpReadCall(ctx context.Context, caller mcpCaller, name string,
 			return mcpToolFailure("capability_denied", "Linked environments is off on this machine, so no tool can act on another machine. Leave out environmentId to work here; the user can turn it on in Settings → Labs."), ""
 		}
 		return mcpToolFailure("orchestration_error", "This environment is not linked to "+target+". t3_environment_links lists the linked ones."), ""
+	}
+	if name == "t3_thread_read" {
+		page, err := s.mcpThreadRead(ctx, caller, args, settings)
+		if err != nil {
+			return mcpQueueError(err), ""
+		}
+		return page, ""
 	}
 	if name == "t3_thread_list" {
 		page, err := s.mcpThreadList(ctx, caller, args)

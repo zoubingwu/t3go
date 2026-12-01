@@ -19,15 +19,15 @@ import (
 var mcpQueueSchema []byte
 
 var mcpThreadTools = sync.OnceValue(func() []object {
-	var queue object
-	if err := json.Unmarshal(mcpQueueSchema, &queue); err != nil {
-		panic(err)
+	var catalogue []object
+	for _, schema := range [][]byte{mcpThreadListSchema, mcpThreadReadSchema, mcpQueueSchema} {
+		var tool object
+		if err := json.Unmarshal(schema, &tool); err != nil {
+			panic(err)
+		}
+		catalogue = append(catalogue, tool)
 	}
-	var list object
-	if err := json.Unmarshal(mcpThreadListSchema, &list); err != nil {
-		panic(err)
-	}
-	return append([]object{list, queue}, mcpProjectTools()...)
+	return append(catalogue, mcpProjectTools()...)
 })
 
 // Legacy MCP only publishes object-root output schemas.

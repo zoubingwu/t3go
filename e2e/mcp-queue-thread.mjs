@@ -99,6 +99,14 @@ async function run(binary, index, parked) {
           });
           assert.equal(resp.status, 200);
           const { result } = await resp.json();
+          if (name === "t3_thread_read") {
+            const page = result.structuredContent;
+            assert.deepEqual(JSON.parse(result.content[0].text), page);
+            assert.equal(page.thread.threadId, "agent");
+            assert.equal(page.thread.activeRunId, page.recentRuns[0].runId);
+            assert.match(page.thread.link, /^\[Queue\]\(t3-thread:\/\/v2\/[^/]+\/agent\)$/);
+            return result;
+          }
           if (name === "t3_thread_list") {
             const page = result.structuredContent;
             assert.deepEqual(JSON.parse(result.content[0].text), page);
@@ -124,6 +132,7 @@ async function run(binary, index, parked) {
           } else records[label] = result.content;
           return result;
         };
+        await call("live thread", { threadId: "agent" }, "t3_thread_read");
         await call("caller project", {}, "t3_thread_list");
         for (const id of ["two", "three", "four"]) {
           await ok("orchestration.dispatchCommand", {

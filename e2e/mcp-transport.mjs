@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { binaryRelease, firstFrame } from "./server-fixture.mjs";
-import { at, thread, runRow } from "./thread-fixture.mjs";
+import { at, thread, runRow, item } from "./thread-fixture.mjs";
 import { mkdir } from "node:fs/promises";
 
 const legacy = "2025-06-18",
@@ -51,9 +51,16 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
     }
     if (data?.result?.tools) {
       data.result.tools = data.result.tools.filter((t) =>
-        ["t3_project_read", "t3_project_list", "t3_thread_list", "t3_queue", "pull_request_merge"].includes(t.name),
+        [
+          "t3_project_read",
+          "t3_project_list",
+          "t3_thread_list",
+          "t3_thread_read",
+          "t3_queue",
+          "pull_request_merge",
+        ].includes(t.name),
       );
-      assert.equal(data.result.tools.length, 5);
+      assert.equal(data.result.tools.length, 6);
     }
     for (const info of [data?.result?.serverInfo, data?.result?._meta?.[ns + "serverInfo"]]) {
       if (info) {
@@ -306,40 +313,150 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
       JSON.stringify({ kind: "emoji", emoji: "🍊" }),
     );
     const list = (args) => project("t3_thread_list", args);
-    for (const args of [{}, { projectId: "missing" }, { environmentId: "remote" },
-      { statuses: [1, "invalid"] }, { statuses: {} }, { statuses: Array(11).fill("idle") },
-      { titleContains: "x".repeat(257), settled: 1 }, { extra: true }]) await list(args);
+    for (const args of [
+      {},
+      { projectId: "missing" },
+      { environmentId: "remote" },
+      { statuses: [1, "invalid"] },
+      { statuses: {} },
+      { statuses: Array(11).fill("idle") },
+      { titleContains: "x".repeat(257), settled: 1 },
+      { extra: true },
+    ])
+      await list(args);
     const pull = (number, source = "manual") => ({
-      host: "github.com", repository: "Example/Repo", number, source, linkedAt: at,
-      url: "https://github.com/Example/Repo/pull/" + number, snapshot: null, stack: null,
+      host: "github.com",
+      repository: "Example/Repo",
+      number,
+      source,
+      linkedAt: at,
+      url: "https://github.com/Example/Repo/pull/" + number,
+      snapshot: null,
+      stack: null,
     });
     const fixtures = [
       ["list.A()", { pinnedAt: at, snoozedAt: at, snoozedUntil: "2099-01-01T00:00:00.000Z" }],
-      ["list-b", { settledOverride: "settled", settledAt: at, pullRequests: [
-        ...Array.from({ length: 6 }, (_, i) => pull(i + 1)), pull(7, "stack-dismissed"),
-      ], linkedPullRequest: { projectId: "mcp-a", repository: "Example/Repo", number: 1, url: pull(1).url } }],
-      ["list-child", { lineage: { rootThreadId: "list-b", parentThreadId: "list-b", relationshipToParent: "subagent" } }],
-      ["list-side", { lineage: { rootThreadId: "list-b", parentThreadId: "list-b", relationshipToParent: "fork", sideChat: true } }],
+      [
+        "list-b",
+        {
+          settledOverride: "settled",
+          settledAt: at,
+          pullRequests: [
+            ...Array.from({ length: 6 }, (_, i) => pull(i + 1)),
+            pull(7, "stack-dismissed"),
+          ],
+          linkedPullRequest: {
+            projectId: "mcp-a",
+            repository: "Example/Repo",
+            number: 1,
+            url: pull(1).url,
+          },
+        },
+      ],
+      [
+        "list-child",
+        {
+          lineage: {
+            rootThreadId: "list-b",
+            parentThreadId: "list-b",
+            relationshipToParent: "subagent",
+          },
+        },
+      ],
+      [
+        "list-side",
+        {
+          lineage: {
+            rootThreadId: "list-b",
+            parentThreadId: "list-b",
+            relationshipToParent: "fork",
+            sideChat: true,
+          },
+        },
+      ],
       ["list-archived", { archivedAt: at }],
       ["list-deleted", { deletedAt: at }],
     ];
     try {
       for (const [id, patch] of fixtures) {
         thread(db, id);
-        db.prepare(`UPDATE orchestration_v2_projection_threads SET project_id='mcp-a',
-          payload_json=json_patch(payload_json,?), archived_at=?, deleted_at=? WHERE thread_id=?`).run(
-            JSON.stringify({ projectId: "mcp-a", ...patch }), patch.archivedAt ?? null, patch.deletedAt ?? null, id);
+        db.prepare(
+          `UPDATE orchestration_v2_projection_threads SET project_id='mcp-a',
+          payload_json=json_patch(payload_json,?), archived_at=?, deleted_at=? WHERE thread_id=?`,
+        ).run(
+          JSON.stringify({ projectId: "mcp-a", ...patch }),
+          patch.archivedAt ?? null,
+          patch.deletedAt ?? null,
+          id,
+        );
       }
       runRow(db, "list-b", "list-completed", 1, "completed", at, at);
+      const read = (input = {}) => project("t3_thread_read", { threadId: "list-b", ...input });
+      for (const input of [
+        {},
+        { view: "bad", runLimit: 0 },
+        { threadId: "missing" },
+        { threadId: "list-archived" },
+        { threadId: "list-deleted" },
+      ])
+        await read(input);
+      await project("t3_thread_read", {});
+      for (const [i, type, fields] of [
+        [1, "assistant_message", { messageId: "a", text: "😀中文ABC", streaming: false }],
+        [2, "system_notice", { message: "https://host/api/hooks/name/test-token" }],
+        [
+          3,
+          "dynamic_tool",
+          {
+            toolName: "schedule_task",
+            input: { z: 1, schedule: { signature: { name: "x", secret: "fixture-secret" } } },
+            output: { z: 1, a: 2 },
+          },
+        ],
+        [4, "proposed_plan", { planId: "plan", markdown: "Step 1", streaming: false }],
+        [5, "assistant_message", { messageId: "b", streaming: false, text: "中文".repeat(6000) }],
+      ])
+        item(db, "list-b", "entry-" + i, i, type, fields, "list-completed");
+      for (const input of [
+        {},
+        { view: "activity" },
+        { afterPosition: -1, limit: 1 },
+        { beforePosition: 3, limit: 1 },
+        { afterPosition: 2, beforePosition: 4 },
+        { itemId: "entry-3", beforePosition: 1 },
+        { itemId: "entry-1", maxCharsPerItem: 1 },
+        { itemId: "entry-1", maxCharsPerItem: 1, textOffset: 1 },
+        { itemId: "entry-1", textOffset: 100 },
+        { itemId: "absent" },
+        { itemId: "entry-5", maxCharsPerItem: 20000 },
+        { view: "activity", maxCharsPerItem: 20000, afterPosition: -1 },
+      ]) {
+        const result = (await read(input)).result;
+        assert.equal(result.isError, false);
+        assert.deepEqual(result.structuredContent, JSON.parse(result.content[0].text));
+        assert(!result.content[0].text.includes("fixture-secret"));
+      }
       const page = await list({ projectId: " mcp-a ", limit: 1 });
       assert.equal(page.result.structuredContent.total, 3);
       assert.equal(page.result.structuredContent.nextCursor, 1);
-      for (const args of [{ cursor: 1 }, { cursor: 8 }, { statuses: ["idle"], includeSubagents: false },
-        { statuses: ["completed"], settled: true }, { allProjects: true, projectId: "missing", titleContains: " LIST." },
-        { snoozed: true }, { snoozed: false, statuses: [] }, { cursor: null, limit: 400 }])
+      for (const args of [
+        { cursor: 1 },
+        { cursor: 8 },
+        { statuses: ["idle"], includeSubagents: false },
+        { statuses: ["completed"], settled: true },
+        { allProjects: true, projectId: "missing", titleContains: " LIST." },
+        { snoozed: true },
+        { snoozed: false, statuses: [] },
+        { cursor: null, limit: 400 },
+      ])
         await list({ projectId: "mcp-a", ...args });
     } finally {
-      db.prepare("DELETE FROM orchestration_v2_projection_runs WHERE run_id='list-completed'").run();
+      db.prepare(
+        "DELETE FROM orchestration_v2_projection_turn_items WHERE thread_id='list-b'",
+      ).run();
+      db.prepare(
+        "DELETE FROM orchestration_v2_projection_runs WHERE run_id='list-completed'",
+      ).run();
       for (const [id] of fixtures)
         db.prepare("DELETE FROM orchestration_v2_projection_threads WHERE thread_id=?").run(id);
     }

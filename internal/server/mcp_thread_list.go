@@ -302,6 +302,11 @@ func mcpPullPreview(t object) ([]json.RawMessage, int, int) {
 }
 
 func (s *Server) mcpListedItem(caller mcpCaller, t object) json.RawMessage {
+	s.prepareMcpThread(caller, t)
+	return json.RawMessage(orderedIdentityJSON(t, strings.Fields("threadId projectId title link createdBy creationSource status latestRunId providerInstanceId model runtimeMode interactionMode linkedPullRequest pullRequests pullRequestCount openPullRequestCount settled settledAt snoozed snoozedUntil pinned blockedOnThreadWait pendingBackgroundTasks parentThreadId relationshipToParent delegatedFrom itemCount createdAt updatedAt")...))
+}
+
+func (s *Server) prepareMcpThread(caller mcpCaller, t object) {
 	t["threadId"] = t["id"]
 	t["link"] = s.mcpThreadLink(caller, rawString(t, "id"), rawString(t, "title"))
 	model, lineage := asObject(t["modelSelection"]), asObject(t["lineage"])
@@ -338,5 +343,4 @@ func (s *Server) mcpListedItem(caller mcpCaller, t object) json.RawMessage {
 		work = append(work, json.RawMessage(orderedIdentityJSON(task, "taskId", "kind", "description", "awaited", "childThreadId")))
 	}
 	t["blockedOnThreadWait"], t["pendingBackgroundTasks"], t["itemCount"] = t["blockedOnThreadWait"] == true, work, t["visibleItemCount"]
-	return json.RawMessage(orderedIdentityJSON(t, strings.Fields("threadId projectId title link createdBy creationSource status latestRunId providerInstanceId model runtimeMode interactionMode linkedPullRequest pullRequests pullRequestCount openPullRequestCount settled settledAt snoozed snoozedUntil pinned blockedOnThreadWait pendingBackgroundTasks parentThreadId relationshipToParent delegatedFrom itemCount createdAt updatedAt")...))
 }
