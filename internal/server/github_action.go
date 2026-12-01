@@ -332,18 +332,7 @@ func (r githubDiscussionRequest) readActionSummary(ctx context.Context, number a
 	if n, ok := number.(float64); !ok || n < 1 || n > 2147483647 || !githubSummaryRepository.MatchString(r.route.repository) {
 		return nil, githubPROperationError(r.operation, "getChangeRequestSummary", githubError("GitHubRepositorySelectorError", "A repository was named that GitHub cannot address."))
 	}
-	ref := r.variables(number)
-	vars := object{"_0_owner": ref["owner"], "_0_name": ref["name"], "_0_number": number, "_0_stacks": r.route.host == "github.com"}
-	doc := strings.NewReplacer("$", "$_0_", "{repository(", "{_0_repository:repository(").Replace(storageContracts.GraphDocuments[name])
-	result, f := r.apiRequest(ctx, "", object{"operationName": name, "query": doc, "variables": vars}, githubHTTPOptions{typedGraphQL: true, quota: githubQuotaOrdinary})
-	if errs := arrayField(result, "errors"); len(errs) > 0 && f != nil && f.cause["name"] == "GitHubApiResponseError" {
-		messages := make([]string, 0, len(errs))
-		for _, entry := range errs {
-			messages = append(messages, rawString(asObject(entry), "message"))
-		}
-		f = githubGraphFailure(name, "ResponseError", strings.Join(messages, "; "))
-	}
-	row := object{"data": object{"repository": asObject(result["data"])["_0_repository"]}}
+	row, f := r.batchedSummary(ctx, number.(float64))
 	data, err := r.decodeGraph(name, "getPullRequestSummary", "getChangeRequestSummary", row, f)
 	if err != nil {
 		return nil, err

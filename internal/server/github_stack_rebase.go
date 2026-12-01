@@ -16,19 +16,11 @@ import (
 // GitHub serves one aliased repository selection per open layer.
 func (r githubDiscussionRequest) stackBranchAccess(ctx context.Context, ref object, layers []stackBranch) error {
 	const name = "PullRequestBranchAccess"
-	doc := storageContracts.GraphDocuments[name]
-	arguments, selection, _ := strings.Cut(doc, "){")
-	_, arguments, _ = strings.Cut(arguments, "(")
-	selection = strings.TrimSuffix(selection, "}")
-	var params, fields strings.Builder
-	vars := object{}
+	inputs := make([]object, len(layers))
 	for i, layer := range layers {
-		prefix := "_" + strconv.Itoa(i) + "_"
-		params.WriteString(strings.ReplaceAll(arguments, "$", "$"+prefix))
-		fields.WriteString(prefix + "repository:" + strings.ReplaceAll(selection, "$", "$"+prefix))
-		vars[prefix+"owner"], vars[prefix+"name"], vars[prefix+"number"] = ref["owner"], ref["name"], layer.number
+		inputs[i] = object{"owner": ref["owner"], "name": ref["name"], "number": layer.number}
 	}
-	body := object{"operationName": name, "query": "query " + name + "(" + params.String() + "){" + fields.String() + "}", "variables": vars}
+	body := aliasedRepositoryQuery(name, inputs)
 	result, f := r.apiRequest(ctx, "", body, githubHTTPOptions{typedGraphQL: true, quota: githubQuotaReserve})
 	invalid := func(cause object) error {
 		return r.stackError("GitHubStackResponseInvalidError", "GitHub returned an unreadable stack operation response.", cause)
@@ -66,21 +58,7 @@ func (r githubDiscussionRequest) stackBranchAccess(ctx context.Context, ref obje
 // A batch-level error retains its original path. A layer-level error names the
 // field in that layer's query, without the transport alias.
 func stackAliasFailure(result object, count int, original *githubFailure) *githubFailure {
-	groups := make([][]any, count)
-	for _, v := range arrayField(result, "errors") {
-		e := asObject(v)
-		path := arrayField(e, "path")
-		if len(path) == 0 {
-			return original
-		}
-		field, _ := path[0].(string)
-		index, rest, _ := strings.Cut(strings.TrimPrefix(field, "_"), "_")
-		n, err := strconv.Atoi(index)
-		if err != nil || n < 0 || n >= count || field != "_"+strconv.Itoa(n)+"_"+rest {
-			return original
-		}
-		groups[n] = append(groups[n], object{"message": e["message"], "type": e["type"], "path": append([]any{rest}, path[1:]...)})
-	}
+	groups := repositoryAliasErrors(result, count)
 	for _, group := range groups {
 		if f := githubGraphErrors(group); f != nil {
 			return f

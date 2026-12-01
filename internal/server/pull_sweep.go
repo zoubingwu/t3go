@@ -86,11 +86,14 @@ func (s *Server) syncReportedPulls() {
 	}
 }
 
+type pullSyncRepository struct{ project, host, repository string }
+
 type pullSyncSweep struct {
 	*pullPoller
 	now     time.Time
 	groups  map[pullSyncGroup][]pullSyncEntry
 	fetched map[pullSyncGroup]object
+	readers map[pullSyncRepository]func() (githubDiscussionRequest, error)
 	persist sync.Mutex
 	linked  map[string]map[threadPullKey]bool
 }
@@ -104,7 +107,11 @@ func (p *pullPoller) sweep(full bool) {
 		}
 		return
 	}
-	w := pullSyncSweep{pullPoller: p, now: time.Now(), groups: groups, fetched: make(map[pullSyncGroup]object), linked: make(map[string]map[threadPullKey]bool)}
+	w := pullSyncSweep{
+		pullPoller: p, now: time.Now(), groups: groups,
+		readers: make(map[pullSyncRepository]func() (githubDiscussionRequest, error)),
+		fetched: make(map[pullSyncGroup]object), linked: make(map[string]map[threadPullKey]bool),
+	}
 	q := &s.pullReports
 	q.mu.Lock()
 	keys := q.pending
@@ -138,8 +145,8 @@ func (p *pullPoller) sweep(full bool) {
 		}
 	}
 	var workers sync.WaitGroup
+	slots := make(chan struct{}, 100)
 	for host, work := range hosts {
-		slots := make(chan struct{}, 100)
 		workers.Go(func() {
 			var reads sync.WaitGroup
 			defer reads.Wait()
@@ -228,10 +235,25 @@ func knownPullMergeability(prev, next object) object {
 	return next
 }
 
+// All numbers in a project and repository resolve against the same checkout during a sweep.
+func (w *pullSyncSweep) reader(g pullSyncGroup, ref object) (githubDiscussionRequest, error) {
+	key := pullSyncRepository{g.project, g.key.host, g.key.repository}
+	w.mu.Lock()
+	resolve := w.readers[key]
+	if resolve == nil {
+		resolve = sync.OnceValues(func() (githubDiscussionRequest, error) {
+			return w.server.pullRequestReader(w.server.ctx, "summary", ref)
+		})
+		w.readers[key] = resolve
+	}
+	w.mu.Unlock()
+	return resolve()
+}
+
 func (w *pullSyncSweep) read(g pullSyncGroup, requested, retry bool) error {
 	s, entries := w.server, w.groups[g]
 	ref := object{"host": g.key.host, "repository": entries[0].link["repository"], "number": g.key.number, "projectId": g.project}
-	r, err := s.pullRequestReader(s.ctx, "summary", ref)
+	r, err := w.reader(g, ref)
 	if err != nil {
 		w.markMissing(g, err)
 		return err
