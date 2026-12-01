@@ -406,8 +406,12 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 						continue
 					}
 					f.Payload[key] = value
-				case "workspace.addTaskFolderRepository":
-					for _, key := range []string{"threadId", "repositoryPath"} {
+				case "workspace.addTaskFolderRepository", "orchestration.getWorkflowScript":
+					pathKey := "repositoryPath"
+					if f.Tag == "orchestration.getWorkflowScript" {
+						pathKey = "scriptPath"
+					}
+					for _, key := range []string{"threadId", pathKey} {
 						f.Payload[key], e = inputString(f.Payload, key, true, true, 0)
 						if e != nil {
 							break
@@ -443,7 +447,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					topic = "unary"
 				case "orchestration.searchThreadStream":
 					topic = "thread-find"
-				case "pullRequests.summary", "pullRequests.stack", "pullRequests.reportState", "pullRequests.invalidate", "sourceControl.appAccess", "sourceControl.starred", "sourceControl.star", "sourceControl.signInStart", "sourceControl.signInWait", "sourceControl.signInCancel", "server.discoverSourceControl", "orchestration.getTurnDiff", "orchestration.getFullThreadDiff", "orchestration.getThreadFamily", "orchestration.getWorktreeThreadIds", "orchestration.searchThread", "orchestration.getOlderSettledThreads", "orchestration.searchThreads", "review.getBranchCommits", "review.getDiffPreview", "review.getDiffFileContents":
+				case "pullRequests.summary", "pullRequests.stack", "pullRequests.reportState", "pullRequests.invalidate", "sourceControl.appAccess", "sourceControl.starred", "sourceControl.star", "sourceControl.signInStart", "sourceControl.signInWait", "sourceControl.signInCancel", "server.discoverSourceControl", "orchestration.getTurnDiff", "orchestration.getFullThreadDiff", "orchestration.getThreadFamily", "orchestration.getWorktreeThreadIds", "orchestration.getWorkflowScript", "orchestration.searchThread", "orchestration.getOlderSettledThreads", "orchestration.searchThreads", "review.getBranchCommits", "review.getDiffPreview", "review.getDiffFileContents":
 					topic = "unary"
 				case "pullRequests.runAction", "pullRequests.submitReview", "pullRequests.update", "pullRequests.comment", "pullRequests.updateComment", "pullRequests.replyToThread", "pullRequests.setThreadResolution", "pullRequests.setReaction", "pullRequests.routing", "pullRequests.routingIdentity", "projectClone.start", "projectClone.cancel", "projectClone.retry", "sourceControl.cloneRepository", "sourceControl.lookupRepository", "git.preparePullRequestThread", "vcs.switchRef", "vcs.createRef", "git.resolvePullRequest", "projects.createNew", "projects.createFromThread", "workspace.addTaskFolderRepository", "vcs.createWorktree", "vcs.removeWorktree", "vcs.refreshStatus", "vcs.pull":
 					topic = "unary"
@@ -748,6 +752,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		v, e = c.findThread(ctx, f.Payload, nil)
 	case "orchestration.searchThreads":
 		v, e = c.searchThreads(ctx, f.Payload)
+	case "orchestration.getWorkflowScript":
+		v, e = readWorkflowScript(rawString(f.Payload, "scriptPath"))
 	case "orchestration.getThreadFamily", "orchestration.getWorktreeThreadIds":
 		v, e = c.lookupShellRows(ctx, f.Payload, f.Tag == "orchestration.getThreadFamily")
 	case "orchestration.getThreadTitles", "orchestration.getThreadLinkMetadata":
