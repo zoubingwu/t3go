@@ -3,7 +3,7 @@ import { thread } from "./thread-fixture.mjs";
 import { set } from "./queue-fixture.mjs";
 import { checkChildReads } from "./mcp-child-read-fixture.mjs";
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, writeFile, readFile, rm, realpath } from "node:fs/promises";
+import { mkdtemp, mkdir, writeFile, readFile, rm, realpath, rmdir } from "node:fs/promises";
 import { readFileSync, existsSync } from "node:fs";
 import { join, delimiter, resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -237,7 +237,15 @@ async function run(binary, index, parked, childReads = false) {
           assert.equal(barrier.delivery, "queued");
           assert.equal(following.delivery, "queued");
           assert(run(barrier.runId).queuePosition < run(following.runId).queuePosition);
-          thread(db, "target");
+          const scratch = await ok("projects.ensureScratch", {});
+          const targetThread = await ok("orchestration.launchThread", {
+            threadId: "target", projectId: scratch.projectId, commandId: "launch-target",
+            title: "Target", modelSelection: { instanceId: "codex", model: "fixture" },
+            runtimeMode: "auto", interactionMode: "default", workspaceStrategy: { type: "root" },
+          });
+          const folder = targetThread.projection.thread.worktreePath;
+          await rmdir(folder);
+
           const target = await call(
             "start target",
             {
@@ -252,6 +260,8 @@ async function run(binary, index, parked, childReads = false) {
           );
           assert.equal(target.isError, false, target.content[0].text);
           assert.equal(target.structuredContent.delivery, "started");
+          records.restoredScratch = existsSync(folder);
+          assert.equal(records.restoredScratch, true);
           const started = run(target.structuredContent.runId);
           assert.equal(started.freshContext, true);
           assert.deepEqual(started.outputSchema, schema);

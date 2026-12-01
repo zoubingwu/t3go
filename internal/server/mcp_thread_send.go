@@ -99,6 +99,7 @@ func (s *Server) sendMcpMessage(caller mcpCaller, limits queueCaller, thread, ar
 	if explicit && (args["freshContext"] == true || args["outputSchema"] != nil) {
 		mode, explicit = "queue", false
 	}
+	missingTarget := explicit && steerable == nil
 	dispatch := object{"type": "start_immediately"}
 	cmd := object{"type": "message.dispatch", "threadId": id, "commandId": command, "messageId": mid, "text": text, "attachments": []any{}, "dispatchMode": dispatch, "createdBy": "agent", "creationSource": "mcp"}
 	if mode == "queue" {
@@ -113,12 +114,15 @@ func (s *Server) sendMcpMessage(caller mcpCaller, limits queueCaller, thread, ar
 		if mode == "restart" {
 			dispatch["type"] = "restart_active"
 		}
-	} else if explicit && !replay {
+	} else if missingTarget && !replay {
 		verb := "steered"
 		if mode == "restart" {
 			verb = "restarted"
 		}
 		return nil, &mcpRefusal{"thread_not_sendable", "Thread " + id + " has no running turn that can be " + verb + ". Send with mode: \"auto\" or \"queue\" to start a new turn there."}
+	}
+	if !missingTarget && dispatch["type"] != "steer_active" {
+		s.restoreScratchFolder(thread)
 	}
 	if caller.thread != "" {
 		cmd["senderThreadId"] = caller.thread

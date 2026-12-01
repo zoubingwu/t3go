@@ -73,6 +73,32 @@ func (s *Server) scratchRoot() (string, error) {
 	return root, nil
 }
 
+// A pruned scratch thread has no branch to restore. Only its project-owned leaf can be recreated.
+func (s *Server) restoreScratchFolder(thread object) {
+	folder := rawString(thread, "worktreePath")
+	if thread["branch"] != nil || !filepath.IsAbs(folder) || filepath.Clean(folder) != folder {
+		return
+	}
+	if _, err := os.Stat(folder); !errors.Is(err, os.ErrNotExist) {
+		return
+	}
+	parent := filepath.Dir(folder)
+	root := filepath.Join(s.Base, "scratch")
+	if parent != root {
+		if real, err := filepath.EvalSymlinks(root); err != nil || parent != real {
+			return
+		}
+	}
+	var projectRoot string
+	if err := s.exportReaders.QueryRow("SELECT workspace_root FROM projection_projects WHERE project_id=? AND deleted_at IS NULL", thread["projectId"]).Scan(&projectRoot); err != nil {
+		return
+	}
+	if absolute, err := filepath.Abs(projectRoot); err == nil && parent == absolute {
+		// The provider reports the missing workspace if best-effort recreation fails.
+		_ = os.MkdirAll(folder, 0755)
+	}
+}
+
 func mkdirCause(path string, err error) object {
 	kind := "Unknown"
 	switch {
