@@ -33,7 +33,7 @@ type codexSessionState struct {
 }
 
 func (t *turn) readCodexSession(tx *sql.Tx, ts string) (object, bool, error) {
-	id := codexSessionID(rawString(t.selection, "instanceId"))
+	id := t.providerSessionID
 	var raw string
 	err := tx.QueryRow("SELECT payload_json FROM orchestration_v2_projection_provider_sessions WHERE provider_session_id=?", id).Scan(&raw)
 	p := object{}

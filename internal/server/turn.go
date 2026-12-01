@@ -27,12 +27,12 @@ type turn struct {
 	cwd                               string
 	messageID, itemID, answer, native string
 
-	created                       string
-	startEffect                   string
-	providerTurn                  object
-	prepared                      *preparedRun
-	attachments                   []any
-	messageContext, messageOrigin object
+	created                        string
+	startEffect, providerSessionID string
+	providerTurn                   object
+	prepared                       *preparedRun
+	attachments                    []any
+	messageContext, messageOrigin  object
 }
 
 func event(tx *sql.Tx, thread, command, kind string, payload object, instance any) (int64, error) {
@@ -709,14 +709,29 @@ func (t *turn) startInWorkspace(ctx context.Context, input string) error {
 }
 
 func (t *turn) execute(ctx context.Context, input string, started func()) error {
-	client, e := t.s.openCodex(ctx, rawString(t.selection, "instanceId"))
+	for {
+		next, reopen, err := t.executeSession(ctx, input, started)
+		if !reopen {
+			return err
+		}
+		input = next
+	}
+}
+
+func (t *turn) executeSession(ctx context.Context, input string, started func()) (string, bool, error) {
+	instance := rawString(t.selection, "instanceId")
+	err := t.s.exportReaders.QueryRowContext(ctx, "SELECT coalesce(provider_session_id,?) FROM orchestration_v2_projection_provider_threads WHERE provider_thread_id=? AND provider_instance_id=?", codexSessionID(instance), t.run["providerThreadId"], instance).Scan(&t.providerSessionID)
+	if err != nil {
+		return "", false, err
+	}
+	client, e := t.s.openCodex(ctx, instance)
 	if e != nil {
-		return e
+		return "", false, e
 	}
 	defer client.Close()
 	params, e := codex.Mode(str(t.thread, "runtimeMode"))
 	if e != nil {
-		return e
+		return "", false, e
 	}
 	method := "thread/start"
 	p := object{"cwd": t.cwd, "model": t.selection["model"]}
@@ -729,7 +744,7 @@ func (t *turn) execute(ctx context.Context, input string, started func()) error 
 		opening, opened = sessionResume, sessionResumed
 	}
 	if e = t.publishCodexSession(opening); e != nil {
-		return e
+		return "", false, e
 	}
 	config, _ := client.Call("config/read", object{"cwd": t.cwd, "includeLayers": false})
 	mcp, releaseMcp := t.s.codexMcpConfig(t.thread, rawString(t.selection, "instanceId"), asObject(asObject(config["config"])["mcp_servers"]))
@@ -738,19 +753,19 @@ func (t *turn) execute(ctx context.Context, input string, started func()) error 
 	result, e := client.Call(method, p)
 	if e == nil || opened == sessionResumed {
 		if sessionErr := t.publishCodexSession(opened); sessionErr != nil && e == nil {
-			return sessionErr
+			return "", false, sessionErr
 		}
 	}
 	if e != nil {
-		return e
+		return "", false, e
 	}
 	thread, _ := result["thread"].(map[string]any)
 	native := str(thread, "id")
 	if native == "" {
-		return errors.New("Codex returned an empty thread id")
+		return "", false, errors.New("Codex returned an empty thread id")
 	}
 	if e = t.bindNative(native); e != nil {
-		return e
+		return "", false, e
 	}
 	t.changed()
 	retired := map[string]bool{}
@@ -759,15 +774,18 @@ func (t *turn) execute(ctx context.Context, input string, started func()) error 
 		previous := rawString(asObject(t.providerTurn["nativeTurnRef"]), "nativeId")
 		next, again, err := t.takeRestart(problem)
 		if err != nil {
-			return err
+			return "", false, err
 		}
 		if !again {
-			return problem
+			return "", false, problem
+		}
+		if rawString(t.selection, "instanceId") != instance {
+			return next, true, nil
 		}
 		retired[previous] = true
 		input = next
 		if err := t.bindNative(native); err != nil {
-			return err
+			return "", false, err
 		}
 	}
 }
@@ -789,7 +807,7 @@ func (t *turn) executeAttempt(ctx context.Context, client *codex.Client, native 
 		t.s.mu.Lock()
 		t.interrupt = func() error { return client.Interrupt(native, id) }
 		if t.session == nil {
-			t.session = &liveCodexControl{client: client, native: native, turn: id, provider: rawString(t.run, "providerThreadId"), sessionID: codexSessionID(rawString(t.selection, "instanceId")), ended: make(chan struct{}), work: make(map[string]bool)}
+			t.session = &liveCodexControl{client: client, native: native, turn: id, provider: rawString(t.run, "providerThreadId"), sessionID: t.providerSessionID, ended: make(chan struct{}), work: make(map[string]bool)}
 		}
 		t.s.mu.Unlock()
 		if t.native != "" && t.providerTurn == nil {

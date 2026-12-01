@@ -86,14 +86,15 @@ func (c sidebarCommand) promoteQueue(tx *sql.Tx, thread, input object, ts string
 		return nil, detail, err
 	}
 	model := queuedModel(thread, queued, msg)
-	if model["instanceId"] != target["providerInstanceId"] {
-		return nil, "", errors.New("provider switch during queued steering is not implemented")
-	}
 	for _, p := range []object{queued, exec.attempt, exec.node} {
 		p["status"], p["completedAt"] = "cancelled", ts
 	}
 	queued["queuePosition"] = nil
 	changes := []threadChange{{"run.updated", ts, queued, meta, nil}, {"run-attempt.updated", ts, exec.attempt, meta, nil}, {"node.updated", ts, exec.node, meta, nil}}
+	if model["instanceId"] != target["providerInstanceId"] {
+		changes, err = c.restartChanges(tx, changes, thread, target, targetMsg, msg, model, provider, state.turn, ts)
+		return changes, "", err
+	}
 	var after float64
 	for _, r := range runs {
 		after = max(after, queueNumber(r, "ordinal"))
@@ -488,11 +489,9 @@ func (q *queuedSubmission) planDirectSteer(s *Server, tx *sql.Tx, ts string) (bo
 	if mailbox != nil {
 		model = asObject(target["modelSelection"])
 	}
-	if model["instanceId"] != target["providerInstanceId"] {
-		return true, nil, errors.New("provider switch during steering is not implemented")
-	}
-	if restart {
-		changes, err := q.restartChanges(tx, model, provider, state.turn, ts)
+	if restart || model["instanceId"] != target["providerInstanceId"] {
+		changes := messageThreadChanges(q.shell, in, ts)
+		changes, err := q.restartChanges(tx, changes, q.shell, target, q.targetMessage, q.message(target, ts), model, provider, state.turn, ts)
 		return true, changes, err
 	}
 	changes := messageThreadChanges(q.shell, in, ts)

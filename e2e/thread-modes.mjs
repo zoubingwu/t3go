@@ -351,13 +351,9 @@ async function persisted(binary, dir) {
   return seen;
 }
 
-async function live(binary, dir, instance = "codex") {
-  const bin = path.join(dir, "bin"),
-    log = path.join(dir, "requests"),
-    gate = path.join(dir, "release");
-  await mkdir(bin);
+async function writeCodexFixture(file) {
   await writeFile(
-    path.join(bin, "configured-codex"),
+    file,
     "#!" +
       process.execPath +
       "\n" +
@@ -367,27 +363,52 @@ async function live(binary, dir, instance = "codex") {
       )),
     { mode: 0o755 },
   );
+}
+
+async function live(binary, dir, instance = "codex") {
+  const bin = path.join(dir, "bin"),
+    log = path.join(dir, "requests"),
+    gate = path.join(dir, "release");
+  await mkdir(bin);
   const executable = path.join(bin, "configured-codex");
+  await writeCodexFixture(executable);
   await mkdir(path.join(dir, "userdata"), { recursive: true });
-  await writeFile(path.join(dir, "userdata/settings.json"), JSON.stringify({
-    providerInstances: {
-      codex: {
-        driver: "codex", enabled: true,
-        config: { binaryPath: executable, homePath: "~/instance", launchArgs: "--profile 'two words' -c empty=\"\"" },
-        environment: [
-          { name: "T3GO_INSTANCE", value: "selected" },
-          { name: "CODEX_HOME", value: "~/overridden" },
-        ],
+  await writeFile(
+    path.join(dir, "userdata/settings.json"),
+    JSON.stringify({
+      providerInstances: {
+        codex: {
+          driver: "codex",
+          enabled: true,
+          config: {
+            binaryPath: executable,
+            homePath: "~/instance",
+            launchArgs: "--profile 'two words' -c empty=\"\"",
+          },
+          environment: [
+            { name: "T3GO_INSTANCE", value: "selected" },
+            { name: "CODEX_HOME", value: "~/overridden" },
+          ],
+        },
+        ...(instance === "codex"
+          ? {}
+          : {
+              [instance]: {
+                driver: "codex",
+                enabled: true,
+                config: { binaryPath: executable, homePath: "~/named" },
+                environment: [
+                  { name: "T3GO_INSTANCE", value: instance },
+                  {
+                    name: "T3CODE_CODEX_LAUNCH_ARGS",
+                    value: "--profile 'named profile'",
+                  },
+                ],
+              },
+            }),
       },
-      ...(instance === "codex" ? {} : { [instance]: {
-        driver: "codex", enabled: true, config: { binaryPath: executable, homePath: "~/named" },
-        environment: [
-          { name: "T3GO_INSTANCE", value: instance },
-          { name: "T3CODE_CODEX_LAUNCH_ARGS", value: "--profile 'named profile'" },
-        ],
-      } }),
-    },
-  }));
+    }),
+  );
   return await withServer(
     binary,
     dir,
@@ -437,7 +458,10 @@ async function live(binary, dir, instance = "codex") {
         assert.deepEqual(session.capabilities, capabilities);
         assert.equal(session.cwd, dir);
         assert.equal(session.providerInstanceId, instance);
-        assert.equal(session.id, "provider-session:provider-instance:" + instance + ":shared");
+        assert.equal(
+          session.id,
+          "provider-session:provider-instance:" + instance + ":shared",
+        );
         const doCommand = (id, type, extra) =>
           c.call(rpc, { commandId: id, threadId: "real", type, ...extra });
         seen.busy = await doCommand("busy", switchTo, model("claudeAgent"));
@@ -533,16 +557,26 @@ async function live(binary, dir, instance = "codex") {
           .map(JSON.parse);
         const launchProcess = frames.find(([m]) => m === "fixture/launch")?.[1];
         assert.deepEqual(launchProcess, {
-          args: ["app-server", "-c", "thread_unload_delay_secs=0", "--profile", ...(instance === "codex" ? ["two words", "-c", "empty="] : ["named profile"])],
+          args: [
+            "app-server",
+            "-c",
+            "thread_unload_delay_secs=0",
+            "--profile",
+            ...(instance === "codex"
+              ? ["two words", "-c", "empty="]
+              : ["named profile"]),
+          ],
           home: path.join(dir, instance === "codex" ? "instance" : "named"),
           marker: instance === "codex" ? "selected" : instance,
           originator: "T3 Code",
           client: { name: "T3 Code", title: "T3 Code", version: "0.1.13" },
         });
         seen.configuredLaunch = true;
-        seen.runOwners = db.prepare(
-          "SELECT thread_id, ordinal, provider_instance_id FROM orchestration_v2_projection_runs ORDER BY thread_id, ordinal",
-        ).all();
+        seen.runOwners = db
+          .prepare(
+            "SELECT thread_id, ordinal, provider_instance_id FROM orchestration_v2_projection_runs ORDER BY thread_id, ordinal",
+          )
+          .all();
         const stops = frames
           .filter(([m]) => m === "turn/interrupt")
           .map(([, p]) => p);
@@ -609,9 +643,229 @@ async function named(binary, dir) {
   return live(binary, dir, "work-codex");
 }
 
+async function restartAcrossInstances(binary, dir, promote = false) {
+  const exe = path.join(dir, "codex");
+  const gate = path.join(dir, "release");
+  await writeCodexFixture(exe);
+  const log = (id) => path.join(dir, id + ".log");
+  const instances = Object.fromEntries(
+    ["codex", "work"].map((id) => [
+      id,
+      {
+        driver: "codex",
+        enabled: true,
+        config: { binaryPath: exe, homePath: "~/shared" },
+        environment: [{ name: "T3GO_FIXTURE_LOG", value: log(id) }],
+      },
+    ]),
+  );
+  await mkdir(path.join(dir, "userdata"));
+  await writeFile(
+    path.join(dir, "userdata/settings.json"),
+    JSON.stringify({ providerInstances: instances }),
+  );
+  return withServer(
+    binary,
+    dir,
+    async (db, http, auth) => {
+      const c = await connect(auth);
+      const get = (sql) => db.prepare(sql).get();
+      const frames = (id) => {
+        try {
+          return readFileSync(log(id), "utf8")
+            .trim()
+            .split("\n")
+            .map(JSON.parse);
+        } catch (err) {
+          if (err.code === "ENOENT") return [];
+          throw err;
+        }
+      };
+      try {
+        await c.call("projects.mutate", {
+          type: "project.create",
+          commandId: "p",
+          projectId: "p",
+          title: "Instances",
+          workspaceRoot: dir,
+        });
+        const launch = await c.call("orchestration.launchThread", {
+          commandId: "launch",
+          projectId: "p",
+          threadId: "real",
+          title: "Switch",
+          ...model("codex", "fixture"),
+          runtimeMode: "auto",
+          interactionMode: "default",
+          workspaceStrategy: { type: "root" },
+          initialMessage: {
+            messageId: "first",
+            text: "first prompt",
+            attachments: [],
+          },
+        });
+        assert.equal(launch._tag, "Success");
+        await until(
+          () =>
+            get(
+              "SELECT 1 FROM orchestration_v2_projection_provider_turns WHERE status='running'",
+            ),
+          "original native turn",
+        );
+        let command = {
+          type: "message.dispatch",
+          commandId: "switch",
+          threadId: "real",
+          messageId: "second",
+          text: "second prompt",
+          createdBy: "user",
+          creationSource: "web",
+          attachments: [],
+          ...model("work", "fixture"),
+          dispatchMode: { type: "start_immediately" },
+          deliveryIntent: "restart",
+        };
+        if (promote) {
+          const queued = {
+            ...command,
+            commandId: "queue",
+            dispatchMode: { type: "queue_after_active" },
+            deliveryIntent: undefined,
+          };
+          assert.equal((await c.call(rpc, queued))._tag, "Success");
+          command = {
+            type: "queued-message.promote-to-steer",
+            commandId: "switch",
+            threadId: "real",
+            queuedRunId: get(
+              "SELECT run_id FROM orchestration_v2_projection_runs WHERE status='queued'",
+            ).run_id,
+            targetRunId: get(
+              "SELECT run_id FROM orchestration_v2_projection_runs WHERE status='running'",
+            ).run_id,
+          };
+        }
+        const receipt = await c.call(rpc, command);
+        assert.equal(receipt._tag, "Success");
+        assert.deepEqual(await c.call(rpc, command), receipt);
+        await until(
+          () => frames("codex").some(([m]) => m === "turn/interrupt"),
+          "previous instance interrupted",
+        );
+        assert.ok(!frames("work").some(([m]) => m === "turn/start"));
+        await writeFile(gate, "done");
+        await until(
+          () => frames("work").some(([m]) => m === "turn/start"),
+          "new instance resumed",
+        );
+        const original = frames("codex").find(([m]) => m === "turn/start")[1];
+        const resume = frames("work").find(([m]) => m === "thread/resume")[1];
+        assert.equal(resume.threadId, original.threadId);
+        await writeFile(gate + ".next", "done");
+        await until(
+          () =>
+            get(
+              "SELECT 1 FROM orchestration_v2_projection_runs r JOIN orchestration_v2_projection_provider_threads p ON p.provider_thread_id=r.provider_thread_id WHERE r.status='completed' AND p.status='idle'",
+            ),
+          "replacement completed",
+        );
+        const effect = get(
+          "SELECT payload_json, status FROM orchestration_v2_effect_outbox WHERE effect_type='provider-turn.restart'",
+        );
+        assert.equal(effect.status, "succeeded");
+        const { sessionTransition } = JSON.parse(effect.payload_json);
+        assert.equal(sessionTransition.type, "replace");
+        assert.match(
+          sessionTransition.replacementProviderSessionId,
+          /^provider-session:provider-instance:work:thread:real:[a-f0-9-]{36}$/,
+        );
+        assert.equal(
+          get(
+            "SELECT provider_session_id FROM orchestration_v2_projection_provider_threads WHERE thread_id='real'",
+          ).provider_session_id,
+          sessionTransition.replacementProviderSessionId,
+        );
+        const trace = (id) =>
+          frames(id)
+            .map(([m]) => m)
+            .filter((m) =>
+              [
+                "thread/start",
+                "thread/resume",
+                "thread/unsubscribe",
+                "turn/interrupt",
+                "turn/start",
+              ].includes(m),
+            );
+        // Resume progress is published concurrently with the run becoming active.
+        const events = db
+          .prepare(
+            `SELECT event_type, json_extract(metadata_json,'$.providerInstanceId') instance,
+          json_extract(payload_json,'$.status') status, json_extract(payload_json,'$.startupPhase') phase
+          FROM orchestration_events WHERE stream_id='real' AND sequence >= (SELECT min(sequence) FROM orchestration_events WHERE command_id='switch')
+          AND (command_id='switch' OR command_id IS NULL) ORDER BY sequence`,
+          )
+          .all();
+        const interrupted = events.findIndex(
+          (e) =>
+            e.event_type === "provider-turn.updated" &&
+            e.status === "interrupted",
+        );
+        const running = events.findIndex(
+          (e) =>
+            e.event_type === "provider-turn.updated" && e.status === "running",
+        );
+        const isSession = (e) => e.event_type.startsWith("provider-session.");
+        assert.ok(interrupted >= 0 && running > interrupted);
+        assert.ok(
+          events.every(
+            (e, i) => !isSession(e) || (i > interrupted && i < running),
+          ),
+        );
+        return {
+          receipt,
+          originalProcess: trace("codex"),
+          replacementProcess: trace("work"),
+          events: events.filter((e) => !isSession(e)),
+          sessions: events.filter(isSession),
+          modelChange: JSON.parse(
+            get(
+              "SELECT json_extract(payload_json,'$.modelSwitch') value FROM orchestration_v2_projection_turn_items WHERE turn_item_id='turn-item:message:second'",
+            ).value,
+          ),
+          attempts: db
+            .prepare(
+              "SELECT run_id, attempt_ordinal, provider_instance_id, status FROM orchestration_v2_projection_run_attempts WHERE thread_id='real' ORDER BY run_id, attempt_ordinal",
+            )
+            .all(),
+        };
+      } finally {
+        c.close();
+      }
+    },
+    {
+      PATH: dir + path.delimiter + process.env.PATH,
+      T3GO_FIXTURE_LOG: log("base"),
+      T3GO_FIXTURE_PARAMS: "1",
+      T3GO_FIXTURE_GATE: gate,
+      T3GO_FIXTURE_NEXT_GATE: gate + ".next",
+    },
+  );
+}
+
+async function promoteAcrossInstances(binary, dir) {
+  return restartAcrossInstances(binary, dir, true);
+}
+
 const binaries = process.argv.slice(2);
 assert.equal(binaries.length, 2);
-for (const workflow of [persisted, live, named]) {
+for (const workflow of [
+  persisted,
+  live,
+  named,
+  restartAcrossInstances,
+  promoteAcrossInstances,
+]) {
   const results = [];
   for (const binary of binaries) {
     const dir = await realpath(
