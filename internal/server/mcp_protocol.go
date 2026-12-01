@@ -233,18 +233,22 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 	case method == "prompts/list" && !stateless:
 		result["prompts"] = []any{}
 	case method == "tools/list":
+		tools := mcpThreadTools()
 		if s.mcpForgeVisible(r.Context(), caller.thread) {
-			result["tools"] = mcpCatalogue(mcpTools(), stateless)
-		} else {
-			result["tools"] = mcpCatalogue(mcpThreadTools(), stateless)
+			tools = mcpTools()
 		}
+		if s.linksEnabled() {
+			at := slices.IndexFunc(tools, func(tool object) bool { return tool["name"] == "t3_queue" })
+			tools = slices.Insert(slices.Clone(tools), at, mcpEnvironmentLinksTool())
+		}
+		result["tools"] = mcpCatalogue(tools, stateless)
 	case method == "tools/call":
 		name, ok := params["name"].(string)
 		if !ok {
 			rpc.fail(200, -32602, "Invalid method parameters", "")
 			return
 		}
-		if name == "t3_thread_send" || name == "t3_thread_read" || name == "t3_thread_list" || name == "t3_queue" || name == "t3_project_list" || name == "t3_project_read" || name == "pull_request_merge" && s.mcpForgeVisible(r.Context(), caller.thread) {
+		if name == "t3_environment_links" && s.linksEnabled() || name == "t3_thread_send" || name == "t3_thread_read" || name == "t3_thread_list" || name == "t3_queue" || name == "t3_project_list" || name == "t3_project_read" || name == "pull_request_merge" && s.mcpForgeVisible(r.Context(), caller.thread) {
 			args := asObject(params["arguments"])
 			if _, present := params["arguments"]; present && args == nil {
 				rpc.fail(200, -32602, "Invalid method parameters", "")
@@ -253,6 +257,8 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 			var issue string
 			if invalid := mcpToolArguments(name, args, body); invalid != "" {
 				issue = "Invalid parameters for tool '" + name + "': " + invalid
+			} else if name == "t3_environment_links" {
+				result = s.mcpEnvironmentLinks(r.Context(), caller)
 			} else if name == "t3_thread_send" {
 				result = s.mcpThreadSend(r.Context(), caller, args)
 			} else if name == "t3_queue" {

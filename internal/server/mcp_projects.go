@@ -118,6 +118,8 @@ func mcpToolArguments(name string, args object, body []byte) string {
 	keys := []string{"environmentId", "cursor", "limit"}
 	required := ""
 	switch name {
+	case "t3_environment_links":
+		keys = nil
 	case "t3_queue":
 		required = "action"
 		keys = strings.Fields("action environmentId threadId queuedRunId text beforeRunId targetRunId cursor limit")
@@ -167,7 +169,11 @@ func mcpToolArguments(name string, args object, body []byte) string {
 			}
 			unknown[i] = jsJSON(key)
 		}
-		return "Unknown " + label + " " + strings.Join(unknown, ", ") + more + ". Accepted arguments: " + strings.Join(keys, ", ") + "."
+		accepted := strings.Join(keys, ", ")
+		if accepted == "" {
+			accepted = "none"
+		}
+		return "Unknown " + label + " " + strings.Join(unknown, ", ") + more + ". Accepted arguments: " + accepted + "."
 	}
 	var issues []string
 	for _, k := range keys {

@@ -1,0 +1,87 @@
+{
+  "name": "t3_environment_links",
+  "title": "List linked environments",
+  "description": "List linked environments (the user's other machines) and whether each answers now. Pass one's `environmentId` to a tool to act there; `delegate_task` takes `target.environmentId`. Expired: link it again with `t3_environment_link`.",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "environmentId": {
+        "type": "string"
+      },
+      "links": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "environmentId": {
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "reachable",
+                "unreachable",
+                "expired"
+              ]
+            },
+            "access": {
+              "type": "string",
+              "enum": [
+                "read-only",
+                "approval-required",
+                "auto-accept-edits",
+                "auto",
+                "full-access"
+              ]
+            },
+            "expiresAt": {
+              "type": "string"
+            },
+            "lastError": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "environmentId",
+            "label",
+            "status",
+            "access",
+            "expiresAt",
+            "lastError"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "notListed": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "environmentId",
+      "links",
+      "notListed"
+    ],
+    "additionalProperties": true
+  },
+  "annotations": {
+    "title": "List linked environments",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": true
+  }
+}

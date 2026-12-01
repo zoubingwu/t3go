@@ -549,6 +549,17 @@ async function visit(binary, prior) {
       const fresh = await peerProbe();
       assert.equal(fresh.status, 405);
       assert.equal(fresh.headers.get("t3-link-expires-at"), expiry());
+      const checkLinks = async (label, credential) => {
+        const reply = await outsideCall(base, credential, "t3_environment_links", {});
+        if (reply.isError) {
+          records.push([label, JSON.parse(reply.content[0].text)]);
+        } else {
+          assert.match(reply.structuredContent.environmentId, /^[0-9a-f-]{36}$/);
+          records.push([label, { ...reply.structuredContent, environmentId: "<self>" }]);
+        }
+      };
+      await checkLinks("links for outside client", carryToken);
+      await checkLinks("links for fenced peer", token.data.access_token);
       records.push(["merge from linked client", await outsideMerge(base, token.data.access_token)]);
       records.push([
         "merge to unknown environment",
@@ -559,6 +570,7 @@ async function visit(binary, prior) {
         code: await makePair({ purpose: "peer-link", access: "full-access" }),
       }, peerArgs);
       const writeToken = await redeem("peer writer token", writeCode, { client_id: peerId });
+      await checkLinks("links for full access peer", writeToken.data.access_token);
       await checkSender(writeToken.data.access_token, true);
       delete writeToken.data.access_token;
       assert(Math.abs(writeToken.data.expires_in - 2592000) < 2);

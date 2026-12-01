@@ -81,7 +81,7 @@ async function run(binary, index, parked, childReads = false) {
         const call = async (label, args, name = "t3_queue") => {
           const version = "2026-07-28",
             ns = "io.modelcontextprotocol/",
-            method = "tools/call";
+            method = name === null ? "tools/list" : "tools/call";
           const resp = await fetch(config.url, {
             method: "POST",
             headers: {
@@ -89,7 +89,7 @@ async function run(binary, index, parked, childReads = false) {
               accept: "application/json, text/event-stream",
               "content-type": "application/json",
               "mcp-method": method,
-              "mcp-name": name,
+              ...(name !== null && { "mcp-name": name }),
               "mcp-protocol-version": version,
             },
             body: JSON.stringify({
@@ -97,14 +97,14 @@ async function run(binary, index, parked, childReads = false) {
               id: 1,
               method,
               params: {
-                name,
-                arguments: args,
+                ...(name !== null && { name, arguments: args }),
                 _meta: { [ns + "protocolVersion"]: version, [ns + "clientCapabilities"]: {} },
               },
             }),
           });
           assert.equal(resp.status, 200);
-          const { result } = await resp.json();
+          const { result, error } = await resp.json();
+          if (name === null || name === "t3_environment_links") return result ?? error;
           if (name === "t3_thread_send") return result;
           if (name === "t3_thread_read") {
             if (args.threadId !== "agent") return result;
@@ -140,6 +140,31 @@ async function run(binary, index, parked, childReads = false) {
           } else records[label] = result.content;
           return result;
         };
+        if (childReads === "peers") {
+          const name = "t3_environment_links";
+          const listing = async () => (await call("list", {}, null)).tools.find((t) => t.name === name);
+          assert.equal(await listing(), undefined);
+          records.hidden = await call("hidden", {}, name);
+          await ok("server.updateSettings", { patch: { linkedEnvironmentsEnabled: true } });
+          records.catalogue = await listing();
+          assert.equal(records.catalogue.name, name);
+          const write = db.prepare(`INSERT INTO peer_environment_links(environment_id,secret_name,label,urls_json,access,linked_at,expires_at,last_error,fenced)
+            VALUES('remote','fixture','My peer','[]','read-only','2024-01-01T00:00:00.000Z','2099-01-01T00:00:00.000Z','previous failure',1)`);
+          write.run();
+          const linked = await call("listed", {}, name);
+          assert.equal(linked.isError, false, linked.content[0].text);
+          assert.match(linked.structuredContent.environmentId, /^[0-9a-f-]{36}$/);
+          records.listed = linked.content[0].text.replace(linked.structuredContent.environmentId, "<self>");
+          const [peer] = linked.structuredContent.links;
+          assert.equal(peer.environmentId, "remote");
+          assert.equal(peer.status, "unreachable");
+          assert.equal(peer.urls, undefined);
+          records.invalid = (await call("invalid", { x: 1 }, name)).content;
+          set(db, "threads", "thread_id", "agent", { linkOrigin: { sessionId: "peer", label: "Other machine", access: "auto" } });
+          records.fenced = (await call("fenced", {}, name)).content;
+          assert.equal(JSON.parse(records.fenced[0].text).code, "capability_denied");
+          return;
+        }
         if (childReads === "setup") return Object.assign(records, await checkWorktreeSetup(db, call, base, ok, frames));
         if (childReads === "worktrees") return Object.assign(records, await checkWorktreeRecovery(db, call, base, ok));
         if (childReads === "followup") return Object.assign(records, await checkChildFollowup(db, call, () => writeFile(gate, "go")));
@@ -671,7 +696,7 @@ try {
   const childB = await run(native, "native-child", false, true);
   assert.deepEqual(childA, childB);
   let count = Object.keys(childA).length + Object.keys(sendA).length;
-  for (const mode of ["worktrees", "setup", "followup", "restart", "restart-refused", "restart-delayed"]) {
+  for (const mode of ["worktrees", "setup", "peers", "followup", "restart", "restart-refused", "restart-delayed"]) {
     const a = await run(official, "official-" + mode, false, mode);
     assert.deepEqual(await run(native, "native-" + mode, false, mode), a);
     count += Object.keys(a).length;

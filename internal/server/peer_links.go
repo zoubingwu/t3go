@@ -88,18 +88,27 @@ func (s *Server) listPeerLinks(ctx context.Context, namesOnly bool) (object, err
 	if err != nil {
 		return nil, err
 	}
+	if !namesOnly {
+		s.checkPeerStatuses(ctx, links)
+		return object{"links": links}, ctx.Err()
+	}
 	at := time.Now().UnixMilli()
 	names := []object{}
+	for _, link := range links {
+		if expires, _ := legacyTime(link.ExpiresAt); expires > at {
+			names = append(names, object{"environmentId": link.EnvironmentID, "label": link.Label})
+		}
+	}
+	return object{"links": names}, nil
+}
+
+func (s *Server) checkPeerStatuses(ctx context.Context, links []peerLink) {
+	at := time.Now().UnixMilli()
 	var probes sync.WaitGroup
 	for i := range links {
 		link := &links[i]
-		expires, _ := legacyTime(link.ExpiresAt)
-		if expires <= at {
+		if expires, _ := legacyTime(link.ExpiresAt); expires <= at {
 			link.Status = "expired"
-			continue
-		}
-		if namesOnly {
-			names = append(names, object{"environmentId": link.EnvironmentID, "label": link.Label})
 			continue
 		}
 		link.Status = "unreachable"
@@ -107,11 +116,7 @@ func (s *Server) listPeerLinks(ctx context.Context, namesOnly bool) (object, err
 			probes.Go(func() { s.probePeerLink(ctx, link) })
 		}
 	}
-	if namesOnly {
-		return object{"links": names}, nil
-	}
 	probes.Wait()
-	return object{"links": links}, ctx.Err()
 }
 
 var peerHTTP = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
