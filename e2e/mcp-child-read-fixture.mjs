@@ -81,6 +81,42 @@ export async function checkChildReads(db, call, dispatch, releaseProvider) {
     (context_transfer_id,source_thread_id,target_thread_id,type,status,updated_at,payload_json)
     VALUES (?,?,?,'subagent_result','pending',?,?)`)
       .run(transfer.id, child, parent, at, JSON.stringify(transfer));
+  // Accepting one delivery can release its sibling into an already running provider turn.
+  childTask(db, parent, parentRun, "interruptible", child, "completed", false);
+  set(db, "subagents", "subagent_id", "interruptible", {
+    completionWake: "always",
+    completionDelivery: { state: "pending", observedByRunId: null },
+  });
+  db.prepare(
+    "UPDATE orchestration_v2_projection_subagents SET completion_delivery_state='pending' WHERE subagent_id='interruptible'",
+  ).run();
+  const seed = { parentRunId: parentRun, generation: 1, taskIds: ["seed"] };
+  set(db, "runs", "run_id", parentRun, {
+    delegatedCompletion: {
+      disposition: "open",
+      nextGeneration: 2,
+      delivery: { messageId: "seed", generation: 1, taskIds: seed.taskIds },
+    },
+  });
+  message(db, parent, parentRun, { id: "seed", delegatedCompletion: seed });
+  await dispatch("orchestration.dispatchCommand", {
+    type: "notification.delivery.accept",
+    threadId: parent,
+    commandId: "accept-seed",
+    messageId: "seed",
+  });
+  await until(
+    () => get("subagents", "subagent_id", "interruptible").completionDelivery.state === "delivered",
+    "delegated notification accepted by active provider",
+  );
+  const steered = db
+    .prepare(
+      `SELECT payload_json FROM orchestration_v2_projection_messages WHERE thread_id=? AND json_extract(payload_json,'$.delegatedCompletion.taskIds[0]')='interruptible'`,
+    )
+    .all(parent);
+  assert.equal(steered.length, 1);
+  assert.equal(JSON.parse(steered[0].payload_json).runId, parentRun);
+  assert.equal(get("runs", "run_id", parentRun).status, "running");
   const first = addReport("work", 1);
   set(db, "threads", "thread_id", child, { lineage });
   await read();

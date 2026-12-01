@@ -261,7 +261,7 @@ func (c sidebarCommand) permitSteeredAttempt(thread, attempt object) error {
 
 func steeringMessage(message, run object, ts string) object {
 	m := object{"threadId": run["threadId"], "runId": run["id"], "nodeId": run["rootNodeId"], "role": "user", "streaming": false, "createdAt": ts, "updatedAt": ts}
-	for _, k := range strings.Fields("id createdBy creationSource text attachments context scheduledTaskId senderThreadId linkedSender idleCompaction") {
+	for _, k := range strings.Fields("id createdBy creationSource text attachments context scheduledTaskId senderThreadId linkedSender idleCompaction delegatedCompletion") {
 		if val, ok := message[k]; ok {
 			m[k] = val
 		}
@@ -269,7 +269,7 @@ func steeringMessage(message, run object, ts string) object {
 	return m
 }
 
-func (s *Server) deliverQueuedSteer(thread string, req object) error {
+func (s *Server) deliverQueuedSteer(effect, thread string, req object) error {
 	ctx, cancel := context.WithTimeout(s.ctx, 30*time.Second)
 	defer cancel()
 	tx, err := s.exportReaders.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -303,13 +303,17 @@ func (s *Server) deliverQueuedSteer(thread string, req object) error {
 			return err
 		}
 	}
-	return session.client.Control(ctx, "turn/steer", object{"threadId": session.native, "expectedTurnId": session.turn, "input": input})
+	err = session.client.Control(ctx, "turn/steer", object{"threadId": session.native, "expectedTurnId": session.turn, "input": input})
+	if err == nil && msg["delegatedCompletion"] != nil {
+		_, err = s.changeThreadSidebar(object{"type": "notification.delivery.accept", "commandId": "command:mailbox-accepted:" + effect, "threadId": thread, "messageId": msg["id"]})
+	}
+	return err
 }
 
 // Re-read the recorded target after an error: the provider can complete it while
 // turn/steer is in flight. Other errors on a running turn retain outbox retry behavior.
 func (s *Server) executeSteerEffect(id, thread string, req object) error {
-	err := s.deliverQueuedSteer(thread, req)
+	err := s.deliverQueuedSteer(id, thread, req)
 	if err == nil || s.ctx.Err() != nil {
 		return err
 	}
@@ -399,6 +403,20 @@ func (q queuedSubmission) steerNeedsSeparateTurn() bool {
 func (q *queuedSubmission) planDirectSteer(s *Server, tx *sql.Tx, ts string) (bool, []threadChange, error) {
 	in := q.input
 	automatic := in["deliveryIntent"] == "auto"
+	mailbox := asObject(in["delegatedCompletion"])
+	if mailbox != nil {
+		if in["steerFollowUpOfRunId"] != nil || q.target["status"] != "running" {
+			return false, nil, nil
+		}
+		err := tx.QueryRow(`SELECT NOT EXISTS(SELECT 1 FROM json_each(?1) ids WHERE NOT EXISTS(SELECT 1 FROM orchestration_v2_projection_subagents a
+ WHERE a.thread_id=?2 AND a.subagent_id=ids.value AND json_extract(a.payload_json,'$.completionWake')='always'))
+ AND EXISTS(SELECT 1 FROM orchestration_v2_projection_provider_threads p JOIN orchestration_v2_projection_provider_sessions s ON s.provider_session_id=p.provider_session_id
+ WHERE p.thread_id=?2 AND p.provider_thread_id=?3 AND json_extract(s.payload_json,'$.capabilities.turns.supportsActiveSteering')=1
+ AND json_extract(s.payload_json,'$.capabilities.turns.activeSteeringInterruptsTools') IS NOT 1)`, jsonValue(mailbox["taskIds"]), q.thread, q.target["providerThreadId"]).Scan(&automatic)
+		if err != nil || !automatic {
+			return false, nil, err
+		}
+	}
 	if !automatic && in["deliveryIntent"] != "steer" && asObject(in["dispatchMode"])["type"] != "steer_active" {
 		return false, nil, nil
 	}
@@ -430,11 +448,18 @@ func (q *queuedSubmission) planDirectSteer(s *Server, tx *sql.Tx, ts string) (bo
 		return true, nil, err
 	}
 	if detail != "" {
+		if mailbox != nil {
+			q.steer = nil
+			return false, nil, nil
+		}
 		return true, nil, q.rejectSend(detail)
 	}
 	model := asObject(in["modelSelection"])
 	if model == nil {
 		model = asObject(q.shell["modelSelection"])
+	}
+	if mailbox != nil {
+		model = asObject(target["modelSelection"])
 	}
 	if model["instanceId"] != target["providerInstanceId"] {
 		return true, nil, errors.New("provider switch during steering is not implemented")
