@@ -4,6 +4,7 @@ import { stackReadCases } from "./github-stack-read-cases.mjs";
 import { threadMergeCases } from "./github-mcp-merge.mjs";
 import { workflowFixture } from "./github-workflow-cases.mjs";
 import { actionFixture } from "./github-action-cases.mjs";
+import { candidateCases, candidatePath, candidateResponse } from "./github-candidate-cases.mjs";
 import { reviewFixture } from "./github-review-cases.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -187,6 +188,7 @@ async function exercise(binary, peer) {
       req.url.includes("/stacks?") ||
       req.url.endsWith("/approve") ||
       req.url.endsWith("/reviews") ||
+      candidatePath(req.url) ||
       req.url.includes("/actions/runs?")
     ) {
       call.push({
@@ -290,6 +292,8 @@ async function exercise(binary, peer) {
             },
           },
         };
+      else if (op === "LabelCandidates" || op === "ReviewerCandidates")
+        value = candidateResponse(op);
       else if (op === "PullRequestNodeId")
         value = {
           data: {
@@ -309,6 +313,9 @@ async function exercise(binary, peer) {
         res.statusCode = 500;
         value = { message: "unrecognized operation " + op };
       }
+    } else if (candidatePath(req.url)) {
+      res.statusCode = req.url.endsWith("/fail") ? 422 : 200;
+      value = res.statusCode === 422 ? { message: "label vanished" } : [];
     } else {
       res.statusCode = 404;
       value = { message: "missing" };
@@ -1196,6 +1203,17 @@ async function exercise(binary, peer) {
     await summaryReadCases({ binary, peer, base, env, actions, calls, seen, block: blockStackRead });
     await stackReadCases({ binary, peer, base, repo, env, actions, calls, seen, blockStackRead });
     await threadMergeCases(binary, root, repo, env, actions, calls, seen);
+    await withServer(binary, base, async (db, _get, session) => {
+      const c = await connect(session);
+      try {
+        await candidateCases({
+          capture: captureWith(c), setPermission: value => { viewerPermission = value; },
+          fault: (op, kind) => { phase = op; mode = kind; }, db, session, seen,
+        });
+      } finally {
+        c.close();
+      }
+    }, env);
     return seen;
   } finally {
     api.closeAllConnections();

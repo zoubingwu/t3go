@@ -364,6 +364,15 @@ roots.PeerLinkRequestAnswerInput = describe(contracts.PeerLinkRequestAnswerInput
 const retryPreparation = commandShape("prepared-run.retry");
 roots["prepared-run.retry"] = describe(retryPreparation);
 addNullableRpcFields("prepared-run.retry", retryPreparation);
+for (const name of ["PullRequestReviewerCandidatesInput", "PullRequestReviewerRequestInput", "PullRequestLabelChangeInput"]) {
+  roots[name] = describe(contracts[name].ast);
+  addNullableRpcFields(name, contracts[name].ast);
+}
+const candidateQueries = await import(path.join(source, "packages/source-control-github/src/server/pullRequestReads.graphql.ts"));
+for (const name of ["ReviewerCandidates", "LabelCandidates"]) {
+  roots["GitHub" + name] = describe(candidateQueries[name].result.ast);
+  graphDocuments[name] = candidateQueries[name].document;
+}
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

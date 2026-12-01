@@ -106,6 +106,9 @@ func (f shapeErrorFormat) failure(id int, v any, path string) error {
 		}
 	case "Arrays":
 		if a, ok := v.([]any); ok {
+			if len(a) < n.MinLength {
+				expected = fmt.Sprintf("a value with a length of at least %d", n.MinLength)
+			}
 			if n.MaxLength > 0 && len(a) > n.MaxLength {
 				expected = fmt.Sprintf("a value with a length of at most %d", n.MaxLength)
 			}

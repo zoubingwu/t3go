@@ -89,6 +89,8 @@ func (r githubDiscussionRequest) mutate(ctx context.Context, p object) error {
 		}
 	}
 	switch r.operation {
+	case "requestReviewers", "setLabels":
+		return r.changeCandidates(ctx, ref, p)
 	case "submitReview":
 		return r.submitReview(ctx, ref, p)
 	case "update":
