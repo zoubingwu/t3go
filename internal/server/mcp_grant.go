@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
@@ -269,22 +270,26 @@ func (s *Server) mcpExchange(w http.ResponseWriter, r *http.Request) {
 		fail("invalid_grant", mcpInvalidCode)
 		return
 	}
-	c := claims{Version: 1, Kind: "session", ID: uuid.NewString(), Subject: "mcp-client", Scopes: accessLevelScopes(p.level), Method: "bearer-access-token", Issued: now.UnixMilli(), Expires: now.Add(30 * 24 * time.Hour).UnixMilli()}
-	if p.level != "read-only" {
-		c.Ceiling = p.level
-	}
-	if p.peer {
-		c.Peer = 1
-	}
-	meta := requestClient(r)
-	_, err := s.db.ExecContext(r.Context(), `INSERT INTO auth_sessions(session_id,subject,scopes,method,client_label,client_device_type,client_ip_address,client_user_agent,client_os,client_browser,issued_at,expires_at)
-	VALUES(?,?,?,?,?,'bot',NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),?,?)`, c.ID, c.Subject, jsonValue(c.Scopes), c.Method, p.label, meta.IP, meta.UserAgent, meta.OS, meta.Browser, iso(now), iso(time.UnixMilli(c.Expires)))
+	c, err := s.issueMcpSession(r.Context(), p.label, p.level, p.peer, requestClient(r), now)
 	if err != nil {
 		fail("invalid_grant", "The session could not be issued.")
 		return
 	}
 	s.publishSessionState(c.ID, false)
 	response(w, 200, object{"access_token": signed(s.key, c), "token_type": "Bearer", "expires_in": (c.Expires - c.Issued) / 1000, "scope": strings.Join(c.Scopes, " ")})
+}
+
+func (s *Server) issueMcpSession(ctx context.Context, label, level string, peer bool, meta cliClient, now time.Time) (claims, error) {
+	c := claims{Version: 1, Kind: "session", ID: uuid.NewString(), Subject: "mcp-client", Scopes: accessLevelScopes(level), Method: "bearer-access-token", Issued: now.UnixMilli(), Expires: now.Add(30 * 24 * time.Hour).UnixMilli()}
+	if level != "read-only" {
+		c.Ceiling = level
+	}
+	if peer {
+		c.Peer = 1
+	}
+	_, err := s.db.ExecContext(ctx, `INSERT INTO auth_sessions(session_id,subject,scopes,method,client_label,client_device_type,client_ip_address,client_user_agent,client_os,client_browser,issued_at,expires_at)
+	VALUES(?,?,?,?,?,'bot',NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),?,?)`, c.ID, c.Subject, jsonValue(c.Scopes), c.Method, label, meta.IP, meta.UserAgent, meta.OS, meta.Browser, iso(now), iso(time.UnixMilli(c.Expires)))
+	return c, err
 }
 
 func (s *Server) mcpRevoke(w http.ResponseWriter, r *http.Request) {
