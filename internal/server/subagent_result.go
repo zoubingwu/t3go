@@ -17,22 +17,38 @@ const resultCandidates = ` FROM orchestration_v2_projection_subagents a JOIN orc
  AND (SELECT status FROM orchestration_v2_projection_runs WHERE thread_id=c.thread_id AND NOT(status='queued' AND json_extract(payload_json,'$.queueHeld') IS 1) ORDER BY ordinal DESC LIMIT 1) IN ('completed','interrupted','failed','cancelled','rolled_back')
  AND NOT EXISTS(SELECT 1 FROM orchestration_v2_projection_context_transfers WHERE source_thread_id=c.thread_id AND target_thread_id=a.thread_id AND type='subagent_result')))`
 
-func (s *Server) publishTaskResults() error {
-	candidates, err := objects(s.exportReaders, `SELECT json_object('id',a.subagent_id,'parent',a.thread_id)`+resultCandidates+`
+// Startup recovers stored work. Later events only advance tasks in the affected child threads.
+func (s *Server) publishTaskResults(after int64) (int64, error) {
+	var head int64
+	if err := s.exportReaders.QueryRowContext(s.ctx, "SELECT coalesce(max(sequence),0) FROM orchestration_events").Scan(&head); err != nil {
+		return after, err
+	}
+	if head == after {
+		return head, nil
+	}
+	query := `SELECT json_object('id',a.subagent_id,'parent',a.thread_id)` + resultCandidates + `
  AND EXISTS(SELECT 1 FROM orchestration_v2_projection_runs r WHERE r.thread_id=c.thread_id
- AND (json_extract(c.payload_json,'$.forkedFrom.nodeId')=a.subagent_id OR json_extract(r.payload_json,'$.delegatedTaskId')=a.subagent_id))
- ORDER BY json_extract(a.payload_json,'$.result') IS NOT NULL,a.started_at,a.subagent_id`)
+ AND (json_extract(c.payload_json,'$.forkedFrom.nodeId')=a.subagent_id OR json_extract(r.payload_json,'$.delegatedTaskId')=a.subagent_id))`
+	var args []any
+	if after >= 0 && after < head {
+		query += ` AND c.thread_id IN (SELECT stream_id FROM orchestration_events WHERE sequence>? AND sequence<=? AND aggregate_kind='thread' AND application_event_version=2 AND event_type IN ('run.updated','subagent.updated','provider-thread.updated'))`
+		args = []any{after, head}
+	}
+	candidates, err := objects(s.exportReaders, query+" ORDER BY json_extract(a.payload_json,'$.result') IS NOT NULL,a.started_at,a.subagent_id", args...)
 	if err != nil {
-		return err
+		return after, err
 	}
 	var failed error
 	for _, candidate := range candidates {
 		if s.ctx.Err() != nil {
-			return s.ctx.Err()
+			return after, s.ctx.Err()
 		}
 		failed = errors.Join(failed, s.publishTaskResult(rawString(candidate, "parent"), rawString(candidate, "id")))
 	}
-	return failed
+	if failed != nil {
+		return after, failed
+	}
+	return head, nil
 }
 
 func (s *Server) publishTaskResult(parent, id string) error {

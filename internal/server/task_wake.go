@@ -21,6 +21,7 @@ func (s *Server) requestTaskWakes() {
 // after a restart or a transient failure, using the reserved message ID.
 func (s *Server) deliverTaskWakes() {
 	var retry <-chan time.Time
+	cursor := int64(-1)
 	s.requestTaskWakes()
 	for {
 		select {
@@ -30,7 +31,9 @@ func (s *Server) deliverTaskWakes() {
 		case <-retry:
 		}
 		retry = nil
-		if err := errors.Join(s.publishTaskResults(), s.offerTaskWakes()); err != nil && s.ctx.Err() == nil {
+		var err error
+		cursor, err = s.publishTaskResults(cursor)
+		if err := errors.Join(err, s.offerTaskWakes()); err != nil && s.ctx.Err() == nil {
 			fmt.Fprintln(os.Stderr, "deliver delegated task results:", err)
 			retry = time.After(5 * time.Second)
 		}
