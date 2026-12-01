@@ -63,7 +63,7 @@ func (s *Server) completeLocalEffects() (time.Duration, error) {
 	for s.ctx.Err() == nil {
 		ts := now()
 		var id string
-		eligibleKinds := settleDetachRow + " OR (" + queuedStartEffect + ") OR c.effect_type IN ('attachment.cleanup','delegated-tasks.stop') OR (" + ownedInterrupt + ") OR (c.effect_type='provider-turn.steer' AND c.command_id IN (SELECT command_id FROM orchestration_command_receipts WHERE command_type IN ('queued-message.promote-to-steer','message.dispatch')))"
+		eligibleKinds := settleDetachRow + " OR (" + queuedStartEffect + ") OR c.effect_type IN ('attachment.cleanup','delegated-tasks.stop') OR (" + ownedInterrupt + ") OR (c.effect_type IN ('provider-turn.steer','provider-turn.restart') AND c.command_id IN (SELECT command_id FROM orchestration_command_receipts WHERE command_type IN ('queued-message.promote-to-steer','message.dispatch')))"
 		if len(s.captureSlots) < cap(s.captureSlots) {
 			eligibleKinds += " OR c.effect_type='checkpoint.capture' OR c.effect_type='provider-thread.rollback'"
 		}
@@ -150,6 +150,16 @@ func (s *Server) completeLocalEffects() (time.Duration, error) {
 				launched, err = s.startQueuedEffect(id, thread, rawString(req, "runId"))
 				if launched {
 					// The provider acknowledgment settles this effect.
+					continue
+				}
+			}
+		}
+		if kind == "provider-turn.restart" {
+			var req object
+			if err = json.Unmarshal([]byte(payload), &req); err == nil {
+				err = s.interruptRestart(thread, id, owner, attempt, req)
+				if err == nil {
+					// The replacement turn acknowledges the effect after it starts.
 					continue
 				}
 			}

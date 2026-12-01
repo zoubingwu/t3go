@@ -280,7 +280,7 @@ func (c sidebarCommand) interruptOwnedWork(tx *sql.Tx, run object, ts string) ([
 // Late workspace or provider callbacks must not reactivate that run.
 func (t *turn) checkStart(tx *sql.Tx) error {
 	var stopped bool
-	err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_runs WHERE run_id=? AND status='interrupted')", t.id).Scan(&stopped)
+	err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_runs WHERE run_id=? AND (status='interrupted' OR json_extract(payload_json,'$.activeAttemptId') IS NOT ?))", t.id, t.run["activeAttemptId"]).Scan(&stopped)
 	if err == nil && stopped {
 		return errTurnInterrupted
 	}

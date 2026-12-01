@@ -16,6 +16,7 @@ type liveCodexControl struct {
 	client                 *codex.Client
 	native, turn, provider string
 	work                   map[string]bool
+	ended                  chan struct{}
 }
 
 func runningModelTarget(tx *sql.Tx, thread string) (object, object, error) {

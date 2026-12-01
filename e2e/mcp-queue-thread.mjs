@@ -1,6 +1,7 @@
 // Exercise the thread credential delivered to Codex and its queue while the turn is live.
 import { thread } from "./thread-fixture.mjs";
 import { set } from "./queue-fixture.mjs";
+import { checkRestart } from "./mcp-thread-restart.mjs";
 import { checkChildReads } from "./mcp-child-read-fixture.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, readFile, rm, realpath, rmdir } from "node:fs/promises";
@@ -137,6 +138,12 @@ async function run(binary, index, parked, childReads = false) {
           } else records[label] = result.content;
           return result;
         };
+        if (typeof childReads === "string" && childReads.startsWith("restart")) {
+          return Object.assign(records, await checkRestart({
+            db, call, dispatch: ok, frames, gate, nextGate: open,
+            refused: childReads === "restart-refused", delayed: childReads === "restart-delayed",
+          }));
+        }
         if (childReads === "send") {
           const send = async (key, args) => {
             const r = await call(
@@ -640,6 +647,10 @@ async function run(binary, index, parked, childReads = false) {
       T3GO_FIXTURE_LOG: log,
       T3GO_FIXTURE_GATE: gate,
       ...(parked ? { T3GO_FIXTURE_THREAD_GATE: open } : {}),
+      ...(typeof childReads === "string" && childReads.startsWith("restart") && {
+        T3GO_FIXTURE_NEXT_GATE: open, T3GO_FIXTURE_NEXT_TEXT: "replacement",
+      }),
+      ...(childReads === "restart-refused" && { T3GO_FIXTURE_STOP_ERROR: "fixture refused interrupt" }),
       T3GO_FIXTURE_PARAMS: "1",
       T3GO_FIXTURE_STEER_RETRY: "1",
     },
@@ -654,6 +665,11 @@ try {
   const childB = await run(native, "native-child", false, true);
   assert.deepEqual(childA, childB);
   let count = Object.keys(childA).length + Object.keys(sendA).length;
+  for (const mode of ["restart", "restart-refused", "restart-delayed"]) {
+    const a = await run(official, "official-" + mode, false, mode);
+    assert.deepEqual(await run(native, "native-" + mode, false, mode), a);
+    count += Object.keys(a).length;
+  }
   for (const parked of [false, true]) {
     const a = await run(official, "official-" + parked, parked),
       b = await run(native, "native-" + parked, parked);

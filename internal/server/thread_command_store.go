@@ -352,7 +352,7 @@ func (c sidebarCommand) recordChanges(tx *sql.Tx, changes []threadChange, ts str
 	}
 	if c.steer != nil && c.steer.effect != nil {
 		req := c.steer.effect
-		if err = enqueueLocalEffect(tx, c, "provider-turn.steer", req, ":"+rawString(req, "providerTurnId"), ts); err != nil {
+		if err = enqueueLocalEffect(tx, c, rawString(req, "type"), req, ":"+rawString(req, "providerTurnId"), ts); err != nil {
 			return nil, c.writeFailure("outbox", "", err, 0)
 		}
 	}

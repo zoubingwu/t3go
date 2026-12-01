@@ -53,6 +53,21 @@ func (t *turn) acceptProviderTurn(native object) error {
 	return nil
 }
 
+func (t *turn) finishProviderTurn(tx *sql.Tx, state, ts string) error {
+	if t.answer != "" {
+		if _, err := t.message(tx, "assistant", t.answer, t.messageID, t.itemID, t.created, "", false); err != nil {
+			return err
+		}
+	}
+	p := t.providerTurn
+	if p == nil {
+		return nil
+	}
+	p["status"], p["completedAt"] = state, ts
+	p["turnTokenUsage"] = object{"usageScope": "main_agent", "hasSubagents": false, "usageStatus": "unavailable"}
+	return t.writeProviderTurn(tx, p, ts)
+}
+
 func (t *turn) writeProviderTurn(tx *sql.Tx, p object, ts string) error {
 	return storeSystemThreadChange(tx, rawString(t.thread, "id"), threadChange{"provider-turn.updated", ts, p, changeMeta(t.run["id"], p["nodeId"], "codex", "codex"), nil})
 }

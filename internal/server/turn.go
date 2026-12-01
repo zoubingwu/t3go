@@ -518,20 +518,8 @@ func (t *turn) finish(state string, problem error) error {
 	} else if err != nil {
 		return err
 	}
-	if t.answer != "" {
-		_, e = t.message(tx, "assistant", t.answer, t.messageID, t.itemID, t.created, "", false)
-		if e != nil {
-			return e
-		}
-	}
-	if p := t.providerTurn; p != nil {
-		ts := now()
-		p["status"], p["completedAt"] = state, ts
-		p["turnTokenUsage"] = object{"usageScope": "main_agent", "hasSubagents": false, "usageStatus": "unavailable"}
-		if e = t.writeProviderTurn(tx, p, ts); e != nil {
-			return e
-		}
-
+	if e = t.finishProviderTurn(tx, state, now()); e != nil {
+		return e
 	}
 	if t.prepared != nil {
 		if e = t.prepared.writeAttempt(tx, "", state); e != nil {
@@ -721,6 +709,27 @@ func (t *turn) execute(ctx context.Context, input string, started func()) error 
 		return e
 	}
 	t.changed()
+	retired := map[string]bool{}
+	for {
+		problem := t.executeAttempt(ctx, client, native, maps.Clone(params), input, started, retired)
+		previous := rawString(asObject(t.providerTurn["nativeTurnRef"]), "nativeId")
+		next, again, err := t.takeRestart(problem)
+		if err != nil {
+			return err
+		}
+		if !again {
+			return problem
+		}
+		retired[previous] = true
+		input = next
+		if err := t.bindNative(native); err != nil {
+			return err
+		}
+	}
+}
+
+func (t *turn) executeAttempt(ctx context.Context, client *codex.Client, native string, params object, input string, started func(), retired map[string]bool) error {
+	var e error
 	params["threadId"] = native
 	params["cwd"] = t.cwd
 	params["model"] = t.selection["model"]
@@ -736,7 +745,7 @@ func (t *turn) execute(ctx context.Context, input string, started func()) error 
 		t.s.mu.Lock()
 		t.interrupt = func() error { return client.Interrupt(native, id) }
 		if t.session == nil {
-			t.session = &liveCodexControl{client: client, native: native, turn: id, provider: rawString(t.run, "providerThreadId"), work: make(map[string]bool)}
+			t.session = &liveCodexControl{client: client, native: native, turn: id, provider: rawString(t.run, "providerThreadId"), ended: make(chan struct{}), work: make(map[string]bool)}
 		}
 		t.s.mu.Unlock()
 		if t.native != "" && t.providerTurn == nil {
@@ -753,6 +762,9 @@ func (t *turn) execute(ctx context.Context, input string, started func()) error 
 	defer func() {
 		t.s.mu.Lock()
 		t.interrupt = nil
+		if t.session != nil {
+			close(t.session.ended)
+		}
 		t.session = nil
 		t.s.mu.Unlock()
 	}()
@@ -763,8 +775,17 @@ func (t *turn) execute(ctx context.Context, input string, started func()) error 
 	}
 	done := false
 	var pending error
+	client.RestartRejected = func(id, message string) {
+		if asObject(t.providerTurn["nativeTurnRef"])["nativeId"] == id {
+			pending = &codex.InterruptError{Message: message}
+			done = true
+		}
+	}
 	var lastFlush time.Time
 	client.Event = func(f codex.Frame) error {
+		if len(retired) != 0 && (retired[rawString(f.Params, "turnId")] || retired[rawString(asObject(f.Params["turn"]), "id")]) && len(f.ID) == 0 {
+			return nil
+		}
 		if len(f.ID) > 0 {
 			if strings.HasSuffix(f.Method, "/requestApproval") {
 				return t.approval(ctx, client, f)

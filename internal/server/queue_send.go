@@ -25,16 +25,13 @@ type queuedSubmission struct {
 
 func (s *Server) enqueueMessage(tx *sql.Tx, input object, limits *queueCaller) (object, bool, error) {
 	mode := rawString(asObject(input["dispatchMode"]), "type")
-	if mode != "queue_after_active" && mode != "start_immediately" && mode != "steer_active" {
+	if mode != "queue_after_active" && mode != "start_immediately" && mode != "steer_active" && mode != "restart_active" {
 		return nil, false, nil
 	}
 	q := queuedSubmission{sidebarCommand: sidebarCommand{mcp: limits, id: rawString(input, "commandId"), op: "message.dispatch", thread: rawString(input, "threadId")}, input: input}
 	loaded, err := q.load(tx)
 	if err != nil || !loaded {
 		return nil, false, err
-	}
-	if input["deliveryIntent"] == "restart" {
-		return nil, false, nil
 	}
 	if choice := asObject(input["modelSelection"]); choice != nil && !s.launchProviderEnabled(rawString(q.shell, "projectId"), rawString(choice, "instanceId")) {
 		detail := fmt.Sprintf("Provider instance %q is disabled for project %s.", choice["instanceId"], q.shell["projectId"])
@@ -64,7 +61,7 @@ func (s *Server) enqueueMessage(tx *sql.Tx, input object, limits *queueCaller) (
 func (q *queuedSubmission) load(tx *sql.Tx) (bool, error) {
 	id := q.thread
 	mode := asObject(q.input["dispatchMode"])
-	explicitTarget := mode["type"] == "steer_active" && q.input["deliveryIntent"] == nil
+	explicitTarget := (mode["type"] == "steer_active" || mode["type"] == "restart_active") && q.input["deliveryIntent"] == nil
 	var candidate bool
 	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id=?1 AND (status IN ('preparing','starting','running','waiting') OR (status IN ('failed','interrupted') AND json_extract(payload_json,'$.workspacePreparation.type')='worktree' AND json_extract(payload_json,'$.startedAt') IS NULL))) OR EXISTS(SELECT 1 FROM orchestration_v2_effect_outbox WHERE thread_id=?1 AND effect_type='checkpoint.capture' AND status IN ('pending','running'))`, id).Scan(&candidate); err != nil || !candidate && !explicitTarget && q.input["steerFollowUpOfRunId"] == nil {
 		return false, err
@@ -122,15 +119,18 @@ func (q *queuedSubmission) load(tx *sql.Tx) (bool, error) {
 		// A browser can submit against the previous turn before receiving its completion.
 		if q.target != nil {
 			err = tx.QueryRow(`SELECT status='completed' OR (status IN ('running','waiting') AND COALESCE((
-              SELECT status='completed' FROM orchestration_v2_projection_provider_turns WHERE thread_id=?1 AND run_attempt_id=?3 AND node_id=?4 ORDER BY ordinal DESC LIMIT 1
-            ),0)) FROM orchestration_v2_projection_runs WHERE thread_id=?1 AND run_id=?2`, id, q.target["id"], q.target["activeAttemptId"], q.target["rootNodeId"]).Scan(&q.targetFinished)
+              SELECT status='completed' OR (?5 AND status NOT IN ('pending','running')) FROM orchestration_v2_projection_provider_turns WHERE thread_id=?1 AND run_attempt_id=?3 AND node_id=?4 ORDER BY ordinal DESC LIMIT 1
+            ),0)) FROM orchestration_v2_projection_runs WHERE thread_id=?1 AND run_id=?2`, id, q.target["id"], q.target["activeAttemptId"], q.target["rootNodeId"], mode["type"] == "restart_active").Scan(&q.targetFinished)
 			if err != nil {
 				return false, err
 			}
 		}
 	}
+	if explicitTarget && mode["type"] == "restart_active" && q.target != nil && (!activeRun(q.target) || q.target["status"] == "queued") {
+		q.targetFinished = true
+	}
 	q.targetMessage = msgs[rawString(q.target, "userMessageId")]
-	if q.input["steerFollowUpOfRunId"] == nil && q.behind == nil && (!explicitTarget || q.steerNeedsSeparateTurn()) {
+	if q.input["steerFollowUpOfRunId"] == nil && q.behind == nil && (!explicitTarget || q.steerNeedsSeparateTurn(mode["type"] == "restart_active")) {
 		return false, nil
 	}
 	q.ordinal++

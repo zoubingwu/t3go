@@ -136,7 +136,7 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     const threadId = params.threadId;
     setTimeout(async () => {
       emit({ method: "turn/started", params: { threadId, turn } });
-      const second = params.input?.some((item) => item.text === "second prompt" || item.text === "peer prompt");
+      const second = params.input?.some((item) => item.text === "second prompt" || item.text === "peer prompt" || (process.env.T3GO_FIXTURE_NEXT_TEXT && item.text?.endsWith(process.env.T3GO_FIXTURE_NEXT_TEXT)));
       const gate = (second && process.env.T3GO_FIXTURE_NEXT_GATE) || process.env.T3GO_FIXTURE_GATE;
       while (gate && !existsSync(gate)) await delay(15);
       activeTurns.delete(turn.id);

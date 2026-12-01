@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"strings"
 	"sync"
 	"time"
 )
@@ -29,16 +30,17 @@ type InterruptError struct{ Message string }
 func (e *InterruptError) Error() string { return "turn/interrupt: " + e.Message }
 
 type Client struct {
-	cmd          *exec.Cmd
-	in           io.WriteCloser
-	out          *bufio.Scanner
-	next         int
-	mu           sync.Mutex
-	Event        func(Frame) error
-	InterruptAck func()
-	controlID    int
-	controls     map[string]chan error
-	closed       chan struct{}
+	cmd             *exec.Cmd
+	in              io.WriteCloser
+	out             *bufio.Scanner
+	next            int
+	mu              sync.Mutex
+	Event           func(Frame) error
+	InterruptAck    func()
+	RestartRejected func(string, string)
+	controlID       int
+	controls        map[string]chan error
+	closed          chan struct{}
 }
 
 func Open(ctx context.Context, cwd, version string) (*Client, error) {
@@ -88,6 +90,12 @@ func (c *Client) nextFrame() (Frame, error) {
 func (c *Client) handle(f Frame) error {
 	if f.Method == "" {
 		c.controlReply(f)
+		if f.Error != nil && c.RestartRejected != nil {
+			var id string
+			if json.Unmarshal(f.ID, &id) == nil && strings.HasPrefix(id, "restart:") {
+				c.RestartRejected(strings.TrimPrefix(id, "restart:"), f.Error.Message)
+			}
+		}
 		if string(f.ID) == `"interrupt"` {
 			if f.Error != nil {
 				return &InterruptError{Message: f.Error.Message}
@@ -110,6 +118,10 @@ func (c *Client) handle(f Frame) error {
 // Interrupt has its own JSON-RPC id so it can be written while the turn loop owns the reader.
 func (c *Client) Interrupt(threadID, turnID string) error {
 	return c.send(Object{"id": "interrupt", "method": "turn/interrupt", "params": Object{"threadId": threadID, "turnId": turnID}})
+}
+
+func (c *Client) InterruptForRestart(threadID, turnID string) error {
+	return c.send(Object{"id": "restart:" + turnID, "method": "turn/interrupt", "params": Object{"threadId": threadID, "turnId": turnID}})
 }
 
 func (c *Client) Reply(f Frame, result Object) error {
