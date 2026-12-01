@@ -7,7 +7,7 @@ import { mcpUpdateCases } from "./github-mcp-update.mjs";
 import { mcpReadCases } from "./github-mcp-read.mjs";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { firstFrame, until, withServer } from "./server-fixture.mjs";
 
@@ -377,6 +377,7 @@ export async function threadMergeCases(binary, root, repo, env, actions, calls, 
           workspaceRoot: plain,
         });
         assert.equal(plainProject._tag, "Success");
+        await rename(gate, gate + "-first-done");
         const plainLaunch = await firstFrame(session, "orchestration.launchThread", {
           commandId: "plain-start",
           threadId: "without-forge",
@@ -425,6 +426,7 @@ export async function threadMergeCases(binary, root, repo, env, actions, calls, 
         seen["mcp no forge PR update"] = await request("pull_request_update", {});
         seen["mcp no forge PR read"] = await request("pull_request_read", {});
         seen["mcp no forge PR list"] = await request("pull_request_list", {});
+        await writeFile(gate, "done");
         const accepted = await firstFrame(session, "orchestration.launchThread", {
           commandId: "fail-open",
           threadId: "failed-attach",
