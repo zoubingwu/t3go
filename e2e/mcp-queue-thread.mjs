@@ -140,7 +140,7 @@ async function run(binary, index, parked, childReads = false) {
           } else records[label] = result.content;
           return result;
         };
-        if (childReads === "worktrees") return Object.assign(records, await checkWorktreeRecovery(db, call, base));
+        if (childReads === "worktrees") return Object.assign(records, await checkWorktreeRecovery(db, call, base, ok));
         if (childReads === "followup") return Object.assign(records, await checkChildFollowup(db, call, () => writeFile(gate, "go")));
         if (typeof childReads === "string" && childReads.startsWith("restart")) {
           return Object.assign(records, await checkRestart({

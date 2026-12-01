@@ -41,6 +41,12 @@ func recoveryWorktreeRef(ctx context.Context, source, branch string) (gitInput, 
 	return r, commit("HEAD") != ""
 }
 
+type worktreeNoBase struct{ branch, target string }
+
+func (e *worktreeNoBase) Error() string {
+	return fmt.Sprintf("Could not recreate branch '%s' at %s: the project workspace has no commit to start it from.", e.branch, e.target)
+}
+
 func recreateThreadCheckout(ctx context.Context, source, target, branch, modules string) error {
 	fail := func() error {
 		return fmt.Errorf("Could not recreate the worktree for branch '%s' at %s.", branch, target)
@@ -53,7 +59,7 @@ func recreateThreadCheckout(ctx context.Context, source, target, branch, modules
 	}
 	r, ok := recoveryWorktreeRef(ctx, source, branch)
 	if !ok {
-		return fmt.Errorf("Could not recreate branch '%s' at %s: the project workspace has no commit to start it from.", branch, target)
+		return &worktreeNoBase{branch, target}
 	}
 	if err := createGitWorktree(ctx, r, target, modules); err != nil {
 		return fail()
@@ -100,6 +106,16 @@ func (s *Server) restoreSendWorkspace(ctx context.Context, thread object) error 
 		return nil
 	}
 	settings, _ := readSettingsData(s.settingsPath())
+	project, branch := rawString(thread, "projectId"), rawString(thread, "branch")
+	modules := submoduleSetting(settings, project)
+	if task, _ := s.findTask(work); task != nil {
+		err := s.restoreTaskWorkspace(ctx, task, thread, modules)
+		var noBase *worktreeNoBase
+		if err != nil && !errors.As(err, &noBase) {
+			return fmt.Errorf("Could not recreate the worktree for branch '%s' at %s.", branch, work)
+		}
+		return err
+	}
 	if !s.managedRestorePath(settings, work) {
 		return nil
 	}
@@ -110,7 +126,6 @@ func (s *Server) restoreSendWorkspace(ctx context.Context, thread object) error 
 			return nil
 		}
 	}
-	project, branch := rawString(thread, "projectId"), rawString(thread, "branch")
 	var source string
 	err = s.exportReaders.QueryRowContext(ctx, "SELECT workspace_root FROM projection_projects WHERE project_id=? AND deleted_at IS NULL", project).Scan(&source)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -124,5 +139,5 @@ func (s *Server) restoreSendWorkspace(ctx context.Context, thread object) error 
 			return fmt.Errorf("Could not recreate the worktree for branch '%s' at %s.", branch, work)
 		}
 	}
-	return recreateThreadCheckout(ctx, source, work, branch, submoduleSetting(settings, project))
+	return recreateThreadCheckout(ctx, source, work, branch, modules)
 }

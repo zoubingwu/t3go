@@ -12,7 +12,7 @@ function git(cwd, ...args) {
   }).trim();
 }
 
-export async function checkWorktreeRecovery(db, call, base) {
+export async function checkWorktreeRecovery(db, call, base, dispatch) {
   git(base, "init", "-b", "main");
   git(base, "commit", "--allow-empty", "-m", "previous");
   const previous = git(base, "rev-parse", "HEAD");
@@ -63,6 +63,46 @@ export async function checkWorktreeRecovery(db, call, base) {
     if (kind === "user-files") assert.equal(await readFile(join(target, "keep"), "utf8"), "user data");
     if (kind === "unmanaged") assert.equal(existsSync(target), false);
     records[kind] = [result.structuredContent.delivery, checkedOut];
+  }
+  const component = join(base, "component");
+  await mkdir(component);
+  git(component, "init", "-b", "main");
+  git(component, "commit", "--allow-empty", "-m", "component");
+  const layout = 'printf x >> "$T3_PROJECT_ROOT/layout-ran"; exit 1';
+  for (const kind of ["partial", "wrong-clone", "dependency-clone", "unapproved-layout", "approved-layout"]) {
+    const root = join(base, "worktrees", "project", kind);
+    const branch = "task-" + kind;
+    git(base, "worktree", "add", "-b", branch, root, "HEAD");
+    const checkout = join(root, "component");
+    const repositories = [{ name: "Component", repositoryPath: component, worktreePath: checkout }];
+    db.prepare(`INSERT INTO task_folders(root,real_root,project_id,project_root,anchor,project_path,project_is_worktree,repositories_json,created_at)
+      VALUES(?,?,'p',?,?,?,1,?,?)`).run(root, root, base, base, root, JSON.stringify(repositories), new Date().toISOString());
+    const cloned = kind.endsWith("-clone");
+    if (cloned) {
+      await mkdir(checkout);
+      git(checkout, "init", "-b", "local-copy");
+    }
+    const config = {};
+    if (kind === "dependency-clone") config.ignoreRepositories = ["component"];
+    if (kind.endsWith("-layout")) config.worktreeLayout = { create: layout };
+    await writeFile(join(base, "t3.json"), JSON.stringify(config));
+    if (kind === "approved-layout") await dispatch("workspace.approveLayoutCommands", { projectId: "p", approvals: [{ kind: "create", command: layout }] });
+    thread(db, kind);
+    set(db, "threads", "thread_id", kind, { branch, worktreePath: root });
+    const result = await call(kind, { threadId: kind, clientRequestId: kind, message: "task" }, "t3_thread_send");
+    if (kind === "wrong-clone") {
+      const failure = JSON.parse(result.content[0].text);
+      assert.equal(failure.code, "thread_not_sendable");
+      assert(failure.message.includes(root));
+      records[kind] = failure.message.replace(root, "<checkout>");
+    } else {
+      assert.equal(result.isError, false, result.content[0].text);
+      records[kind] = result.structuredContent.delivery;
+    }
+    assert.equal(git(checkout, "symbolic-ref", "--short", "HEAD"), cloned ? "local-copy" : branch);
+    const saved = db.prepare("SELECT repositories_json FROM task_folders WHERE root=?").get(root);
+    assert.deepEqual(JSON.parse(saved.repositories_json), kind === "dependency-clone" ? [] : repositories);
+    assert.equal(existsSync(join(base, "layout-ran")), kind === "approved-layout");
   }
   return records;
 }

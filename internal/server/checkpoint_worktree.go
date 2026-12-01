@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 )
 
@@ -69,42 +68,9 @@ func (s *Server) prepareRewindWorktree(r *conversationRewind) error {
 		if err = s.checkTaskLocation(t); err != nil {
 			return err
 		}
-		repos := slices.Clone(t.Repositories)
-		if t.ProjectIsWorktree {
-			repos = append(repos, taskRepository{Path: t.ProjectRoot, Checkout: t.ProjectPath})
-		} else if !folderExists(t.ProjectPath) {
-			_, tracked, found, cause := s.storedFolderProject(project)
-			if cause != nil {
-				return fmt.Errorf("read task folders: %v", cause)
-			}
-			if !found {
-				return errors.New("project is missing")
-			}
-			excluded := slices.Clone(repos)
-			for _, v := range projectFolders(t.ProjectRoot, tracked) {
-				src := rawString(asObject(v), "path")
-				if folderState(src) == "git" {
-					excluded = append(excluded, taskRepository{Path: src})
-				}
-			}
-			if err = linkTaskProject(t.ProjectRoot, t.ProjectPath, t.Root, excluded); err != nil {
-				return err
-			}
-		}
-		slices.SortStableFunc(repos, func(a, b taskRepository) int { return len(a.Checkout) - len(b.Checkout) })
-		for _, repo := range repos {
-			if repo.Checkout != t.mapped(repo.Path) || !safeTaskDestination(t.Root, repo.Checkout) {
-				return errors.New("Could not verify the task folder's location.")
-			}
-			if folderExists(filepath.Join(repo.Checkout, ".git")) {
-				if !registeredTaskWorktree(s.ctx, repo.Path, repo.Checkout) {
-					return fmt.Errorf("%s holds a checkout that is not a worktree of %s. Move it away to restore the thread's worktree.", repo.Checkout, repo.Path)
-				}
-			} else if err = recreateCheckout(s.ctx, repo.Path, repo.Checkout, branch, modules); err != nil {
-				return err
-			}
-		}
-		return nil
+		return s.restoreTaskCheckouts(s.ctx, t, func(repo taskRepository) error {
+			return recreateCheckout(s.ctx, repo.Path, repo.Checkout, branch, modules)
+		})
 	}
 	if folderExists(filepath.Join(work, ".git")) || !s.managedRestorePath(settings, work) {
 		return nil
