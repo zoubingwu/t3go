@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -99,9 +100,12 @@ func (s *Server) startSettlementScript(id string) error {
 	return nil
 }
 
+var setupTerminalControl = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[ -/]*[0-~]|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]`)
 var scriptExitCode = regexp.MustCompile(`^-?[0-9]+`)
 
 type scriptMonitor struct {
+	setup                             *worktreeSetup
+	echoed                            []string
 	token                             string
 	ready, busy, closed, done, prompt bool
 	exit                              int
@@ -127,6 +131,12 @@ func (w *scriptMonitor) event(kind string, p object) {
 				suffix = scriptExitCode.FindString(suffix)
 				if n, err := strconv.Atoi(suffix); err == nil {
 					w.exit, w.done = n, true
+				}
+			} else if w.setup != nil && !w.done {
+				clean := strings.TrimRight(setupTerminalControl.ReplaceAllString(line, ""), jsWhitespace)
+				echo := slices.ContainsFunc(w.echoed, func(s string) bool { return s != "" && strings.HasSuffix(clean, s) })
+				if clean != "" && !echo {
+					w.setup.appendLine(utf16Prefix(clean, 400))
 				}
 			}
 		}
@@ -160,7 +170,7 @@ func (s *Server) startPullSetup(ctx context.Context, thread, root, path string) 
 	}
 	script, err := s.worktreeSetupScript(projects[0])
 	if err == nil && script != nil {
-		_ = s.launchProjectScript(thread, root, path, script, true, nil)
+		_ = s.launchProjectScript(thread, root, path, script, true, nil, nil)
 	}
 }
 
@@ -195,7 +205,7 @@ func (s *Server) runRestoredSetup(ctx context.Context, thread object, restored *
 	if err != nil {
 		return err
 	}
-	err = s.launchProjectScript(id, rawString(restored.project, "workspaceRoot"), restored.path, script, true, done)
+	err = s.launchProjectScript(id, rawString(restored.project, "workspaceRoot"), restored.path, script, true, done, nil)
 	release()
 	if err != nil {
 		return err
@@ -216,9 +226,9 @@ func (s *Server) runRestoredSetup(ctx context.Context, thread object, restored *
 }
 
 func (s *Server) launchSettlementScript(thread, root, path string, script object) error {
-	return s.launchProjectScript(thread, root, path, script, false, nil)
+	return s.launchProjectScript(thread, root, path, script, false, nil, nil)
 }
-func (s *Server) launchProjectScript(thread, root, path string, script object, setup bool, completion chan<- error) error {
+func (s *Server) launchProjectScript(thread, root, path string, script object, setup bool, completion chan<- error, tracker *worktreeSetup) error {
 	m := s.terminals
 	key := terminalKey{thread, "setup-" + rawString(script, "id")}
 	if !setup {
@@ -244,7 +254,12 @@ func (s *Server) launchProjectScript(thread, root, path string, script object, s
 		m.closeIdleShells(thread, key.id, false)
 		return errors.New("Project script completion is not supported in cmd.exe. Install PowerShell and retry.")
 	}
-	w := &scriptMonitor{token: "__T3_SETUP_DONE___" + strings.ReplaceAll(uuid.NewString(), "-", "") + ":", wake: make(chan struct{}, 1), activity: time.Now()}
+	w := &scriptMonitor{setup: tracker, token: "__T3_SETUP_DONE___" + strings.ReplaceAll(uuid.NewString(), "-", "") + ":", wake: make(chan struct{}, 1), activity: time.Now()}
+	cmd := rawString(script, "command")
+	if !setup || completion != nil {
+		cmd = projectScriptCommand(shell, cmd, w.token)
+		w.echoed = strings.Split(cmd, "\r")
+	}
 	t.script = w
 	m.mu.Unlock()
 	s.jobs.Go(func() {
@@ -263,10 +278,6 @@ func (s *Server) launchProjectScript(thread, root, path string, script object, s
 		if shell == "cmd" && !setup {
 			m.closeIdleShells(thread, key.id, false)
 			return
-		}
-		cmd := rawString(script, "command")
-		if !setup || completion != nil {
-			cmd = projectScriptCommand(shell, cmd, w.token)
 		}
 		written := false
 		var finished time.Time

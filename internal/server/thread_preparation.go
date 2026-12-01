@@ -214,6 +214,9 @@ func (t *turn) recordPreparation(command, stage string, failure error) error {
 	case "checkout":
 		cmd, kind = command+":progress:worktree", "prepared-run.progress"
 		it["title"] = "Preparing worktree"
+	case "setup":
+		cmd, kind = command+":progress:setup", "prepared-run.progress"
+		it["title"] = "Starting setup script"
 	case "ready":
 		cmd, kind = command+":release", "prepared-run.release"
 		p.node["checkpointScopeId"] = "checkpoint-scope:thread:" + launchIDPart(str(t.thread, "id")) + ":name:root"
@@ -227,7 +230,7 @@ func (t *turn) recordPreparation(command, stage string, failure error) error {
 		it["status"], it["title"], it["exitCode"], it["completedAt"] = "completed", "Workspace ready", 0, ts
 	case "failed":
 		cmd, kind = command+":fail", "prepared-run.fail"
-		msg := "Workspace preparation failed during provision worktree: " + taskErrorDetail(failure)
+		msg := taskErrorDetail(failure)
 		it["status"], it["title"], it["output"], it["exitCode"], it["completedAt"] = "failed", "Workspace preparation failed", msg, 1, ts
 		if err = p.setExecution(tx, cmd, "failed"); err != nil {
 			return err

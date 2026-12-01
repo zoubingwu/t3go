@@ -413,9 +413,12 @@ func (s *Server) dispatchThreadTx(tx *sql.Tx, cmd object) (object, error) {
 			t["archivedAt"] = nil
 		case "thread.metadata.update":
 			for k := range cmd {
-				if !slices.Contains([]string{"commandId", "threadId", "type", "title", "branch", "worktreePath", "expectedEmpty"}, k) {
+				if !slices.Contains([]string{"commandId", "threadId", "type", "title", "branch", "worktreePath", "expectedEmpty", "expectedWorktreePath"}, k) {
 					return nil, fmt.Errorf("unsupported thread metadata field %q", k)
 				}
+			}
+			if path, ok := cmd["expectedWorktreePath"]; ok && path != t["worktreePath"] {
+				return nil, fmt.Errorf("Thread %s worktree changed before the metadata update could be applied.", id)
 			}
 			if cmd["expectedEmpty"] == true {
 				var busy bool

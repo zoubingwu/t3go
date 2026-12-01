@@ -18,6 +18,9 @@ type launchWorkspace struct {
 	project, title, root, command, thread string
 	strategy                              object
 	files                                 *attachmentClaim
+	setup                                 *worktreeSetup
+	createdPath, createdBranch            string
+	createdPlan                           *taskPlan
 }
 
 func (w launchWorkspace) refuse(tag, msg string) error {
@@ -138,7 +141,7 @@ func (w launchWorkspace) branchName(settings object) string {
 	return name
 }
 
-func (w launchWorkspace) provision(ctx context.Context) (string, error) {
+func (w *launchWorkspace) provision(ctx context.Context) (string, error) {
 	if w.strategy["type"] != "worktree" {
 		branch := w.strategy["branch"]
 		if branch == nil && w.strategy["type"] == "root" {
@@ -165,11 +168,18 @@ func (w launchWorkspace) provision(ctx context.Context) (string, error) {
 	base := rawString(w.strategy, "baseRef")
 	r := gitInput{cwd: w.root, newRef: name, name: base, baseRef: base}
 	origin := w.strategy["startFromOrigin"] == true
+	fetch := origin && (p == nil || p.ProjectIsWorktree) && primaryWorktreeRemote(ctx, w.root) != ""
+	if fetch {
+		w.setup.stage("fetch", "running", nil)
+	} else {
+		w.setup.stage("fetch", "skipped", nil)
+	}
 	if p == nil || p.ProjectIsWorktree {
-		if origin {
+		if fetch {
 			if sha, ref, ok := w.remoteBase(ctx, base); ok {
 				r.name, r.baseRef = sha, ref
 			}
+			w.setup.stage("fetch", "done", nil)
 		}
 		if r.name == base && !taskHasCommit(ctx, w.root, base) && base != "-" && !strings.HasPrefix(base, ":") {
 			remote := primaryWorktreeRemote(ctx, w.root)
@@ -185,6 +195,10 @@ func (w launchWorkspace) provision(ctx context.Context) (string, error) {
 			}
 		}
 	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	w.setup.stage("checkout", "running", nil)
 	var result object
 	if p != nil {
 		result, err = w.s.createPlannedWorktree(ctx, p, r, true, settings, origin, base)
@@ -200,14 +214,13 @@ func (w launchWorkspace) provision(ctx context.Context) (string, error) {
 	}
 	tree := asObject(result["worktree"])
 	path := rawString(tree, "path")
+	w.createdPath, w.createdBranch, w.createdPlan = path, rawString(tree, "refName"), p
+	w.setup.checkout(path, tree["refName"])
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	_, err = w.s.dispatch(object{"type": "thread.metadata.update", "threadId": w.thread, "commandId": w.command + ":workspace", "branch": tree["refName"], "worktreePath": path})
 	if err != nil {
-		cleanup := context.WithoutCancel(ctx)
-		if p != nil {
-			_ = w.s.clearTaskFolder(cleanup, &p.taskCheckout, false, true, true, rawString(tree, "refName"))
-		} else {
-			_ = removeGitWorktree(cleanup, w.root, path, false)
-		}
 		return "", err
 	}
 	return path, nil
@@ -217,8 +230,178 @@ func (w launchWorkspace) start() {
 	w.s.jobs.Add(1)
 	go func() {
 		defer w.s.jobs.Done()
-		if _, err := w.provision(w.s.ctx); err != nil {
+		if _, err := w.prepare(w.s.ctx, nil); err != nil {
 			fmt.Fprintln(os.Stderr, "Preparing thread worktree:", taskErrorDetail(err))
 		}
 	}()
+}
+
+func (w launchWorkspace) prepare(ctx context.Context, t *turn) (path string, err error) {
+	ctx, track := w.beginSetup(ctx)
+	w.setup = track
+	if track != nil {
+		stop := track.cancel
+		defer stop()
+		defer close(track.done)
+	}
+	step := "provision worktree"
+	recorded := false
+	defer func() {
+		if err == nil {
+			return
+		}
+		if ctx.Err() != nil {
+			err = errors.New("Workspace preparation failed: Worktree setup cancelled.")
+			track.finish("cancelled", nil)
+		} else {
+			err = fmt.Errorf("Workspace preparation failed during %s: %s", step, taskErrorDetail(err))
+			track.finish("failed", setupText(err.Error(), 1000))
+		}
+		if w.createdPath != "" && (!recorded || ctx.Err() != nil) {
+			w.rollback(context.WithoutCancel(ctx), recorded)
+		}
+	}()
+	if t != nil && track != nil {
+		if err = t.recordPreparation(w.command, "checkout", nil); err != nil {
+			return "", err
+		}
+	}
+	path, err = w.provision(ctx)
+	if err != nil {
+		return "", err
+	}
+	recorded = true
+	hasWorktree := track != nil || w.strategy["worktreePath"] != nil
+	if t != nil && hasWorktree {
+		if err = t.recordPreparation(w.command, "setup", nil); err != nil {
+			return "", err
+		}
+	}
+	step = "run setup script"
+	track.stage("setup-script", "running", nil)
+	var async <-chan error
+	if hasWorktree {
+		async, err = w.setupScript(ctx, path)
+		if err != nil {
+			return "", err
+		}
+	}
+	step = "release run"
+	if err = track.releaseAgent(ctx); err != nil {
+		return "", err
+	}
+	track.stage("agent", "running", nil)
+	if t != nil {
+		if err = t.recordPreparation(w.command, "ready", nil); err != nil {
+			return "", err
+		}
+	}
+	track.stage("agent", "done", nil)
+	if async != nil {
+		w.s.jobs.Go(func() {
+			select {
+			case e := <-async:
+				scriptStageResult(track, e)
+				track.finish("done", nil)
+			case <-w.s.ctx.Done():
+			}
+		})
+	} else {
+		track.finish("done", nil)
+	}
+	return path, nil
+}
+
+func scriptStageResult(track *worktreeSetup, err error) error {
+	if err == nil {
+		track.stage("setup-script", "done", "exited with 0")
+		return nil
+	}
+	message, _, _ := strings.Cut(err.Error(), " in '")
+	detail := strings.TrimPrefix(message, "Setup script ")
+	track.stage("setup-script", "failed", setupText(detail, 200))
+	return errors.New(message + ".")
+}
+
+func (w launchWorkspace) setupScript(ctx context.Context, path string) (<-chan error, error) {
+	thread, err := threadRow(w.s.exportReaders, w.thread)
+	if err != nil {
+		return nil, err
+	}
+	if origin := asObject(thread["linkOrigin"]); origin != nil && origin["access"] != "full-access" {
+		w.setup.stage("setup-script", "skipped", nil)
+		return nil, nil
+	}
+	projects, err := objects(w.s.exportReaders, "SELECT "+projectFields+" FROM projection_projects WHERE project_id=? AND deleted_at IS NULL", w.project)
+	if err != nil {
+		return nil, err
+	}
+	var script object
+	if len(projects) > 0 {
+		script, err = w.s.worktreeSetupScript(projects[0])
+		if err != nil {
+			return nil, err
+		}
+	}
+	if script == nil {
+		w.setup.stage("setup-script", "skipped", nil)
+		return nil, nil
+	}
+	id := "setup-" + rawString(script, "id")
+	done := make(chan error, 1)
+	if err := w.s.launchProjectScript(w.thread, w.root, path, script, true, done, w.setup); err != nil {
+		return nil, err
+	}
+	w.setup.update(func() {
+		w.setup.view["setupScript"] = object{"terminalId": id, "name": script["name"], "command": script["command"]}
+	})
+	if script["async"] != false {
+		return done, nil
+	}
+	select {
+	case err := <-done:
+		return nil, scriptStageResult(w.setup, err)
+	case <-ctx.Done():
+		m := w.s.terminals
+		m.mu.Lock()
+		m.closeTerm(terminalKey{w.thread, id}, true)
+		m.mu.Unlock()
+		return nil, ctx.Err()
+	}
+}
+
+func (w launchWorkspace) rollback(ctx context.Context, recorded bool) {
+	root := w.createdPath
+	if w.createdPlan != nil {
+		root = w.createdPlan.Root
+	}
+	bindings, err := w.s.exportReaders.QueryContext(ctx, "SELECT json_extract(payload_json,'$.worktreePath') FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL AND thread_id!=? AND json_extract(payload_json,'$.worktreePath') IS NOT NULL", w.thread)
+	if err != nil {
+		return
+	}
+	defer bindings.Close()
+	root = realOrClean(root)
+	for bindings.Next() {
+		var path string
+		if err := bindings.Scan(&path); err != nil || inDirectory(root, realOrClean(path)) {
+			return
+		}
+	}
+	if bindings.Err() != nil {
+		return
+	}
+	if w.createdPlan != nil {
+		err = w.s.clearTaskFolder(ctx, &w.createdPlan.taskCheckout, true, true, true, w.createdBranch)
+	} else {
+		err = removeGitWorktree(ctx, w.root, w.createdPath, true)
+		if err == nil {
+			gitRun(ctx, w.root, 10*time.Second, "branch", "-D", "--", w.createdBranch)
+		}
+	}
+	if err == nil && recorded {
+		_, err = w.s.dispatch(object{"type": "thread.metadata.update", "commandId": w.command + ":cancel-workspace", "threadId": w.thread, "expectedWorktreePath": w.createdPath, "branch": nil, "worktreePath": nil})
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Clean up thread worktree:", err)
+	}
 }

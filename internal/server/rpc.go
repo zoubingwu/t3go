@@ -373,9 +373,9 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 						c.fail(f.ID, object{"_tag": "Die", "defect": e.Error()})
 						continue
 					}
-				case "projects.createNew", "projects.createFromThread", "orchestration.getThreadFamily", "orchestration.getWorktreeThreadIds":
+				case "projects.createNew", "projects.createFromThread", "orchestration.getThreadFamily", "orchestration.getWorktreeThreadIds", "subscribeWorktreeSetup", "worktreeSetup.cancel":
 					key, limit := "name", 200
-					if f.Tag == "projects.createFromThread" || f.Tag == "orchestration.getThreadFamily" {
+					if f.Tag == "projects.createFromThread" || f.Tag == "orchestration.getThreadFamily" || f.Tag == "subscribeWorktreeSetup" || f.Tag == "worktreeSetup.cancel" {
 						key, limit = "threadId", 0
 					} else if f.Tag == "orchestration.getWorktreeThreadIds" {
 						key, limit = "worktreePath", 0
@@ -455,6 +455,10 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					topic = "pull-refreshes"
 				case "pullRequests.subscribeLinkedThreadRefreshes":
 					topic = "linked-thread-refreshes"
+				case "worktreeSetup.cancel":
+					topic = "unary"
+				case "subscribeWorktreeSetup":
+					topic = "worktree-setup"
 				case "subscribeProjectClones":
 					topic = "project-clones"
 				case "subscribeVcsStatus":
@@ -483,7 +487,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					entry := &liveSubscription{stop: stop}
 					if topic == "access" || topic == "pull-refreshes" || topic == "linked-thread-refreshes" {
 						entry.acks = make(chan struct{}, 1)
-					} else if topic == "peer-thread" || topic == "project-clones" || topic == "thread-find" || topic == "database-storage" || topic == "terminal" || topic == "git-branch" || topic == "git-status" || topic == "config" || topic == "shell" || strings.HasPrefix(topic, "thread/") {
+					} else if topic == "worktree-setup" || topic == "peer-thread" || topic == "project-clones" || topic == "thread-find" || topic == "database-storage" || topic == "terminal" || topic == "git-branch" || topic == "git-status" || topic == "config" || topic == "shell" || strings.HasPrefix(topic, "thread/") {
 						entry.acks = make(chan struct{}, 8)
 					}
 					id := string(f.ID)
@@ -495,7 +499,9 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 							c.unary(sub, f)
 							return
 						}
-						if topic == "peer-thread" {
+						if topic == "worktree-setup" {
+							c.streamWorktreeSetup(sub, f, entry.acks)
+						} else if topic == "peer-thread" {
 							c.streamPeerThread(sub, f, entry.acks)
 						} else if topic == "thread-find" {
 							c.streamThreadFind(sub, f, entry.acks)
@@ -584,7 +590,7 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 				scope = "filesystem:read"
 			}
 		}
-	case "assets.persistChatAttachments", "attachments.createUploadUrl", "attachments.delete", "projects.ensureScratch", "projects.createNew", "projects.createFromThread", "projects.mutate", "orchestration.dispatchCommand", "orchestration.launchThread":
+	case "worktreeSetup.cancel", "assets.persistChatAttachments", "attachments.createUploadUrl", "attachments.delete", "projects.ensureScratch", "projects.createNew", "projects.createFromThread", "projects.mutate", "orchestration.dispatchCommand", "orchestration.launchThread":
 		scope = "orchestration:operate"
 	case "sourceControl.signInStart", "sourceControl.signInWait", "sourceControl.signInCancel", "server.upsertKeybinding", "server.removeKeybinding":
 		scope = "settings:write"
@@ -752,6 +758,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		v, e = c.findThread(ctx, f.Payload, nil)
 	case "orchestration.searchThreads":
 		v, e = c.searchThreads(ctx, f.Payload)
+	case "worktreeSetup.cancel":
+		v, e = c.cancelSetup(ctx, rawString(f.Payload, "threadId"))
 	case "orchestration.getWorkflowScript":
 		v, e = readWorkflowScript(rawString(f.Payload, "scriptPath"))
 	case "orchestration.getThreadFamily", "orchestration.getWorktreeThreadIds":

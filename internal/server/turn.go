@@ -495,21 +495,13 @@ func (s *Server) startTurn(t *turn, input string, prep *launchWorkspace) {
 		}()
 		var err error
 		if prep != nil {
-			if prep.strategy["type"] == "worktree" {
-				err = t.recordPreparation(prep.command, "checkout", nil)
-			}
-			if err == nil {
-				t.cwd, err = prep.provision(ctx)
-			}
+			t.cwd, err = prep.prepare(ctx, t)
 			if err != nil && ctx.Err() == nil {
 				if e := t.recordPreparation(prep.command, "failed", err); e == nil {
 					return
 				} else {
 					fmt.Fprintln(os.Stderr, "persist preparation failure:", e)
 				}
-			}
-			if err == nil {
-				err = t.recordPreparation(prep.command, "ready", nil)
 			}
 		}
 		if err == nil {

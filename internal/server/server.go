@@ -85,6 +85,7 @@ type Server struct {
 	captureLocks        workspaceCaptureLocks
 	captureSlots        chan struct{}
 	worktreeLeases      workspaceCaptureLocks
+	setups              setupRegistry
 	recreatedWorktrees  sync.Map // thread ID -> *restoredWorktree awaiting setup
 	reservations        workspaceReservations
 	checkpointStates    sync.Map // scope ID -> repositoryBaseline, protected by the workspace lock
