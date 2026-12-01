@@ -149,7 +149,7 @@ func (c *Client) Call(method string, p Object) (Object, error) {
 			continue
 		}
 		if f.Error != nil {
-			return nil, fmt.Errorf("%s: %s", method, f.Error.Message)
+			return nil, &RequestError{Code: f.Error.Code, Message: method + ": " + f.Error.Message}
 		}
 		return f.Result, nil
 	}

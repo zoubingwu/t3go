@@ -733,6 +733,16 @@ func (t *turn) executeSession(ctx context.Context, input string, started func())
 	if e != nil {
 		return "", false, e
 	}
+	if t.native != "" {
+		var uncertain bool
+		err := t.s.exportReaders.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_context_handoffs WHERE thread_id=? AND to_provider_thread_id=? AND json_extract(payload_json,'$.delivery.status')='pending' AND json_extract(payload_json,'$.delivery.nativeThreadId')=?)`, t.thread["id"], t.run["providerThreadId"], t.native).Scan(&uncertain)
+		if err != nil {
+			return "", false, err
+		}
+		if uncertain {
+			t.native = ""
+		}
+	}
 	method := "thread/start"
 	p := object{"cwd": t.cwd, "model": t.selection["model"]}
 	if t.native != "" {
@@ -772,6 +782,7 @@ func (t *turn) executeSession(ctx context.Context, input string, started func())
 	for {
 		problem := t.executeAttempt(ctx, client, native, maps.Clone(params), input, started, retired)
 		previous := rawString(asObject(t.providerTurn["nativeTurnRef"]), "nativeId")
+		previousThread := t.run["providerThreadId"]
 		next, again, err := t.takeRestart(problem)
 		if err != nil {
 			return "", false, err
@@ -780,6 +791,13 @@ func (t *turn) executeSession(ctx context.Context, input string, started func())
 			return "", false, problem
 		}
 		if rawString(t.selection, "instanceId") != instance {
+			if previousThread != t.run["providerThreadId"] {
+				client.Event = nil
+				_, err := client.Call("thread/unsubscribe", object{"threadId": native})
+				if err != nil {
+					return "", false, err
+				}
+			}
 			return next, true, nil
 		}
 		retired[previous] = true
@@ -796,6 +814,13 @@ func (t *turn) executeAttempt(ctx context.Context, client *codex.Client, native 
 	params["cwd"] = t.cwd
 	params["model"] = t.selection["model"]
 	prompt := withMessageSender(t.messageOrigin, projectMessageContext(input, t.messageContext))
+	delivery, e := t.deliverHistory(client, native, prompt, handoffSlashCommand(input))
+	if e != nil {
+		return e
+	}
+	if delivery != nil {
+		prompt = delivery.inline + "\n\nUser message:\n" + prompt
+	}
 	params["input"], e = t.s.codexInput(outputPrompt(prompt, t.run["outputSchema"]), t.attachments)
 	if e != nil {
 		return e
@@ -918,6 +943,11 @@ func (t *turn) executeAttempt(ctx context.Context, client *codex.Client, native 
 	reply, e := client.Call("turn/start", params)
 	if e != nil {
 		return e
+	}
+	if delivery != nil {
+		if err := t.saveHandoffDelivery(delivery, native, "inline"); err != nil {
+			return err
+		}
 	}
 	if e = accept(asObject(reply["turn"])); e != nil {
 		return e

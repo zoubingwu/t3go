@@ -8,7 +8,10 @@ import (
 )
 
 // RequestError is a negative JSON-RPC reply from the running app-server.
-type RequestError struct{ Message string }
+type RequestError struct {
+	Message string
+	Code    int
+}
 
 func (e *RequestError) Error() string { return e.Message }
 
@@ -46,7 +49,7 @@ func (c *Client) controlReply(f Frame) {
 	if reply != nil {
 		var err error
 		if f.Error != nil {
-			err = &RequestError{Message: f.Error.Message}
+			err = &RequestError{Message: f.Error.Message, Code: f.Error.Code}
 		}
 		reply <- err
 	}

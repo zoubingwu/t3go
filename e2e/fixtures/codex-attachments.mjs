@@ -34,6 +34,10 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     JSON.stringify([method, process.env.T3GO_FIXTURE_PARAMS ? params : method === "turn/start" ? params.input : null]) + "\n",
   );
   if (id === undefined) continue;
+  if (method === "thread/inject_items" && process.env.T3GO_FIXTURE_NO_INJECT) {
+    emit({ id, error: { code: -32601, message: "unsupported method" } });
+    continue;
+  }
   let result = {};
   const status = { type: "idle" },
     turn = { id: randomUUID(), items: [], status: "inProgress", error: null };

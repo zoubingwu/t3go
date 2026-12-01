@@ -120,6 +120,8 @@ func (v threadChange) project(tx *sql.Tx, c sidebarCommand) error {
 		err = storeProviderThread(tx, p)
 	case "provider-turn.updated":
 		err = storeProviderTurn(tx, c.thread, p)
+	case "context-handoff.updated":
+		_, err = tx.Exec(`INSERT INTO orchestration_v2_projection_context_handoffs(context_handoff_id,thread_id,target_run_id,to_provider_thread_id,strategy,status,updated_at,payload_json) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(context_handoff_id) DO UPDATE SET status=excluded.status,updated_at=excluded.updated_at,payload_json=excluded.payload_json`, id, p["threadId"], p["targetRunId"], p["toProviderThreadId"], p["strategy"], p["status"], p["updatedAt"], raw)
 	case "context-transfer.created":
 		_, err = tx.Exec(`INSERT INTO orchestration_v2_projection_context_transfers(context_transfer_id,source_thread_id,target_thread_id,target_run_id,type,status,source_provider,target_provider,source_provider_instance_id,target_provider_instance_id,updated_at,payload_json)
  VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, id, p["sourceThreadId"], p["targetThreadId"], p["targetRunId"], p["type"], p["status"], p["sourceProviderInstanceId"], p["targetProviderInstanceId"], p["sourceProviderInstanceId"], p["targetProviderInstanceId"], p["updatedAt"], raw)

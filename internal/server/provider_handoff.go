@@ -1,0 +1,172 @@
+package server
+
+import (
+	"database/sql"
+	"fmt"
+	"slices"
+
+	"github.com/google/uuid"
+)
+
+type providerHandoff struct{ provider, record, transfer, item object }
+
+func handoffBoundary(tx *sql.Tx, thread string) (int, error) {
+	var boundary int
+	err := tx.QueryRow(`SELECT coalesce(max(r.ordinal),0) FROM orchestration_v2_projection_runs r WHERE r.thread_id=? AND json_extract(r.payload_json,'$.freshContext')=1 AND r.status!='queued'
+ AND NOT (r.status='cancelled' AND json_extract(r.payload_json,'$.startedAt') IS NULL AND json_extract(r.payload_json,'$.restartContinuationOfRunId') IS NULL)
+ AND coalesce((SELECT json_type(i.payload_json,'$.scheduledTaskId') IS NOT NULL FROM orchestration_v2_projection_turn_items i WHERE i.thread_id=r.thread_id AND i.type='user_message' AND i.run_id=r.run_id ORDER BY i.ordinal LIMIT 1),
+ (SELECT json_type(i.payload_json,'$.scheduledTaskId') IS NOT NULL FROM orchestration_v2_projection_turn_items i WHERE i.thread_id=r.thread_id AND i.type='user_message' AND json_extract(i.payload_json,'$.messageId')=json_extract(r.payload_json,'$.userMessageId') ORDER BY i.ordinal LIMIT 1),0)=0`, thread).Scan(&boundary)
+	return boundary, err
+}
+
+func prepareProviderHandoff(tx *sql.Tx, thread string, run, model, previous, turn, msg object, attempt int, ts string) (*providerHandoff, error) {
+	boundary, err := handoffBoundary(tx, thread)
+	if err != nil {
+		return nil, err
+	}
+	to := rawString(model, "instanceId")
+	roots, err := storedObjects(tx, "OrchestrationV2ProviderThreadJson", `SELECT payload_json FROM orchestration_v2_projection_provider_threads WHERE thread_id=? AND provider_instance_id=? AND owner_node_id IS NULL AND provider_thread_id!=? AND (?=0 OR first_run_ordinal>=?) ORDER BY coalesce(last_run_ordinal,0) DESC,updated_at DESC,provider_thread_id LIMIT 1`, thread, to, previous["id"], boundary, boundary)
+	if err != nil {
+		return nil, err
+	}
+	var provider object
+	if len(roots) > 0 {
+		provider = roots[0]
+	} else {
+		id := "provider-thread:provider:codex:native-thread:" + launchIDPart(fmt.Sprintf("pending:%s:attempt:%d", run["id"], attempt))
+		provider = object{
+			"id":                        id,
+			"driver":                    "codex",
+			"providerInstanceId":        to,
+			"appThreadId":               thread,
+			"ownerNodeId":               nil,
+			"nativeThreadRef":           nil,
+			"nativeConversationHeadRef": nil,
+			"status":                    "not_loaded",
+			"firstRunOrdinal":           run["ordinal"],
+			"forkedFrom":                nil,
+			"createdAt":                 ts,
+		}
+	}
+	if provider["providerSessionId"] == nil {
+		provider["providerSessionId"] = codexSessionID(to)
+	}
+	provider["lastRunOrdinal"], provider["updatedAt"] = run["ordinal"], ts
+	items, err := storedObjects(tx, "OrchestrationV2TurnItemJson", `SELECT i.payload_json FROM orchestration_v2_projection_turn_items i WHERE i.thread_id=?1 AND (?2=0 OR i.run_id IN (SELECT run_id FROM orchestration_v2_projection_runs WHERE thread_id=?1 AND ordinal>=?2)) ORDER BY i.ordinal,i.turn_item_id`, thread, boundary)
+	if err != nil {
+		return nil, err
+	}
+	runs, err := storedObjects(tx, "OrchestrationV2RunJson", taskRunsSQL, thread)
+	if err != nil {
+		return nil, err
+	}
+	statuses := map[any]any{}
+	instances := []string{}
+	selections := []object{}
+	selectionIndex := map[[2]string]int{}
+	for _, r := range runs {
+		statuses[r["id"]] = r["status"]
+		if queueNumber(r, "ordinal") < float64(max(1, boundary)) || queueNumber(r, "ordinal") > queueNumber(run, "ordinal") {
+			continue
+		}
+		id := rawString(r, "providerInstanceId")
+		if !slices.Contains(instances, id) {
+			instances = append(instances, id)
+		}
+		m := asObject(r["modelSelection"])
+		key := [2]string{rawString(m, "instanceId"), rawString(m, "model")}
+		if i, ok := selectionIndex[key]; ok {
+			selections[i] = m
+		} else {
+			selectionIndex[key] = len(selections)
+			selections = append(selections, m)
+		}
+	}
+	messages := []object{}
+	for _, item := range items {
+		if m := historicalItem(item); m != nil {
+			if status := statuses[m["runId"]]; status != nil {
+				m["runStatus"] = status
+			}
+			messages = append(messages, m)
+		}
+	}
+	first, last := "none", "none"
+	if len(items) > 0 {
+		first, last = rawString(items[0], "id"), rawString(items[len(items)-1], "id")
+	}
+	coverage := fmt.Sprintf("Provider context handoff. Thread: %s. Covered app runs: %d-%v.\nSource item range: %s through %s.\nRecover an omitted item only when the request needs it, with t3_thread_read({threadId:\"%s\",view:\"activity\",itemId:\"<omitted item ID>\",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Items included below need no read. Run/item IDs identify historical activity; no foreign tool calls are replayed.", thread, max(1, boundary), run["ordinal"], first, last, thread)
+	selected := selectHistory(messages, coverage, nil, 0, handoffTokenCap())
+	from := rawString(previous, "providerInstanceId")
+	part := launchIDPart(thread)
+	hid := "context-handoff:thread:" + part + ":from-provider-instance:" + launchIDPart(from) + ":to-provider-instance:" + launchIDPart(to) + ":" + uuid.NewString()
+	tid := "context-transfer:type:provider_handoff:source-thread:" + part + ":target-thread:" + part + ":" + uuid.NewString()
+	provider["handoffIds"] = append(arrayField(provider, "handoffIds"), hid)
+	h := object{
+		"id":                          hid,
+		"transferId":                  tid,
+		"threadId":                    thread,
+		"targetRunId":                 run["id"],
+		"fromProviderThreadIds":       []any{previous["id"]},
+		"toProviderThreadId":          provider["id"],
+		"coveredRunOrdinals":          object{"from": max(1, boundary), "to": run["ordinal"]},
+		"strategy":                    "full_thread_summary",
+		"status":                      "ready",
+		"summaryMessageId":            nil,
+		"summaryText":                 selected.summary(),
+		"history":                     object{"messages": selected.messages, "coverage": coverage, "omittedItems": len(selected.omitted), "omittedItemIds": selected.omitted},
+		"createdByProviderInstanceId": nil,
+		"createdAt":                   ts,
+		"updatedAt":                   ts,
+	}
+	point := object{"threadId": thread, "runId": run["id"]}
+	for k, v := range (object{"checkpointId": run["checkpointId"], "providerThreadRef": previous["nativeThreadRef"], "providerTurnRef": turn["nativeTurnRef"]}) {
+		if v != nil {
+			point[k] = v
+		}
+	}
+	transfer := object{
+		"id":                       tid,
+		"type":                     "provider_handoff",
+		"sourceThreadId":           thread,
+		"targetThreadId":           thread,
+		"sourcePoint":              point,
+		"basePoint":                nil,
+		"sourceProviderInstanceId": from,
+		"targetProviderInstanceId": to,
+		"targetRunId":              run["id"],
+		"status":                   "consumed",
+		"resolution":               object{"strategy": "portable_context", "contextHandoffId": hid},
+		"createdBy":                msg["createdBy"],
+		"error":                    nil,
+		"createdAt":                ts,
+		"updatedAt":                ts,
+		"consumedAt":               ts,
+	}
+	item := object{
+		"id":                      "turn-item:run:" + launchIDPart(rawString(run, "id")) + ":signal:" + launchIDPart("context-handoff:"+hid),
+		"threadId":                thread,
+		"runId":                   run["id"],
+		"nodeId":                  run["rootNodeId"],
+		"providerThreadId":        provider["id"],
+		"providerTurnId":          nil,
+		"nativeItemRef":           nil,
+		"parentItemId":            nil,
+		"status":                  "completed",
+		"title":                   "Provider handoff",
+		"startedAt":               ts,
+		"updatedAt":               ts,
+		"completedAt":             ts,
+		"type":                    "handoff",
+		"contextHandoffId":        hid,
+		"fromProviderThreadIds":   h["fromProviderThreadIds"],
+		"toProviderThreadId":      provider["id"],
+		"fromProviderInstanceIds": instances,
+		"toProviderInstanceId":    to,
+		"fromModelSelections":     selections,
+		"toModel":                 model["model"],
+		"strategy":                h["strategy"],
+		"summary":                 h["summaryText"],
+	}
+	return &providerHandoff{provider, h, transfer, item}, nil
+}

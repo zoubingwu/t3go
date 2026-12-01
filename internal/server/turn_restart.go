@@ -35,6 +35,8 @@ func (c sidebarCommand) restartChanges(tx *sql.Tx, changes []threadChange, threa
 	run["activeAttemptId"], run["rootNodeId"] = "run-attempt:"+key, "node:"+key+":root"
 	run["status"], run["modelSelection"], run["userMessageId"] = "starting", model, msg["id"]
 	var replacement string
+	var handoff *providerHandoff
+	nextProvider := provider
 	if model["instanceId"] != old["providerInstanceId"] {
 		settings, err := readSettingsData(c.steer.server.settingsPath())
 		if err != nil {
@@ -45,10 +47,21 @@ func (c sidebarCommand) restartChanges(tx *sql.Tx, changes []threadChange, threa
 		if !projectProviderEnabled(settings, rawString(thread, "projectId"), id) {
 			return nil, c.selectionRefusal("The target provider instance is unavailable.")
 		}
-		if from.driver != "codex" || to.driver != from.driver || to.key != from.key || provider["nativeThreadRef"] == nil {
-			return nil, errors.New("a context handoff is required to restart this provider")
+		if from.driver != "codex" || to.driver != "codex" {
+			return nil, errors.New("a context handoff to this provider driver is unavailable")
 		}
-		replacement = "provider-session:provider-instance:" + launchIDPart(id) + ":thread:" + launchIDPart(c.thread) + ":" + uuid.NewString()
+		if to.key == from.key && provider["nativeThreadRef"] != nil {
+			replacement = "provider-session:provider-instance:" + launchIDPart(id) + ":thread:" + launchIDPart(c.thread) + ":" + uuid.NewString()
+			nextProvider = maps.Clone(provider)
+			nextProvider["providerSessionId"], nextProvider["providerInstanceId"], nextProvider["status"], nextProvider["updatedAt"] = replacement, id, "not_loaded", ts
+		} else {
+			handoff, err = prepareProviderHandoff(tx, c.thread, run, model, provider, providerTurn, msg, ordinal, ts)
+			if err != nil {
+				return nil, err
+			}
+			nextProvider = handoff.provider
+			run["providerThreadId"], run["contextHandoffId"] = nextProvider["id"], handoff.record["id"]
+		}
 		run["providerInstanceId"] = id
 	}
 	next := newPendingExecution(run)
@@ -62,17 +75,19 @@ func (c sidebarCommand) restartChanges(tx *sql.Tx, changes []threadChange, threa
 		threadChange{"run-attempt.updated", ts, previous.attempt, before, nil},
 		threadChange{"node.updated", ts, previous.node, before, nil},
 	)
-	if replacement == "" {
+	if model["instanceId"] == old["providerInstanceId"] {
 		changes = steeringSelection(changes, thread, model, ts)
 	} else {
 		snapshot := maps.Clone(thread)
 		snapshot["modelSelection"], snapshot["providerInstanceId"], snapshot["updatedAt"] = model, model["instanceId"], ts
-		updated := maps.Clone(provider)
-		updated["providerSessionId"], updated["providerInstanceId"], updated["status"], updated["updatedAt"] = replacement, model["instanceId"], "not_loaded", ts
 		changes = append(changes,
 			threadChange{"thread.provider-switched", ts, snapshot, changeMeta(nil, nil, model["instanceId"], nil), snapshot},
-			threadChange{"provider-thread.updated", ts, updated, changeMeta(nil, nil, model["instanceId"], updated["driver"]), nil},
+			threadChange{"provider-thread.updated", ts, nextProvider, changeMeta(nil, nil, model["instanceId"], nextProvider["driver"]), nil},
 		)
+	}
+	if handoff != nil {
+		meta := changeMeta(run["id"], nil, run["providerInstanceId"], nil)
+		changes = append(changes, threadChange{"context-handoff.updated", ts, handoff.record, meta, nil}, threadChange{"context-transfer.created", ts, handoff.transfer, meta, nil})
 	}
 	changes = append(changes,
 		threadChange{"run.updated", ts, run, after, nil},
@@ -87,16 +102,21 @@ func (c sidebarCommand) restartChanges(tx *sql.Tx, changes []threadChange, threa
 		}
 		changes = append(changes, d.changes...)
 	}
+	if handoff != nil {
+		changes = append(changes, threadChange{"turn-item.updated", ts, handoff.item, after, nil})
+	}
 	intent := "steer"
 	if c.op == queuePromote {
 		intent = "promoted_queued_to_steer"
 	}
-	changes, err = c.appendSteeringMessage(tx, changes, run, msg, provider, nil, intent, ts)
+	changes, err = c.appendSteeringMessage(tx, changes, run, msg, nextProvider, nil, intent, ts)
 	if err != nil {
 		return nil, err
 	}
 	c.steer.effect = object{"type": "provider-turn.restart", "runId": run["id"], "providerSessionId": provider["providerSessionId"], "providerThreadId": provider["id"], "providerTurnId": providerTurn["id"], "interruptedAttemptId": old["activeAttemptId"]}
-	if replacement != "" {
+	if handoff != nil {
+		c.steer.effect["sessionTransition"] = object{"type": "detach"}
+	} else if replacement != "" {
 		c.steer.effect["sessionTransition"] = object{"type": "replace", "replacementProviderSessionId": replacement}
 		if err := annotateRestartModel(tx, c.thread, model, changes[len(changes)-1].payload); err != nil {
 			return nil, err

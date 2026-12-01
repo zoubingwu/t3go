@@ -643,7 +643,11 @@ async function named(binary, dir) {
   return live(binary, dir, "work-codex");
 }
 
-async function restartAcrossInstances(binary, dir, promote = false) {
+async function restartAcrossInstances(
+  binary,
+  dir,
+  { promote, handoff, inline } = {},
+) {
   const exe = path.join(dir, "codex");
   const gate = path.join(dir, "release");
   await writeCodexFixture(exe);
@@ -654,7 +658,7 @@ async function restartAcrossInstances(binary, dir, promote = false) {
       {
         driver: "codex",
         enabled: true,
-        config: { binaryPath: exe, homePath: "~/shared" },
+        config: { binaryPath: exe, homePath: handoff ? "~/" + id : "~/shared" },
         environment: [{ name: "T3GO_FIXTURE_LOG", value: log(id) }],
       },
     ]),
@@ -700,7 +704,7 @@ async function restartAcrossInstances(binary, dir, promote = false) {
           workspaceStrategy: { type: "root" },
           initialMessage: {
             messageId: "first",
-            text: "first prompt",
+            text: handoff && promote ? "历史".repeat(2500) : "first prompt",
             attachments: [],
           },
         });
@@ -759,8 +763,20 @@ async function restartAcrossInstances(binary, dir, promote = false) {
           "new instance resumed",
         );
         const original = frames("codex").find(([m]) => m === "turn/start")[1];
-        const resume = frames("work").find(([m]) => m === "thread/resume")[1];
-        assert.equal(resume.threadId, original.threadId);
+        const workFrames = frames("work");
+        const newTurn = workFrames.find(([m]) => m === "turn/start")[1];
+        if (handoff) {
+          assert.notEqual(newTurn.threadId, original.threadId);
+          assert.equal(
+            workFrames.find(([m]) => m === "thread/inject_items")[1].threadId,
+            newTurn.threadId,
+          );
+        } else {
+          assert.equal(
+            workFrames.find(([m]) => m === "thread/resume")[1].threadId,
+            original.threadId,
+          );
+        }
         await writeFile(gate + ".next", "done");
         await until(
           () =>
@@ -774,17 +790,23 @@ async function restartAcrossInstances(binary, dir, promote = false) {
         );
         assert.equal(effect.status, "succeeded");
         const { sessionTransition } = JSON.parse(effect.payload_json);
-        assert.equal(sessionTransition.type, "replace");
-        assert.match(
-          sessionTransition.replacementProviderSessionId,
-          /^provider-session:provider-instance:work:thread:real:[a-f0-9-]{36}$/,
-        );
-        assert.equal(
-          get(
-            "SELECT provider_session_id FROM orchestration_v2_projection_provider_threads WHERE thread_id='real'",
-          ).provider_session_id,
-          sessionTransition.replacementProviderSessionId,
-        );
+        const binding = get(
+          "SELECT provider_session_id FROM orchestration_v2_projection_provider_threads WHERE thread_id='real' AND provider_instance_id='work'",
+        ).provider_session_id;
+        if (handoff) {
+          assert.deepEqual(sessionTransition, { type: "detach" });
+          assert.equal(
+            binding,
+            "provider-session:provider-instance:work:shared",
+          );
+        } else {
+          assert.equal(sessionTransition.type, "replace");
+          assert.match(
+            sessionTransition.replacementProviderSessionId,
+            /^provider-session:provider-instance:work:thread:real:[a-f0-9-]{36}$/,
+          );
+          assert.equal(binding, sessionTransition.replacementProviderSessionId);
+        }
         const trace = (id) =>
           frames(id)
             .map(([m]) => m)
@@ -793,6 +815,7 @@ async function restartAcrossInstances(binary, dir, promote = false) {
                 "thread/start",
                 "thread/resume",
                 "thread/unsubscribe",
+                "thread/inject_items",
                 "turn/interrupt",
                 "turn/start",
               ].includes(m),
@@ -824,6 +847,8 @@ async function restartAcrossInstances(binary, dir, promote = false) {
         );
         return {
           receipt,
+          ...(handoff &&
+            handoffResults(db, workFrames, newTurn, { inline, promote })),
           originalProcess: trace("codex"),
           replacementProcess: trace("work"),
           events: events.filter((e) => !isSession(e)),
@@ -849,12 +874,73 @@ async function restartAcrossInstances(binary, dir, promote = false) {
       T3GO_FIXTURE_PARAMS: "1",
       T3GO_FIXTURE_GATE: gate,
       T3GO_FIXTURE_NEXT_GATE: gate + ".next",
+      T3GO_FIXTURE_NEXT_TEXT: "second prompt",
+      ...(promote && handoff && { T3CODE_CONTEXT_HANDOFF_TOKEN_CAP: "2400" }),
+      ...(inline && { T3GO_FIXTURE_NO_INJECT: "1" }),
     },
   );
 }
 
 async function promoteAcrossInstances(binary, dir) {
-  return restartAcrossInstances(binary, dir, true);
+  return restartAcrossInstances(binary, dir, { promote: true });
+}
+
+function handoffResults(db, frames, turn, { inline, promote }) {
+  const read = (table, where = "") =>
+    JSON.parse(
+      db
+        .prepare(
+          "SELECT payload_json FROM orchestration_v2_projection_" +
+            table +
+            " " +
+            where,
+        )
+        .get().payload_json,
+    );
+  const record = read("context_handoffs");
+  const transfer = read("context_transfers");
+  const item = read("turn_items", "WHERE type='handoff'");
+  const run = read("runs", "WHERE status='completed'");
+  assert.equal(record.id, item.contextHandoffId);
+  assert.equal(run.contextHandoffId, record.id);
+  assert.equal(record.id, transfer.resolution.contextHandoffId);
+  assert.equal(transfer.id, record.transferId);
+  assert.equal(record.delivery.status, inline ? "inline" : "injected");
+  assert.equal(record.delivery.nativeThreadId, turn.threadId);
+  if (promote)
+    assert.ok(
+      record.history.omittedItemIds.includes("turn-item:message:first"),
+    );
+  function normalize(value) {
+    return JSON.parse(
+      JSON.stringify(value, (_, v) =>
+        typeof v === "string"
+          ? v
+              .replaceAll(
+                /[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/g,
+                "UUID",
+              )
+              .replaceAll(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z/g, "TIME")
+          : v,
+      ),
+    );
+  }
+  return normalize({
+    record,
+    transfer,
+    item,
+    providerInput: turn.input,
+    historyFrames: frames.find(([m]) => m === "thread/inject_items")[1].items,
+  });
+}
+async function independentHomes(binary, dir) {
+  return restartAcrossInstances(binary, dir, { handoff: true });
+}
+async function limitedHistory(binary, dir) {
+  return restartAcrossInstances(binary, dir, { promote: true, handoff: true });
+}
+async function inlineHistory(binary, dir) {
+  return restartAcrossInstances(binary, dir, { handoff: true, inline: true });
 }
 
 const binaries = process.argv.slice(2);
@@ -865,6 +951,9 @@ for (const workflow of [
   named,
   restartAcrossInstances,
   promoteAcrossInstances,
+  independentHomes,
+  limitedHistory,
+  inlineHistory,
 ]) {
   const results = [];
   for (const binary of binaries) {
