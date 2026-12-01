@@ -34,7 +34,7 @@ func (s *Server) revokeSessions(ctx context.Context, current, target string, tar
 	var links []string
 	if targetKey != nil && (callerKey == nil || *callerKey != *targetKey) {
 		predicate, key = "proof_key_thumbprint=?", *targetKey
-		if links, err = changedIDs(ctx, tx, `UPDATE auth_pairing_links SET revoked_at=? WHERE proof_key_thumbprint=? AND consumed_at IS NULL AND revoked_at IS NULL RETURNING id`, stamp, key); err != nil {
+		if links, err = queryIDs(ctx, tx, `UPDATE auth_pairing_links SET revoked_at=? WHERE proof_key_thumbprint=? AND consumed_at IS NULL AND revoked_at IS NULL RETURNING id`, stamp, key); err != nil {
 			return false, err
 		}
 		res, err := tx.ExecContext(ctx, "DELETE FROM auth_connect_devices WHERE proof_key_thumbprint=?", key)
@@ -64,7 +64,7 @@ func (s *Server) revokeOtherClients(ctx context.Context, current string) (int, e
 		return 0, err
 	}
 	stamp := now()
-	links, err := changedIDs(ctx, tx, `UPDATE auth_pairing_links SET revoked_at=? WHERE consumed_at IS NULL AND revoked_at IS NULL AND (proof_key_thumbprint IS NULL OR proof_key_thumbprint IS NOT ?) RETURNING id`, stamp, keep)
+	links, err := queryIDs(ctx, tx, `UPDATE auth_pairing_links SET revoked_at=? WHERE consumed_at IS NULL AND revoked_at IS NULL AND (proof_key_thumbprint IS NULL OR proof_key_thumbprint IS NOT ?) RETURNING id`, stamp, keep)
 	if err != nil {
 		return 0, err
 	}
@@ -80,7 +80,7 @@ func (s *Server) revokeOtherClients(ctx context.Context, current string) (int, e
 }
 
 func (s *Server) commitSessionRevocations(ctx context.Context, tx *sql.Tx, stamp, predicate, key string, links []string, devicesChanged bool) (int, error) {
-	ids, err := changedIDs(ctx, tx, "UPDATE auth_sessions SET revoked_at=? WHERE revoked_at IS NULL AND "+predicate+" RETURNING session_id", stamp, key)
+	ids, err := queryIDs(ctx, tx, "UPDATE auth_sessions SET revoked_at=? WHERE revoked_at IS NULL AND "+predicate+" RETURNING session_id", stamp, key)
 	if err != nil {
 		return 0, err
 	}
@@ -95,23 +95,6 @@ func (s *Server) commitSessionRevocations(ctx context.Context, tx *sql.Tx, stamp
 	}
 	s.endSessions(ids)
 	return len(ids), nil
-}
-
-func changedIDs(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, query, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			return nil, err
-		}
-		ids = append(ids, id)
-	}
-	return ids, rows.Err()
 }
 
 func (s *Server) endSessions(ids []string) {

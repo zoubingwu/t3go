@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { thread } from "./thread-fixture.mjs";
 import { firstFrame, withServer } from "./server-fixture.mjs";
 async function exercise(binary, reference) {
   const base = await realpath(
@@ -42,7 +43,7 @@ async function exercise(binary, reference) {
   const badScript = cmd("update", "script", "p", {
     scripts: [script("new.invalid")],
   });
-  const erase = cmd("delete", "deleted", "p");
+  const erase = cmd("delete", "deleted", "p", { force: true });
   async function visit(db, _, c, afterRestart) {
     async function observe(label, p, tag = "Failure") {
       const ret = await firstFrame(c, "projects.mutate", p);
@@ -202,7 +203,31 @@ async function exercise(binary, reference) {
         }),
       ),
     );
+    thread(db, "cascade-child");
+    await observe("refuse nonempty project", { ...erase, force: false });
+    const childCommand = erase.commandId + ":delete-thread:cascade-child";
+    const reserve = db.prepare(`INSERT INTO orchestration_command_receipts
+      (command_id,aggregate_kind,aggregate_id,accepted_at,result_sequence,status,command_type,error)
+      VALUES(?,'thread','cascade-child',?,0,?,?,?)`);
+    const free = () => db.prepare("DELETE FROM orchestration_command_receipts WHERE command_id=?").run(childCommand);
+    reserve.run(childCommand, new Date().toISOString(), "accepted", "thread.create", null);
+    await observe("child receipt belongs to another command", erase);
+    free();
+    reserve.run(childCommand, new Date().toISOString(), "rejected", "thread.delete", "fixture refusal");
+    await observe("child receipt previously rejected", erase);
+    free();
+    db.exec(`CREATE TRIGGER refuse_child_event BEFORE INSERT ON orchestration_events
+      WHEN NEW.stream_id='cascade-child' AND NEW.event_type='thread.deleted' BEGIN SELECT raise(ABORT,'injected'); END;`);
+    await observe("child event failure", erase);
+    db.exec("DROP TRIGGER refuse_child_event");
+    thread(db, "another-child");
+    thread(db, "archived-child");
+    db.prepare("UPDATE orchestration_v2_projection_threads SET updated_at=?,payload_json=json_set(payload_json,'$.updatedAt',?) WHERE thread_id='cascade-child'")
+      .run("2026-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z");
+    db.exec("UPDATE orchestration_v2_projection_threads SET archived_at=created_at,payload_json=json_set(payload_json,'$.archivedAt',created_at) WHERE thread_id='archived-child'");
     await observe("first delete", erase, "Success");
+    const order = db.prepare("SELECT aggregate_id FROM orchestration_command_receipts WHERE command_type='thread.delete' AND status='accepted' ORDER BY rowid").all();
+    assert.deepEqual(order.map((r) => r.aggregate_id), ["cascade-child", "another-child", "archived-child"]);
     await observe("retry delete", erase, "Success");
     await observe("old update after deletion", update);
     await observe("new deletion on deleted project", {

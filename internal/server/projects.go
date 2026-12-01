@@ -120,6 +120,11 @@ func (s *Server) mutate(m object) (object, error) {
 }
 
 func (s *Server) mutateDecoded(m object) (object, error) {
+	if m["type"] == "project.delete" && m["force"] == true {
+		if err := s.deleteProjectThreads(str(m, "commandId"), str(m, "projectId")); err != nil {
+			return nil, err
+		}
+	}
 	project, err := s.applyProjectMutation(m)
 	if err == nil && m["type"] == "project.delete" && s.ctx != nil {
 		_, _ = s.projectCloneAction(context.WithoutCancel(s.ctx), str(m, "projectId"), "discard")

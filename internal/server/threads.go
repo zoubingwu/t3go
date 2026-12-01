@@ -181,8 +181,11 @@ func readThreadProjection(tx *sql.Tx, id string, seen map[string]bool) (object, 
 const taskProviderFilter = `(thread_id=?1 OR owner_node_id IN (SELECT node_id FROM orchestration_v2_projection_nodes WHERE thread_id=?1)
  OR provider_thread_id IN (SELECT provider_thread_id FROM orchestration_v2_projection_subagents WHERE thread_id=?1 AND provider_thread_id IS NOT NULL))`
 
-func loadCollections(tx *sql.Tx, id string, proj object) error {
+func loadCollections(tx *sql.Tx, id string, proj object, fields ...string) error {
 	for _, c := range collections {
+		if len(fields) > 0 && !slices.Contains(fields, c.field) {
+			continue
+		}
 		filter := "thread_id=?1"
 		switch c.field {
 		case "providerSessions":

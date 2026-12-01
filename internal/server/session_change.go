@@ -89,6 +89,13 @@ func (t *turn) trackCodexWork(f codex.Frame) {
 }
 
 func (s *Server) deliverSessionChange(thread string, req object) error {
+	if req["revokeMcpCredential"] == true {
+		s.mcpThreads.mu.Lock()
+		if c := s.mcpThreads.threads[thread]; c != nil {
+			s.mcpThreads.remove(c)
+		}
+		s.mcpThreads.mu.Unlock()
+	}
 	s.mu.Lock()
 	t := s.runs[thread]
 	var session *liveCodexControl

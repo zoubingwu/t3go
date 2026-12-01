@@ -399,7 +399,7 @@ func (s *Server) exchange(code, method string, requested []string, r *http.Reque
 		if previous == "" {
 			column, key = "subject", subject
 		}
-		replaced, e = changedIDs(r.Context(), tx, "UPDATE auth_sessions SET revoked_at=? WHERE "+column+"=? AND method=? AND revoked_at IS NULL AND expires_at>? RETURNING session_id", iso(t), key, method, iso(t))
+		replaced, e = queryIDs(r.Context(), tx, "UPDATE auth_sessions SET revoked_at=? WHERE "+column+"=? AND method=? AND revoked_at IS NULL AND expires_at>? RETURNING session_id", iso(t), key, method, iso(t))
 		if e != nil {
 			return c, e
 		}

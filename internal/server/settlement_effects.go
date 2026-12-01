@@ -11,15 +11,16 @@ import (
 )
 
 type providerEffect struct {
-	Type    string `json:"type"`
-	Session string `json:"providerSessionId"`
-	Thread  string `json:"providerThreadId,omitempty"`
-	Model   object `json:"modelSelection,omitempty"`
-	Detail  any    `json:"detail,omitempty"`
+	Type                string `json:"type"`
+	Session             string `json:"providerSessionId"`
+	Thread              string `json:"providerThreadId,omitempty"`
+	Model               object `json:"modelSelection,omitempty"`
+	Detail              any    `json:"detail,omitempty"`
+	RevokeMcpCredential bool   `json:"revokeMcpCredential,omitempty"`
 }
 
 func enqueueSessionDetach(tx *sql.Tx, c sidebarCommand, p object) error {
-	request := providerEffect{Type: "provider-session.detach", Session: rawString(p, "providerSessionId"), Detail: p["reason"]}
+	request := providerEffect{Type: "provider-session.detach", Session: rawString(p, "providerSessionId"), Detail: p["reason"], RevokeMcpCredential: c.op == "thread.delete"}
 	return enqueueProviderEffect(tx, c, &request, ":"+request.Session, now())
 }
 
@@ -33,7 +34,7 @@ func enqueueLocalEffect(tx *sql.Tx, c sidebarCommand, kind string, request any, 
 	return err
 }
 
-const settleDetachRow = `c.effect_type IN ('provider-session.detach','provider-session.apply-model-selection') AND c.command_id IN (SELECT command_id FROM orchestration_command_receipts WHERE command_type IN ('thread.settle','thread.auto-settle','thread.runtime-mode.set','thread.model-selection.set','provider.switch','provider-session.detach'))`
+const settleDetachRow = `c.effect_type IN ('provider-session.detach','provider-session.apply-model-selection') AND c.command_id IN (SELECT command_id FROM orchestration_command_receipts WHERE command_type IN ('thread.settle','thread.auto-settle','thread.runtime-mode.set','thread.model-selection.set','provider.switch','provider-session.detach','thread.delete'))`
 
 const queuedStartEffect = `c.effect_type='provider-turn.start' AND c.command_id=('command:system:start-queued:'||json_extract(c.payload_json,'$.runId'))`
 
@@ -63,7 +64,7 @@ func (s *Server) completeLocalEffects() (time.Duration, error) {
 	for s.ctx.Err() == nil {
 		ts := now()
 		var id string
-		eligibleKinds := settleDetachRow + " OR (" + queuedStartEffect + ") OR c.effect_type IN ('attachment.cleanup','delegated-tasks.stop') OR (" + ownedInterrupt + ") OR (c.effect_type IN ('provider-turn.steer','provider-turn.restart') AND c.command_id IN (SELECT command_id FROM orchestration_command_receipts WHERE command_type IN ('queued-message.promote-to-steer','message.dispatch')))"
+		eligibleKinds := settleDetachRow + " OR (" + queuedStartEffect + ") OR c.effect_type IN ('attachment.cleanup','delegated-tasks.stop','thread-content.purge','terminal.cleanup','preview.cleanup','scheduled-tasks.cleanup') OR (" + ownedInterrupt + ") OR (c.effect_type IN ('provider-turn.steer','provider-turn.restart') AND c.command_id IN (SELECT command_id FROM orchestration_command_receipts WHERE command_type IN ('queued-message.promote-to-steer','message.dispatch')))"
 		if len(s.captureSlots) < cap(s.captureSlots) {
 			eligibleKinds += " OR c.effect_type='checkpoint.capture' OR c.effect_type='provider-thread.rollback'"
 		}
@@ -194,6 +195,9 @@ func (s *Server) completeLocalEffects() (time.Duration, error) {
 			if err = json.Unmarshal([]byte(payload), &request); err == nil {
 				err = s.stopDelegatedTree(thread, command, request["reason"], map[string]bool{})
 			}
+		}
+		if kind == "scheduled-tasks.cleanup" || kind == "terminal.cleanup" || kind == "thread-content.purge" {
+			err = s.cleanDeletedThread(thread, kind)
 		}
 		if kind == "attachment.cleanup" {
 			var request object

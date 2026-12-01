@@ -1,8 +1,10 @@
 package server
 
 import (
+	"context"
 	"database/sql"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -107,7 +109,7 @@ func (s *Server) cleanupEffectAttachments(thread string, request object) error {
 	defer tx.Rollback()
 	keep := map[string]bool{}
 	if request["skipReferenced"] == true {
-		keep, err = retainedAttachments(tx, thread)
+		keep, err = retainedAttachments(s.ctx, tx, thread)
 		if err != nil {
 			return err
 		}
@@ -133,41 +135,18 @@ func (s *Server) cleanupEffectAttachments(thread string, request object) error {
 	return tx.Commit()
 }
 
-func retainedAttachments(tx *sql.Tx, thread string) (map[string]bool, error) {
-	keep := map[string]bool{}
-	rows, err := tx.Query(`SELECT json_extract(a.value,'$.id') FROM orchestration_v2_projection_messages m,json_each(m.payload_json,'$.attachments') a
- WHERE m.thread_id=?1 UNION SELECT json_extract(a.value,'$.id') FROM orchestration_v2_projection_turn_items i,
- json_each(i.payload_json,'$.questionAnswer.attachmentsByQuestionId') q,json_each(q.value) a WHERE i.thread_id=?1 AND i.type='user_input_request'
- UNION SELECT json_extract(a.value,'$.id') FROM orchestration_v2_projection_threads t,json_each(t.payload_json,'$.guestShare.messages') m,
- json_each(m.value,'$.attachments') a WHERE t.thread_id=?1 AND json_extract(m.value,'$.status')='pending'`, thread)
+func retainedAttachments(ctx context.Context, tx *sql.Tx, thread string) (map[string]bool, error) {
+	files, err := filesInRuns(ctx, tx, thread, -1, math.MaxInt64)
 	if err != nil {
 		return nil, err
 	}
-	for rows.Next() {
-		var id sql.NullString
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		if id.Valid {
-			keep[id.String] = true
-		}
-	}
-	err = rows.Err()
-	rows.Close()
+	guest, err := queryIDs(ctx, tx, pendingGuestFiles, thread)
 	if err != nil {
 		return nil, err
 	}
-	renders, err := objects(tx, `SELECT payload_json FROM orchestration_v2_projection_turn_items WHERE thread_id=? AND type='dynamic_tool'
- AND (payload_json LIKE '%htmlRender%' OR payload_json LIKE '%t3McpApp%' OR payload_json LIKE '%preview_recording_stop%')`, thread)
-	if err != nil {
-		return nil, err
-	}
-	for _, item := range renders {
-		id := renderAttachment(item)
-		if parts := attachmentID.FindStringSubmatch(id); parts != nil && strings.ToLower(parts[1]) == attachmentSegment(thread) {
-			keep[id] = true
-		}
+	keep := make(map[string]bool, len(files)+len(guest))
+	for _, id := range append(files, guest...) {
+		keep[id] = true
 	}
 	return keep, nil
 }

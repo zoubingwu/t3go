@@ -66,27 +66,20 @@ func deleteBatches(ctx context.Context, c projectionMaintenance, query string, a
 		}
 	}
 }
-func purgeDeletedThreads(ctx context.Context, c projectionMaintenance, at string) error {
+func purgeThreadCandidates(ctx context.Context, c projectionMaintenance, at, thread string) error {
 	var content []string
 	for _, tbl := range deletedContentTables {
 		content = append(content, "OR EXISTS(SELECT 1 FROM "+tbl+" WHERE thread_id=thread.thread_id)")
 	}
 	query := strings.Replace(deletedThreadsSQL, "{{content}}", strings.Join(content, " "), 1)
-	rows, err := c.QueryContext(ctx, query)
-	if err != nil {
-		return err
+	var args []any
+	if thread != "" {
+		query += ` AND thread.thread_id IN (WITH RECURSIVE candidate(id) AS (
+   SELECT ? UNION SELECT json_extract(f.payload_json,'$.forkedFrom.threadId') FROM candidate JOIN orchestration_v2_projection_threads f ON f.thread_id=candidate.id WHERE json_extract(f.payload_json,'$.forkedFrom.type')='run'
+  ) SELECT id FROM candidate)`
+		args = []any{thread}
 	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
-			rows.Close()
-			return err
-		}
-		ids = append(ids, id)
-	}
-	err = rows.Err()
-	rows.Close()
+	ids, err := queryIDs(ctx, c, query, args...)
 	if err != nil {
 		return err
 	}
@@ -180,7 +173,7 @@ func pruneProjectionEvents(ctx context.Context, c projectionMaintenance, when ti
 			return 0, err
 		}
 	}
-	if err := purgeDeletedThreads(ctx, c, at); err != nil {
+	if err := purgeThreadCandidates(ctx, c, at, ""); err != nil {
 		return 0, err
 	}
 	n, err := pruneImportedRows(ctx, c, "orchestration_events", "sequence", "aggregate_kind='thread' AND application_event_version=1", "stream_id", head)
