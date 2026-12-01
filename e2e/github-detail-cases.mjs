@@ -336,7 +336,18 @@ export async function detailCases({
     });
     assert.equal(invalidated._tag, "Success");
     observed(await read("after invalidation", 7501));
-    const pin = { host: "github.com", expectedAccountId: "1" };
+    const saved = await c.call("server.updateSettings", {
+      patch: {
+        sourceControlHosts: {
+          github: {
+            tokens: { "github.com": "manual" },
+            signIns: { "github.com": "" },
+          },
+        },
+      },
+    });
+    assert.equal(saved._tag, "Success");
+    const pin = { host: "github.com", expectedAccountId: "3" };
     const force = async (number) => {
       const result = await c.call("pullRequests.invalidate", {
         reference: { projectId: "local", repository: "Org/Repo", number },
@@ -351,6 +362,7 @@ export async function detailCases({
       return v;
     };
     const fresh = await validated("pinned first", 7371, "validators");
+    assert.ok(fresh, JSON.stringify(seen["detail pinned first"].result));
     assert.equal(fresh.checks.at(-1).name, "known approval");
     const next = await validated("pinned unchanged", 7371, "validators");
     assert.deepEqual(fresh, next);
