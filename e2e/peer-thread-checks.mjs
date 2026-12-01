@@ -1,0 +1,147 @@
+import assert from "node:assert/strict";
+import { at, item, thread } from "./thread-fixture.mjs";
+import { firstFrame } from "./server-fixture.mjs";
+
+export async function peerThreadChecks(db, peer, authHeaders, observations) {
+  const threadId = "peer-thread",
+    itemId = "peer-message";
+  thread(db, threadId);
+  item(db, threadId, itemId, 1, "assistant_message", {
+    messageId: "m",
+    text: "Peer answer",
+    streaming: false,
+  });
+  const root = peer.base + "/api/links/thread/";
+  async function read(label, path, headers, status) {
+    const res = await fetch(root + path, { headers });
+    assert.equal(res.status, status, label);
+    assert.equal(res.headers.get("cache-control"), "no-store");
+    const expiry = res.headers.get("t3-link-expires-at");
+    assert.equal(Boolean(Date.parse(expiry)), status === 200);
+    observations[label] = await res.json();
+  }
+  for (const route of ["item", "history", "stream"]) {
+    await read(route + " anonymous", route, {}, 401);
+    await read(
+      route + " browser",
+      route,
+      { ...authHeaders, origin: peer.base },
+      403,
+    );
+    await read(route + " no thread", route, authHeaders, 400);
+    await read(
+      route + " missing thread",
+      route + "?thread=absent",
+      authHeaders,
+      404,
+    );
+  }
+  const query = "?thread=" + threadId;
+  await read("missing item parameter", "item" + query, authHeaders, 400);
+  await read(
+    "unknown item",
+    "item" + query + "&item=unknown",
+    authHeaders,
+    200,
+  );
+  await read(
+    "item detail",
+    "item" + query + "&item=" + itemId,
+    authHeaders,
+    200,
+  );
+  await read("no history cursor", "history" + query, authHeaders, 400);
+  await read(
+    "invalid history cursor",
+    "history" + query + "&cursor=bad",
+    authHeaders,
+    500,
+  );
+  const cursor = Buffer.from(
+    JSON.stringify({
+      v: 1,
+      seq: 0,
+      st: threadId,
+      si: itemId,
+      p: 1,
+      inclusive: true,
+    }),
+  ).toString("base64url");
+  await read(
+    "history page",
+    "history" + query + "&cursor=" + cursor,
+    authHeaders,
+    200,
+  );
+  const controller = new AbortController();
+  const stream = await fetch(root + "stream" + query, {
+    headers: authHeaders,
+    signal: AbortSignal.any([
+      controller.signal,
+      AbortSignal.timeout(
+        process.env.T3GO_CHECK_PEER_STREAM_EXPIRY ? 45000 : 12000,
+      ),
+    ]),
+  });
+  try {
+    assert.equal(stream.status, 200);
+    assert.equal(stream.headers.get("x-accel-buffering"), "no");
+    assert.equal(stream.headers.get("cache-control"), "no-store, no-transform");
+    assert(stream.headers.get("content-type").startsWith("text/event-stream"));
+    assert(Date.parse(stream.headers.get("t3-link-expires-at")));
+    const reader = stream.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer = "";
+    async function next() {
+      for (;;) {
+        const end = buffer.indexOf("\n\n");
+        if (end !== -1) {
+          const frame = buffer.slice(0, end);
+          buffer = buffer.slice(end + 2);
+          if (frame.startsWith("data: ")) return JSON.parse(frame.slice(6));
+        } else {
+          const { value, done } = await reader.read();
+          assert(!done, "peer stream ended");
+          buffer += value;
+        }
+      }
+    }
+    const snapshot = await next();
+    assert.equal(snapshot.kind, "snapshot");
+    observations["peer thread snapshot"] = snapshot;
+    const visited = await firstFrame(peer, "orchestration.dispatchCommand", {
+      type: "thread.visit",
+      threadId,
+      commandId: "peer-visit",
+      visitedAt: at,
+    });
+    assert.equal(visited._tag, "Success");
+    const change = await next();
+    assert.equal(change.kind, "event");
+    observations["live peer event"] = [
+      change.sequence,
+      change.event.type,
+      change.event.threadId,
+      change.event.payload.visitedAt,
+    ];
+    if (process.env.T3GO_CHECK_PEER_STREAM_EXPIRY) {
+      const settings = (enabled) =>
+        firstFrame(peer, "server.updateSettings", {
+          patch: { linkedEnvironmentsEnabled: enabled },
+        });
+      assert.equal((await settings(false))._tag, "Success");
+      try {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += value;
+        }
+        assert(buffer.includes(": ping\n\n"));
+        observations["peer heartbeat and access recheck"] = true;
+      } finally {
+        await settings(true);
+      }
+    }
+  } finally {
+    controller.abort();
+  }
+}

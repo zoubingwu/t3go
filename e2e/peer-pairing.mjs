@@ -1,4 +1,5 @@
 // Compare both directions of a real pairing, renewal and revocation on loopback.
+import { peerThreadChecks } from "./peer-thread-checks.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, stat, rm, mkdir, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -288,6 +289,7 @@ async function exercise(client, remote) {
             const limitedHeader = {
               authorization: "Bearer " + (await readFile(first.key, "utf8")),
             };
+            await peerThreadChecks(remoteDB, peer, limitedHeader, observations);
             await direct("read-only session", limitedHeader, body, 403);
             await direct("cookie only", { cookie: peer.cookie }, body, 401);
             await direct(
@@ -435,14 +437,15 @@ async function exercise(client, remote) {
     await rm(dir, { recursive: true, force: true });
   }
 }
-const baseline = await exercise(official, official);
-for (const [client, remote] of [
-  [native, official],
-  [official, native],
-  [native, native],
-]) {
-  assert.deepEqual(await exercise(client, remote), baseline);
-}
+const [baseline, ...paired] = await Promise.all(
+  [
+    [official, official],
+    [native, official],
+    [official, native],
+    [native, native],
+  ].map(([client, remote]) => exercise(client, remote)),
+);
+for (const result of paired) assert.deepEqual(result, baseline);
 console.log(
   Object.keys(baseline).length +
     " pairing observations matched across all four official/Go server combinations.",

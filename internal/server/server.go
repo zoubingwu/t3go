@@ -139,7 +139,7 @@ func (s *Server) descriptor() object {
 	default:
 		arch = "other"
 	}
-	return object{"environmentId": s.id, "label": s.label, "platform": object{"os": runtime.GOOS, "arch": arch}, "serverVersion": s.UpstreamVersion, "databaseMigration": s.migrationHead, "orchestrationProtocolVersion": 2, "capabilities": object{"repositoryIdentity": true, "connectionProbe": true, "environmentThemes": true, "databaseStorage": true, "threadVisitedTracking": true, "threadSettlement": true, "threadPinning": true, "threadPinReorder": true, "threadActiveReorder": true, "threadSnooze": true, "threadAutoSettleOptOut": true, "linkedThreadRefreshes": true, "mcpModeLimitHeader": true, "linkFence": true, "peerLinkPairingCodes": true, "linkClientPairing": true, "linkPairingForLink": true}}
+	return object{"environmentId": s.id, "label": s.label, "platform": object{"os": runtime.GOOS, "arch": arch}, "serverVersion": s.UpstreamVersion, "databaseMigration": s.migrationHead, "orchestrationProtocolVersion": 2, "capabilities": object{"repositoryIdentity": true, "connectionProbe": true, "environmentThemes": true, "databaseStorage": true, "threadVisitedTracking": true, "threadSettlement": true, "threadPinning": true, "threadPinReorder": true, "threadActiveReorder": true, "threadSnooze": true, "threadAutoSettleOptOut": true, "linkedThreadRefreshes": true, "mcpModeLimitHeader": true, "linkFence": true, "peerLinkPairingCodes": true, "linkClientPairing": true, "linkPairingForLink": true, "linkThreadStream": true}}
 }
 func hostLabel() string {
 	if v := strings.TrimSpace(os.Getenv("T3CODE_ENVIRONMENT_LABEL")); v != "" {
@@ -186,6 +186,9 @@ func (s *Server) routes() (http.Handler, error) {
 	mux.HandleFunc("POST /oauth/mcp/token", s.mcpExchange)
 	mux.HandleFunc("POST /oauth/mcp/revoke", s.mcpRevoke)
 	mux.HandleFunc("POST "+peerClientPairingPath, s.issuePeerPairing)
+	for _, route := range []string{"stream", "history", "item"} {
+		mux.HandleFunc("GET "+peerThreadPath+route, s.peerThreadHTTP)
+	}
 	for _, pattern := range []string{"POST /api/auth/pairing-token", "POST /api/auth/pairing-links/revoke", "POST /api/auth/clients/revoke", "POST /api/auth/clients/revoke-others"} {
 		mux.HandleFunc(pattern, s.access)
 	}
