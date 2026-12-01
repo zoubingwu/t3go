@@ -9,7 +9,7 @@ GitHub is the supported code host for this release. Local Git features, includin
 ## Run
 
 ```sh
-go build -o t3go .
+make build
 ./t3go --version
 ./t3go serve --base-dir "$HOME/.t3go" --port 3774
 ```
@@ -36,7 +36,9 @@ The running server reclaims up to 1,024 free pages per minute on incremental-vac
 
 ## Web build
 
-The embedded bundle comes from tag `v0.1.13` of [T3 Code](https://github.com/pingdotgg/t3code/tree/v0.1.13), commit `bc0f04da94f64b5e487c598761a43b4cf06b2ac9`. To rebuild it from unmodified sources, run `scripts/build-web.sh` with pnpm, Git and rsync installed, then rebuild the Go executable. The script sets the upstream web application version and leaves the browser relay trace destination unset.
+`make build` fetches the tag in `UPSTREAM_VERSION`, verifies the pinned commit, builds the unmodified frontend with the upstream lockfile, and embeds the result in `t3go`. The current pin is `v0.1.13` at `bc0f04da94f64b5e487c598761a43b4cf06b2ac9`. The build requires Make, Git, Node.js, pnpm, rsync and Go. [Upstream source](https://github.com/pingdotgg/t3code/tree/v0.1.13)
+
+The frontend assets and build timestamp are generated locally and ignored by Git. For backend development, run `make web` once, then use `go build` or `go install .` to reuse the local assets. The web build sets the upstream application version and clears the browser relay trace destination.
 
 ## Compatibility
 
@@ -85,6 +87,7 @@ Full server parity is outstanding. Major gaps include pull request status from h
 ## Verification
 
 ```sh
+make web
 go vet ./...
 go build -race -o t3go .
 node e2e/compatibility.mjs ./t3go
