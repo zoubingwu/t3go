@@ -25,7 +25,7 @@ func (l *pullCandidateList) put(key string, row object) {
 	l.rows = append(l.rows, row)
 }
 
-func candidateField(row object, key string) any {
+func githubText(row object, key string) any {
 	if text := strings.Trim(rawString(row, key), jsWhitespace); text != "" {
 		return text
 	}
@@ -36,16 +36,16 @@ func labelCandidates(repo object) object {
 	pr := asObject(repo["pullRequest"])
 	var applied, available pullCandidateList
 	for _, n := range arrayField(asObject(pr["labels"]), "nodes") {
-		if name, ok := candidateField(asObject(n), "name").(string); ok {
+		if name, ok := githubText(asObject(n), "name").(string); ok {
 			applied.put(name, object{"name": name, "color": nil, "description": nil, "isApplied": true})
 		}
 	}
 	labels := asObject(repo["labels"])
 	for _, n := range arrayField(labels, "nodes") {
 		node := asObject(n)
-		if name, ok := candidateField(node, "name").(string); ok {
+		if name, ok := githubText(node, "name").(string); ok {
 			_, active := applied.index[name]
-			available.put(name, object{"name": name, "color": candidateField(node, "color"), "description": candidateField(node, "description"), "isApplied": active})
+			available.put(name, object{"name": name, "color": githubText(node, "color"), "description": githubText(node, "description"), "isApplied": active})
 		}
 	}
 	rows := make([]object, 0, len(applied.rows)+len(available.rows))
@@ -59,19 +59,19 @@ func labelCandidates(repo object) object {
 
 func reviewerCandidates(repo object, filtered bool) object {
 	pr := asObject(repo["pullRequest"])
-	author := candidateField(asObject(pr["author"]), "login")
+	author := githubText(asObject(pr["author"]), "login")
 	list := pullCandidateList{rows: []object{}}
 	for _, n := range arrayField(asObject(pr["reviewRequests"]), "nodes") {
 		raw := asObject(asObject(n)["requestedReviewer"])
-		id, kind := candidateField(raw, "login"), "user"
-		login, name, avatar := id, candidateField(raw, "name"), candidateField(raw, "avatarUrl")
-		if slug := candidateField(raw, "slug"); slug != nil {
+		id, kind := githubText(raw, "login"), "user"
+		login, name, avatar := id, githubText(raw, "name"), githubText(raw, "avatarUrl")
+		if slug := githubText(raw, "slug"); slug != nil {
 			id, kind = slug, "team"
-			login = candidateField(raw, "combinedSlug")
+			login = githubText(raw, "combinedSlug")
 			if login == nil {
 				login = slug
 			}
-			name, avatar = candidateField(raw, "teamName"), candidateField(raw, "teamAvatarUrl")
+			name, avatar = githubText(raw, "teamName"), githubText(raw, "teamAvatarUrl")
 		}
 		if key, ok := id.(string); ok {
 			list.put(kind+" "+key, object{"kind": kind, "id": id, "login": login, "name": name, "avatarUrl": avatar, "isRequested": true})
@@ -81,13 +81,13 @@ func reviewerCandidates(repo object, filtered bool) object {
 	matches := make(map[string]bool)
 	for _, n := range arrayField(users, "nodes") {
 		row := asObject(n)
-		login, ok := candidateField(row, "login").(string)
+		login, ok := githubText(row, "login").(string)
 		if !ok {
 			continue
 		}
 		matches[login] = true
 		if _, requested := list.index["user "+login]; !requested && login != author {
-			list.put("user "+login, object{"kind": "user", "id": login, "login": login, "name": candidateField(row, "name"), "avatarUrl": candidateField(row, "avatarUrl"), "isRequested": false})
+			list.put("user "+login, object{"kind": "user", "id": login, "login": login, "name": githubText(row, "name"), "avatarUrl": githubText(row, "avatarUrl"), "isRequested": false})
 		}
 	}
 	if filtered {

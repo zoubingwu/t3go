@@ -228,7 +228,7 @@ func (r githubDiscussionRequest) actionSummary(pr object, observed int64, projec
 }
 
 func githubSummaryFields(pr object) object {
-	summary := object{"headBranch": pr["headRefName"], "baseBranch": pr["baseRefName"], "author": nil}
+	summary := object{"headBranch": pr["headRefName"], "baseBranch": pr["baseRefName"]}
 	for _, k := range []string{"number", "title", "url", "isDraft", "updatedAt", "closedAt", "mergedAt"} {
 		summary[k] = pr[k]
 	}
@@ -243,18 +243,7 @@ func githubSummaryFields(pr object) object {
 	if str(pr, "mergedAt") != "" {
 		summary["state"] = "merged"
 	}
-	if a := asObject(pr["author"]); str(a, "login") != "" {
-		actor := object{"login": str(a, "login"), "name": nil, "avatarUrl": nil}
-		for _, k := range []string{"name", "avatarUrl"} {
-			if v := str(a, k); v != "" {
-				actor[k] = v
-			}
-		}
-		if a["__typename"] == "Bot" {
-			actor["isBot"] = true
-		}
-		summary["author"] = actor
-	}
+	summary["author"] = githubActor(asObject(pr["author"]))
 	return summary
 }
 

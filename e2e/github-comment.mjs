@@ -1,3 +1,4 @@
+import { threadCommentCases, threadCommentResponse } from "./github-thread-comment-cases.mjs";
 import { viewedCases, viewedFixture } from "./github-viewed-cases.mjs";
 import { breakdownCases, breakdownResponse } from "./github-breakdown-cases.mjs";
 // Observe public PR comment requests, including the identity and bearer token at each GitHub call.
@@ -295,6 +296,8 @@ async function exercise(binary, peer) {
             },
           },
         };
+      else if (op === "ReviewThreadComments")
+        value = threadCommentResponse(json.variables);
       else if (op === "PullRequestFilesViewed" || op === "SetFileViewed")
         value = viewed.response(op, json.variables, phase === op ? mode : "");
       else if (op === "PullRequestFileStats")
@@ -1213,6 +1216,9 @@ async function exercise(binary, peer) {
     await withServer(binary, base, async (db, _get, session) => {
       const c = await connect(session);
       try {
+        await threadCommentCases({ capture: captureWith(c), c, seen, calls, session, db, block: blockStackRead,
+          fault: (op, kind) => { phase = op; mode = kind; },
+        });
         await candidateCases({
           capture: captureWith(c), setPermission: value => { viewerPermission = value; },
           fault: (op, kind) => { phase = op; mode = kind; }, db, session, seen,

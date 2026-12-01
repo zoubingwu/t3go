@@ -383,6 +383,12 @@ for (const operation of [pullReadQueries.PullRequestFilesViewed, viewedMutation.
   roots["GitHub" + operation.name] = describe(operation.result.ast);
   graphDocuments[operation.name] = operation.document;
 }
+const commentsInput = contracts.PullRequestThreadCommentsInput;
+roots.PullRequestThreadCommentsInput = describe(commentsInput.ast);
+addNullableRpcFields("PullRequestThreadCommentsInput", commentsInput.ast);
+const { ReviewThreadComments } = await import(path.join(source, "packages/source-control-github/src/server/pullRequestReviews.graphql.ts"));
+roots.GitHubReviewThreadComments = describe(ReviewThreadComments.result.ast);
+graphDocuments.ReviewThreadComments = ReviewThreadComments.document;
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),
