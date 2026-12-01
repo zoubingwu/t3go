@@ -13,7 +13,8 @@ const sidebarEventList = "('thread.visit-recorded','thread.marked-unread','threa
 // Settlement and process recovery can update several records under one command receipt.
 // A queued send has a run.created event but no provider start in its command batch.
 const queuedSendEvents = `EXISTS (SELECT 1 FROM orchestration_events batch WHERE batch.command_id=events.command_id
- AND batch.event_type='run.created' AND json_extract(batch.payload_json,'$.status')='queued')`
+ AND ((batch.event_type='run.created' AND json_extract(batch.payload_json,'$.status')='queued')
+ OR (batch.event_type='turn-item.updated' AND json_extract(batch.payload_json,'$.inputIntent')='steer')))`
 
 // A bounded snapshot can omit every rolled-back run. Deliver the committed
 // suffix as events so connected clients can observe the run before it disappears.

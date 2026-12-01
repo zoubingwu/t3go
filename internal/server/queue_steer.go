@@ -61,15 +61,11 @@ func (c sidebarCommand) promoteQueue(tx *sql.Tx, thread, input object, ts string
 	if target == nil {
 		return nil, "Target run " + targetID + " was not found.", nil
 	}
-	turns, err := storedObjects(tx, "OrchestrationV2ProviderTurnJson", "SELECT payload_json FROM orchestration_v2_projection_provider_turns WHERE thread_id=? AND run_attempt_id=? AND status='running' ORDER BY ordinal LIMIT 1", c.thread, target["activeAttemptId"])
+	state, err := readSteerState(tx, c.thread, target)
 	if err != nil {
 		return nil, "", err
 	}
-	var stopping bool
-	if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_turn_items WHERE thread_id=? AND run_id=? AND type='run_interrupt_request')", c.thread, targetID).Scan(&stopping); err != nil {
-		return nil, "", err
-	}
-	starting := target["status"] == "preparing" || target["status"] == "starting" || target["status"] == "running" && len(turns) == 0
+	starting, stopping := state.starting, state.stopping
 	if (starting && !stopping || target["status"] == "running") && jsLength(providerCitations(rawString(msg, "text"))) > 120000 {
 		return nil, "Message exceeds 120,000 characters after expanding quotes. Shorten it and try again.", nil
 	}
@@ -83,13 +79,55 @@ func (c sidebarCommand) promoteQueue(tx *sql.Tx, thread, input object, ts string
 	if signOutPrompt(targetMsg, "text") {
 		return nil, "Wait for sign-out to finish before steering the thread.", nil
 	}
+	provider, detail, err := c.steerProvider(tx, thread, target, state)
+	if err != nil || detail != "" {
+		return nil, detail, err
+	}
+	model := queuedModel(thread, queued, msg)
+	if model["instanceId"] != target["providerInstanceId"] {
+		return nil, "", errors.New("provider switch during queued steering is not implemented")
+	}
+	for _, p := range []object{queued, exec.attempt, exec.node} {
+		p["status"], p["completedAt"] = "cancelled", ts
+	}
+	queued["queuePosition"] = nil
+	changes := []threadChange{{"run.updated", ts, queued, meta, nil}, {"run-attempt.updated", ts, exec.attempt, meta, nil}, {"node.updated", ts, exec.node, meta, nil}}
+	var after float64
+	for _, r := range runs {
+		after = max(after, queueNumber(r, "ordinal"))
+	}
+	changes, err = c.appendSteer(tx, changes, thread, target, msg, model, provider, state.turn["id"], after, "promoted_queued_to_steer", ts)
+	return changes, "", err
+}
+
+type steerState struct {
+	turn               object
+	starting, stopping bool
+}
+
+func readSteerState(tx *sql.Tx, thread string, target object) (steerState, error) {
+	var state steerState
+	turns, err := storedObjects(tx, "OrchestrationV2ProviderTurnJson", "SELECT payload_json FROM orchestration_v2_projection_provider_turns WHERE thread_id=? AND run_attempt_id=? AND status='running' ORDER BY ordinal LIMIT 1", thread, target["activeAttemptId"])
+	if err != nil {
+		return state, err
+	}
+	if len(turns) > 0 {
+		state.turn = turns[0]
+	}
+	state.starting = target["status"] == "preparing" || target["status"] == "starting" || target["status"] == "running" && state.turn == nil
+	err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_turn_items WHERE thread_id=? AND run_id=? AND type='run_interrupt_request')", thread, target["id"]).Scan(&state.stopping)
+	return state, err
+}
+
+func (c sidebarCommand) steerProvider(tx *sql.Tx, thread, target object, state steerState) (object, string, error) {
+	targetID := rawString(target, "id")
 	if target["rootNodeId"] == nil {
 		return nil, "Target run " + targetID + " has no root node.", nil
 	}
 	if target["status"] != "running" {
 		return nil, "Target run " + targetID + " is " + rawString(target, "status") + " and cannot be steered.", nil
 	}
-	if stopping {
+	if state.stopping {
 		return nil, "Target run " + targetID + " is stopping and cannot be steered.", nil
 	}
 	active, provider, err := queuedExecution(tx, c.thread, target)
@@ -104,7 +142,7 @@ func (c sidebarCommand) promoteQueue(tx *sql.Tx, thread, input object, ts string
 		}
 		return nil, "Provider thread " + name + " has no active provider session for steering.", nil
 	}
-	if len(turns) == 0 {
+	if state.turn == nil {
 		return nil, "No running provider turn found for active run " + targetID + ".", nil
 	}
 	if c.steer.server.liveModelTarget(c.thread, target, provider) == nil {
@@ -113,15 +151,10 @@ func (c sidebarCommand) promoteQueue(tx *sql.Tx, thread, input object, ts string
 	if err := c.permitSteeredAttempt(thread, active.attempt); err != nil {
 		return nil, "", err
 	}
-	model := queuedModel(thread, queued, msg)
-	if model["instanceId"] != target["providerInstanceId"] {
-		return nil, "", errors.New("provider switch during queued steering is not implemented")
-	}
-	for _, p := range []object{queued, exec.attempt, exec.node} {
-		p["status"], p["completedAt"] = "cancelled", ts
-	}
-	queued["queuePosition"] = nil
-	changes := []threadChange{{"run.updated", ts, queued, meta, nil}, {"run-attempt.updated", ts, exec.attempt, meta, nil}, {"node.updated", ts, exec.node, meta, nil}}
+	return provider, "", nil
+}
+
+func (c sidebarCommand) appendSteer(tx *sql.Tx, changes []threadChange, thread, target, msg, model, provider object, providerTurn any, after float64, intent, ts string) ([]threadChange, error) {
 	if !reflect.DeepEqual(thread["modelSelection"], model) {
 		thread["providerInstanceId"], thread["modelSelection"], thread["updatedAt"] = model["instanceId"], model, ts
 		changes = append(changes, threadChange{"thread.model-selection-updated", ts, thread, changeMeta(nil, nil, model["instanceId"], nil), thread})
@@ -129,18 +162,14 @@ func (c sidebarCommand) promoteQueue(tx *sql.Tx, thread, input object, ts string
 	msg = steeringMessage(msg, target, ts)
 	item, err := queuedTurnItem(tx, c.thread, target, msg, provider["id"], ts)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	item["inputIntent"], item["providerTurnId"] = "promoted_queued_to_steer", turns[0]["id"]
+	item["inputIntent"], item["providerTurnId"] = intent, providerTurn
 	delete(item, "freshContext")
-	steerMeta := changeMeta(targetID, target["rootNodeId"], target["providerInstanceId"], nil)
+	steerMeta := changeMeta(target["id"], target["rootNodeId"], target["providerInstanceId"], nil)
 	changes = append(changes, threadChange{"message.updated", ts, msg, steerMeta, nil}, threadChange{"turn-item.updated", ts, item, steerMeta, nil})
-	var after float64
-	for _, r := range runs {
-		after = max(after, queueNumber(r, "ordinal"))
-	}
-	c.steer.effect = object{"type": "provider-turn.steer", "providerSessionId": provider["providerSessionId"], "providerThreadId": provider["id"], "providerTurnId": turns[0]["id"], "messageId": msg["id"], "modelSelection": model, "steerFollowUpAfterRunOrdinal": after}
-	return changes, "", nil
+	c.steer.effect = object{"type": "provider-turn.steer", "providerSessionId": provider["providerSessionId"], "providerThreadId": provider["id"], "providerTurnId": providerTurn, "messageId": msg["id"], "modelSelection": model, "steerFollowUpAfterRunOrdinal": after}
+	return changes, nil
 }
 
 func (c sidebarCommand) steerQueuedCommand(tx *sql.Tx, thread, queued, msg, target, targetMsg object, runs []object, messages map[string]object, meta object, ts string, compact bool) ([]threadChange, string, error) {
@@ -293,4 +322,67 @@ func (t *turn) deliverParkedSteers() {
 			fmt.Fprintln(os.Stderr, "deliver queued steering message:", err)
 		}
 	}
+}
+
+func (q queuedSubmission) steerNeedsSeparateTurn() bool {
+	in := q.input
+	text := strings.Trim(rawString(in, "text"), jsWhitespace)
+	if q.targetFinished || in["freshContext"] == true || in["outputSchema"] != nil || len(arrayField(in, "attachments")) == 0 && queuedSlashCommand.MatchString(text) {
+		return true
+	}
+	if len(arrayField(q.targetMessage, "attachments")) == 0 {
+		switch strings.ToLower(strings.Trim(rawString(q.targetMessage, "text"), jsWhitespace)) {
+		case "/compact", "/logout":
+			return true
+		}
+	}
+	return false
+}
+
+func (q *queuedSubmission) planDirectSteer(s *Server, tx *sql.Tx, ts string) (bool, []threadChange, error) {
+	in := q.input
+	automatic := in["deliveryIntent"] == "auto"
+	if !automatic && in["deliveryIntent"] != "steer" && asObject(in["dispatchMode"])["type"] != "steer_active" {
+		return false, nil, nil
+	}
+	if q.steerNeedsSeparateTurn() {
+		return false, nil, nil
+	}
+	target := q.target
+	if target == nil {
+		return true, nil, q.rejectSend("Target run " + rawString(asObject(in["dispatchMode"]), "targetRunId") + " was not found.")
+	}
+	id := rawString(target, "id")
+	state, err := readSteerState(tx, q.thread, target)
+	if err != nil {
+		return true, nil, err
+	}
+	if automatic && (state.stopping || state.turn == nil || target["providerInstanceId"] != "codex") {
+		return false, nil, nil
+	}
+	if jsLength(providerCitations(rawString(in, "text"))) > 120000 {
+		return true, nil, q.rejectSend("Message exceeds 120,000 characters after expanding quotes. Shorten it and try again.")
+	}
+	if state.starting && !state.stopping {
+		q.parked = id
+		return false, nil, nil
+	}
+	q.steer = &queuedSteer{server: s}
+	provider, detail, err := q.steerProvider(tx, q.shell, target, state)
+	if err != nil {
+		return true, nil, err
+	}
+	if detail != "" {
+		return true, nil, q.rejectSend(detail)
+	}
+	model := asObject(in["modelSelection"])
+	if model == nil {
+		model = asObject(q.shell["modelSelection"])
+	}
+	if model["instanceId"] != target["providerInstanceId"] {
+		return true, nil, errors.New("provider switch during steering is not implemented")
+	}
+	changes := messageThreadChanges(q.shell, in, ts)
+	changes, err = q.appendSteer(tx, changes, q.shell, target, q.message(target, ts), model, provider, state.turn["id"], float64(q.ordinal-1), "steer", ts)
+	return true, changes, err
 }

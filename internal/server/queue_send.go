@@ -14,6 +14,10 @@ type queuedSubmission struct {
 	sidebarCommand
 	input, shell, behind, model       object
 	queued                            []object
+	target                            object
+	targetMessage                     object
+	targetFinished                    bool
+	parked                            string
 	ordinal                           int
 	position                          float64
 	worktreePending, missingWorkspace bool
@@ -21,7 +25,7 @@ type queuedSubmission struct {
 
 func (s *Server) enqueueMessage(tx *sql.Tx, input object) (object, bool, error) {
 	mode := rawString(asObject(input["dispatchMode"]), "type")
-	if mode != "queue_after_active" && mode != "start_immediately" {
+	if mode != "queue_after_active" && mode != "start_immediately" && mode != "steer_active" {
 		return nil, false, nil
 	}
 	q := queuedSubmission{sidebarCommand: sidebarCommand{id: rawString(input, "commandId"), op: "message.dispatch", thread: rawString(input, "threadId")}, input: input}
@@ -29,14 +33,8 @@ func (s *Server) enqueueMessage(tx *sql.Tx, input object) (object, bool, error) 
 	if err != nil || !loaded {
 		return nil, false, err
 	}
-	if mode := input["deliveryIntent"]; mode == "steer" || mode == "restart" {
+	if input["deliveryIntent"] == "restart" {
 		return nil, false, nil
-	}
-	if input["deliveryIntent"] == "auto" && q.behind["status"] == "running" && input["freshContext"] != true && input["outputSchema"] == nil && !queuedSlashCommand.MatchString(strings.TrimSpace(rawString(input, "text"))) {
-		var steering bool
-		if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_provider_turns WHERE thread_id=? AND run_attempt_id=? AND status='running')", q.shell["id"], q.behind["activeAttemptId"]).Scan(&steering); err != nil || steering {
-			return nil, false, err
-		}
 	}
 	if choice := asObject(input["modelSelection"]); choice != nil && !s.launchProviderEnabled(rawString(q.shell, "projectId"), rawString(choice, "instanceId")) {
 		detail := fmt.Sprintf("Provider instance %q is disabled for project %s.", choice["instanceId"], q.shell["projectId"])
@@ -57,16 +55,24 @@ func (s *Server) enqueueMessage(tx *sql.Tx, input object) (object, bool, error) 
 		return nil, true, err
 	}
 	result, err := q.commitChanges(tx, changes, ts, seq)
+	if err == nil && q.steer != nil {
+		s.wakeEffects()
+	}
 	return result, true, err
 }
 
 func (q *queuedSubmission) load(tx *sql.Tx) (bool, error) {
 	id := q.thread
+	mode := asObject(q.input["dispatchMode"])
+	explicitTarget := mode["type"] == "steer_active" && q.input["deliveryIntent"] == nil
 	var candidate bool
-	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id=?1 AND (status IN ('preparing','starting','running','waiting') OR (status IN ('failed','interrupted') AND json_extract(payload_json,'$.workspacePreparation.type')='worktree' AND json_extract(payload_json,'$.startedAt') IS NULL))) OR EXISTS(SELECT 1 FROM orchestration_v2_effect_outbox WHERE thread_id=?1 AND effect_type='checkpoint.capture' AND status IN ('pending','running'))`, id).Scan(&candidate); err != nil || !candidate {
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id=?1 AND (status IN ('preparing','starting','running','waiting') OR (status IN ('failed','interrupted') AND json_extract(payload_json,'$.workspacePreparation.type')='worktree' AND json_extract(payload_json,'$.startedAt') IS NULL))) OR EXISTS(SELECT 1 FROM orchestration_v2_effect_outbox WHERE thread_id=?1 AND effect_type='checkpoint.capture' AND status IN ('pending','running'))`, id).Scan(&candidate); err != nil || !candidate && !explicitTarget {
 		return false, err
 	}
 	thread, err := threadRow(tx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
 	if err != nil {
 		return false, err
 	}
@@ -100,7 +106,21 @@ func (q *queuedSubmission) load(tx *sql.Tx) (bool, error) {
 		q.behind = last
 		q.missingWorkspace = true
 	}
-	if q.behind == nil {
+	q.target = q.behind
+	if explicitTarget {
+		q.target = recordWithField(runs, "id", mode["targetRunId"])
+		// A browser can submit against the previous turn before receiving its completion.
+		if q.target != nil {
+			err = tx.QueryRow(`SELECT status='completed' OR (status IN ('running','waiting') AND COALESCE((
+              SELECT status='completed' FROM orchestration_v2_projection_provider_turns WHERE thread_id=?1 AND run_attempt_id=?3 AND node_id=?4 ORDER BY ordinal DESC LIMIT 1
+            ),0)) FROM orchestration_v2_projection_runs WHERE thread_id=?1 AND run_id=?2`, id, q.target["id"], q.target["activeAttemptId"], q.target["rootNodeId"]).Scan(&q.targetFinished)
+			if err != nil {
+				return false, err
+			}
+		}
+	}
+	q.targetMessage = msgs[rawString(q.target, "userMessageId")]
+	if q.behind == nil && (!explicitTarget || q.steerNeedsSeparateTurn()) {
 		return false, nil
 	}
 	q.ordinal++
@@ -126,7 +146,7 @@ func (q queuedSubmission) rejectSend(detail string) error {
 	return q.failure(q.dispatchCause(detail), detail)
 }
 
-func (q queuedSubmission) plan(s *Server, tx *sql.Tx, ts string) ([]threadChange, error) {
+func (q *queuedSubmission) plan(s *Server, tx *sql.Tx, ts string) ([]threadChange, error) {
 	in := q.input
 	if in["notification"] != nil {
 		return nil, q.rejectSend("Notifications must be server- or provider-created queued messages.")
@@ -142,6 +162,9 @@ func (q queuedSubmission) plan(s *Server, tx *sql.Tx, ts string) ([]threadChange
 	plan, err := q.sourcePlan(tx)
 	if err != nil {
 		return nil, err
+	}
+	if handled, changes, err := q.planDirectSteer(s, tx, ts); handled || err != nil {
+		return changes, err
 	}
 	var merging bool
 	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_context_transfers WHERE target_thread_id=? AND type='merge_back' AND status='pending')", q.shell["id"]).Scan(&merging); err != nil {
@@ -266,6 +289,9 @@ func (q queuedSubmission) newRun(rid string, pt object, held bool, ts string) ob
 	id, in, instance := q.thread, q.input, rawString(q.model, "instanceId")
 	root := "node:run:" + launchIDPart(rid) + ":root"
 	run := object{"id": rid, "threadId": id, "ordinal": q.ordinal, "providerInstanceId": instance, "modelSelection": q.model, "providerThreadId": pt["id"], "userMessageId": in["messageId"], "rootNodeId": root, "activeAttemptId": "run-attempt:run:" + launchIDPart(rid) + ":attempt:1", "status": "queued", "queuePosition": q.position, "requestedAt": ts, "startedAt": nil, "completedAt": nil, "checkpointId": nil, "contextHandoffId": nil}
+	if q.parked != "" {
+		run["steerWhenReadyRunId"] = q.parked
+	}
 	if held {
 		run["queueHeld"] = true
 	}

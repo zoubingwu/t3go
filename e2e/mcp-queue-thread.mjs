@@ -237,6 +237,54 @@ async function run(binary, index, parked) {
             .get().payload_json,
         ).inputIntent;
         assert.equal(records.item, "promoted_queued_to_steer");
+        for (const delivery of ["targeted", "auto", "steer"]) {
+          const msg = {
+            type: "message.dispatch",
+            commandId: "direct-" + delivery,
+            messageId: "direct-" + delivery,
+            threadId: "agent",
+            text: "direct " + delivery + " input",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode:
+              delivery === "targeted"
+                ? { type: "steer_active", targetRunId: runId("first") }
+                : { type: "start_immediately" },
+            ...(delivery === "targeted" ? {} : { deliveryIntent: delivery }),
+          };
+          const accepted = await ok("orchestration.dispatchCommand", msg);
+          assert.deepEqual(await ok("orchestration.dispatchCommand", msg), accepted);
+          await until(
+            () =>
+              db
+                .prepare(
+                  "SELECT 1 FROM orchestration_v2_effect_outbox WHERE command_id=? AND effect_type='provider-turn.steer' AND status='succeeded'",
+                )
+                .get(msg.commandId),
+            delivery + " steering effect",
+          );
+          const delivered = frames().filter(
+            ([m, p]) => m === "turn/steer" && p.input.some((v) => v.text === msg.text),
+          );
+          assert.equal(delivered.length, 1);
+          assert.equal(delivered[0][1].expectedTurnId, steer.expectedTurnId);
+          const directItem = JSON.parse(
+            db
+              .prepare(
+                "SELECT payload_json FROM orchestration_v2_projection_turn_items WHERE json_extract(payload_json,'$.messageId')=?",
+              )
+              .get(msg.messageId).payload_json,
+          );
+          assert.equal(directItem.runId, runId("first"));
+          assert.equal(directItem.inputIntent, "steer");
+          const events = db
+            .prepare(
+              "SELECT event_type FROM orchestration_events WHERE command_id=? ORDER BY sequence",
+            )
+            .all(msg.commandId);
+          records["direct " + delivery] = [directItem.ordinal, events.map((e) => e.event_type)];
+        }
         records.remaining = (
           await call("after steer", { action: "list" })
         ).structuredContent.items.map((x) => x.text);
@@ -250,6 +298,57 @@ async function run(binary, index, parked) {
               .get(runId("first")).status === "completed",
           "first turn completed",
         );
+        await until(
+          () =>
+            !db
+              .prepare(
+                "SELECT 1 FROM orchestration_v2_effect_outbox WHERE effect_type='checkpoint.capture' AND status IN ('pending','running')",
+              )
+              .get(),
+          "checkpoint settled",
+        );
+        for (const [label, target] of [
+          ["completed", runId("first")],
+          ["missing", "missing"],
+        ]) {
+          const stale = {
+            type: "message.dispatch",
+            commandId: "stale-" + label,
+            messageId: "stale-" + label,
+            threadId: "agent",
+            text: "late input",
+            attachments: [],
+            createdBy: "user",
+            creationSource: "web",
+            dispatchMode: { type: "steer_active", targetRunId: target },
+          };
+          const outcome = await c.call("orchestration.dispatchCommand", stale);
+          if (label === "completed") {
+            assert.equal(outcome._tag, "Success", JSON.stringify(outcome));
+            await until(
+              () =>
+                db
+                  .prepare(
+                    "SELECT 1 FROM orchestration_v2_projection_runs WHERE json_extract(payload_json,'$.userMessageId')=? AND status='completed'",
+                  )
+                  .get(stale.messageId),
+              "late message completed as a new run",
+            );
+            assert.notEqual(runId(stale.messageId), target);
+            records["stale " + label] = frames().filter(
+              ([m, p]) => m === "turn/start" && p.input.some((v) => v.text === stale.text),
+            ).length;
+            assert.equal(records["stale " + label], 1);
+          } else {
+            assert.equal(outcome._tag, "Failure", JSON.stringify(outcome));
+            records["stale " + label] = outcome.cause;
+            assert(
+              !db
+                .prepare("SELECT 1 FROM orchestration_v2_projection_messages WHERE message_id=?")
+                .get(stale.messageId),
+            );
+          }
+        }
         const denied = await call("idle write", { action: "cancel", queuedRunId: "absent" });
         assert.equal(JSON.parse(denied.content[0].text).code, "parent_not_active");
         await call("idle read", { action: "list" });
