@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"hash/maphash"
+	"io"
 	"os/exec"
 	"path/filepath"
 	"regexp"
@@ -17,6 +18,7 @@ import (
 const refWhitespace = " \t\n\r\v\f"
 
 type gitInput struct {
+	setup                                  *worktreeSetup
 	cwd, name, query, kind                 string
 	newRef, baseRef, path                  string
 	force                                  bool
@@ -151,11 +153,12 @@ func gitRun(ctx context.Context, cwd string, timeout time.Duration, args ...stri
 }
 
 type gitOptions struct {
-	limit           int
-	stdin           string
-	env             []string
-	config          [][2]string
-	worktreeProcess bool
+	stdoutLine, stderrLine func(string)
+	limit                  int
+	stdin                  string
+	env                    []string
+	config                 [][2]string
+	worktreeProcess        bool
 }
 
 var vcsProcesses = make(chan struct{}, 8)
@@ -190,6 +193,16 @@ func gitProcess(ctx context.Context, dir string, timeout time.Duration, options 
 	}
 	out, diag := cappedOutput{limit: options.limit}, cappedOutput{limit: 1 << 20}
 	cmd.Stdout, cmd.Stderr = &out, &diag
+	if options.stdoutLine != nil {
+		lines := gitLineWriter{emit: options.stdoutLine}
+		cmd.Stdout = io.MultiWriter(&out, &lines)
+		defer lines.flush(lines.emit)
+	}
+	if options.stderrLine != nil {
+		lines := gitLineWriter{emit: options.stderrLine}
+		cmd.Stderr = io.MultiWriter(&diag, &lines)
+		defer lines.flush(lines.emit)
+	}
 	code := 0
 	var signal string
 	if err := cmd.Run(); err != nil {

@@ -237,6 +237,120 @@ async function exercise(binary) {
           }
           if (id !== "normal") stream.stop();
         }
+        const modules = path.join(dir, "module.git");
+        git("clone", "--bare", root, modules);
+        const sha = git("rev-parse", "HEAD");
+        const commit = () =>
+          git(
+            "-c",
+            "user.name=Setup",
+            "-c",
+            "user.email=test@local",
+            "commit",
+            "-m",
+            "module configuration",
+          );
+        await writeFile(
+          path.join(dir, ".gitconfig"),
+          '[protocol "file"]\n  allow = always\n',
+        );
+        await writeFile(
+          path.join(root, ".gitmodules"),
+          '[submodule "child"]\n path = child\n url = ' + modules + "\n",
+        );
+        git("add", ".gitmodules");
+        git("update-index", "--add", "--cacheinfo", "160000," + sha + ",child");
+        git(
+          "-c",
+          "user.name=Setup",
+          "-c",
+          "user.email=test@local",
+          "commit",
+          "-m",
+          "add module",
+        );
+        await writeFile(
+          path.join(root, ".git/hooks/post-checkout"),
+          "#!/bin/sh\nprintf 'Updating files: 85%% (17/20)\\r' >&2\n",
+          { mode: 0o755 },
+        );
+        for (const kind of [
+          "disabled",
+          "configured",
+          "enabled",
+          "unavailable",
+        ]) {
+          if (kind === "configured" || kind === "enabled") {
+            await writeFile(
+              path.join(root, "t3.json"),
+              JSON.stringify({
+                worktreeSubmodules:
+                  kind === "configured" ? "none" : "recursive",
+              }),
+            );
+            git("add", "t3.json");
+            commit();
+          } else if (kind === "unavailable") {
+            await writeFile(
+              path.join(root, ".gitmodules"),
+              '[submodule "child"]\n path = child\n url = ' +
+                path.join(dir, "missing") +
+                "\n",
+            );
+            git("add", ".gitmodules");
+            commit();
+            git("config", "submodule.child.url", path.join(dir, "missing"));
+          }
+          const patch = {
+            defaultProjectScripts: [],
+            worktreeSubmodules: kind === "disabled" ? "none" : null,
+          };
+          assert.equal(
+            (
+              await c.call("server.updateSettings", {
+                patch: { projectSettingsOverrides: { p: patch } },
+              })
+            )._tag,
+            "Success",
+          );
+          const id = "modules-" + kind;
+          const stream = subscribe(id);
+          assert.equal(
+            (
+              await launch(
+                id,
+                { type: "worktree", branch: id, baseRef: "main" },
+                false,
+              )
+            )._tag,
+            "Success",
+          );
+          const final = await until(
+            () => stream.list.find((v) => v?.phase === "done"),
+            "submodules " + kind,
+          );
+          const checkout = final.stages.find((v) => v.id === "checkout");
+          const module = final.stages.find((v) => v.id === "submodules");
+          const expected =
+            kind === "enabled"
+              ? "done"
+              : kind === "unavailable"
+                ? "warning"
+                : "skipped";
+          assert.equal(module.status, expected);
+          assert.equal(checkout.percent, 85);
+          results[id + " checkout"] = checkout.percent;
+          results[id + " stage"] = {
+            status: module.status,
+            detail: module.detail?.replace(final.worktreePath, "PATH"),
+            started: module.startedAt !== null,
+            ended: module.endedAt !== null,
+          };
+          results[id + " files"] = existsSync(
+            path.join(final.worktreePath, "child", ".git"),
+          );
+          stream.stop();
+        }
         assert.deepEqual(sleeping.list, [null]);
         for (let i = 0; i < 350 && first.list.at(-1) !== null; i++)
           await delay(100);

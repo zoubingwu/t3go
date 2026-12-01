@@ -111,6 +111,7 @@ func (s *Server) createTaskCheckouts(ctx context.Context, p *taskPlan, r gitInpu
 		created, skipped bool
 		err              error
 	}
+	finished := 0
 	var skipped []string
 	permits := make(chan struct{}, 4)
 	for _, level := range levels {
@@ -142,6 +143,10 @@ func (s *Server) createTaskCheckouts(ctx context.Context, p *taskPlan, r gitInpu
 		failures := make([]error, len(level))
 		for range level {
 			result := <-results
+			if result.err == nil && r.setup != nil {
+				finished++
+				r.setup.checkoutDetail(fmt.Sprintf("%s (%d of %d)", result.repo.Name, finished, len(p.selected)))
+			}
 			if result.created {
 				made[result.repo.Path] = true
 				p.Repositories = append(p.Repositories, result.repo)

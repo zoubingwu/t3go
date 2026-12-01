@@ -166,7 +166,7 @@ func (w *launchWorkspace) provision(ctx context.Context) (string, error) {
 	}
 	name := w.branchName(settings)
 	base := rawString(w.strategy, "baseRef")
-	r := gitInput{cwd: w.root, newRef: name, name: base, baseRef: base}
+	r := gitInput{setup: w.setup, cwd: w.root, newRef: name, name: base, baseRef: base}
 	origin := w.strategy["startFromOrigin"] == true
 	fetch := origin && (p == nil || p.ProjectIsWorktree) && primaryWorktreeRemote(ctx, w.root) != ""
 	if fetch {
@@ -255,7 +255,7 @@ func (w launchWorkspace) prepare(ctx context.Context, t *turn) (path string, err
 			track.finish("cancelled", nil)
 		} else {
 			err = fmt.Errorf("Workspace preparation failed during %s: %s", step, taskErrorDetail(err))
-			track.finish("failed", setupText(err.Error(), 1000))
+			track.finish("failed", clampProgressText(err.Error(), 1000))
 		}
 		if w.createdPath != "" && (!recorded || ctx.Err() != nil) {
 			w.rollback(context.WithoutCancel(ctx), recorded)
@@ -319,7 +319,7 @@ func scriptStageResult(track *worktreeSetup, err error) error {
 	}
 	message, _, _ := strings.Cut(err.Error(), " in '")
 	detail := strings.TrimPrefix(message, "Setup script ")
-	track.stage("setup-script", "failed", setupText(detail, 200))
+	track.stage("setup-script", "failed", clampProgressText(detail, 200))
 	return errors.New(message + ".")
 }
 

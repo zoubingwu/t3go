@@ -222,7 +222,7 @@ func (s *Server) runProjectClone(ctx context.Context, c *projectClone, id string
 		if errors.As(err, &failure) {
 			msg = rawString(failure.value, "detail")
 		}
-		c.state["phase"], c.state["error"] = "failed", clampCloneText(msg, 1000)
+		c.state["phase"], c.state["error"] = "failed", clampProgressText(msg, 1000)
 	}
 	r.advance(c)
 	r.mu.Unlock()

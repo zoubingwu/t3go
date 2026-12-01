@@ -275,7 +275,16 @@ func claimGitWorktree(ctx context.Context, r gitInput, target, submodules string
 		args = append(args, "--lock", "--reason", reason)
 	}
 	args = append(args, "--", target, ref)
-	o := gitExec(ctx, r.cwd, 0, gitOptions{limit: 16 << 20, worktreeProcess: true}, args...)
+	opts := gitOptions{limit: 16 << 20, worktreeProcess: true}
+	if r.setup != nil {
+		opts.env = []string{"GIT_PROGRESS_DELAY=0"}
+		opts.stderrLine = r.setup.checkoutProgress
+	}
+	addOptions := opts
+	if patterns != nil {
+		addOptions.stderrLine = nil
+	}
+	o := gitExec(ctx, r.cwd, 0, addOptions, args...)
 	if o.code != 0 {
 		err = o.failure("GitVcsDriver.createWorktree", r.cwd, "git worktree add failed", len(args))
 	}
@@ -285,7 +294,7 @@ func claimGitWorktree(ctx context.Context, r gitInput, target, submodules string
 		if o.code != 0 {
 			err = o.failure("GitVcsDriver.createWorktree.sparseCheckout", target, "Git command exited with a non-zero status.", 4)
 		} else {
-			o = gitRun(ctx, target, 0, "-c", "checkout.workers="+workers, "checkout")
+			o = gitExec(ctx, target, 0, opts, "-c", "checkout.workers="+workers, "checkout")
 			if o.code != 0 {
 				err = o.failure("GitVcsDriver.createWorktree.checkout", target, "git checkout failed", 3)
 			}
@@ -308,7 +317,7 @@ func claimGitWorktree(ctx context.Context, r gitInput, target, submodules string
 	if claimed != nil {
 		claimed(target)
 	}
-	initializeWorktreeSubmodules(ctx, target, submodules)
+	initializeWorktreeSubmodules(ctx, target, submodules, r.setup)
 	gitRun(ctx, target, 5*time.Minute, "update-index", "-q", "--refresh", "--force-write-index")
 	storeWorktreeBase(ctx, r)
 	return nil
@@ -338,14 +347,17 @@ func releaseWorktreeRegistration(ctx context.Context, cwd, reason string, remove
 	}
 }
 
-func initializeWorktreeSubmodules(ctx context.Context, target, mode string) {
+func initializeWorktreeSubmodules(ctx context.Context, target, mode string, track *worktreeSetup) {
 	if gitRun(ctx, target, 5*time.Second, "cat-file", "-e", "HEAD:.gitmodules").code != 0 {
 		return
 	}
+	source := "settings"
 	if mode == "" {
+		source = "t3.json"
 		mode = rawString(projectFileAt(ctx, target, "HEAD"), "worktreeSubmodules")
 	}
 	if mode == "none" {
+		track.stage("submodules", "skipped", "disabled in "+source)
 		return
 	}
 	args := []string{"submodule", "update", "--init"}
@@ -353,8 +365,29 @@ func initializeWorktreeSubmodules(ctx context.Context, target, mode string) {
 		args = append(args, "--recursive")
 	}
 	options := gitOptions{limit: 16 << 20, worktreeProcess: true}
-	if gitExec(ctx, target, 0, options, "submodule", "init").code == 0 && gitExec(ctx, target, 0, options, args...).code == 0 {
+	track.stage("checkout", "done", nil)
+	track.stage("submodules", "running", nil)
+	op := "GitVcsDriver.createWorktree.initSubmodules"
+	result := gitExec(ctx, target, 0, options, "submodule", "init")
+	if track != nil {
+		options.stdoutLine, options.stderrLine = track.submoduleProgress, track.submoduleProgress
+		options.env = []string{"LANGUAGE=C"}
+		args = append(args, "--progress")
+	}
+	if result.code == 0 {
+		op = "GitVcsDriver.createWorktree.updateSubmodules"
+		result = gitExec(ctx, target, 0, options, args...)
+	}
+	if result.code == 0 {
+		track.stage("submodules", "done", nil)
 		return
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	if track != nil {
+		problem := result.failure(op, target, "Git command exited with a non-zero status.", len(args))
+		defer track.stage("submodules", "warning", clampProgressText(rawString(gitPullCause(problem), "message"), 200))
 	}
 	// A failed clone can leave other submodules cloned but not checked out.
 	paths := gitRead(ctx, target, "config", "-z", "--blob", "HEAD:.gitmodules", "--get-regexp", `^submodule\..*\.path$`)

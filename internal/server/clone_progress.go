@@ -33,7 +33,7 @@ func parseCloneProgress(line string) (cloneProgress, bool) {
 					p.percent = int(min(100, n))
 				}
 				if detail := strings.TrimSpace(strings.TrimPrefix(tail, ",")); detail != "" && detail != "done." {
-					p.detail = clampCloneText(detail, 200)
+					p.detail = clampProgressText(detail, 200)
 				}
 			}
 		}
@@ -42,7 +42,7 @@ func parseCloneProgress(line string) (cloneProgress, bool) {
 	return cloneProgress{}, false
 }
 
-func clampCloneText(value string, limit int) string {
+func clampProgressText(value string, limit int) string {
 	if jsLength(value) <= limit {
 		return value
 	}

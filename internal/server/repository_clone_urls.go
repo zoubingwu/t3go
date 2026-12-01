@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"regexp"
 	"strings"
 	"sync/atomic"
@@ -61,42 +60,17 @@ func cloneHTTPSFallback(remote string, repo object) string {
 type cloneDiagnostics struct {
 	onProgress func(cloneProgress)
 	filter     atomic.Int32 // percent + 1, zero for unknown
-	partial    []byte
-	oversized  bool
-	lines      []string
+	gitLines
+	lines []string
 }
 
 func (t *cloneDiagnostics) Write(data []byte) (int, error) {
-	n := len(data)
-	for len(data) > 0 {
-		at := bytes.IndexAny(data, "\r\n")
-		count := at
-		if count < 0 {
-			count = len(data)
-		}
-		if len(t.partial)+count > 256<<10 {
-			t.oversized = true
-		}
-		if !t.oversized {
-			t.partial = append(t.partial, data[:count]...)
-		}
-		if at < 0 {
-			break
-		}
-		t.finish()
-		data = data[at+1:]
-	}
-	return n, nil
+	return t.feed(data, t.recordLine)
 }
 
-func (t *cloneDiagnostics) finish() {
-	line := strings.Trim(string(t.partial), jsWhitespace)
-	skip := t.oversized || line == ""
-	t.partial = t.partial[:0]
-	t.oversized = false
-	if skip {
-		return
-	}
+func (t *cloneDiagnostics) finish() { t.flush(t.recordLine) }
+
+func (t *cloneDiagnostics) recordLine(line string) {
 	if strings.HasPrefix(line, "Cloning into") {
 		return
 	}

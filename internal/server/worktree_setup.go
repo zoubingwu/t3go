@@ -3,6 +3,9 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"regexp"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -22,12 +25,14 @@ func (r *setupRegistry) notifyLocked() {
 
 // The newest snapshot is sufficient for a reconnecting or slow subscriber.
 type worktreeSetup struct {
-	server *Server
-	thread string
-	view   object
-	stages map[string]object
-	cancel context.CancelFunc
-	done   chan struct{}
+	progressMu   sync.Mutex
+	lastProgress time.Time
+	server       *Server
+	thread       string
+	view         object
+	stages       map[string]object
+	cancel       context.CancelFunc
+	done         chan struct{}
 }
 
 func (w launchWorkspace) beginSetup(ctx context.Context) (context.Context, *worktreeSetup) {
@@ -208,16 +213,40 @@ func (c *socket) streamWorktreeSetup(ctx context.Context, f rpcFrame, acks <-cha
 	}
 }
 
-func setupText(s string, limit int) string {
-	if jsLength(s) <= limit {
-		return s
-	}
-	return utf16Prefix(s, limit-1) + "…"
-}
 func (t *worktreeSetup) appendLine(line string) {
 	t.update(func() {
 		stage := t.stages["setup-script"]
 		tail := stage["tail"].([]string)
-		stage["tail"] = append(tail[max(0, len(tail)-3):], setupText(line, 400))
+		stage["tail"] = append(tail[max(0, len(tail)-3):], clampProgressText(line, 400))
 	})
+}
+
+var checkoutPercent = regexp.MustCompile(`Updating files:\s+([0-9]+)%\s+\([0-9]+/[0-9]+\)`)
+var submoduleCheckout = regexp.MustCompile(`^Submodule path '(.+)': `)
+
+func (t *worktreeSetup) checkoutProgress(line string) {
+	if m := checkoutPercent.FindStringSubmatch(line); m != nil {
+		n, _ := strconv.Atoi(m[1])
+		t.update(func() { t.stages["checkout"]["percent"] = min(n, 100) })
+	}
+}
+func (t *worktreeSetup) checkoutDetail(detail string) {
+	t.update(func() { t.stages["checkout"]["detail"] = clampProgressText(detail, 200) })
+}
+
+func (t *worktreeSetup) submoduleProgress(line string) {
+	if m := submoduleCheckout.FindStringSubmatch(line); m != nil {
+		t.update(func() { t.stages["submodules"]["detail"] = clampProgressText(m[1], 200) })
+		return
+	}
+	if _, ok := parseCloneProgress(line); !ok {
+		return
+	}
+	t.progressMu.Lock()
+	defer t.progressMu.Unlock()
+	if time.Since(t.lastProgress) < time.Second {
+		return
+	}
+	t.lastProgress = time.Now()
+	t.update(func() { t.stages["submodules"]["detail"] = clampProgressText(strings.Join(strings.Fields(line), " "), 200) })
 }
