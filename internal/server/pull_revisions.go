@@ -23,6 +23,7 @@ type pullRevisions struct {
 	summaries       pullSummaryCache
 	breakdowns      pullReadMemoryCache[pullSummaryKey, pullBreakdown]
 	viewed          pullReadMemoryCache[pullSummaryKey, object]
+	diffs           pullDiffCache
 	activities      pullReadMemoryCache[pullSummaryKey, object]
 	checks, details pullReadMemoryCache[pullSummaryKey, object]
 	previews        pullReadMemoryCache[pullSummaryKey, object]

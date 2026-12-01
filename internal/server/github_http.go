@@ -126,7 +126,14 @@ func (s *Server) githubRequest(ctx context.Context, host, token, path string, bo
 	return s.githubSend(ctx, host, token, path, body, githubHTTPOptions{})
 }
 
+type githubRawRead struct {
+	accept    string
+	limit     int
+	truncated bool
+}
+
 type githubHTTPOptions struct {
+	raw          *githubRawRead
 	retryAt      *float64
 	internalRead bool
 	method       string
@@ -167,10 +174,17 @@ func (s *Server) githubSend(ctx context.Context, host, token, path string, body 
 	} else {
 		req.Header.Set("Accept", "application/vnd.github+json")
 	}
+	if opts.raw != nil {
+		req.Header.Set("Accept", opts.raw.accept)
+	}
 	if opts.ifNoneMatch != "" {
 		req.Header.Set("If-None-Match", opts.ifNoneMatch)
 	}
 	client := s.githubHTTP()
+	if opts.raw != nil {
+		// Raw diff reads carry a per-operation deadline.
+		client = &http.Client{Transport: client.Transport, CheckRedirect: client.CheckRedirect}
+	}
 	select {
 	case s.github.slots <- struct{}{}:
 		defer func() { <-s.github.slots }()
@@ -218,9 +232,12 @@ func (s *Server) githubSend(ctx context.Context, host, token, path string, body 
 	if body["operationName"] == "PullRequestsByHead" {
 		limit = 16_000_000
 	}
+	if opts.raw != nil {
+		limit = opts.raw.limit
+	}
 	raw, e := io.ReadAll(io.LimitReader(res.Body, int64(limit+1)))
 	var value any
-	valid := e == nil && len(raw) <= limit && json.Unmarshal(raw, &value) == nil
+	valid := e == nil && len(raw) <= limit && (opts.raw == nil || res.StatusCode >= 300) && json.Unmarshal(raw, &value) == nil
 	code := res.StatusCode
 	fail := func() *githubFailure {
 		return githubError("GitHubApiResponseError", fmt.Sprintf("GitHub returned HTTP %d.", code))
@@ -275,6 +292,10 @@ func (s *Server) githubSend(ctx context.Context, host, token, path string, body 
 		if details := githubRestErrors(info); len(details) > 0 {
 			return nil, githubError("GitHubApiResponseError", "GitHub returned an error: "+strings.Join(details, "; "))
 		}
+	}
+	if opts.raw != nil && code >= 200 && code < 300 && e == nil {
+		opts.raw.truncated = len(raw) > limit
+		return string(raw[:min(len(raw), limit)]), nil
 	}
 	if opts.conditional != nil && code >= 200 && code < 300 && e == nil {
 		opts.conditional.next = strings.Contains(res.Header.Get("Link"), `rel="next"`)

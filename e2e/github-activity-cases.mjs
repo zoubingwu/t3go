@@ -31,7 +31,7 @@ const verdict = {
 };
 const commit = {
   id: "CommitId",
-  oid: "abc123",
+  oid: "abc12345".repeat(5),
   messageHeadline: "From activity",
   committedDate: at,
   parents: { totalCount: 1 },

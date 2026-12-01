@@ -1,3 +1,4 @@
+import { diffCases, diffResponse } from "./github-diff-cases.mjs";
 import {activityCases, activityResponse} from "./github-activity-cases.mjs";
 import {detailCases, detailCore, detailResponse} from "./github-detail-cases.mjs";
 import { listCases, listResponse } from "./github-list-cases.mjs";
@@ -225,6 +226,7 @@ async function exercise(binary, peer) {
       return;
     }
     if (
+      diffResponse(req, res) ||
       activityResponse(activityScenario, req, res, json) ||
       detailResponse(detailScenario, req, res, json) ||
       workflows.respond(req, res, json) ||
@@ -1299,6 +1301,9 @@ async function exercise(binary, peer) {
           setScenario(value) { detailScenario = value; review.setScenario(value); },
         });
       } finally { c.close(); }
+    }, env);
+    await withServer(binary, base, async (db, _get, session) => {
+      await diffCases({session, db, calls, seen, setActivity: value => { activityScenario = value; }});
     }, env);
     await withServer(binary, base, async (db, _get, session) => {
       const c = await connect(session);

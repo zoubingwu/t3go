@@ -198,6 +198,7 @@ func (s *Server) routes() (http.Handler, error) {
 	mux.HandleFunc("POST /api/auth/websocket-ticket", s.ticket)
 	mux.HandleFunc("POST /api/auth/websocket-ticket/{use}", s.ticket)
 	mux.HandleFunc("POST /api/observability/v1/traces", s.traces)
+	mux.HandleFunc("POST /api/pull-requests/diff", s.pullDiffHTTP)
 	mux.HandleFunc("GET /api/projects", s.projectHTTP)
 	mux.HandleFunc("POST /api/projects/mutate", s.projectHTTP)
 	mux.HandleFunc("GET /api/orchestration/shell", func(w http.ResponseWriter, r *http.Request) {
