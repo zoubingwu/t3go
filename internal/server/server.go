@@ -424,7 +424,9 @@ func Serve(ctx context.Context, c Config) error {
 	s.jobs.Add(1)
 	go func() {
 		defer s.jobs.Done()
-		snap := codex.Discover(ctx, c.Cwd, c.Version)
+		snap := codex.Discover(ctx, c.UpstreamVersion, func(ctx context.Context) (*exec.Cmd, error) {
+			return s.codexCommand(ctx, "codex")
+		})
 		s.mu.Lock()
 		s.provider = snap
 		s.mu.Unlock()

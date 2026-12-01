@@ -399,8 +399,8 @@ func (s *Server) recordTurn(tx *sql.Tx, cmd object, prep *launchWorkspace) (*tur
 	if e != nil {
 		return nil, 0, e
 	}
-	if instances, _ := raw["providerInstances"].(map[string]any); instances["codex"] != nil {
-		return nil, 0, errors.New("custom Codex instance configuration is not supported")
+	if !projectProviderEnabled(raw, rawString(thread, "projectId"), "codex") || configuredProvider(raw, "codex").driver != "codex" {
+		return nil, 0, errors.New("unsupported provider instance")
 	}
 	var active, ordinal int
 	var cwd string
@@ -708,7 +708,7 @@ func (t *turn) startInWorkspace(ctx context.Context, input string) error {
 }
 
 func (t *turn) execute(ctx context.Context, input string, started func()) error {
-	client, e := codex.Open(ctx, t.cwd, t.s.Version)
+	client, e := t.s.openCodex(ctx, rawString(t.selection, "instanceId"))
 	if e != nil {
 		return e
 	}

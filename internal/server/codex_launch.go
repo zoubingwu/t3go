@@ -1,0 +1,81 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"runtime"
+	"strings"
+
+	"t3go/internal/codex"
+)
+
+func (s *Server) openCodex(ctx context.Context, id string) (*codex.Client, error) {
+	cmd, err := s.codexCommand(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return codex.Open(cmd, s.UpstreamVersion)
+}
+
+func (s *Server) codexCommand(ctx context.Context, id string) (*exec.Cmd, error) {
+	settings, err := readSettingsData(s.settingsPath())
+	if err != nil {
+		return nil, err
+	}
+	instance := asObject(asObject(settings["providerInstances"])[id])
+	config := asObject(instance["config"])
+	if provider := configuredProvider(settings, id); provider.driver != "codex" || !provider.enabled {
+		return nil, fmt.Errorf("no Codex adapter for %s", id)
+	}
+	if strings.TrimSpace(rawString(config, "shadowHomePath")) != "" {
+		return nil, errors.New("Codex shadow home is unavailable")
+	}
+	env := map[string]string{"CODEX_INTERNAL_ORIGINATOR_OVERRIDE": "T3 Code"}
+	for _, entry := range os.Environ() {
+		key, value, _ := strings.Cut(entry, "=")
+		if runtime.GOOS == "windows" {
+			key = strings.ToUpper(key)
+		}
+		env[key] = value
+	}
+	stripTerminalAppImage(env)
+	vars := map[string]string{}
+	for _, entry := range arrayField(instance, "environment") {
+		v := asObject(entry)
+		value, ok := v["value"].(string)
+		if !ok {
+			return nil, fmt.Errorf("Could not read %s from its secret provider. Unlock it, then refresh.", rawString(v, "name"))
+		}
+		name := rawString(v, "name")
+		if runtime.GOOS == "windows" {
+			name = strings.ToUpper(name)
+		}
+		vars[name] = value
+	}
+	applyProviderVariables(env, vars)
+	if home := rawString(config, "homePath"); strings.TrimSpace(home) != "" {
+		env["CODEX_HOME"] = absDir(expandHome(home))
+	}
+	binary := expandHome(rawString(config, "binaryPath"))
+	if binary == "" {
+		binary = "codex"
+	}
+	if runtime.GOOS != "windows" {
+		path, ok := terminalShellPath(binary, s.Cwd, env["PATH"])
+		if !ok {
+			return nil, &exec.Error{Name: binary, Err: exec.ErrNotFound}
+		}
+		binary = path
+	}
+	line := rawString(config, "launchArgs")
+	if override := env["T3CODE_CODEX_LAUNCH_ARGS"]; strings.Trim(override, jsWhitespace) != "" {
+		line = override
+	}
+	args := append([]string{"app-server", "-c", "thread_unload_delay_secs=0"}, providerArgs(line)...)
+	cmd := exec.CommandContext(ctx, binary, args...)
+	cmd.Dir, cmd.Env = s.Cwd, processEntries(env)
+	return cmd, cmd.Err
+}

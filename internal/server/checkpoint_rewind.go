@@ -126,7 +126,7 @@ func (r *conversationRewind) revert(s *Server) error {
 		if native == "" {
 			return errors.New("missing Codex thread id")
 		}
-		client, err := codex.Open(ctx, rawString(r.point.scope, "cwd"), s.Version)
+		client, err := s.openCodex(ctx, rawString(p, "providerInstanceId"))
 		if err != nil {
 			return err
 		}

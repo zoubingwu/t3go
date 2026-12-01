@@ -15,9 +15,20 @@ const log = process.env.T3GO_FIXTURE_LOG,
 const interrupted = new Set();
 const activeTurns = new Map();
 let rejectedSteer = false;
+let clientInfo;
 for await (const line of readline.createInterface({ input: process.stdin })) {
   const { method, id, params } = JSON.parse(line);
   if (!method) continue;
+  if (method === "initialize") clientInfo = params.clientInfo;
+  if (method === "thread/start" && process.env.T3GO_INSTANCE) {
+    appendFileSync(log, JSON.stringify(["fixture/launch", {
+      args: process.argv.slice(2),
+      home: process.env.CODEX_HOME,
+      marker: process.env.T3GO_INSTANCE,
+      originator: process.env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE,
+      client: clientInfo,
+    }]) + "\n");
+  }
   appendFileSync(
     log,
     JSON.stringify([method, process.env.T3GO_FIXTURE_PARAMS ? params : method === "turn/start" ? params.input : null]) + "\n",

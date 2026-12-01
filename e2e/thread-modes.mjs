@@ -357,7 +357,7 @@ async function live(binary, dir) {
     gate = path.join(dir, "release");
   await mkdir(bin);
   await writeFile(
-    path.join(bin, "codex"),
+    path.join(bin, "configured-codex"),
     "#!" +
       process.execPath +
       "\n" +
@@ -367,6 +367,20 @@ async function live(binary, dir) {
       )),
     { mode: 0o755 },
   );
+  const executable = path.join(bin, "configured-codex");
+  await mkdir(path.join(dir, "userdata"), { recursive: true });
+  await writeFile(path.join(dir, "userdata/settings.json"), JSON.stringify({
+    providerInstances: {
+      codex: {
+        driver: "codex", enabled: true,
+        config: { binaryPath: executable, homePath: "~/instance", launchArgs: "--profile 'two words' -c empty=\"\"" },
+        environment: [
+          { name: "T3GO_INSTANCE", value: "selected" },
+          { name: "CODEX_HOME", value: "~/overridden" },
+        ],
+      },
+    },
+  }));
   return await withServer(
     binary,
     dir,
@@ -508,6 +522,15 @@ async function live(binary, dir) {
           .trim()
           .split("\n")
           .map(JSON.parse);
+        const launchProcess = frames.find(([m]) => m === "fixture/launch")?.[1];
+        assert.deepEqual(launchProcess, {
+          args: ["app-server", "-c", "thread_unload_delay_secs=0", "--profile", "two words", "-c", "empty="],
+          home: path.join(dir, "instance"),
+          marker: "selected",
+          originator: "T3 Code",
+          client: { name: "T3 Code", title: "T3 Code", version: "0.1.13" },
+        });
+        seen.configuredLaunch = true;
         const stops = frames
           .filter(([m]) => m === "turn/interrupt")
           .map(([, p]) => p);

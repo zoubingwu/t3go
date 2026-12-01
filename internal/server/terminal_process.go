@@ -38,24 +38,7 @@ func terminalEnvironment(vars map[string]string, thread, version string) []strin
 	}
 	env["TERM_PROGRAM"] = "t3code"
 	env["TERM_PROGRAM_VERSION"] = version
-	for key, value := range vars {
-		actual := key
-		if runtime.GOOS == "windows" {
-			for k := range env {
-				if strings.EqualFold(k, key) {
-					actual = k
-					break
-				}
-			}
-		}
-		switch strings.ToUpper(key) {
-		case "CODEX_HOME", "CLAUDE_CONFIG_DIR", "GROK_HOME":
-			if runtime.GOOS == "windows" || strings.ToUpper(key) == key {
-				value = expandHome(value)
-			}
-		}
-		env[actual] = value
-	}
+	applyProviderVariables(env, vars)
 	if env["COLORTERM"] == "" {
 		if _, override := vars["COLORTERM"]; !override {
 			env["COLORTERM"] = "truecolor"
@@ -69,6 +52,31 @@ func terminalEnvironment(vars map[string]string, thread, version string) []strin
 		env["fish_features"] = strings.TrimPrefix(features+",no-query-term", ",")
 	}
 	stripTerminalAppImage(env)
+	return processEntries(env)
+}
+
+func applyProviderVariables(env, vars map[string]string) {
+	for key, value := range vars {
+		actual := key
+		if runtime.GOOS == "windows" {
+			actual = strings.ToUpper(key)
+			for k := range env {
+				if strings.EqualFold(k, key) {
+					delete(env, k)
+				}
+			}
+		}
+		switch strings.ToUpper(key) {
+		case "CODEX_HOME", "CLAUDE_CONFIG_DIR", "GROK_HOME":
+			if runtime.GOOS == "windows" || strings.ToUpper(key) == key {
+				value = expandHome(value)
+			}
+		}
+		env[actual] = value
+	}
+}
+
+func processEntries(env map[string]string) []string {
 	entries := make([]string, 0, len(env))
 	for _, k := range slices.Sorted(maps.Keys(env)) {
 		entries = append(entries, k+"="+env[k])

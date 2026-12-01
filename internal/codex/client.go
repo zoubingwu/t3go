@@ -43,9 +43,7 @@ type Client struct {
 	closed          chan struct{}
 }
 
-func Open(ctx context.Context, cwd, version string) (*Client, error) {
-	cmd := exec.CommandContext(ctx, "codex", "app-server")
-	cmd.Dir = cwd
+func Open(cmd *exec.Cmd, version string) (*Client, error) {
 	stdout, e := cmd.StdoutPipe()
 	if e != nil {
 		return nil, e
@@ -60,7 +58,7 @@ func Open(ctx context.Context, cwd, version string) (*Client, error) {
 	reader := bufio.NewScanner(stdout)
 	reader.Buffer(make([]byte, 65536), 32<<20)
 	c := &Client{cmd: cmd, in: stdin, out: reader, controls: make(map[string]chan error), closed: make(chan struct{})}
-	_, e = c.Call("initialize", Object{"clientInfo": Object{"name": "t3go", "title": "T3 Code", "version": version}, "capabilities": Object{"experimentalApi": true}})
+	_, e = c.Call("initialize", Object{"clientInfo": Object{"name": "T3 Code", "title": "T3 Code", "version": version}, "capabilities": Object{"experimentalApi": true}})
 	if e == nil {
 		e = c.send(Object{"method": "initialized"})
 	}
@@ -181,22 +179,27 @@ func Mode(mode string) (Object, error) {
 	return p, nil
 }
 
-func Discover(parent context.Context, cwd, version string) Object {
+func Discover(parent context.Context, version string, command func(context.Context) (*exec.Cmd, error)) Object {
 	ctx, cancel := context.WithTimeout(parent, 12*time.Second)
 	defer cancel()
-	path, e := exec.LookPath("codex")
+	cmd, e := command(ctx)
 	v := Object{"instanceId": "codex", "driver": "codex", "displayName": "Codex", "installed": e == nil, "enabled": true, "version": nil, "status": "error", "auth": Object{"status": "unknown"}, "models": []Object{}, "slashCommands": []Object{}, "skills": []Object{}, "checkedAt": time.Now().UTC().Format(time.RFC3339Nano)}
 	if e != nil {
-		v["message"] = "Codex CLI is not installed."
+		v["message"] = e.Error()
+		if errors.Is(e, exec.ErrNotFound) {
+			v["message"] = "Codex CLI is not installed."
+		}
 		return v
 	}
-	if b, e := exec.CommandContext(ctx, path, "--version").Output(); e == nil {
+	probe := exec.CommandContext(ctx, cmd.Path, "--version")
+	probe.Dir, probe.Env = cmd.Dir, cmd.Env
+	if b, e := probe.Output(); e == nil {
 		var name, ver string
 		if _, e = fmt.Sscan(string(b), &name, &ver); e == nil {
 			v["version"] = ver
 		}
 	}
-	c, e := Open(ctx, cwd, version)
+	c, e := Open(cmd, version)
 	if e != nil {
 		v["message"] = e.Error()
 		return v
