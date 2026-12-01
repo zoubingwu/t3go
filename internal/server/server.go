@@ -284,13 +284,6 @@ func openBrowser(u string) error {
 	}
 	return cmd.Run()
 }
-func envNumber(name string, fallback int) int {
-	v, e := strconv.Atoi(os.Getenv(name))
-	if e != nil || v <= 0 {
-		return fallback
-	}
-	return v
-}
 func (c *Config) listen() (net.Listener, error) {
 	for {
 		ln, err := net.Listen("tcp", net.JoinHostPort(c.Host, strconv.Itoa(c.Port)))
@@ -319,6 +312,14 @@ func Serve(ctx context.Context, c Config) error {
 		return err
 	}
 	if err := bind.checkPolicyPort(ctx); err != nil {
+		return err
+	}
+	traceBytes, err := traceConfigInt("T3CODE_TRACE_MAX_BYTES", 10<<20)
+	if err != nil {
+		return err
+	}
+	traceFiles, err := traceConfigInt("T3CODE_TRACE_MAX_FILES", 10)
+	if err != nil {
 		return err
 	}
 	dir := filepath.Join(c.Base, "userdata")
@@ -352,7 +353,16 @@ func Serve(ctx context.Context, c Config) error {
 			return e
 		}
 	}
-	s.trace = traceLog{path: tracePath, maxBytes: int64(envNumber("T3CODE_TRACE_MAX_BYTES", 10<<20)), files: envNumber("T3CODE_TRACE_MAX_FILES", 10)}
+	for _, setting := range []struct {
+		name  string
+		value int
+	}{{"maxBytes", traceBytes}, {"maxFiles", traceFiles}} {
+		if setting.value < 1 {
+			fmt.Printf("[%s] ERROR (#2): RotatingFileSinkConfigurationError: %s must be >= 1 (received %d)\n", time.Now().Format("15:04:05.000"), setting.name, setting.value)
+			return ErrCLIReported
+		}
+	}
+	s.trace = traceLog{path: tracePath, maxBytes: int64(traceBytes), files: traceFiles}
 	if e = s.reconcileLegacyThreads(); e != nil {
 		return fmt.Errorf("import legacy threads: %w", e)
 	}

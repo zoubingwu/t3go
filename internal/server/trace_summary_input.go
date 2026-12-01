@@ -69,7 +69,7 @@ type summaryEnd struct {
 	exact   *big.Int
 }
 
-func traceEnd(s string) (summaryEnd, bool) {
+func traceBigInt(s string) (*big.Int, bool) {
 	n := strings.Trim(s, jsWhitespace)
 	if n == "" {
 		n = "0"
@@ -78,7 +78,11 @@ func traceEnd(s string) (summaryEnd, bool) {
 	if len(n) > 2 && n[0] == '0' && strings.ContainsRune("xXoObB", rune(n[1])) && !strings.Contains(n, "_") {
 		base = 0
 	}
-	exact, integer := new(big.Int).SetString(n, base)
+	return new(big.Int).SetString(n, base)
+}
+
+func traceEnd(s string) (summaryEnd, bool) {
+	exact, integer := traceBigInt(s)
 	var ms float64
 	if integer {
 		f, _ := exact.Float64()
@@ -110,18 +114,23 @@ func (w *traceWindow) includes(end summaryEnd) bool {
 	return end.ms >= w.ms
 }
 
-// Read the CLI's span schema independently of the more detailed Diagnostics view.
-func decodeSummarySpan(line []byte) (localSpan, summaryEnd, bool) {
-	var span localSpan
+func traceObject(line []byte) object {
 	var row object
 	if !json.Valid(line) {
-		return span, summaryEnd{}, false
+		return nil
 	}
 	d := json.NewDecoder(bytes.NewReader(line))
 	d.UseNumber()
 	if d.Decode(&row) != nil {
-		return span, summaryEnd{}, false
+		return nil
 	}
+	return row
+}
+
+// Read the CLI's span schema independently of the more detailed Diagnostics view.
+func decodeSummarySpan(line []byte) (localSpan, summaryEnd, bool) {
+	var span localSpan
+	row := traceObject(line)
 	name, named := row["name"].(string)
 	num, numeric := row["durationMs"].(json.Number)
 	duration, finite := traceFinite(string(num))

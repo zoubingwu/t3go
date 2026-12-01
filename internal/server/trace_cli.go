@@ -32,6 +32,19 @@ func traceInteger(value string) (int, string) {
 	return int(n), ""
 }
 
+func traceConfigInt(name string, fallback int) (int, error) {
+	value := os.Getenv(name)
+	if value == "" {
+		return fallback, nil
+	}
+	n, reason := traceInteger(value)
+	if reason != "" {
+		fmt.Printf("[%s] ERROR (#2): ConfigError: SchemaError(%s\n  at [%q])\n", time.Now().Format("15:04:05.000"), reason, name)
+		return 0, ErrCLIReported
+	}
+	return n, nil
+}
+
 func TraceCLI(args []string, version string) error {
 	cmd, err := parseCLIGroup(args, version, "t3go trace", traceHelp, map[string]cliSubcommand{
 		"summary": {flags: []string{"--base-dir", "--since", "--limit"}, expected: map[string]string{"--limit": "integer"}},
@@ -58,14 +71,9 @@ func TraceCLI(args []string, version string) error {
 		}
 		limit = n
 	}
-	backups := 10
-	if value := os.Getenv("T3CODE_TRACE_MAX_FILES"); value != "" {
-		n, reason := traceInteger(value)
-		if reason != "" {
-			fmt.Printf("[%s] ERROR (#2): ConfigError: SchemaError(%s\n  at [\"T3CODE_TRACE_MAX_FILES\"])\n", time.Now().Format("15:04:05.000"), reason)
-			return ErrCLIReported
-		}
-		backups = n
+	backups, err := traceConfigInt("T3CODE_TRACE_MAX_FILES", 10)
+	if err != nil {
+		return err
 	}
 	file := os.Getenv("T3CODE_TRACE_FILE")
 	if file == "" {

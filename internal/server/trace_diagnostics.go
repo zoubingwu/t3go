@@ -1,15 +1,12 @@
 package server
 
 import (
-	"bufio"
 	"bytes"
 	"cmp"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"os"
+	"math"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -20,29 +17,38 @@ func option(value any) object {
 	}
 	return object{"_tag": "Some", "value": value}
 }
-func recordTime(nanos string) string {
-	n, e := strconv.ParseInt(nanos, 10, 64)
-	if e != nil {
-		return ""
-	}
-	return iso(time.Unix(0, n))
+
+type traceMillis int64
+
+const noTraceTime traceMillis = math.MinInt64
+
+func (v traceMillis) MarshalJSON() ([]byte, error) {
+	return json.Marshal(iso(time.UnixMilli(int64(v))))
 }
 
-type diagnosticRecord struct {
-	localSpan
-	TraceID, SpanID, StartTimeUnixNano string
-	Events                             []struct {
-		Name, TimeUnixNano string
-		Attributes         object
+func recordTime(value any) traceMillis {
+	raw, ok := value.(string)
+	if !ok || strings.Trim(raw, jsWhitespace) == "" {
+		return noTraceTime
 	}
+	n, ok := traceBigInt(raw)
+	if !ok {
+		return noTraceTime
+	}
+	n.Quo(n, nanosPerMilli)
+	if !n.IsInt64() || n.Int64() < -8640000000000000 || n.Int64() > 8640000000000000 {
+		return noTraceTime
+	}
+	return traceMillis(n.Int64())
 }
+
 type occurrence struct {
-	Name     string  `json:"name"`
-	TraceID  string  `json:"traceId"`
-	SpanID   string  `json:"spanId"`
-	EndedAt  string  `json:"endedAt"`
-	Duration float64 `json:"durationMs"`
-	Cause    string  `json:"cause,omitempty"`
+	Name     string      `json:"name"`
+	TraceID  string      `json:"traceId"`
+	SpanID   string      `json:"spanId"`
+	EndedAt  traceMillis `json:"endedAt"`
+	Duration float64     `json:"durationMs"`
+	Cause    string      `json:"cause,omitempty"`
 }
 type rank struct {
 	Name     string  `json:"name"`
@@ -53,12 +59,12 @@ type rank struct {
 	Average  float64 `json:"averageDurationMs"`
 }
 type failureRank struct {
-	Name    string `json:"name"`
-	Cause   string `json:"cause"`
-	Count   int    `json:"count"`
-	Last    string `json:"lastSeenAt"`
-	TraceID string `json:"traceId"`
-	SpanID  string `json:"spanId"`
+	Name    string      `json:"name"`
+	Cause   string      `json:"cause"`
+	Count   int         `json:"count"`
+	Last    traceMillis `json:"lastSeenAt"`
+	TraceID string      `json:"traceId"`
+	SpanID  string      `json:"spanId"`
 }
 
 func ranked[T any](items []T, limit int, order func(T, T) int) []T {
@@ -68,10 +74,11 @@ func ranked[T any](items []T, limit int, order func(T, T) int) []T {
 
 type diagnostics struct {
 	records, invalid, failed, interrupted, slow int
-	first, last                                 string
+	first, last                                 traceMillis
 	ranks                                       map[string]*rank
-	failures                                    map[[2]string]*failureRank
+	failures                                    map[string]*failureRank
 	levels                                      map[string]int
+	levelOrder                                  []string
 	slowest, latest                             []occurrence
 	logs                                        []object
 	rankOrder                                   []*rank
@@ -79,31 +86,35 @@ type diagnostics struct {
 }
 
 func (d *diagnostics) add(line []byte) {
-	if len(bytes.TrimSpace(line)) == 0 {
+	if len(bytes.Trim(line, jsWhitespace)) == 0 {
 		return
 	}
-	var r diagnosticRecord
-	if json.Unmarshal(line, &r) != nil || r.Name == nil || strings.TrimSpace(*r.Name) == "" || r.Duration == nil || r.TraceID == "" || r.SpanID == "" {
+	row := traceObject(line)
+	name := rawString(row, "name")
+	n, _ := row["durationMs"].(json.Number)
+	duration, ok := traceFinite(string(n))
+	end := recordTime(row["endTimeUnixNano"])
+	item := occurrence{
+		Name:     strings.Trim(name, jsWhitespace),
+		TraceID:  strings.Trim(rawString(row, "traceId"), jsWhitespace),
+		SpanID:   strings.Trim(rawString(row, "spanId"), jsWhitespace),
+		Duration: duration, EndedAt: end,
+	}
+	if item.Name == "" || item.TraceID == "" || item.SpanID == "" || !ok || end == noTraceTime {
 		d.invalid++
 		return
 	}
-	end := recordTime(r.End)
-	if end == "" {
-		d.invalid++
-		return
-	}
-	start := recordTime(r.StartTimeUnixNano)
-	if start != "" && (d.first == "" || start < d.first) {
+	start := recordTime(row["startTimeUnixNano"])
+	if start != noTraceTime && (d.first == noTraceTime || start < d.first) {
 		d.first = start
 	}
 	d.last = max(d.last, end)
 	d.records++
-	item := occurrence{Name: *r.Name, TraceID: r.TraceID, SpanID: r.SpanID, Duration: *r.Duration, EndedAt: end}
 	d.slowest = ranked(append(d.slowest, item), 10, func(a, b occurrence) int { return cmp.Compare(b.Duration, a.Duration) })
-	stats := d.ranks[item.Name]
+	stats := d.ranks[name]
 	if stats == nil {
 		stats = &rank{Name: item.Name}
-		d.ranks[item.Name] = stats
+		d.ranks[name] = stats
 		d.rankOrder = append(d.rankOrder, stats)
 	}
 	stats.Count++
@@ -113,58 +124,75 @@ func (d *diagnostics) add(line []byte) {
 	if item.Duration >= 1000 {
 		d.slow++
 	}
-	if r.Exit.Tag == "Interrupted" || r.Status.Message == "Interrupted" || r.Attributes["effect.fiber.interrupted"] == true {
+	exit, status := asObject(row["exit"]), asObject(row["status"])
+	if exit["_tag"] == "Interrupted" || status["message"] == "Interrupted" || asObject(row["attributes"])["effect.fiber.interrupted"] == true {
 		d.interrupted++
 	}
-	if r.Exit.Tag == "Failure" || r.Status.Code == "2" {
+	if exit["_tag"] == "Failure" || status["code"] == "2" {
 		d.failed++
 		stats.Failures++
-		cause := strings.TrimSpace(r.Status.Message)
-		if r.Exit.Tag == "Failure" {
-			cause = strings.TrimSpace(r.Exit.Cause)
+		cause := strings.Trim(rawString(status, "message"), jsWhitespace)
+		if exit["_tag"] == "Failure" {
+			cause = strings.Trim(rawString(exit, "cause"), jsWhitespace)
 		}
 		if cause == "" {
 			cause = "Failure"
 		}
 		item.Cause = cause
 		d.latest = ranked(append(d.latest, item), 20, func(a, b occurrence) int { return cmp.Compare(b.EndedAt, a.EndedAt) })
-		key := [2]string{item.Name, cause}
+		key := name + "\x00" + cause
 		failure := d.failures[key]
 		if failure == nil {
-			failure = &failureRank{Name: item.Name, Cause: cause}
+			failure = &failureRank{Last: noTraceTime}
 			d.failures[key] = failure
 			d.failureOrder = append(d.failureOrder, failure)
 		}
+		failure.Name, failure.Cause = item.Name, cause
 		failure.Count++
 		if end > failure.Last {
 			failure.Last = end
-			failure.TraceID = r.TraceID
-			failure.SpanID = r.SpanID
+			failure.TraceID = item.TraceID
+			failure.SpanID = item.SpanID
 		}
 	}
-	for _, ev := range r.Events {
-		level := str(ev.Attributes, "effect.logLevel")
-		if level == "" {
+	for _, raw := range arrayField(row, "events") {
+		ev := asObject(raw)
+		level := rawString(asObject(ev["attributes"]), "effect.logLevel")
+		if strings.Trim(level, jsWhitespace) == "" {
 			continue
+		}
+		if d.levels[level] == 0 {
+			d.levelOrder = append(d.levelOrder, level)
 		}
 		d.levels[level]++
 		if !slices.Contains([]string{"warn", "warning", "error", "fatal"}, strings.ToLower(level)) {
 			continue
 		}
-		seen := recordTime(ev.TimeUnixNano)
-		if seen == "" {
+		seen := recordTime(ev["timeUnixNano"])
+		if seen == noTraceTime {
 			seen = end
 		}
-		msg := strings.TrimSpace(ev.Name)
+		msg := strings.Trim(rawString(ev, "name"), jsWhitespace)
 		if msg == "" {
 			msg = "Log event"
 		}
 		row := object{"spanName": item.Name, "traceId": item.TraceID, "spanId": item.SpanID, "seenAt": seen, "level": level, "message": msg}
-		d.logs = ranked(append(d.logs, row), 20, func(a, b object) int { return cmp.Compare(str(b, "seenAt"), str(a, "seenAt")) })
+		d.logs = ranked(append(d.logs, row), 20, func(a, b object) int { return cmp.Compare(b["seenAt"].(traceMillis), a["seenAt"].(traceMillis)) })
 	}
 }
+
+func emptyDiagnostics() diagnostics {
+	return diagnostics{
+		first: noTraceTime, last: noTraceTime,
+		ranks: map[string]*rank{}, rankOrder: []*rank{},
+		failures: map[string]*failureRank{}, failureOrder: []*failureRank{},
+		levels: map[string]int{}, logs: []object{},
+		slowest: []occurrence{}, latest: []occurrence{},
+	}
+}
+
 func (l *traceLog) diagnostics() object {
-	d := diagnostics{ranks: map[string]*rank{}, failures: map[[2]string]*failureRank{}, levels: map[string]int{}, slowest: []occurrence{}, latest: []occurrence{}, logs: []object{}, rankOrder: []*rank{}, failureOrder: []*failureRank{}}
+	d := emptyDiagnostics()
 	paths := []string{}
 	found := false
 	var problem, partial, first, last any
@@ -174,39 +202,42 @@ func (l *traceLog) diagnostics() object {
 		if i > 0 {
 			p = fmt.Sprintf("%s.%d", p, i)
 		}
-		paths = append(paths, p)
-		f, e := os.Open(p)
-		if errors.Is(e, os.ErrNotExist) {
-			continue
-		}
-		if e == nil {
-			reader := bufio.NewScanner(f)
-			reader.Buffer(make([]byte, 65536), 16<<20)
-			for reader.Scan() {
-				d.add(reader.Bytes())
-			}
-			e = errors.Join(reader.Err(), f.Close())
-			if e == nil {
-				found = true
-			}
-		}
+		paths = append(paths, strings.Trim(p, jsWhitespace))
+		read, e := streamTraceFile(p, d.add)
+		found = found || read
 		if e != nil && problem == nil {
-			problem = object{"kind": "trace-file-read-failed", "message": e.Error()}
+			problem = object{"kind": "trace-file-read-failed", "message": fmt.Sprintf("Failed to read local trace file '%s'.", p)}
 		}
 	}
-	if found && problem != nil {
+	if !found {
+		d = emptyDiagnostics()
+		if problem == nil {
+			problem = object{"kind": "trace-file-not-found", "message": "No local trace files were found."}
+		}
+	} else if problem != nil {
 		partial = true
 	}
-	if !found && problem == nil {
-		problem = object{"kind": "trace-file-not-found", "message": "No local trace files were found."}
-	}
-	if d.first != "" {
+	if d.first != noTraceTime {
 		first = d.first
 	}
-	if d.last != "" {
+	if d.last != noTraceTime {
 		last = d.last
 	}
 	top := ranked(d.rankOrder, 10, func(a, b *rank) int { return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(b.Max, a.Max)) })
 	failures := ranked(d.failureOrder, 10, func(a, b *failureRank) int { return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(b.Last, a.Last)) })
-	return object{"traceFilePath": l.path, "scannedFilePaths": paths, "readAt": readAt, "recordCount": d.records, "parseErrorCount": d.invalid, "firstSpanAt": option(first), "lastSpanAt": option(last), "failureCount": d.failed, "interruptionCount": d.interrupted, "slowSpanThresholdMs": 1000, "slowSpanCount": d.slow, "logLevelCounts": d.levels, "topSpansByCount": top, "slowestSpans": d.slowest, "commonFailures": failures, "latestFailures": d.latest, "latestWarningAndErrorLogs": d.logs, "partialFailure": option(partial), "error": option(problem)}
+	levels := make(map[string]int, len(d.levelOrder))
+	for _, level := range d.levelOrder {
+		levels[strings.Trim(level, jsWhitespace)] = d.levels[level]
+	}
+	return object{
+		"traceFilePath": strings.Trim(l.path, jsWhitespace), "scannedFilePaths": paths, "readAt": readAt,
+		"recordCount": d.records, "parseErrorCount": d.invalid,
+		"firstSpanAt": option(first), "lastSpanAt": option(last),
+		"failureCount": d.failed, "interruptionCount": d.interrupted,
+		"slowSpanThresholdMs": 1000, "slowSpanCount": d.slow,
+		"logLevelCounts": levels, "latestWarningAndErrorLogs": d.logs,
+		"topSpansByCount": top, "slowestSpans": d.slowest,
+		"commonFailures": failures, "latestFailures": d.latest,
+		"partialFailure": option(partial), "error": option(problem),
+	}
 }
