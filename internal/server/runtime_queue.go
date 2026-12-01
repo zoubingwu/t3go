@@ -229,11 +229,18 @@ const recoverableUserStarts = `SELECT r.payload_json FROM orchestration_v2_proje
  ORDER BY r.ordinal`
 
 func queueNumber(r object, key string) float64 {
-	if n, ok := r[key].(float64); ok {
-		return n
+	value := r[key]
+	if value == nil {
+		value = r["ordinal"]
 	}
-	n, _ := r["ordinal"].(float64)
-	return n
+	switch n := value.(type) {
+	case float64:
+		return n
+	case int:
+		return float64(n)
+	default:
+		return 0
+	}
 }
 
 func queueDeliveryOrder(runs []object, msgs map[string]object) []object {

@@ -34,6 +34,11 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     JSON.stringify([method, process.env.T3GO_FIXTURE_PARAMS ? params : method === "turn/start" ? params.input : null]) + "\n",
   );
   if (id === undefined) continue;
+  if (method === "thread/inject_items" && process.env.T3GO_FIXTURE_UNCERTAIN_INJECT && !existsSync(log+".once")) {
+    writeFileSync(log+".once", "1");
+    emit({ id, error: { code: -32000, message: "handoff state unknown" } });
+    continue;
+  }
   if (method === "thread/inject_items" && process.env.T3GO_FIXTURE_NO_INJECT) {
     emit({ id, error: { code: -32601, message: "unsupported method" } });
     continue;

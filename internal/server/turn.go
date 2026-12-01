@@ -648,7 +648,11 @@ func (t *turn) finishExecution(tx *sql.Tx, state string, handoffErr *handoffStar
 }
 
 func (t *turn) changed() { t.s.notify("thread/" + str(t.thread, "id")); t.s.notify("shell") }
-func (t *turn) bindNative(native string) error {
+func (t *turn) bindNative(native string, recoverHistory bool) error {
+	if recoverHistory {
+		t.s.codexSession.mu.Lock()
+		defer t.s.codexSession.mu.Unlock()
+	}
 	tx, e := t.s.db.Begin()
 	if e != nil {
 		return e
@@ -667,6 +671,14 @@ func (t *turn) bindNative(native string) error {
 	var p object
 	if e = json.Unmarshal(payload, &p); e != nil {
 		return e
+	}
+	var recoveryItem object
+	if recoverHistory {
+		recoveryItem, e = t.prepareResumeRecovery(tx, ts)
+		if e != nil {
+			return e
+		}
+		p["contextUsage"], p["nativeConversationHeadRef"] = nil, nil
 	}
 	codexThreadEventFields(p)
 	p["nativeThreadRef"] = object{"driver": "codex", "nativeId": native, "strength": "strong"}
@@ -692,6 +704,18 @@ func (t *turn) bindNative(native string) error {
 	_, e = tx.Exec("UPDATE orchestration_v2_projection_threads SET active_provider_thread_id=?,payload_json=?,updated_at=? WHERE thread_id=?", pt, jsonValue(cur), ts, id)
 	if e != nil {
 		return e
+	}
+	if recoveryItem != nil {
+		base := int64(queueNumber(t.run, "ordinal")) * 1_000_000
+		_, e = tx.Exec(`INSERT INTO orchestration_v2_turn_item_positions(thread_id,turn_item_id,ordinal)
+ SELECT ?1,?2,CASE WHEN coalesce(min(ordinal),?4)>?3 THEN ?3 ELSE max(ordinal)+1 END FROM orchestration_v2_turn_item_positions WHERE thread_id=?1 AND ordinal BETWEEN ?3 AND ?4
+ ON CONFLICT(thread_id,turn_item_id) DO NOTHING`, id, recoveryItem["id"], base, base+999999)
+		if e != nil {
+			return e
+		}
+		if e = storeSystemThreadChange(tx, id, threadChange{"turn-item.updated", ts, recoveryItem, changeMeta(t.run["id"], nil, t.run["providerInstanceId"], nil), nil}); e != nil {
+			return e
+		}
 	}
 	t.run["providerThreadId"] = pt
 	if _, e = t.setRun(tx, "running", ""); e != nil {
@@ -750,8 +774,9 @@ func (t *turn) executeSession(ctx context.Context, input string, started func())
 	if e != nil {
 		return "", false, e
 	}
+	oldNative := t.native
+	var uncertain bool
 	if t.native != "" {
-		var uncertain bool
 		err := t.s.exportReaders.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_context_handoffs WHERE thread_id=? AND to_provider_thread_id=? AND json_extract(payload_json,'$.delivery.status')='pending' AND json_extract(payload_json,'$.delivery.nativeThreadId')=?)`, t.thread["id"], t.run["providerThreadId"], t.native).Scan(&uncertain)
 		if err != nil {
 			return "", false, err
@@ -778,7 +803,7 @@ func (t *turn) executeSession(ctx context.Context, input string, started func())
 	p["config"] = mcp
 	defer releaseMcp()
 	result, e := client.Call(method, p)
-	if e == nil || opened == sessionResumed {
+	if !uncertain && (e == nil || opened == sessionResumed) {
 		if sessionErr := t.publishCodexSession(opened); sessionErr != nil && e == nil {
 			return "", false, sessionErr
 		}
@@ -791,7 +816,10 @@ func (t *turn) executeSession(ctx context.Context, input string, started func())
 	if native == "" {
 		return "", false, errors.New("Codex returned an empty thread id")
 	}
-	if e = t.bindNative(native); e != nil {
+	if uncertain && oldNative == native {
+		return "", false, errors.New("Codex reused the native thread after uncertain history delivery")
+	}
+	if e = t.bindNative(native, uncertain); e != nil {
 		return "", false, e
 	}
 	t.changed()
@@ -819,7 +847,7 @@ func (t *turn) executeSession(ctx context.Context, input string, started func())
 		}
 		retired[previous] = true
 		input = next
-		if err := t.bindNative(native); err != nil {
+		if err := t.bindNative(native, false); err != nil {
 			return "", false, err
 		}
 	}

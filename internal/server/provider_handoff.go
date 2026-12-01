@@ -52,7 +52,20 @@ func prepareProviderHandoff(tx *sql.Tx, thread string, run, model, previous, tur
 		provider["providerSessionId"] = codexSessionID(to)
 	}
 	provider["lastRunOrdinal"], provider["updatedAt"] = run["ordinal"], ts
-	items, err := storedObjects(tx, "OrchestrationV2TurnItemJson", `SELECT i.payload_json FROM orchestration_v2_projection_turn_items i WHERE i.thread_id=?1 AND (?2=0 OR i.run_id IN (SELECT run_id FROM orchestration_v2_projection_runs WHERE thread_id=?1 AND ordinal>=?2)) ORDER BY i.ordinal,i.turn_item_id`, thread, boundary)
+	return buildProviderHandoff(tx, thread, run, model, previous, provider, turn, msg, boundary, ts, false)
+}
+
+func buildProviderHandoff(tx *sql.Tx, thread string, run, model, previous, provider, turn, msg object, boundary int, ts string, recovery bool) (*providerHandoff, error) {
+	to := rawString(model, "instanceId")
+	end := int(queueNumber(run, "ordinal"))
+	itemQuery := `SELECT i.payload_json FROM orchestration_v2_projection_turn_items i WHERE i.thread_id=?1 AND (?2=0 OR i.run_id IN (SELECT run_id FROM orchestration_v2_projection_runs WHERE thread_id=?1 AND ordinal>=?2))`
+	args := []any{thread, boundary}
+	if recovery {
+		end = max(max(1, boundary), end-1)
+		itemQuery += ` AND (i.run_id IS NULL OR i.run_id IN (SELECT run_id FROM orchestration_v2_projection_runs WHERE thread_id=?1 AND ordinal<?3 AND status!='rolled_back'))`
+		args = append(args, run["ordinal"])
+	}
+	items, err := storedObjects(tx, "OrchestrationV2TurnItemJson", itemQuery+" ORDER BY i.ordinal,i.turn_item_id", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +79,7 @@ func prepareProviderHandoff(tx *sql.Tx, thread string, run, model, previous, tur
 	selectionIndex := map[[2]string]int{}
 	for _, r := range runs {
 		statuses[r["id"]] = r["status"]
-		if queueNumber(r, "ordinal") < float64(max(1, boundary)) || queueNumber(r, "ordinal") > queueNumber(run, "ordinal") {
+		if queueNumber(r, "ordinal") < float64(max(1, boundary)) || queueNumber(r, "ordinal") > float64(end) {
 			continue
 		}
 		id := rawString(r, "providerInstanceId")
@@ -95,13 +108,18 @@ func prepareProviderHandoff(tx *sql.Tx, thread string, run, model, previous, tur
 	if len(items) > 0 {
 		first, last = rawString(items[0], "id"), rawString(items[len(items)-1], "id")
 	}
-	coverage := fmt.Sprintf("Provider context handoff. Thread: %s. Covered app runs: %d-%v.\nSource item range: %s through %s.\nRecover an omitted item only when the request needs it, with t3_thread_read({threadId:\"%s\",view:\"activity\",itemId:\"<omitted item ID>\",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Items included below need no read. Run/item IDs identify historical activity; no foreign tool calls are replayed.", thread, max(1, boundary), run["ordinal"], first, last, thread)
+	coverage := fmt.Sprintf("Provider context handoff. Thread: %s. Covered app runs: %d-%v.\nSource item range: %s through %s.\nRecover an omitted item only when the request needs it, with t3_thread_read({threadId:\"%s\",view:\"activity\",itemId:\"<omitted item ID>\",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Items included below need no read. Run/item IDs identify historical activity; no foreign tool calls are replayed.", thread, max(1, boundary), end, first, last, thread)
 	selected := selectHistory(messages, coverage, nil, 0, handoffTokenCap())
 	from := rawString(previous, "providerInstanceId")
 	part := launchIDPart(thread)
 	hid := "context-handoff:thread:" + part + ":from-provider-instance:" + launchIDPart(from) + ":to-provider-instance:" + launchIDPart(to) + ":" + uuid.NewString()
-	tid := "context-transfer:type:provider_handoff:source-thread:" + part + ":target-thread:" + part + ":" + uuid.NewString()
-	provider["handoffIds"] = append(arrayField(provider, "handoffIds"), hid)
+	transferKind := "provider_handoff"
+	if recovery {
+		transferKind = "provider_resume_fallback"
+	} else {
+		provider["handoffIds"] = append(arrayField(provider, "handoffIds"), hid)
+	}
+	tid := "context-transfer:type:" + transferKind + ":source-thread:" + part + ":target-thread:" + part + ":" + uuid.NewString()
 	h := object{
 		"id":                          hid,
 		"transferId":                  tid,
@@ -109,7 +127,7 @@ func prepareProviderHandoff(tx *sql.Tx, thread string, run, model, previous, tur
 		"targetRunId":                 run["id"],
 		"fromProviderThreadIds":       []any{previous["id"]},
 		"toProviderThreadId":          provider["id"],
-		"coveredRunOrdinals":          object{"from": max(1, boundary), "to": run["ordinal"]},
+		"coveredRunOrdinals":          object{"from": max(1, boundary), "to": end},
 		"strategy":                    "full_thread_summary",
 		"status":                      "ready",
 		"summaryMessageId":            nil,
@@ -168,5 +186,43 @@ func prepareProviderHandoff(tx *sql.Tx, thread string, run, model, previous, tur
 		"strategy":                h["strategy"],
 		"summary":                 h["summaryText"],
 	}
+	if recovery {
+		transfer["sourcePoint"] = object{"threadId": thread}
+		transfer["createdBy"], transfer["status"], transfer["consumedAt"] = "system", "resolved_portable", nil
+		item["id"] = "turn-item:run:" + launchIDPart(rawString(run, "id")) + ":signal:resume-fallback-handoff"
+		item["title"], item["fromProviderInstanceIds"] = "Recovered context", []string{from}
+		models := []object{}
+		for _, r := range slices.Backward(runs) {
+			if r["providerThreadId"] == provider["id"] && r["startedAt"] != nil && queueNumber(r, "ordinal") < queueNumber(run, "ordinal") {
+				models = append(models, asObject(r["modelSelection"]))
+				break
+			}
+		}
+		item["fromModelSelections"] = models
+	}
 	return &providerHandoff{provider, h, transfer, item}, nil
+}
+
+func (t *turn) prepareResumeRecovery(tx *sql.Tx, ts string) (object, error) {
+	thread := rawString(t.thread, "id")
+	boundary, err := handoffBoundary(tx, thread)
+	if err != nil {
+		return nil, err
+	}
+	provider := object{"id": t.run["providerThreadId"], "providerInstanceId": t.run["providerInstanceId"]}
+	h, err := buildProviderHandoff(tx, thread, t.run, t.selection, provider, provider, nil, nil, boundary, ts, true)
+	if err != nil {
+		return nil, err
+	}
+	meta := changeMeta(t.run["id"], nil, t.run["providerInstanceId"], nil)
+	for _, change := range []threadChange{{"context-handoff.updated", ts, h.record, meta, nil}, {"context-transfer.updated", ts, h.transfer, meta, nil}} {
+		if err = storeSystemThreadChange(tx, thread, change); err != nil {
+			return nil, err
+		}
+	}
+	session, _, err := t.readCodexSession(tx, ts)
+	if err != nil {
+		return nil, err
+	}
+	return h.item, storeSystemThreadChange(tx, thread, threadChange{"provider-session.updated", ts, session, changeMeta(nil, nil, t.run["providerInstanceId"], "codex"), nil})
 }

@@ -646,7 +646,7 @@ async function named(binary, dir) {
 async function restartAcrossInstances(
   binary,
   dir,
-  { promote, handoff, inline } = {},
+  { promote, handoff, inline, uncertain } = {},
 ) {
   const exe = path.join(dir, "codex");
   const gate = path.join(dir, "release");
@@ -758,6 +758,13 @@ async function restartAcrossInstances(
         );
         assert.ok(!frames("work").some(([m]) => m === "turn/start"));
         await writeFile(gate, "done");
+        if (uncertain)
+          return await retryUncertainHistory(
+            db,
+            c,
+            () => frames("work"),
+            command,
+          );
         await until(
           () => frames("work").some(([m]) => m === "turn/start"),
           "new instance resumed",
@@ -877,6 +884,7 @@ async function restartAcrossInstances(
       T3GO_FIXTURE_NEXT_TEXT: "second prompt",
       ...(promote && handoff && { T3CODE_CONTEXT_HANDOFF_TOKEN_CAP: "2400" }),
       ...(inline && { T3GO_FIXTURE_NO_INJECT: "1" }),
+      ...(uncertain && { T3GO_FIXTURE_UNCERTAIN_INJECT: "1" }),
     },
   );
 }
@@ -911,26 +919,132 @@ function handoffResults(db, frames, turn, { inline, promote }) {
     assert.ok(
       record.history.omittedItemIds.includes("turn-item:message:first"),
     );
-  function normalize(value) {
-    return JSON.parse(
-      JSON.stringify(value, (_, v) =>
-        typeof v === "string"
-          ? v
-              .replaceAll(
-                /[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/g,
-                "UUID",
-              )
-              .replaceAll(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z/g, "TIME")
-          : v,
-      ),
-    );
-  }
   return normalize({
     record,
     transfer,
     item,
     providerInput: turn.input,
     historyFrames: frames.find(([m]) => m === "thread/inject_items")[1].items,
+  });
+}
+function normalize(value) {
+  return JSON.parse(
+    JSON.stringify(value, (_, v) =>
+      typeof v === "string"
+        ? v
+            .replaceAll(/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}/g, "UUID")
+            .replaceAll(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d+Z/g, "TIME")
+        : v,
+    ),
+  );
+}
+
+async function retryUncertainHistory(db, c, frames, command) {
+  const rows = (sql) => db.prepare(sql).all();
+  const payloads = (table, filter = "") =>
+    rows(
+      "SELECT payload_json FROM orchestration_v2_projection_" +
+        table +
+        " " +
+        filter +
+        " ORDER BY rowid",
+    ).map((r) => JSON.parse(r.payload_json));
+  const events = (after, before) =>
+    db
+      .prepare(
+        `SELECT event_type,metadata_json,json_extract(payload_json,'$.status') status FROM orchestration_events WHERE stream_id='real' AND sequence BETWEEN ? AND ? ORDER BY sequence`,
+      )
+      .all(after, before)
+      .map(({ metadata_json, ...e }) => ({
+        ...e,
+        meta: JSON.parse(metadata_json),
+      }));
+  await until(
+    () =>
+      rows(
+        "SELECT 1 FROM orchestration_v2_projection_runs WHERE status='failed'",
+      ).length,
+    "failed handoff",
+  );
+  const [error] = payloads("turn_items", "WHERE type='error'");
+  const [pending] = payloads("context_handoffs");
+  const [outbox] = rows(
+    "SELECT status,last_error,attempt_count FROM orchestration_v2_effect_outbox WHERE effect_type='provider-turn.restart'",
+  );
+  assert.equal(outbox.status, "succeeded");
+  assert.equal(pending.delivery.status, "pending");
+  assert.equal(frames().filter(([m]) => m === "turn/start").length, 0);
+  const since = rows(
+    "SELECT max(sequence) seq FROM orchestration_events WHERE event_type='context-handoff.updated'",
+  )[0].seq;
+  const through = rows("SELECT max(sequence) seq FROM orchestration_events")[0]
+    .seq;
+  const failureEvents = events(since, through);
+  const retry = {
+    ...command,
+    commandId: "retry",
+    messageId: "retry",
+    text: "retry",
+    deliveryIntent: undefined,
+    dispatchMode: { type: "queue_after_active" },
+  };
+  const receipt = await c.call(rpc, retry);
+  assert.equal(receipt._tag, "Success");
+  assert.deepEqual(await c.call(rpc, retry), receipt);
+  await until(
+    () =>
+      rows(
+        "SELECT 1 FROM orchestration_v2_projection_runs WHERE ordinal=2 AND status='completed'",
+      ).length,
+    "recovered turn",
+  );
+  const handoffs = payloads("context_handoffs");
+  const transfers = payloads("context_transfers");
+  const [item] = payloads("turn_items", "WHERE json_extract(payload_json,'$.title')='Recovered context'");
+  const injections = frames()
+    .filter(([m]) => m === "thread/inject_items")
+    .map(([, v]) => v);
+  const turns = frames()
+    .filter(([m]) => m === "turn/start")
+    .map(([, v]) => v);
+  assert.equal(handoffs.length, 2);
+  assert.equal(injections.length, 2);
+  assert.equal(turns.length, 1);
+  assert.notEqual(injections[0].threadId, injections[1].threadId);
+  assert.equal(injections[0].threadId, pending.delivery.nativeThreadId);
+  assert.ok(
+    handoffs.every(
+      (h) =>
+        h.delivery.nativeThreadId === turns[0].threadId &&
+        h.delivery.status === "injected",
+    ),
+  );
+  assert.equal(turns[0].threadId, injections[1].threadId);
+  assert.equal(item.contextHandoffId, handoffs[1].id);
+  const first =
+    rows(
+      "SELECT max(sequence) seq FROM orchestration_events WHERE event_type='context-transfer.updated'",
+    )[0].seq - 1;
+  const last = rows(
+    "SELECT max(sequence) seq FROM orchestration_events WHERE event_type='provider-turn.updated' AND json_extract(payload_json,'$.status')='running'",
+  )[0].seq;
+  return normalize({
+    error,
+    pending,
+    outbox,
+    failureEvents,
+    handoffs,
+    transfers,
+    item,
+    recoveryEvents: events(first, last),
+    injections,
+    input: turns[0].input,
+  });
+}
+async function uncertainHistory(binary, dir) {
+  return restartAcrossInstances(binary, dir, {
+    handoff: true,
+    uncertain: true,
   });
 }
 async function independentHomes(binary, dir) {
@@ -954,6 +1068,7 @@ for (const workflow of [
   independentHomes,
   limitedHistory,
   inlineHistory,
+  uncertainHistory,
 ]) {
   const results = [];
   for (const binary of binaries) {
