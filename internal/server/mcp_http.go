@@ -2,9 +2,11 @@ package server
 
 import (
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 func mcpBearer(r *http.Request) string {
@@ -19,6 +21,7 @@ type mcpCaller struct {
 	claims
 	label, thread, provider, namespace string
 	limitMode, limitInteraction        string
+	linkedSender                       object
 }
 
 func (s *Server) mcpSession(r *http.Request, token string) (mcpCaller, string, bool) {
@@ -82,6 +85,27 @@ func mcpMediaTypes(header string) []string {
 	return types
 }
 
+func mcpLinkedSender(header string) object {
+	parts := strings.SplitN(strings.Trim(header, jsWhitespace), "/", 4)
+	if len(parts) != 3 {
+		return nil
+	}
+	for i, part := range parts {
+		v, err := url.PathUnescape(part)
+		if err != nil || !utf8.ValidString(v) {
+			return nil
+		}
+		if i < 2 {
+			v = strings.Trim(v, jsWhitespace)
+			if v == "" {
+				return nil
+			}
+		}
+		parts[i] = v
+	}
+	return object{"environmentId": parts[0], "threadId": parts[1], "title": parts[2]}
+}
+
 func (s *Server) mcpHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Values("Origin") != nil {
 		w.WriteHeader(403)
@@ -109,6 +133,7 @@ func (s *Server) mcpHTTP(w http.ResponseWriter, r *http.Request) {
 			response(w, 403, object{"error": "linked_environments_off", "message": "Linked environments is off on this machine. Turn it on in its Settings → Labs."})
 			return
 		}
+		c.linkedSender = mcpLinkedSender(r.Header.Get("T3-Sender-Thread"))
 		w.Header().Set("T3-Link-Expires-At", expiry)
 	}
 	switch r.Method {

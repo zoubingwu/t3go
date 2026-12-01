@@ -122,6 +122,8 @@ func (s *Server) sendMcpMessage(caller mcpCaller, limits queueCaller, thread, ar
 	}
 	if caller.thread != "" {
 		cmd["senderThreadId"] = caller.thread
+	} else if caller.linkedSender != nil {
+		cmd["linkedSender"] = caller.linkedSender
 	}
 	if args["freshContext"] == true {
 		cmd["freshContext"] = true

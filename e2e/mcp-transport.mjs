@@ -575,7 +575,7 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
   return records;
 }
 
-export async function outsideMerge(base, token, fields = {}, extra = {}) {
+export async function outsideCall(base, token, name, args, extra = {}) {
   const ns = "io.modelcontextprotocol/";
   const reply = await fetch(base + "/mcp", {
     method: "POST",
@@ -585,7 +585,7 @@ export async function outsideMerge(base, token, fields = {}, extra = {}) {
       "content-type": "application/json",
       "mcp-protocol-version": modern,
       "mcp-method": "tools/call",
-      "mcp-name": "pull_request_merge",
+      "mcp-name": name,
       ...extra,
     },
     body: JSON.stringify({
@@ -593,13 +593,17 @@ export async function outsideMerge(base, token, fields = {}, extra = {}) {
       id: 1,
       method: "tools/call",
       params: {
-        name: "pull_request_merge",
-        arguments: { expectedHeadSha: "abc1234", ...fields },
+        name,
+        arguments: args,
         _meta: { [ns + "protocolVersion"]: modern, [ns + "clientCapabilities"]: {} },
       },
     }),
   });
-  const result = (await reply.json()).result;
+  return (await reply.json()).result;
+}
+
+export async function outsideMerge(base, token, fields = {}, extra = {}) {
+  const result = await outsideCall(base, token, "pull_request_merge", { expectedHeadSha: "abc1234", ...fields }, extra);
   assert.equal(result.isError, true);
   assert.equal(result.content.length, 1);
   return result.content[0].text;

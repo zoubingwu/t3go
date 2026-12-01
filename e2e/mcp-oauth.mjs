@@ -5,7 +5,8 @@ import { createHash, createHmac } from "node:crypto";
 import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { queueChecks } from "./mcp-queue.mjs";
-import { outsideMerge, transportChecks } from "./mcp-transport.mjs";
+import { seedActive } from "./queue-fixture.mjs";
+import { outsideCall, outsideMerge, transportChecks } from "./mcp-transport.mjs";
 import { withServer } from "./server-fixture.mjs";
 
 const [official, candidate] = process.argv.slice(2);
@@ -280,10 +281,11 @@ async function visit(binary, prior) {
         headers: { "content-type": "application/x-www-form-urlencoded" },
         body: new URLSearchParams(fields).toString(),
       });
-    async function grant(label, access = "read-only", other) {
+    async function grant(label, access = "read-only", other, params = p) {
       const res = await decision(
         label,
-        other ?? { _tag: "browser-session", access, csrfToken: csrf(p) },
+        other ?? { _tag: "browser-session", access, csrfToken: csrf(params) },
+        params,
       );
       assert.equal(res.status, 200, label);
       const u = new URL(res.data.redirectTo);
@@ -302,6 +304,35 @@ async function visit(binary, prior) {
         code_verifier: verifier,
         ...extra,
       });
+    async function checkSender(token, linked) {
+      const id = "sender-header-" + (linked ? "peer" : "client");
+      seedActive(db, id, "preparing");
+      try {
+        const sender = { environmentId: "site/a", threadId: "thread+1", title: "笔记 / title" };
+        for (const [header, expected] of [
+          ["%20site%2Fa/thread+1%20/" + encodeURIComponent(sender.title), linked ? sender : null],
+          ["site/id/%ff", null],
+          ["site//title", null],
+          ["site/id/title/extra", null],
+        ]) {
+          const reply = await outsideCall(base, token, "t3_thread_send",
+            { threadId: id, message: "hello", mode: "queue" }, { "t3-sender-thread": header });
+          assert.equal(reply.isError, false, reply.content[0].text);
+          const row = db.prepare("SELECT payload_json FROM orchestration_v2_projection_messages WHERE message_id=?")
+            .get(reply.structuredContent.messageId);
+          const msg = JSON.parse(row.payload_json);
+          assert.equal(msg.senderThreadId, undefined);
+          assert.deepEqual(msg.linkedSender ?? null, expected);
+          records.push(["sender header " + id + " " + header, msg.linkedSender ?? null]);
+        }
+      } finally {
+        for (const table of ["messages", "nodes", "run_attempts", "runs", "provider_threads", "threads"]) {
+          db.prepare("DELETE FROM orchestration_v2_projection_" + table + " WHERE thread_id=?").run(id);
+        }
+        db.prepare("DELETE FROM orchestration_events WHERE stream_id=?").run(id);
+        db.prepare("DELETE FROM orchestration_command_receipts WHERE aggregate_id=?").run(id);
+      }
+    }
     if (previousPending) {
       const res = await redeem("restart discards pending approval", previousPending);
       assert.equal(res.data.error, "invalid_grant");
@@ -373,6 +404,7 @@ async function visit(binary, prior) {
       if (["read-only", "approval-required", "full-access"].includes(level))
         records.push(...(await queueChecks({ db, base, token, level })));
       if (level === "full-access") {
+        await checkSender(token, false);
         const update = db.prepare("UPDATE auth_sessions SET scopes=? WHERE session_id=?");
         update.run("[]", claims.sid);
         try {
@@ -522,6 +554,15 @@ async function visit(binary, prior) {
         "merge to unknown environment",
         await outsideMerge(base, token.data.access_token, { environmentId: "other" }),
       ]);
+      const writeCode = await grant("peer writer", "full-access", {
+        _tag: "pairing-code", access: "full-access",
+        code: await makePair({ purpose: "peer-link", access: "full-access" }),
+      }, peerArgs);
+      const writeToken = await redeem("peer writer token", writeCode, { client_id: peerId });
+      await checkSender(writeToken.data.access_token, true);
+      delete writeToken.data.access_token;
+      assert(Math.abs(writeToken.data.expires_in - 2592000) < 2);
+      writeToken.data.expires_in = 2592000;
       setDeadline(Date.now() + 5 * 86400000);
       const leases = await Promise.all(
         Array.from({ length: 6 }, () =>
