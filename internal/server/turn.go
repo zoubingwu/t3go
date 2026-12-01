@@ -603,7 +603,7 @@ func (t *turn) finish(state string, problem error) error {
 	if e = tx.Commit(); e != nil {
 		return e
 	}
-	if delivery {
+	if delivery || asObject(t.thread["lineage"])["relationshipToParent"] == "subagent" {
 		t.s.requestTaskWakes()
 	}
 	t.s.refreshPullProject(rawString(t.thread, "projectId"))

@@ -132,17 +132,10 @@ func terminalTaskOutcome(status any) bool {
 func resultOnPage(tx *sql.Tx, child string, run object, page []readPageItem) (bool, error) {
 	prefix := "turn-item:run:" + launchIDPart(rawString(run, "id")) + ":signal:"
 	var item, message, notice string
-	err := tx.QueryRow(`WITH last_item AS (
- SELECT turn_item_id,json_extract(payload_json,'$.messageId') mid FROM orchestration_v2_projection_turn_items
- WHERE thread_id=?1 AND run_id=?2 AND type='assistant_message' AND length(trim(json_extract(payload_json,'$.text'),?6))>0
- ORDER BY ordinal DESC LIMIT 1),
- failure AS (SELECT turn_item_id FROM orchestration_v2_projection_turn_items WHERE thread_id=?1 AND run_id=?2 AND type='error' AND ?3='failed' ORDER BY ordinal DESC LIMIT 1)
- SELECT coalesce((SELECT turn_item_id FROM failure),(SELECT turn_item_id FROM last_item),''),
- CASE WHEN EXISTS(SELECT 1 FROM failure) THEN '' ELSE coalesce((SELECT message_id FROM orchestration_v2_projection_messages
- WHERE thread_id=?1 AND run_id=?2 AND role='assistant' AND length(trim(json_extract(payload_json,'$.text'),?6))>0
- ORDER BY message_id=(SELECT mid FROM last_item) DESC,updated_at DESC,created_at DESC,message_id LIMIT 1),(SELECT mid FROM last_item),'') END,
- coalesce((SELECT turn_item_id FROM orchestration_v2_projection_turn_items WHERE thread_id=?1 AND run_id=?2 AND type IN ('system_notice','run_interrupt_result')
- AND turn_item_id IN (?4,?5) ORDER BY ordinal,turn_item_id LIMIT 1),'')`, child, run["id"], run["status"], prefix+"provider-stop-reason", prefix+"interrupt-result", jsWhitespace).Scan(&item, &message, &notice)
+	err := tx.QueryRow(taskReportSources+` SELECT
+ coalesce((SELECT turn_item_id FROM failure),(SELECT turn_item_id FROM assistant),''),
+ CASE WHEN EXISTS(SELECT 1 FROM failure) THEN '' ELSE coalesce((SELECT message_id FROM msg),(SELECT mid FROM assistant),'') END,
+ coalesce((SELECT turn_item_id FROM notice),'')`, child, run["id"], jsWhitespace, run["status"], prefix+"provider-stop-reason", prefix+"interrupt-result").Scan(&item, &message, &notice)
 	if err != nil {
 		return false, err
 	}
@@ -162,10 +155,14 @@ func taskResultReady(tx *sql.Tx, task, original object) (bool, error) {
 	if task["result"] != nil {
 		return terminalTaskOutcome(task["status"]) || terminalTaskOutcome(original["status"]), nil
 	}
+	run, err := readyTaskRun(tx, task, original["delegatedTaskId"])
+	return run != nil, err
+}
+
+func readyTaskRun(tx *sql.Tx, task object, tag any) (object, error) {
 	// Untagged legacy children share the thread's work. Tagged follow-ups only
 	// wait for their own runs, including later runs delivering nested task results.
-	var ready bool
-	err := tx.QueryRow(`WITH RECURSIVE owned(id) AS (
+	runs, err := objects(tx, `WITH RECURSIVE owned(id) AS (
  SELECT run_id FROM orchestration_v2_projection_runs WHERE thread_id=?1 AND (?2 IS NULL OR json_extract(payload_json,'$.delegatedTaskId')=?2)
  UNION SELECT m.run_id FROM owned o JOIN orchestration_v2_projection_messages m ON json_extract(m.payload_json,'$.delegatedCompletion.parentRunId')=o.id
  JOIN orchestration_v2_projection_runs r ON r.run_id=m.run_id WHERE m.thread_id=?1 AND r.thread_id=?1 AND json_extract(r.payload_json,'$.delegatedTaskId') IS NULL)
@@ -182,17 +179,20 @@ func taskResultReady(tx *sql.Tx, task, original object) (bool, error) {
  status IN ('completed','cancelled','failed','interrupted','rolled_back')
  ORDER BY CASE WHEN ?2 IS NOT NULL AND status='cancelled' AND started IS NULL AND json_type(payload_json,'$.restartContinuationOfRunId') IS NULL THEN 1 ELSE 0 END,
  CASE WHEN ?2 IS NULL THEN coalesce(julianday(completed_at),1e10) END DESC,ordinal DESC LIMIT 1)
- SELECT EXISTS(SELECT 1 FROM result) AND NOT EXISTS(SELECT 1 FROM work
+ SELECT work.payload_json FROM work JOIN result USING(run_id) WHERE NOT EXISTS(SELECT 1 FROM work
  WHERE status IN ('preparing','starting','running','waiting') OR (status='queued' AND (NOT held OR
  (?2 IS NULL AND EXISTS(SELECT 1 FROM orchestration_v2_projection_messages m WHERE m.thread_id=?1 AND m.run_id=work.run_id AND json_extract(m.payload_json,'$.createdBy')='user' AND json_type(m.payload_json,'$.notification') IS NULL)))))
  AND NOT EXISTS(SELECT 1 FROM orchestration_v2_projection_subagents WHERE thread_id=?1 AND (?2 IS NULL OR run_id IN owned)
  AND (status IN ('pending','running','waiting') OR (status<>'idle' AND completion_delivery_state IN ('claimed','pending'))))
  AND NOT EXISTS(SELECT 1 FROM orchestration_v2_projection_provider_threads p,json_each(p.payload_json,'$.pendingBackgroundTasks') b
- WHERE p.thread_id=?1 AND (?2 IS NULL OR json_extract(b.value,'$.runId') IN owned) AND
+ WHERE NOT ?3 AND p.thread_id=?1 AND (?2 IS NULL OR json_extract(b.value,'$.runId') IN owned) AND
  (json_extract(b.value,'$.awaited') OR json_extract(b.value,'$.kind') IN ('subagent','background_task')))
  AND NOT EXISTS(SELECT 1 FROM orchestration_v2_projection_runs r JOIN owned ON r.run_id=owned.id JOIN result
  JOIN orchestration_v2_effect_outbox e ON e.effect_id='effect:restart-continuation:'||r.run_id
  WHERE e.status IN ('pending','running') AND (r.run_id=result.run_id OR
- (coalesce(julianday(r.completed_at),1e10),r.ordinal)>(coalesce(julianday(result.completed_at),1e10),result.ordinal)))`, task["childThreadId"], original["delegatedTaskId"]).Scan(&ready)
-	return ready, err
+ (coalesce(julianday(r.completed_at),1e10),r.ordinal)>(coalesce(julianday(result.completed_at),1e10),result.ordinal)))`, task["childThreadId"], tag, task["cancelledRunId"] != nil)
+	if err != nil || len(runs) == 0 {
+		return nil, err
+	}
+	return runs[0], nil
 }

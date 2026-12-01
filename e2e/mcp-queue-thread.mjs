@@ -139,7 +139,7 @@ async function run(binary, index, parked, childReads = false) {
           } else records[label] = result.content;
           return result;
         };
-        if (childReads === "followup") return Object.assign(records, await checkChildFollowup(db, call));
+        if (childReads === "followup") return Object.assign(records, await checkChildFollowup(db, call, () => writeFile(gate, "go")));
         if (typeof childReads === "string" && childReads.startsWith("restart")) {
           return Object.assign(records, await checkRestart({
             db, call, dispatch: ok, frames, gate, nextGate: open,
@@ -648,6 +648,7 @@ async function run(binary, index, parked, childReads = false) {
       PATH: bin + delimiter + process.env.PATH,
       T3GO_FIXTURE_LOG: log,
       T3GO_FIXTURE_GATE: gate,
+      ...(childReads === "followup" && { T3GO_FIXTURE_NEXT_GATE: open, T3GO_FIXTURE_NEXT_TEXT: "first prompt", T3GO_FIXTURE_REPORT: "review again queue" }),
       ...(parked ? { T3GO_FIXTURE_THREAD_GATE: open } : {}),
       ...(typeof childReads === "string" && childReads.startsWith("restart") && {
         T3GO_FIXTURE_NEXT_GATE: open, T3GO_FIXTURE_NEXT_TEXT: "replacement",

@@ -30,7 +30,7 @@ func (s *Server) deliverTaskWakes() {
 		case <-retry:
 		}
 		retry = nil
-		if err := s.offerTaskWakes(); err != nil && s.ctx.Err() == nil {
+		if err := errors.Join(s.publishTaskResults(), s.offerTaskWakes()); err != nil && s.ctx.Err() == nil {
 			fmt.Fprintln(os.Stderr, "deliver delegated task results:", err)
 			retry = time.After(5 * time.Second)
 		}

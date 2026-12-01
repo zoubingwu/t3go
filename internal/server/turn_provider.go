@@ -49,6 +49,9 @@ func (t *turn) acceptProviderTurn(native object) error {
 		return err
 	}
 	t.providerTurn = p
+	if asObject(t.thread["lineage"])["relationshipToParent"] == "subagent" {
+		t.s.requestTaskWakes()
+	}
 	t.deliverParkedSteers()
 	return nil
 }

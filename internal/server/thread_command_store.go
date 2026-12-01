@@ -235,7 +235,7 @@ func (s *Server) applySidebarCommand(c sidebarCommand, input object) (object, er
 		default:
 		}
 	}
-	if err == nil && changed && c.op == "notification.delivery.accept" {
+	if err == nil && changed && (c.op == "notification.delivery.accept" || c.control != nil || c.rollback != nil || c.op == "queued-run.cancel") {
 		s.requestTaskWakes()
 	}
 	if err != nil || !changed {

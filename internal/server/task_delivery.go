@@ -66,12 +66,19 @@ func (s *threadSettlement) deliveryRecord(query string, key any) (object, error)
 const deliveryRunSQL = "SELECT payload_json FROM orchestration_v2_projection_runs WHERE thread_id=? AND run_id=?"
 
 func (s *threadSettlement) resolveTaskDelivery(task object, observer *string, dispose bool, ts string) error {
+	return s.planTaskDelivery(task, observer, dispose, false, ts)
+}
+
+func (s *threadSettlement) planTaskDelivery(task object, observer *string, dispose, publishing bool, ts string) error {
 	parent, err := s.deliveryRecord(deliveryRunSQL, task["runId"])
 	if err != nil {
 		return err
 	}
 	state := asObject(task["completionDelivery"])["state"]
 	meta := changeMeta(task["runId"], task["id"], task["providerInstanceId"], task["driver"])
+	if publishing {
+		meta = changeMeta(task["runId"], task["id"], nil, task["driver"])
+	}
 	updateTask := func(state string) {
 		task["completionDelivery"] = object{"state": state, "observedByRunId": observer}
 		task["updatedAt"] = ts
@@ -96,15 +103,18 @@ func (s *threadSettlement) resolveTaskDelivery(task object, observer *string, di
 		}
 		ids = slices.DeleteFunc(ids, func(id any) bool { return id == task["id"] })
 	} else {
-		if state != "pending" || !terminalTaskOutcome(task["status"]) {
+		if state != "pending" && !(publishing && (state == nil || state == "claimed")) || !terminalTaskOutcome(task["status"]) {
 			return nil
 		}
-		switch parent["status"] {
-		case "preparing", "starting", "running":
+		live := parent["status"] == "preparing" || parent["status"] == "starting" || parent["status"] == "running"
+		if live && !publishing {
 			return nil
 		}
 		if parent == nil || s.thread["deletedAt"] != nil || s.thread["archivedAt"] != nil || cohort != nil && cohort["disposition"] != "open" {
 			updateTask("disposed")
+			return nil
+		}
+		if live && task["completionWake"] != "always" {
 			return nil
 		}
 		if delivery == nil {
@@ -129,6 +139,9 @@ func (s *threadSettlement) resolveTaskDelivery(task object, observer *string, di
 	}
 	if !resolved {
 		if wake != nil && (wake["status"] != "queued" || wake["userMessageId"] != delivery["messageId"]) {
+			if publishing {
+				updateTask("pending")
+			}
 			return nil
 		}
 		updateTask("claimed")
@@ -156,6 +169,14 @@ func (s *threadSettlement) resolveTaskDelivery(task object, observer *string, di
 	tasks, err := objects(s.tx, `SELECT payload_json FROM orchestration_v2_projection_subagents WHERE thread_id=? AND subagent_id IN (SELECT value FROM json_each(?))`, s.thread["id"], jsonValue(ids))
 	if err != nil {
 		return err
+	}
+	if publishing {
+		for i, existing := range tasks {
+			if existing["id"] == task["id"] {
+				tasks[i] = task
+				break
+			}
+		}
 	}
 	msg["text"], msg["updatedAt"] = wakeDetail(ids, tasks), ts
 	msg["delegatedCompletion"] = object{"parentRunId": parent["id"], "generation": delivery["generation"], "taskIds": ids}

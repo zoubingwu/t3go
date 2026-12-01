@@ -139,6 +139,12 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
       const second = params.input?.some((item) => item.text === "second prompt" || item.text === "peer prompt" || (process.env.T3GO_FIXTURE_NEXT_TEXT && item.text?.endsWith(process.env.T3GO_FIXTURE_NEXT_TEXT)));
       const gate = (second && process.env.T3GO_FIXTURE_NEXT_GATE) || process.env.T3GO_FIXTURE_GATE;
       while (gate && !existsSync(gate)) await delay(15);
+      if (process.env.T3GO_FIXTURE_REPORT && params.input?.some(item => item.text?.endsWith(process.env.T3GO_FIXTURE_REPORT))) {
+        const item = { type: "agentMessage", id: randomUUID(), text: "Review complete.", phase: "final_answer" };
+        emit({ method: "item/started", params: { threadId, turnId: turn.id, startedAtMs: Date.now(), item: { ...item, text: "" } } });
+        emit({ method: "item/agentMessage/delta", params: { threadId, turnId: turn.id, itemId: item.id, delta: item.text } });
+        emit({ method: "item/completed", params: { threadId, turnId: turn.id, completedAtMs: Date.now(), item } });
+      }
       activeTurns.delete(turn.id);
       emit({
         method: "turn/completed",
