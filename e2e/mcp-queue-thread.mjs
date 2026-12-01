@@ -1,5 +1,6 @@
 // Exercise the thread credential delivered to Codex and its queue while the turn is live.
 import { thread } from "./thread-fixture.mjs";
+import { set } from "./queue-fixture.mjs";
 import { checkChildReads } from "./mcp-child-read-fixture.mjs";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, readFile, rm, realpath } from "node:fs/promises";
@@ -184,6 +185,30 @@ async function run(binary, index, parked, childReads = false) {
             "t3_thread_send",
           );
           assert.equal(JSON.parse(missing.content[0].text).code, "thread_not_found");
+          thread(db, "native-child");
+          set(db, "threads", "thread_id", "native-child", {
+            creationSource: "provider",
+            lineage: { rootThreadId: "agent", parentThreadId: "agent", relationshipToParent: "subagent" },
+          });
+          const refused = await call("native-child", {
+            threadId: "native-child", clientRequestId: "native-child", message: "hello",
+          }, "t3_thread_send");
+          assert.equal(refused.isError, true);
+          records.nativeChild = JSON.parse(refused.content[0].text);
+          const direct = {
+            type: "message.dispatch", threadId: "native-child", commandId: "native-write",
+            messageId: "forbidden", text: "hello", attachments: [],
+            createdBy: "user", creationSource: "web", dispatchMode: { type: "start_immediately" },
+          };
+          for (const key of ["first rejection", "repeated rejection"]) {
+            const response = await c.call("orchestration.dispatchCommand", direct);
+            assert.equal(response._tag, "Failure");
+            records[key] = response;
+          }
+          assert.equal(
+            db.prepare("SELECT count(*) n FROM orchestration_v2_projection_runs WHERE thread_id=?").get("native-child").n,
+            0,
+          );
           const schema = { type: "string" };
           const queued = await send("new-context", {
             message: "return queue value",

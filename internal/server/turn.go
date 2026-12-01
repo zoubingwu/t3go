@@ -213,6 +213,19 @@ func (s *Server) beginWorkspaceTurn(cmd object, prep *launchWorkspace, claim obj
 		if replay, err := dispatch.replay(tx); err != nil || replay != nil {
 			return replay, err
 		}
+		var nativeChild bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_threads WHERE thread_id=?
+ AND json_extract(payload_json,'$.creationSource')='provider' AND json_extract(payload_json,'$.lineage.relationshipToParent')='subagent')`, id).Scan(&nativeChild); err != nil {
+			return nil, err
+		}
+		if nativeChild {
+			const detail = "This subagent is run by its provider and cannot take messages. Message the parent thread instead."
+			seq, err := threadSequence(tx, id)
+			if err != nil {
+				return nil, err
+			}
+			return dispatch.reject(tx, now(), seq, namedCause("OrchestratorSubagentThreadReadOnlyError", detail, nil), detail)
+		}
 	} else {
 		var oldType, owner string
 		var seq int64
