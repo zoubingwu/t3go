@@ -4,6 +4,7 @@ import {
   pairFromCard,
 } from "./peer-link-request-checks.mjs";
 import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
 import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { join, dirname } from "node:path";
 import assert from "node:assert/strict";
@@ -30,7 +31,7 @@ export async function peerProvider(dir) {
     T3GO_FIXTURE_PARAMS: "1",
   };
 }
-async function mcpClient(auth, access) {
+export async function mcpClient(auth, access) {
   const redirect = "http://127.0.0.1/example",
     resource = auth.base + "/mcp";
   async function post(path, payload, cookie = false) {
@@ -292,6 +293,8 @@ export async function peerMcpChecks(
       ["unlink_pull_request", { url }],
     ];
     const beforeDenied = history.length;
+    await call("refuse read-only project clone", "t3_project_clone", { destinationPath: "." }, reader);
+    await call("refuse limited project clone", "t3_project_clone", { destinationPath: "." }, account, { "T3-Mode-Limit": "auto/default" });
     await call("refuse read-only PR create", "pull_request_create", createArgs, reader);
     await call("refuse read-only PR update", "pull_request_update", updateArgs, reader);
     await call("refuse read-only PR reply", "pull_request_respond", { body: "reply" }, reader);
@@ -301,6 +304,9 @@ export async function peerMcpChecks(
       assert.equal(reply.isError, true);
     }
     assert.equal(history.length, beforeDenied);
+    const cloneError = await call("forward project clone", "t3_project_clone", { destinationPath: " . " });
+    assert.equal(cloneError.isError, true);
+    assert.deepEqual(history.at(-1).args, { destinationPath: "." });
     await call("forward PR read from read-only client", "pull_request_read", { number: 5, include: ["body"] }, reader);
     assert.equal(history.at(-1).name, "pull_request_read");
     await call("forward linked PR page", "list_thread_pull_requests", {threadId:"missing",cursor:" same "}, reader);
@@ -379,6 +385,17 @@ export async function peerMcpChecks(
       "test-project",
     );
     await mkdir(root);
+    const sourceRepo = join(root, "clone-source.git");
+    const checkout = join(root, "clone-destination");
+    execFileSync("git", ["init", "--bare", "-q", sourceRepo]);
+    const cloned = await outsideCall(auth.base, account, "t3_project_clone", {
+      environmentId: id, remoteUrl: sourceRepo, destinationPath: checkout,
+    });
+    assert.equal(cloned.isError, false, cloned.content[0].text);
+    assert.equal(cloned.structuredContent.remoteUrl, sourceRepo);
+    assert.equal(execFileSync("git", ["-C", checkout, "config", "remote.origin.url"], { encoding: "utf8" }).trim(), sourceRepo);
+    assert.equal(history.at(-1).name, "t3_project_clone");
+    observations["relayed project clone created checkout"] = true;
     async function launch(which, database, threadId, title) {
       const create = await firstFrame(which, "projects.mutate", {
         type: "project.create",

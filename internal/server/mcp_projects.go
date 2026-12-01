@@ -12,7 +12,7 @@ import (
 	"sync"
 )
 
-// The two v0.1.13 tools advertise the same Project schema for a row and for a page item.
+// List and read share the Project schema for a page item and a single row.
 //
 //go:embed mcp_project_tools.json
 var mcpProjectSchemas []byte
@@ -136,6 +136,9 @@ func mcpToolArguments(name string, args object, body []byte) string {
 		keys = strings.Fields("environmentId threadId message mode freshContext outputSchema clientRequestId")
 	case "t3_thread_list":
 		keys = strings.Fields("environmentId projectId allProjects statuses titleContains settled snoozed includeSubagents cursor limit")
+	case "t3_project_clone":
+		required = "destinationPath"
+		keys = strings.Fields("environmentId provider repository remoteUrl destinationPath protocol")
 	case "t3_project_read":
 		required = "projectId"
 		keys = []string{"environmentId", required}
@@ -325,6 +328,14 @@ func mcpToolArguments(name string, args object, body []byte) string {
 			} else if v != "messages" && v != "activity" {
 				message = `Expected "messages" | "activity"`
 			}
+		case k == "protocol":
+			v, ok := value.(string)
+			if !slices.Contains([]string{"auto", "ssh", "https"}, v) {
+				message = `Expected "auto" | "ssh" | "https"`
+				if !ok {
+					message += " | null"
+				}
+			}
 		case k == "method":
 			v, ok := value.(string)
 			if !slices.Contains([]string{"merge", "squash", "rebase", "fast-forward"}, v) {
@@ -344,6 +355,10 @@ func mcpToolArguments(name string, args object, body []byte) string {
 			} else {
 				n := jsLength(strings.Trim(text, jsWhitespace))
 				switch {
+				case k == "provider" && n > 64:
+					message = "Expected a value with a length of at most 64"
+				case k == "provider" && !sourceProviderKind.MatchString(strings.Trim(text, jsWhitespace)):
+					message = "Expected a string matching the RegExp ^[a-z][a-z0-9-]*$"
 				case k == "query" && n > 200:
 					message = "Expected a value with a length of at most 200"
 				case (k == "titleContains" || k == "clientRequestId") && n > 256:

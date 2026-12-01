@@ -2,12 +2,13 @@
 import assert from "node:assert/strict";
 import http from "node:http";
 import { createHash, createHmac } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { queueChecks } from "./mcp-queue.mjs";
 import { seedActive } from "./queue-fixture.mjs";
 import { outsideCall, outsideMerge, transportChecks } from "./mcp-transport.mjs";
-import { withServer } from "./server-fixture.mjs";
+import { binaryRelease, withServer } from "./server-fixture.mjs";
 
 const [official, candidate] = process.argv.slice(2);
 const home = await mkdtemp("/tmp/t3-mcp-oauth-");
@@ -404,6 +405,31 @@ async function visit(binary, prior) {
       if (["read-only", "approval-required", "full-access"].includes(level))
         records.push(...(await queueChecks({ db, base, token, level })));
       if (level === "full-access") {
+        const source = home + "/clone-source";
+        const dest = home + "/clone-destination";
+        execFileSync("git", ["init", "-q", source]);
+        execFileSync("git", ["-C", source, "-c", "user.name=fixture", "-c", "user.email=test@example.invalid",
+          "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-qm", "fixture"]);
+        const clone = async (args, headers) => {
+          const value = await outsideCall(base, token, "t3_project_clone", args, headers);
+          const info = value._meta["io.modelcontextprotocol/serverInfo"];
+          assert.equal(info.version, binaryRelease(binary).version);
+          info.version = "<server version>";
+          return value;
+        };
+        const input = { destinationPath: dest, remoteUrl: source };
+        try {
+          records.push(["clone without source", await clone({ destinationPath: dest })]);
+          records.push(["clone with mode ceiling", await clone(input, { "T3-Mode-Limit": "auto/default" })]);
+          const result = await clone(input);
+          assert.equal(result.isError, false, result.content[0].text);
+          assert.equal(execFileSync("git", ["-C", dest, "rev-parse", "HEAD"], {encoding:"utf8"}),
+            execFileSync("git", ["-C", source, "rev-parse", "HEAD"], {encoding:"utf8"}));
+          records.push(["clone project checkout", result]);
+          records.push(["clone occupied destination", await clone(input)]);
+        } finally {
+          await rm(dest, { recursive: true, force: true });
+        }
         await checkSender(token, false);
         const update = db.prepare("UPDATE auth_sessions SET scopes=? WHERE session_id=?");
         update.run("[]", claims.sid);

@@ -22,10 +22,13 @@ func (s *Server) forwardMcpTool(ctx context.Context, caller mcpCaller, name, id 
 	if !s.linksEnabled() {
 		return fail("capability_denied", "Linked environments is off on this machine, so no tool can act on another machine. Leave out environmentId to work here; the user can turn it on in Settings → Labs.")
 	}
-	write := name == "t3_thread_send" || mcpForgeWriteTool(name) || name == "t3_queue" && args["action"] != "list" && args["action"] != "read"
+	write := name == "t3_project_clone" || name == "t3_thread_send" || mcpForgeWriteTool(name) || name == "t3_queue" && args["action"] != "list" && args["action"] != "read"
 	thread, limits, refusal := s.mcpLinkCaller(ctx, caller, write)
 	if refusal != nil {
 		return fail(refusal.code, refusal.message)
+	}
+	if name == "t3_project_clone" && (limits.mode != "full-access" || limits.interaction != "default") {
+		return fail("capability_denied", mcpEnvironmentAccessRequired)
 	}
 	if link := limits.link; link != nil && link["access"] != "full-access" {
 		return fail("capability_denied", "This work was started from "+rawString(link, "label")+" through a linked environment, so it cannot use this environment's links. A link paired with full access is not limited this way.")

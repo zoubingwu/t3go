@@ -449,6 +449,7 @@ roots["peer-result:list_thread_pull_requests"] = describe(PullRequestsToolkit.to
 for (const name of ["link_pull_request", "link_pull_requests", "unlink_pull_request", "unlink_pull_requests"]) {
   roots["peer-result:" + name] = describe(PullRequestsToolkit.tools[name].successSchema.ast);
 }
+roots["peer-result:t3_project_clone"] = describe(contracts.SourceControlCloneRepositoryResult.ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

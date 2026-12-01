@@ -87,7 +87,7 @@ type preparedClone struct {
 }
 
 func (s *Server) prepareClone(ctx context.Context, input object) (preparedClone, error) {
-	provider := str(input, "provider")
+	provider := strings.Trim(rawString(input, "provider"), jsWhitespace)
 	if provider == "" {
 		provider = "unknown"
 	}
@@ -118,12 +118,12 @@ func (s *Server) prepareClone(ctx context.Context, input object) (preparedClone,
 	return preparedClone{provider, dest, remote, protocol, repo}, nil
 }
 
-func (s *Server) cloneRepository(ctx context.Context, input object) (object, error) {
+func (s *Server) cloneRepository(ctx context.Context, input object, deadline time.Duration) (object, error) {
 	p, err := s.prepareClone(ctx, input)
 	if err != nil {
 		return nil, err
 	}
-	return s.executeClone(ctx, p, 2*time.Minute, nil)
+	return s.executeClone(ctx, p, deadline, nil)
 }
 
 func (s *Server) executeClone(ctx context.Context, p preparedClone, deadline time.Duration, progress func(cloneProgress)) (object, error) {

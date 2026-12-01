@@ -55,6 +55,7 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
         [
           "t3_project_read",
           "t3_project_list",
+          "t3_project_clone",
           "t3_thread_list",
           "t3_thread_read",
           "t3_thread_send",
@@ -70,7 +71,7 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
           "pull_request_merge",
         ].includes(t.name),
       );
-      assert.equal(data.result.tools.length, 18);
+      assert.equal(data.result.tools.length, 19);
     }
     for (const info of [data?.result?.serverInfo, data?.result?._meta?.[ns + "serverInfo"]]) {
       if (info) {
@@ -363,6 +364,11 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
     await project("t3_project_list", args);
   await project("t3_project_read", {});
   await project("t3_project_read", { projectId: "missing" });
+  for (const args of [{}, { destinationPath: 4 }, { destinationPath: " " }, { destinationPath: ".", protocol: "bad", provider: "A" },
+    { destinationPath: ".", protocol: null, remoteUrl: null }, { unknown: 1 }]) {
+    await project("t3_project_clone", args);
+    await modernCall("tools/call", { name: "t3_project_clone", arguments: args }, { "mcp-name": "t3_project_clone" });
+  }
   const root = home + "/mcp-projects";
   await mkdir(root, { recursive: true });
   const fixtureIDs = ["mcp-a", "mcp-b", "mcp-c"];

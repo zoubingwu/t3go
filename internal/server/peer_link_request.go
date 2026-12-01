@@ -63,7 +63,7 @@ func linkedCardOutcome(link *peerLink) object {
 }
 
 func (s *Server) mcpEnvironmentLink(ctx context.Context, caller mcpCaller, args object) object {
-	if failure := s.checkEnvironmentWrite(ctx, caller); failure != nil {
+	if failure := s.checkEnvironmentWrite(ctx, caller, false); failure != nil {
 		return failure
 	}
 	if caller.thread == "" {

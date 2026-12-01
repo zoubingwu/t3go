@@ -211,7 +211,7 @@ func (s *Server) mcpToolAvailable(ctx context.Context, name, threadID string) bo
 	switch name {
 	case "t3_environment_links", "t3_environment_link", "t3_environment_unlink":
 		return s.linksEnabled()
-	case "t3_thread_send", "t3_thread_read", "t3_thread_list", "t3_queue", "t3_project_list", "t3_project_read", "list_thread_pull_requests":
+	case "t3_thread_send", "t3_thread_read", "t3_thread_list", "t3_queue", "t3_project_list", "t3_project_read", "t3_project_clone", "list_thread_pull_requests":
 		return true
 	default:
 		return isMcpPullLinkWrite(name) || mcpForgeTool(name) && s.mcpForgeVisible(ctx, threadID)
@@ -283,6 +283,8 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 				result = s.forwardMcpTool(r.Context(), caller, name, target, args)
 			} else if name == "t3_environment_links" {
 				result = s.mcpEnvironmentLinks(r.Context(), caller)
+			} else if name == "t3_project_clone" {
+				result = s.mcpProjectClone(r.Context(), caller, args)
 			} else if name == "t3_thread_send" {
 				result = s.mcpThreadSend(r.Context(), caller, args)
 			} else if name == "t3_queue" {

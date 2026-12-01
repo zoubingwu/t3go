@@ -16,6 +16,8 @@ import {
 import http from "node:http";
 import path from "node:path";
 import { connect, firstFrame, until, withServer } from "./server-fixture.mjs";
+import { mcpClient } from "./peer-mcp-checks.mjs";
+import { outsideCall } from "./mcp-transport.mjs";
 
 async function exercise(binary) {
   const d = await realpath(await mkdtemp("/tmp/t3-clone-")),
@@ -273,6 +275,14 @@ exec /usr/bin/git upload-pack "$FIX/remote.git"
             remoteUrl: bare,
             destinationPath: d + "/slow-clone",
           });
+          const token = await mcpClient(auth, "full-access");
+          await rm(d + "/begun");
+          await rm(d + "/release");
+          await writeFile(d + "/slow", "");
+          const mcp = outsideCall(auth.base, token, "t3_project_clone", {
+            ...input, protocol: "ssh", destinationPath: d + "/mcp-clone",
+          });
+          await until(() => existsSync(d + "/begun"), "MCP GitHub clone started");
           await writeFile(d + "/deadline", "");
           const started = Date.now();
           const timeout = await ws.call(
@@ -286,6 +296,14 @@ exec /usr/bin/git upload-pack "$FIX/remote.git"
           assert(Date.now() - started >= 119000);
           assert.match(timeout.cause[0].error.detail, /timed out/);
           results.push(["clone deadline", timeout]);
+          await writeFile(d + "/release", "");
+          const reply = await mcp;
+          assert.equal(reply.isError, false, reply.content[0].text);
+          assert.equal(await readFile(d + "/mcp-clone/note", "utf8"), "hello");
+          assert.equal(reply.structuredContent.repository.nameWithOwner, "Org/Repo");
+          results.push(["MCP named GitHub clone beyond RPC deadline",
+            [reply.content[0].text.replaceAll(d, "<fixture>"), JSON.parse(JSON.stringify(reply.structuredContent).replaceAll(d, "<fixture>"))]]);
+          await rm(d + "/slow");
           await rm(d + "/deadline");
           await run(auth, "retry after deadline", {
             remoteUrl: bare,

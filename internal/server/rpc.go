@@ -664,7 +664,7 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 	case "server.discoverSourceControl":
 		v = c.discoverSourceControl(ctx)
 	case "sourceControl.cloneRepository":
-		v, e = c.cloneRepository(ctx, f.Payload)
+		v, e = c.cloneRepository(ctx, f.Payload, 2*time.Minute)
 	case "sourceControl.lookupRepository":
 		v, e = c.lookupRepository(ctx, f.Payload)
 	case "git.resolvePullRequest":

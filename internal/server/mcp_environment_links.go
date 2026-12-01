@@ -85,22 +85,35 @@ func (s *Server) mcpLinkCaller(ctx context.Context, caller mcpCaller, write bool
 	return thread, limits, nil
 }
 
-func (s *Server) checkEnvironmentWrite(ctx context.Context, caller mcpCaller) object {
+const mcpEnvironmentAccessRequired = "Changing projects or environment settings needs a live full-access/default calling thread or a full-access client."
+
+func (s *Server) checkEnvironmentWrite(ctx context.Context, caller mcpCaller, allowLinked bool) object {
 	_, limits, refusal := s.mcpLinkCaller(ctx, caller, true)
 	if refusal != nil {
 		return mcpToolFailure(refusal.code, refusal.message)
 	}
 	if link := limits.link; link != nil && link["access"] != "full-access" {
-		return mcpToolFailure("capability_denied", "This work was started from "+rawString(link, "label")+" through a linked environment, so it cannot change projects or environment settings. A link paired with full access is not limited this way.")
+		prefix := "This work was started from " + rawString(link, "label") + " through a linked environment, so "
+		const suffix = " A link paired with full access is not limited this way."
+		if !allowLinked {
+			return mcpToolFailure("capability_denied", prefix+"it cannot change projects or environment settings."+suffix)
+		}
+		if limits.mode != "full-access" || limits.interaction != "default" {
+			access := rawString(link, "access")
+			if access != "" {
+				access += " "
+			}
+			return mcpToolFailure("capability_denied", prefix+"it has that link's "+access+"access, which is below the full access needed to change projects or environment settings."+suffix)
+		}
 	}
 	if limits.mode != "full-access" || limits.interaction != "default" {
-		return mcpToolFailure("capability_denied", "Changing projects or environment settings needs a live full-access/default calling thread or a full-access client.")
+		return mcpToolFailure("capability_denied", mcpEnvironmentAccessRequired)
 	}
 	return nil
 }
 
 func (s *Server) mcpEnvironmentUnlink(ctx context.Context, caller mcpCaller, id string) object {
-	if failure := s.checkEnvironmentWrite(ctx, caller); failure != nil {
+	if failure := s.checkEnvironmentWrite(ctx, caller, false); failure != nil {
 		return failure
 	}
 	result, err := s.unlinkPeer(ctx, id)
