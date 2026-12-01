@@ -15,7 +15,7 @@ export async function checkChildReads(db, call, dispatch, releaseProvider) {
         )
         .get(id).payload_json,
     );
-  const parentRun = db
+  let parentRun = db
     .prepare("SELECT run_id FROM orchestration_v2_projection_runs WHERE thread_id=?")
     .get(parent).run_id;
   const providerThreadId = get("runs", "run_id", parentRun).providerThreadId;
@@ -191,10 +191,11 @@ export async function checkChildReads(db, call, dispatch, releaseProvider) {
     () => get("runs", "run_id", parentRun).status === "completed",
     "parent turn finished",
   );
+  // A historical owner keeps these receipts independent of the live provider finishing its turn.
+  parentRun = "idle-owner";
+  runRow(db, parent, parentRun, 3, "completed", at, at);
   set(db, "runs", "run_id", parentRun, {
-    status: "completed",
-    completedAt: at,
-    providerThreadId: null,
+    delegatedCompletion: { disposition: "open", nextGeneration: 2, delivery: null },
   });
   const outstanding = (id, ordinal) => {
     publish(addReport(id, ordinal));
@@ -275,7 +276,10 @@ export async function checkChildReads(db, call, dispatch, releaseProvider) {
   );
   assert.equal(received.createdBy, "agent");
   assert.equal(received.creationSource, "server");
-  assert.equal(get("runs", "run_id", received.runId).status, "completed");
+  await until(
+    () => get("runs", "run_id", received.runId).status === "completed",
+    "parent finished reading delegated result",
+  );
   assert.equal(get("runs", "run_id", parentRun).delegatedCompletion.delivery, null);
   await dispatch("server.updateSettings", {
     patch: {
