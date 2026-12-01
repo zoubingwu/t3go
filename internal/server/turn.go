@@ -1,0 +1,786 @@
+package server
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+	"t3go/internal/codex"
+)
+
+type turn struct {
+	id                                string
+	cancel                            context.CancelFunc
+	stopRequested                     chan struct{}
+	interrupt                         func() error
+	session                           *liveCodexControl
+	s                                 *Server
+	thread, run, selection            object
+	cwd                               string
+	messageID, itemID, answer, native string
+
+	created                       string
+	startEffect                   string
+	providerTurn                  object
+	prepared                      *preparedRun
+	attachments                   []any
+	messageContext, messageOrigin object
+}
+
+func event(tx *sql.Tx, thread, command, kind string, payload object) (int64, error) {
+	ts := now()
+	key := "event:thread:" + launchIDPart(thread)
+	if command != "" {
+		key += ":command:" + launchIDPart(command)
+	}
+	meta := object{"providerInstanceId": "codex"}
+	run, node := payload["runId"], payload["nodeId"]
+	switch kind {
+	case "provider-thread.updated":
+		meta["driver"] = payload["driver"]
+	case "run.created", "run.updated":
+		run, node = payload["id"], payload["rootNodeId"]
+	case "run-attempt.created", "run-attempt.updated":
+		node = payload["rootNodeId"]
+	case "node.updated":
+		node = payload["id"]
+	}
+	if run != nil {
+		meta["runId"] = run
+	}
+	if node != nil {
+		meta["nodeId"] = node
+	}
+	return appendThreadEvent(tx, key+":"+uuid.NewString(), thread, command, kind, ts, payload, meta)
+}
+
+func appendThreadEvent(tx *sql.Tx, key, thread, command, kind, ts string, payload, metadata object) (int64, error) {
+	seq, e := threadEventRow(tx, key, thread, command, kind, ts, payload, metadata)
+	if e != nil {
+		return 0, e
+	}
+	return seq, advanceThreadProjection(tx, seq, now())
+}
+
+func advanceThreadProjection(tx *sql.Tx, seq int64, ts string) error {
+	_, err := tx.Exec(`INSERT INTO orchestration_v2_projection_metadata(projection_name,schema_version,last_sequence,updated_at) VALUES('thread-projections',2,?,?) ON CONFLICT(projection_name) DO UPDATE SET schema_version=excluded.schema_version,last_sequence=excluded.last_sequence,updated_at=excluded.updated_at`, seq, ts)
+	return err
+}
+func (t *turn) setRun(tx *sql.Tx, state, cmd string) (int64, error) {
+	r := t.run
+	r["status"] = state
+	ts := now()
+	switch state {
+	case "running":
+		r["startedAt"] = ts
+	case "failed", "completed", "interrupted":
+		r["completedAt"] = ts
+	}
+	e := storeRun(tx, r)
+	if e != nil {
+		return 0, e
+	}
+	kind := "run.updated"
+	if state == "preparing" || state == "starting" && (t.prepared == nil || t.prepared.item == nil) {
+		kind = "run.created"
+	}
+	return event(tx, str(t.thread, "id"), cmd, kind, r)
+}
+func (t *turn) message(tx *sql.Tx, who, text, id, itemID, created, cmd string, streaming bool) (int64, error) {
+	tid, rid := str(t.thread, "id"), str(t.run, "id")
+	actor, source, kind := "user", "web", "user_message"
+	if who == "assistant" {
+		actor, source, kind = "agent", "provider", "assistant_message"
+	}
+	ts := now()
+	if who == "user" {
+		ts = created
+	}
+	if who == "assistant" && created == "" {
+		t.created = ts
+		created = ts
+	}
+	m := object{"createdBy": actor, "creationSource": source, "id": id, "threadId": tid, "runId": rid, "nodeId": t.run["rootNodeId"], "role": who, "text": text, "attachments": []any{}, "streaming": streaming, "createdAt": created, "updatedAt": ts}
+	if who == "user" {
+		maps.Copy(m, t.messageOrigin)
+		if t.attachments != nil {
+			m["attachments"] = t.attachments
+		}
+		if t.messageContext != nil {
+			m["context"] = t.messageContext
+		}
+	}
+	e := storeMessage(tx, m)
+	if e != nil {
+		return 0, &projectionWriteError{event: "message.updated", err: e}
+	}
+	if _, e = event(tx, tid, cmd, "message.updated", m); e != nil {
+		return 0, e
+	}
+	item := object{"id": itemID, "threadId": tid, "runId": rid, "nodeId": t.run["rootNodeId"], "providerThreadId": t.run["providerThreadId"], "providerTurnId": nil, "nativeItemRef": nil, "parentItemId": nil, "status": "completed", "title": nil, "startedAt": created, "completedAt": ts, "updatedAt": ts, "type": kind, "messageId": id, "text": text}
+	if who == "user" {
+		item["createdBy"] = actor
+		item["creationSource"] = source
+		maps.Copy(item, t.messageOrigin)
+		item["attachments"] = m["attachments"]
+		item["inputIntent"] = "turn_start"
+		if t.messageContext != nil {
+			item["context"] = t.messageContext
+		}
+	} else {
+		item["streaming"] = streaming
+		if streaming {
+			item["status"] = "running"
+			item["completedAt"] = nil
+		}
+	}
+	return putTurnItem(tx, cmd, item)
+}
+func (s *Server) beginTurn(cmd object) (object, error) {
+	if cmd["guestMessageId"] != nil {
+		return nil, errors.New("guest message intake is not available")
+	}
+	files, err := s.claimAttachments(cmd, arrayField(cmd, "attachments"), false)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		var failure *rpcFailure
+		if errors.As(err, &failure) && asObject(failure.value["cause"])["name"] == "OrchestratorDispatchError" {
+			return
+		}
+		files.release()
+	}()
+	if ctx := asObject(cmd["context"]); ctx != nil {
+		cmd["context"] = remapMessageContext(ctx, arrayField(cmd, "attachments"), files)
+	}
+	cmd["attachments"] = files.items
+	id := rawString(cmd, "threadId")
+	lock := s.lockQueue(id)
+	defer lock.Unlock()
+	mode := asObject(cmd["dispatchMode"])["type"]
+	if cmd["restartContinuationOfRunId"] == nil && cmd["steerFollowUpOfRunId"] == nil && (mode == "start_immediately" || mode == "queue_after_active" || mode == "defer_start") {
+		var known bool
+		err = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM orchestration_command_receipts WHERE command_id=?)", cmd["commandId"]).Scan(&known)
+		if err != nil {
+			return nil, err
+		}
+		if !known {
+			if err = s.deliverQueuedTurn(id, queueStart{latestEnded: true}); err != nil {
+				return nil, err
+			}
+		}
+	}
+	result, err := s.beginWorkspaceTurn(cmd, nil, nil, files)
+	return result, err
+}
+
+// A launch carrying its first message commits the claim, run and user input together.
+func (s *Server) beginWorkspaceTurn(cmd object, prep *launchWorkspace, claim object, files *attachmentClaim) (object, error) {
+	id, command := str(cmd, "threadId"), str(cmd, "commandId")
+	tx, e := s.db.Begin()
+	if e != nil {
+		return nil, e
+	}
+	defer tx.Rollback()
+	receiptType := "message.dispatch"
+	if claim != nil {
+		receiptType = "thread.create"
+	}
+	if claim == nil && prep == nil {
+		dispatch := sidebarCommand{id: command, thread: id, op: receiptType}
+		if replay, err := dispatch.replay(tx); err != nil || replay != nil {
+			return replay, err
+		}
+	} else {
+		var oldType, owner string
+		var seq int64
+		e = tx.QueryRow("SELECT aggregate_id,command_type,result_sequence FROM orchestration_command_receipts WHERE command_id=?", command).Scan(&owner, &oldType, &seq)
+		if e == nil {
+			if owner != id || oldType != receiptType {
+				return nil, errors.New("command id already used")
+			}
+			return object{"sequence": seq}, nil
+		}
+		if !errors.Is(e, sql.ErrNoRows) {
+			return nil, e
+		}
+	}
+	if claim != nil {
+		if _, e = s.dispatchThreadTx(tx, claim); e != nil {
+			return nil, e
+		}
+	}
+	if claim == nil && prep == nil {
+		result, handled, err := s.enqueueMessage(tx, cmd)
+		if handled || err != nil {
+			if err == nil {
+				if files != nil {
+					files.committed = true
+				}
+				if source := rawString(asObject(cmd["sourcePlanRef"]), "threadId"); source != "" && source != id {
+					s.signalStream("thread/"+source, false)
+				}
+				s.signalStream("thread/"+id, false)
+				s.signalStream("shell", false)
+			}
+			return result, err
+		}
+	}
+	t, seq, e := s.recordTurn(tx, cmd, prep)
+	if e != nil {
+		var failed *projectionWriteError
+		if errors.As(e, &failed) {
+			// The remaining planned records are the message, its display item and
+			// (for a deferred workspace launch) the preparation item.
+			var emitted int
+			if err := tx.QueryRow("SELECT count(*) FROM orchestration_events WHERE command_id=? AND stream_id=? AND application_event_version=2", command, id).Scan(&emitted); err != nil {
+				return nil, err
+			}
+			count := emitted + 2
+			if prep != nil {
+				count++
+			}
+			cause := namedCause("ProjectionStoreApplyEventError", "Failed to apply orchestration projection event "+failed.event+".", sqliteFailure(failed.err))
+			cause = namedCause("EventSinkWriteError", fmt.Sprintf("Failed to write %d orchestration V2 event(s).", count), cause)
+			cause = namedCause("OrchestratorDispatchError", fmt.Sprintf("Failed to dispatch orchestration command %s (%s).", receiptType, command), cause)
+			if prep == nil {
+				return nil, dispatchMessageFailure(cmd, databaseErrorDetail(failed.err), cause)
+			}
+			return nil, &launchDispatchError{cause: cause}
+		}
+		return nil, e
+	}
+	if claim != nil {
+		_, e = tx.Exec("UPDATE orchestration_command_receipts SET result_sequence=? WHERE command_id=?", seq, command)
+	} else {
+		_, e = tx.Exec("INSERT INTO orchestration_command_receipts(command_id,aggregate_kind,aggregate_id,accepted_at,result_sequence,status,command_type) VALUES(?,'thread',?,?,?,'accepted','message.dispatch')", command, id, now(), seq)
+	}
+	if e != nil {
+		return nil, e
+	}
+	if e = tx.Commit(); e != nil {
+		return nil, e
+	}
+	if files != nil {
+		files.committed = true
+	}
+	s.startTurn(t, rawString(cmd, "text"), prep)
+	return object{"sequence": seq}, nil
+}
+
+func (s *Server) recordTurn(tx *sql.Tx, cmd object, prep *launchWorkspace) (*turn, int64, error) {
+	id, command, mid := str(cmd, "threadId"), str(cmd, "commandId"), str(cmd, "messageId")
+	input := rawString(cmd, "text")
+	if id == "" || command == "" || mid == "" || strings.TrimSpace(input) == "" && len(arrayField(cmd, "attachments")) == 0 {
+		return nil, 0, errors.New("text, threadId, messageId and commandId are required")
+	}
+	if cmd["outputSchema"] != nil {
+		return nil, 0, errors.New("structured output is unavailable")
+	}
+	thread, e := threadRow(tx, id)
+	if e != nil {
+		if prep == nil && errors.Is(e, sql.ErrNoRows) {
+			detail := "No orchestration projection exists for thread " + id + "."
+			cause := namedCause("OrchestratorProjectionError", "Failed to load orchestration projection for thread "+id+".", namedCause("ProjectionStoreThreadNotFoundError", detail, nil))
+			return nil, 0, dispatchMessageFailure(cmd, detail, cause)
+		}
+		return nil, 0, e
+	}
+	if thread["archivedAt"] != nil || thread["deletedAt"] != nil {
+		return nil, 0, errors.New("thread is not active")
+	}
+	if cmd["createdBy"] == "user" && (cmd["notification"] != nil || cmd["delegatedCompletion"] != nil) {
+		detail := "Notifications must be server- or provider-created queued messages."
+		if cmd["notification"] == nil {
+			detail = "Delegated completion delivery must be a server-created queued message."
+		}
+		seq, err := threadSequence(tx, id)
+		if err != nil {
+			return nil, 0, err
+		}
+		c := sidebarCommand{id: command, op: "message.dispatch", thread: id}
+		_, err = c.reject(tx, now(), seq, c.dispatchCause(detail), detail)
+		return nil, 0, err
+	}
+	model, _ := thread["modelSelection"].(map[string]any)
+	if choice, ok := cmd["modelSelection"].(map[string]any); ok {
+		model = choice
+	}
+	if str(model, "instanceId") != "codex" || str(model, "model") == "" {
+		return nil, 0, errors.New("unsupported provider instance")
+	}
+	raw, e := readSettingsData(s.settingsPath())
+	if e != nil {
+		return nil, 0, e
+	}
+	if instances, _ := raw["providerInstances"].(map[string]any); instances["codex"] != nil {
+		return nil, 0, errors.New("custom Codex instance configuration is not supported")
+	}
+	var active, ordinal int
+	var cwd string
+	if e = tx.QueryRow("SELECT count(*) FILTER(WHERE status IN ('running','starting','waiting','preparing')),coalesce(max(ordinal),0)+1 FROM orchestration_v2_projection_runs WHERE thread_id=?", id).Scan(&active, &ordinal); e != nil {
+		return nil, 0, e
+	}
+	if active != 0 {
+		return nil, 0, errors.New("thread already has an active run")
+	}
+	if cwd, e = turnWorkspace(tx, thread); e != nil {
+		return nil, 0, e
+	}
+	ts := now()
+	rid := uuid.NewString()
+	r := object{"id": rid, "threadId": id, "ordinal": ordinal, "providerInstanceId": "codex", "modelSelection": model, "providerThreadId": thread["activeProviderThreadId"], "userMessageId": mid, "rootNodeId": nil, "activeAttemptId": nil, "status": "starting", "requestedAt": ts, "startedAt": nil, "completedAt": nil, "checkpointId": nil, "contextHandoffId": nil}
+	origin := object{}
+	for _, k := range []string{"creationSource", "scheduledTaskId", "senderThreadId", "linkedSender", "idleCompaction"} {
+		if cmd[k] != nil {
+			origin[k] = cmd[k]
+		}
+	}
+	t := &turn{messageOrigin: origin, messageContext: asObject(cmd["context"]), attachments: arrayField(cmd, "attachments"), s: s, thread: thread, selection: model, run: r, cwd: cwd, messageID: uuid.NewString(), itemID: uuid.NewString()}
+	if native := str(thread, "activeProviderThreadId"); native != "" {
+		var nativeRef sql.NullString
+		if e = tx.QueryRow("SELECT json_extract(payload_json,'$.nativeThreadRef.nativeId') FROM orchestration_v2_projection_provider_threads WHERE thread_id=? AND provider_thread_id=? AND driver='codex'", id, native).Scan(&nativeRef); e != nil {
+			return nil, 0, errors.New("provider thread cannot be resumed")
+		}
+		t.native = nativeRef.String
+	}
+	itemID := "turn-item:message:" + launchIDPart(mid)
+	if prep != nil {
+		r["workspacePreparation"] = prep.strategy
+	}
+	if e = t.prepareMessageThread(tx, cmd, ts); e != nil {
+		return nil, 0, e
+	}
+	if prep == nil && isQueueReleaseInput(cmd) {
+		held, err := storedObjects(tx, "OrchestrationV2RunJson", `SELECT payload_json FROM orchestration_v2_projection_runs WHERE thread_id=? AND status='queued' AND json_extract(payload_json,'$.queueHeld') IS 1 ORDER BY ordinal`, id)
+		if err != nil {
+			return nil, 0, err
+		}
+		c := sidebarCommand{id: command, thread: id, op: "message.dispatch"}
+		for _, r := range held {
+			change := releaseQueuedRun(r, ts)
+			if _, err = change.append(tx, c); err != nil {
+				return nil, 0, err
+			}
+			if err = change.project(tx, c); err != nil {
+				return nil, 0, err
+			}
+		}
+	}
+	if e = t.startExecution(tx, command, prep != nil); e != nil {
+		return nil, 0, e
+	}
+	seq, e := t.message(tx, "user", input, mid, itemID, ts, command, false)
+	if e == nil && prep != nil {
+		seq, e = putTurnItem(tx, command, t.prepared.item)
+
+	}
+	if e != nil {
+		return nil, 0, e
+	}
+	return t, seq, nil
+}
+func (s *Server) startTurn(t *turn, input string, prep *launchWorkspace) {
+	id := str(t.thread, "id")
+	ctx, cancel := context.WithCancel(s.ctx)
+	s.mu.Lock()
+	t.id = rawString(t.run, "id")
+	t.cancel = cancel
+	t.stopRequested = make(chan struct{})
+	s.runs[id] = t
+	s.mu.Unlock()
+	s.jobs.Add(1)
+	go func() {
+		defer s.jobs.Done()
+		defer cancel()
+		defer func() {
+			s.mu.Lock()
+			if s.runs[id] == t {
+				delete(s.runs, id)
+			}
+			s.mu.Unlock()
+		}()
+		var err error
+		if prep != nil {
+			if prep.strategy["type"] == "worktree" {
+				err = t.recordPreparation(prep.command, "checkout", nil)
+			}
+			if err == nil {
+				t.cwd, err = prep.provision(ctx)
+			}
+			if err != nil && ctx.Err() == nil {
+				if e := t.recordPreparation(prep.command, "failed", err); e == nil {
+					return
+				} else {
+					fmt.Fprintln(os.Stderr, "persist preparation failure:", e)
+				}
+			}
+			if err == nil {
+				err = t.recordPreparation(prep.command, "ready", nil)
+			}
+		}
+		if err == nil {
+			err = t.startInWorkspace(ctx, input)
+		}
+		if s.ctx.Err() != nil {
+			return
+		}
+		state := "completed"
+		if err != nil {
+			state = "failed"
+			if ctx.Err() != nil || errors.Is(err, errTurnInterrupted) || isInterruptFailure(err) {
+				state = "interrupted"
+			}
+		}
+		if finishErr := t.finish(state, err); finishErr != nil {
+			fmt.Fprintln(os.Stderr, "persist Codex turn:", finishErr)
+		} else if s.ctx.Err() == nil {
+			lock := s.lockQueue(id)
+			defer lock.Unlock()
+			if nextErr := s.deliverQueuedTurn(id, queueStart{ended: rawString(t.run, "id")}); nextErr != nil {
+				fmt.Fprintln(os.Stderr, "start queued turn:", nextErr)
+			}
+		}
+	}()
+	s.notify("thread/" + id)
+	s.notify("shell")
+}
+func (t *turn) finish(state string, problem error) error {
+	tx, e := t.s.db.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	if err := t.checkStart(tx); errors.Is(err, errTurnInterrupted) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if t.answer != "" {
+		_, e = t.message(tx, "assistant", t.answer, t.messageID, t.itemID, t.created, "", false)
+		if e != nil {
+			return e
+		}
+	}
+	if p := t.providerTurn; p != nil {
+		ts := now()
+		p["status"], p["completedAt"] = state, ts
+		p["turnTokenUsage"] = object{"usageScope": "main_agent", "hasSubagents": false, "usageStatus": "unavailable"}
+		if e = t.writeProviderTurn(tx, p, ts); e != nil {
+			return e
+		}
+
+	}
+	if t.prepared != nil {
+		if e = t.prepared.writeAttempt(tx, "", state); e != nil {
+			return e
+		}
+	}
+	if state == "interrupted" {
+		if e = t.saveInterruptResult(tx); e != nil {
+			return e
+		}
+	}
+	if _, e = t.setRun(tx, state, ""); e != nil {
+		return e
+	}
+	if t.prepared != nil {
+		if e = t.prepared.writeNode(tx, ""); e != nil {
+			return e
+		}
+	}
+	var control runControl
+	if t.providerTurn != nil {
+		if settledCapture(t.run) && t.prepared != nil && t.prepared.node["checkpointScopeId"] != nil {
+			if e = enqueueCheckpoint(tx, rawString(t.thread, "id"), t.run["id"], t.prepared.node["checkpointScopeId"], now()); e != nil {
+				return e
+			}
+		}
+		if e = t.idleProviderThread(tx); e != nil {
+			return e
+		}
+		if err := t.s.finishProviderControl(tx, rawString(t.thread, "id"), rawString(t.providerTurn, "id"), problem, &control); err != nil {
+			return err
+		}
+	}
+	if problem != nil && state == "failed" {
+		fmt.Fprintln(os.Stderr, "Codex turn:", problem)
+	}
+	if t.startEffect != "" && problem != nil {
+		if _, e = tx.Exec("UPDATE orchestration_v2_effect_outbox SET status='failed',lease_owner=NULL,last_error=?,updated_at=?,completed_at=? WHERE effect_id=? AND status='running'", problem.Error(), now(), now(), t.startEffect); e != nil {
+			return e
+		}
+	}
+	if e = tx.Commit(); e != nil {
+		return e
+	}
+	t.s.refreshPullProject(rawString(t.thread, "projectId"))
+	t.s.wakeEffects()
+	t.changed()
+	control.notifyChildren(t.s)
+	t.s.settlement.wakeThread(rawString(t.thread, "id"))
+	return nil
+}
+func (t *turn) changed() { t.s.notify("thread/" + str(t.thread, "id")); t.s.notify("shell") }
+func (t *turn) bindNative(native string) error {
+	tx, e := t.s.db.Begin()
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	if err := t.checkStart(tx); err != nil {
+		return err
+	}
+	id := str(t.thread, "id")
+	pt := rawString(t.run, "providerThreadId")
+	ts := now()
+	var payload []byte
+	if e = tx.QueryRow("SELECT payload_json FROM orchestration_v2_projection_provider_threads WHERE thread_id=? AND provider_thread_id=?", id, pt).Scan(&payload); e != nil {
+		return e
+	}
+	var p object
+	if e = json.Unmarshal(payload, &p); e != nil {
+		return e
+	}
+	codexThreadEventFields(p)
+	p["nativeThreadRef"] = object{"driver": "codex", "nativeId": native, "strength": "strong"}
+	p["status"], p["updatedAt"], p["lastRunOrdinal"] = "active", ts, t.run["ordinal"]
+	if _, ok := p["contextUsage"]; !ok {
+		p["contextUsage"] = nil
+	}
+	if p["firstRunOrdinal"] == nil {
+		p["firstRunOrdinal"] = t.run["ordinal"]
+	}
+	if e = storeProviderThread(tx, p); e != nil {
+		return e
+	}
+	if _, e = event(tx, id, "", "provider-thread.updated", p); e != nil {
+		return e
+	}
+	cur, e := threadRow(tx, id)
+	if e != nil {
+		return e
+	}
+	cur["activeProviderThreadId"] = pt
+	cur["updatedAt"] = ts
+	_, e = tx.Exec("UPDATE orchestration_v2_projection_threads SET active_provider_thread_id=?,payload_json=?,updated_at=? WHERE thread_id=?", pt, jsonValue(cur), ts, id)
+	if e != nil {
+		return e
+	}
+	t.run["providerThreadId"] = pt
+	if _, e = t.setRun(tx, "running", ""); e != nil {
+		return e
+	}
+	if t.prepared != nil {
+		if e = t.prepared.setExecution(tx, "", "running"); e != nil {
+			return e
+		}
+	}
+	return tx.Commit()
+}
+func (t *turn) startInWorkspace(ctx context.Context, input string) error {
+	release, err := t.s.reservations.acquire(ctx, t.cwd, false)
+	if err != nil {
+		return err
+	}
+	defer release()
+	started := release
+	if rawString(t.thread, "worktreePath") != "" {
+		done, err := t.s.worktreeLeases.acquire(ctx, reservationPath(t.cwd))
+		if err != nil {
+			return err
+		}
+		defer done()
+		started = func() { done(); release() }
+	}
+	t.s.prepareCheckpoint(ctx, t)
+	return t.execute(ctx, input, started)
+}
+
+func (t *turn) execute(ctx context.Context, input string, started func()) error {
+	client, e := codex.Open(ctx, t.cwd, t.s.Version)
+	if e != nil {
+		return e
+	}
+	defer client.Close()
+	params, e := codex.Mode(str(t.thread, "runtimeMode"))
+	if e != nil {
+		return e
+	}
+	method := "thread/start"
+	p := object{"cwd": t.cwd, "model": t.selection["model"]}
+	if t.native != "" {
+		method = "thread/resume"
+		p["threadId"] = t.native
+	}
+	opening, opened := sessionAttach, sessionTurnReady
+	if t.native != "" {
+		opening, opened = sessionResume, sessionResumed
+	}
+	if e = t.publishCodexSession(opening); e != nil {
+		return e
+	}
+	config, _ := client.Call("config/read", object{"cwd": t.cwd, "includeLayers": false})
+	mcp, releaseMcp := t.s.codexMcpConfig(t.thread, asObject(asObject(config["config"])["mcp_servers"]))
+	p["config"] = mcp
+	defer releaseMcp()
+	result, e := client.Call(method, p)
+	if e == nil || opened == sessionResumed {
+		if sessionErr := t.publishCodexSession(opened); sessionErr != nil && e == nil {
+			return sessionErr
+		}
+	}
+	if e != nil {
+		return e
+	}
+	thread, _ := result["thread"].(map[string]any)
+	native := str(thread, "id")
+	if native == "" {
+		return errors.New("Codex returned an empty thread id")
+	}
+	if e = t.bindNative(native); e != nil {
+		return e
+	}
+	t.changed()
+	params["threadId"] = native
+	params["cwd"] = t.cwd
+	params["model"] = t.selection["model"]
+	params["input"], e = t.s.codexInput(projectMessageContext(input, t.messageContext), t.attachments)
+	if e != nil {
+		return e
+	}
+	params["summary"] = "auto"
+	applyCodexSelection(params, t.selection, rawString(t.thread, "interactionMode"))
+	accept := func(turn object) error {
+		id := rawString(turn, "id")
+		t.s.mu.Lock()
+		t.interrupt = func() error { return client.Interrupt(native, id) }
+		if t.session == nil {
+			t.session = &liveCodexControl{client: client, native: native, turn: id, provider: rawString(t.run, "providerThreadId"), work: make(map[string]bool)}
+		}
+		t.s.mu.Unlock()
+		if t.native != "" && t.providerTurn == nil {
+			if err := t.publishCodexSession(sessionTurnReady); err != nil {
+				return err
+			}
+		}
+		err := t.acceptProviderTurn(turn)
+		if err == nil {
+			started()
+		}
+		return err
+	}
+	defer func() {
+		t.s.mu.Lock()
+		t.interrupt = nil
+		t.session = nil
+		t.s.mu.Unlock()
+	}()
+	client.InterruptAck = func() {
+		if t.providerTurn != nil {
+			t.s.watchInterrupt(ctx, rawString(t.thread, "id"), rawString(t.providerTurn, "id"))
+		}
+	}
+	done := false
+	var pending error
+	var lastFlush time.Time
+	client.Event = func(f codex.Frame) error {
+		if len(f.ID) > 0 {
+			if strings.HasSuffix(f.Method, "/requestApproval") {
+				return t.approval(ctx, client, f)
+			}
+			return fmt.Errorf("unsupported Codex request %q", f.Method)
+		}
+		if owner := str(f.Params, "threadId"); owner != "" && owner != native {
+			return nil
+		}
+		t.trackCodexWork(f)
+		switch f.Method {
+		case "turn/started":
+			return accept(asObject(f.Params["turn"]))
+		case "item/agentMessage/delta":
+			d, _ := f.Params["delta"].(string)
+			t.answer += d
+			if time.Since(lastFlush) > 200*time.Millisecond {
+				tx, e := t.s.db.Begin()
+				if e != nil {
+					return e
+				}
+				defer tx.Rollback()
+				if _, e = t.message(tx, "assistant", t.answer, t.messageID, t.itemID, t.created, "", true); e != nil {
+					return e
+				}
+				if e = tx.Commit(); e != nil {
+					return e
+				}
+				lastFlush = time.Now()
+				t.changed()
+			}
+		case "item/completed":
+			item, _ := f.Params["item"].(map[string]any)
+			if str(item, "type") == "agentMessage" {
+				if value, ok := item["text"].(string); ok {
+					t.answer = value
+				}
+				tx, e := t.s.db.Begin()
+				if e != nil {
+					return e
+				}
+				defer tx.Rollback()
+				if _, e = t.message(tx, "assistant", t.answer, t.messageID, t.itemID, t.created, "", false); e != nil {
+					return e
+				}
+				if e = tx.Commit(); e != nil {
+					return e
+				}
+				t.answer = ""
+				t.itemID = uuid.NewString()
+				t.messageID = uuid.NewString()
+
+				t.created = ""
+				lastFlush = time.Time{}
+				t.changed()
+			}
+		case "turn/completed":
+			done = true
+			turn, _ := f.Params["turn"].(map[string]any)
+			if status := str(turn, "status"); status == "interrupted" {
+				pending = errTurnInterrupted
+			} else if !slices.Contains([]string{"completed", ""}, status) {
+				pending = fmt.Errorf("Codex turn %s", status)
+			}
+		}
+		return nil
+	}
+	reply, e := client.Call("turn/start", params)
+	if e != nil {
+		return e
+	}
+	if e = accept(asObject(reply["turn"])); e != nil {
+		return e
+	}
+	for !done {
+		if e = client.Read(); e != nil {
+			return e
+		}
+	}
+	return pending
+}
+
+func turnWorkspace(tx *sql.Tx, thread object) (string, error) {
+	var cwd string
+	err := tx.QueryRow("SELECT workspace_root FROM projection_projects WHERE project_id=? AND deleted_at IS NULL", thread["projectId"]).Scan(&cwd)
+	if worktree := rawString(thread, "worktreePath"); worktree != "" {
+		cwd = worktree
+	}
+	return cwd, err
+}

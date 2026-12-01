@@ -1,0 +1,294 @@
+package server
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+
+	"t3go/internal/httpbody"
+)
+
+const mcpLegacy = "2025-06-18"
+const mcpStateless = "2026-07-28"
+const mcpMeta = "io.modelcontextprotocol/"
+
+type mcpRPC struct {
+	w  http.ResponseWriter
+	id any
+}
+
+func (rpc mcpRPC) fail(status, code int, message, tag string) {
+	e := object{"code": code, "message": message}
+	if tag != "" {
+		e["_tag"] = tag
+	}
+	response(rpc.w, status, object{"jsonrpc": "2.0", "id": rpc.id, "error": e})
+}
+
+func (rpc mcpRPC) unsupported(version string) {
+	e := object{"code": -32022, "message": "Unsupported protocol version '" + version + "'", "data": object{"requested": version, "supported": []string{mcpLegacy, mcpStateless}}}
+	response(rpc.w, 400, object{"jsonrpc": "2.0", "id": rpc.id, "error": e})
+}
+
+func mcpRoutingName(method string) string {
+	switch method {
+	case "tools/call", "prompts/get", "events/poll", "events/stream", "events/subscribe", "events/unsubscribe":
+		return "name"
+	case "resources/read":
+		return "uri"
+	}
+	return ""
+}
+
+func mcpNameMatches(value, name string) bool {
+	if strings.HasPrefix(value, "=?base64?") && strings.HasSuffix(value, "?=") {
+		b, e := base64.StdEncoding.DecodeString(strings.TrimSuffix(strings.TrimPrefix(value, "=?base64?"), "?="))
+		return e == nil && utf8.Valid(b) && string(b) == name
+	}
+	return strings.IndexFunc(value, func(r rune) bool { return r != '\t' && (r < ' ' || r > '~') }) < 0 && value == name
+}
+
+func (rpc mcpRPC) admitStateless(r *http.Request, params object, method string, cancel bool) bool {
+	meta := asObject(params["_meta"])
+	version := r.Header.Get("Mcp-Protocol-Version")
+	claim, ok := meta[mcpMeta+"protocolVersion"].(string)
+	mismatch := func(message string) bool { rpc.fail(400, -32020, message, ""); return false }
+	if r.Header.Values("Mcp-Protocol-Version") == nil {
+		return mismatch("MCP-Protocol-Version header is required")
+	}
+	if !cancel && !ok {
+		rpc.fail(400, -32602, "Required request metadata is missing", "")
+		return false
+	}
+	if _, present := meta[mcpMeta+"protocolVersion"]; (!cancel || present) && (!ok || claim != version) {
+		return mismatch("MCP-Protocol-Version header does not match request metadata")
+	}
+	if !cancel && asObject(meta[mcpMeta+"clientCapabilities"]) == nil {
+		rpc.fail(400, -32602, mcpMeta+"clientCapabilities request metadata is required", "")
+		return false
+	}
+	if version != mcpStateless {
+		rpc.unsupported(version)
+		return false
+	}
+	if r.Header.Values("Mcp-Method") == nil || method != r.Header.Get("Mcp-Method") {
+		return mismatch("Mcp-Method header does not match request method")
+	}
+	if key := mcpRoutingName(method); key != "" {
+		hasHeader := r.Header.Values("Mcp-Name") != nil
+		name, ok := params[key].(string)
+		if (hasHeader || (method != "events/subscribe" && method != "events/unsubscribe")) && (!hasHeader || !ok || !mcpNameMatches(r.Header.Get("Mcp-Name"), name)) {
+			return mismatch("Mcp-Name header does not match request parameters")
+		}
+	}
+	return true
+}
+
+func mcpMediaStatus(r *http.Request) int {
+	types := mcpMediaTypes(r.Header.Get("Content-Type"))
+	if len(types) == 0 || types[0] != "application/json" {
+		return 415
+	}
+	accepted := mcpMediaTypes(r.Header.Get("Accept"))
+	if !slices.Contains(accepted, "application/json") || !slices.Contains(accepted, "text/event-stream") {
+		return 406
+	}
+	return 0
+}
+
+func (s *Server) mcpPost(w http.ResponseWriter, r *http.Request, caller mcpCaller) {
+	mediaStatus := mcpMediaStatus(r)
+	notification := strings.HasPrefix(r.Header.Get("Mcp-Method"), "notifications/") && r.Header.Get("Mcp-Protocol-Version") == mcpStateless
+	if mediaStatus != 0 && !notification {
+		w.WriteHeader(mediaStatus)
+		return
+	}
+	body, err := io.ReadAll(r.Body)
+	if err != nil {
+		return
+	}
+	var input any
+	parseErr := json.Unmarshal(body, &input)
+	msg := asObject(input)
+	id, hasID := msg["id"]
+	validID := false
+	switch id.(type) {
+	case string, float64:
+		validID = true
+	default:
+		id = nil
+	}
+	rpc := mcpRPC{w, id}
+	method, isMethod := msg["method"].(string)
+	isRPC := msg["jsonrpc"] == "2.0"
+	ver := r.Header.Get("Mcp-Protocol-Version")
+	params := asObject(msg["params"])
+	_, claim := asObject(params["_meta"])[mcpMeta+"protocolVersion"]
+	init := isRPC && method == "initialize" && validID
+	stateless := claim || (!init && ver == mcpStateless)
+	hasSession := r.Header.Values("Mcp-Session-Id") != nil
+	if stateless && isRPC && !hasID && strings.HasPrefix(method, "notifications/") && method != "notifications/cancelled" && r.Header.Get("Mcp-Method") == method && ver == mcpStateless {
+		w.Header().Del("T3-Link-Expires-At")
+		w.WriteHeader(202)
+		return
+	}
+	if mediaStatus != 0 {
+		w.WriteHeader(mediaStatus)
+		return
+	}
+	if batch, ok := input.([]any); ok {
+		if len(batch) == 0 {
+			rpc.fail(400, -32600, "Invalid Request", "InvalidRequest")
+		} else {
+			w.WriteHeader(400)
+		}
+		return
+	}
+	unknownVersion := r.Header.Values("Mcp-Protocol-Version") != nil && ver != mcpLegacy && ver != mcpStateless
+	if parseErr != nil && unknownVersion {
+		rpc.unsupported(ver)
+		return
+	}
+	if stateless && parseErr == nil {
+		if !rpc.admitStateless(r, params, method, isRPC && !hasID && method == "notifications/cancelled") {
+			return
+		}
+	} else if hasSession && !stateless {
+		if _, ok := s.mcpSessions.Load(r.Header.Get("Mcp-Session-Id")); !ok {
+			w.WriteHeader(404)
+			return
+		}
+	}
+	if !stateless && !init && unknownVersion {
+		rpc.unsupported(ver)
+		return
+	}
+	if parseErr != nil {
+		rpc.fail(200, -32700, "Parse error", "ParseError")
+		return
+	}
+	_, result := msg["result"]
+	_, rpcErr := msg["error"]
+	isResponse := isRPC && hasID && (validID || msg["id"] == nil) && result != rpcErr
+	request := isRPC && isMethod && (!hasID || validID)
+	if !request && !isResponse {
+		rpc.fail(200, -32600, "Invalid Request", "InvalidRequest")
+		return
+	}
+	if method == "initialize" && hasSession {
+		rpc.fail(400, -32600, "initialize must not include an MCP-Session-Id header", "InvalidRequest")
+		return
+	}
+	if method != "initialize" && !stateless && !hasSession {
+		rpc.fail(400, -32600, "MCP-Session-Id header is required; send initialize to start a session", "InvalidRequest")
+		return
+	}
+	if !stateless && hasSession && request {
+		w.Header().Set("Mcp-Protocol-Version", mcpLegacy)
+	}
+	if !request || !hasID {
+		w.Header().Set("Content-Type", "application/json")
+		httpbody.Bytes(w, 202, nil)
+		return
+	}
+	s.mcpDispatch(rpc, r, method, params, stateless, body, caller)
+}
+
+func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params object, stateless bool, body []byte, caller mcpCaller) {
+	info := object{"name": "T3 Code", "version": s.Version}
+	caps := object{"logging": object{}, "completions": object{}, "tools": object{"listChanged": true}}
+	result := object{}
+	switch {
+	case method == "initialize" && !stateless:
+		if !mcpInitializeParams(params) {
+			rpc.fail(200, -32602, "Invalid method parameters", "")
+			return
+		}
+		// Legacy sampling capabilities retain their extension fields. The shared
+		// capability decoder validates them after decoding the request.
+		if !mcpOptionalFields[object](asObject(asObject(params["capabilities"])["sampling"]), "context", "tools") {
+			rpc.fail(200, -32603, "Internal error", "")
+			return
+		}
+		id := uuid.NewString()
+		s.mcpSessions.Store(id, struct{}{})
+		rpc.w.Header().Set("Mcp-Session-Id", id)
+		rpc.w.Header().Set("Mcp-Protocol-Version", mcpLegacy)
+		result = object{"protocolVersion": mcpLegacy, "capabilities": caps, "serverInfo": info}
+	case method == "server/discover" && stateless:
+		caps["extensions"] = object{mcpMeta + "events": object{}}
+		caps["events"] = object{}
+		result = object{"supportedVersions": []string{mcpLegacy, mcpStateless}, "capabilities": caps}
+	case method == "ping" && !stateless:
+	case method == "resources/list":
+		result["resources"] = []any{}
+	case method == "resources/templates/list":
+		result["resourceTemplates"] = []any{}
+	case method == "prompts/list" && !stateless:
+		result["prompts"] = []any{}
+	case method == "tools/list":
+		if s.mcpForgeVisible(r.Context(), caller.thread) {
+			result["tools"] = mcpTools()
+		} else {
+			result["tools"] = mcpProjectTools()
+		}
+	case method == "tools/call":
+		name, ok := params["name"].(string)
+		if !ok {
+			rpc.fail(200, -32602, "Invalid method parameters", "")
+			return
+		}
+		if name == "t3_project_list" || name == "t3_project_read" || name == "pull_request_merge" && s.mcpForgeVisible(r.Context(), caller.thread) {
+			args := asObject(params["arguments"])
+			if _, present := params["arguments"]; present && args == nil {
+				rpc.fail(200, -32602, "Invalid method parameters", "")
+				return
+			}
+			var issue string
+			if invalid := mcpToolArguments(name, args, body); invalid != "" {
+				issue = "Invalid parameters for tool '" + name + "': " + invalid
+			} else if name == "pull_request_merge" {
+				result = s.mcpMerge(r.Context(), args, caller)
+			} else {
+				result, issue = s.mcpProjectCall(r.Context(), name, args)
+			}
+			if issue != "" {
+				if stateless {
+					result = mcpTextError(issue)
+					break
+				}
+				rpc.fail(200, -32602, issue, "")
+				return
+			}
+			break
+		}
+		rpc.fail(200, -32602, "Tool '"+name+"' not found", "")
+		return
+	default:
+		if stateless {
+			if method == "prompts/list" {
+				rpc.fail(404, -32601, "Method not found", "")
+			} else {
+				rpc.fail(404, -32601, "Method not found: "+method, "MethodNotFound")
+			}
+		} else {
+			rpc.fail(200, -32601, "Method not found: "+method, "")
+		}
+		return
+	}
+	if stateless {
+		result["_meta"] = object{mcpMeta + "serverInfo": info}
+		result["resultType"] = "complete"
+		if method != "tools/call" {
+			result["ttlMs"] = 0
+			result["cacheScope"] = "private"
+		}
+	}
+	writeJSON(rpc.w, 200, object{"jsonrpc": "2.0", "id": rpc.id, "result": result}, true)
+}

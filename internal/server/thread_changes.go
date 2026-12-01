@@ -1,0 +1,164 @@
+package server
+
+import "database/sql"
+
+type threadChange struct {
+	kind, at              string
+	payload, meta, thread object
+}
+
+func (c sidebarCommand) planChanges(tx *sql.Tx, t, input object, ts string) ([]threadChange, string, error) {
+	if c.rollback != nil {
+		return c.requestRollback(tx, t, input, ts)
+	}
+	if c.op == "checkpoint.rollback.fail" {
+		if t["rollbackRequestId"] != input["requestId"] {
+			return nil, "Rollback " + rawString(input, "requestId") + " is no longer the thread's current rollback.", nil
+		}
+		t["rollbackFailure"], t["updatedAt"] = object{"requestId": input["requestId"], "message": input["message"]}, ts
+		return []threadChange{{"thread.metadata-updated", ts, t, changeMeta(nil, nil, t["providerInstanceId"], nil), t}}, "", nil
+	}
+	if c.provider != nil {
+		return c.configureThread(tx, t, input, ts)
+	}
+	if c.op == "subagent.stop" {
+		return c.stopSubagent(tx, input, ts)
+	}
+	if c.op == "run.interrupt" || c.op == "thread.stop" {
+		return c.stopQueue(tx, t, input, ts)
+	}
+	if c.op == "queue.resume" || c.op == "queued-run.start" {
+		return c.resumeQueue(tx, t, input, ts)
+	}
+	if c.op == "queued-run.cancel" {
+		return c.cancelQueue(tx, t, input)
+	}
+	if c.op == "queued-run.edit" {
+		return c.editQueue(tx, t, input, ts)
+	}
+	if c.op == "queued-run.reorder" {
+		return c.reorderQueue(tx, input, ts)
+	}
+	if c.op == "thread.settle" && t["archivedAt"] == nil {
+		return c.settle(tx, t, input)
+	}
+	kind, payload, detail, err := c.apply(tx, t, input, ts)
+	if kind == "" || err != nil {
+		return nil, detail, err
+	}
+	return []threadChange{{kind, ts, payload, object{"providerInstanceId": t["providerInstanceId"]}, t}}, "", nil
+}
+
+func (v threadChange) eventThread(c sidebarCommand) string {
+	if c.control != nil && c.control.native != nil {
+		if owner := c.control.native.written[nativeEventKey{v.kind, rawString(v.payload, "id")}]; owner != "" {
+			return owner
+		}
+	}
+	if v.kind == "plan.updated" {
+		return rawString(v.payload, "threadId")
+	}
+	return c.thread
+}
+
+func (v threadChange) append(tx *sql.Tx, c sidebarCommand) (int64, error) {
+	owner := v.eventThread(c)
+	if v.kind == "turn-item.updated" {
+		if err := positionUpdatedItem(tx, owner, v.payload); err != nil {
+			return 0, err
+		}
+	}
+	allocator := c.thread
+	if v.kind == "plan.updated" {
+		allocator = owner
+	}
+	return appendScopedCommandEvent(tx, owner, allocator, c.id, v.kind, v.at, v.meta, v.payload)
+}
+
+func (v threadChange) project(tx *sql.Tx, c sidebarCommand) error {
+	p := v.payload
+	c.thread = v.eventThread(c)
+	if v.thread != nil {
+		return saveThreadProjection(tx, v.thread)
+	}
+	raw, id := jsonValue(p), p["id"]
+	var err error
+	switch v.kind {
+	case "plan.updated":
+		_, err = tx.Exec("UPDATE orchestration_v2_projection_plans SET status=?,payload_json=? WHERE plan_id=? AND thread_id=?", p["status"], raw, id, c.thread)
+	case "runtime-request.updated":
+		_, err = tx.Exec("UPDATE orchestration_v2_projection_runtime_requests SET status=?,resolved_at=?,payload_json=? WHERE runtime_request_id=?", p["status"], p["resolvedAt"], raw, id)
+	case "turn-item.updated":
+		err = storeTurnItem(tx, p)
+	case "run.created", "run.updated":
+		err = storeRun(tx, p)
+	case "node.updated":
+		err = storeNode(tx, p)
+	case "run-attempt.created", "run-attempt.updated":
+		err = storeAttempt(tx, c.thread, p)
+	case "message.updated":
+		err = storeMessage(tx, p)
+	case "checkpoint.captured":
+		_, err = tx.Exec(`INSERT INTO orchestration_v2_projection_checkpoints(checkpoint_id,thread_id,scope_id,run_id,node_id,ordinal_within_scope,app_run_ordinal,status,captured_at,payload_json)
+		VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(checkpoint_id) DO UPDATE SET thread_id=excluded.thread_id,scope_id=excluded.scope_id,run_id=excluded.run_id,node_id=excluded.node_id,ordinal_within_scope=excluded.ordinal_within_scope,app_run_ordinal=excluded.app_run_ordinal,status=excluded.status,captured_at=excluded.captured_at,payload_json=excluded.payload_json`, id, c.thread, p["scopeId"], p["runId"], p["nodeId"], p["ordinalWithinScope"], p["appRunOrdinal"], p["status"], p["capturedAt"], raw)
+	case "checkpoint-scope.created":
+		err = storeCheckpointScope(tx, p)
+	case "provider-thread.updated":
+		err = storeProviderThread(tx, p)
+	case "provider-turn.updated":
+		err = storeProviderTurn(tx, c.thread, p)
+	case "subagent.updated":
+		_, err = tx.Exec("UPDATE orchestration_v2_projection_subagents SET status=?,completed_at=?,updated_at=?,completion_delivery_state=?,payload_json=? WHERE subagent_id=?", p["status"], p["completedAt"], p["updatedAt"], asObject(p["completionDelivery"])["state"], raw, id)
+	case "run.background-work-cancelled":
+		_, err = tx.Exec("UPDATE orchestration_v2_projection_runs SET payload_json=json_set(payload_json,'$.restartCancelledBackgroundWork',json(?)) WHERE run_id=? AND thread_id=?", jsonValue(p["restartCancelledBackgroundWork"]), p["runId"], c.thread)
+	case "provider-session.attached", "provider-session.updated":
+		err = storeProviderSession(tx, c.thread, p, v.kind == "provider-session.attached")
+	case "provider-session.detached":
+		_, err = tx.Exec("DELETE FROM orchestration_v2_projection_provider_session_bindings WHERE thread_id=? AND provider_session_id=?", c.thread, p["providerSessionId"])
+	}
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec("UPDATE orchestration_v2_projection_threads SET updated_at=?,payload_json=json_set(payload_json,'$.updatedAt',?) WHERE thread_id=?", v.at, v.at, c.thread)
+	return err
+}
+
+func changeMeta(run, node, provider, driver any) object {
+	m := object{}
+	if run != nil {
+		m["runId"] = run
+	}
+	if node != nil {
+		m["nodeId"] = node
+	}
+	if provider != nil {
+		m["providerInstanceId"] = provider
+	}
+	if driver != nil {
+		m["driver"] = driver
+	}
+	return m
+}
+
+// Updating a legacy item reserves its durable position in the owning run's range.
+func positionUpdatedItem(tx *sql.Tx, thread string, p object) error {
+	var run, existing sql.NullInt64
+	err := tx.QueryRow(`SELECT (SELECT ordinal FROM orchestration_v2_projection_runs WHERE thread_id=? AND run_id=?),
+	(SELECT ordinal FROM orchestration_v2_turn_item_positions WHERE thread_id=? AND turn_item_id=?)`, thread, p["runId"], thread, p["id"]).Scan(&run, &existing)
+	if err != nil {
+		return err
+	}
+	base := run.Int64 * 1_000_000
+	if existing.Valid && (!run.Valid || p["status"] == "pending" || existing.Int64 >= base && existing.Int64 < base+1_000_000) {
+		p["ordinal"] = existing.Int64
+		return nil
+	}
+	var pos int64
+	err = tx.QueryRow(`INSERT INTO orchestration_v2_turn_item_positions(thread_id,turn_item_id,ordinal)
+	SELECT ?,?,COALESCE(MAX(ordinal),?)+1 FROM orchestration_v2_turn_item_positions WHERE thread_id=? AND ordinal BETWEEN ? AND ?
+	ON CONFLICT(thread_id,turn_item_id) DO UPDATE SET ordinal=excluded.ordinal RETURNING ordinal`, thread, p["id"], base, thread, base, base+999_999).Scan(&pos)
+	if err == nil {
+		p["ordinal"] = pos
+	}
+	return err
+}

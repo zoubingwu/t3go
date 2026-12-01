@@ -1,0 +1,251 @@
+package server
+
+import (
+	"context"
+	"database/sql"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+)
+
+//go:embed mcp_merge_tool.json
+var mcpMergeSchema []byte
+
+var mcpTools = sync.OnceValue(func() []object {
+	var merge object
+	if err := json.Unmarshal(mcpMergeSchema, &merge); err != nil {
+		panic(err)
+	}
+	return append(slices.Clone(mcpProjectTools()), merge)
+})
+
+func mcpTextError(message string) object {
+	return object{"isError": true, "content": []object{{"type": "text", "text": message}}}
+}
+
+func (s *Server) mcpMerge(ctx context.Context, args object, caller mcpCaller) object {
+	target := str(args, "environmentId")
+	remote := target != "" && target != s.id
+	if remote {
+		settings, err := s.settings()
+		if err != nil || settings["linkedEnvironmentsEnabled"] != true {
+			return mcpTextError("Linked environments is off on this machine, so no tool can act on another machine. Leave out environmentId to work here; the user can turn it on in Settings → Labs.")
+		}
+	}
+	if caller.thread == "" && !slices.Contains(caller.Scopes, "orchestration:operate") {
+		return mcpTextError("This tool changes the environment, and this MCP client was approved for read-only access.")
+	}
+	if remote {
+		return mcpTextError("This environment is not linked to " + target + ". t3_environment_links lists the linked ones.")
+	}
+	if caller.Peer == 1 && caller.Ceiling != "full-access" {
+		return mcpTextError("This work was started from " + caller.label + " through a linked environment, so it cannot start work here that is not its link's. A link paired with full access is not limited this way.")
+	}
+	if caller.thread != "" {
+		return s.mcpThreadMerge(ctx, args, caller.thread)
+	}
+	return mcpTextError("Pass threadId: this MCP client is not running inside a T3 thread.")
+}
+
+func mcpMergeFailure(err error) object {
+	if e, ok := err.(*rpcFailure); ok {
+		if tag := str(e.value, "_tag"); tag == "PullRequestOperationError" {
+			return mcpTextError("Pull request operation " + str(e.value, "operation") + " failed: " + str(e.value, "detail"))
+		}
+		if why := str(e.value, "requirement"); why != "" {
+			return mcpTextError(why)
+		}
+		if e.value["reason"] == "provider-unsupported" {
+			return mcpTextError("Change requests cannot be browsed for this project's host yet.")
+		}
+	}
+	return mcpTextError("Could not read this thread's project.")
+}
+
+func (s *Server) mcpForgeVisible(ctx context.Context, threadID string) bool {
+	if threadID == "" {
+		return true
+	}
+	m := &s.mcpThreads
+	m.mu.Lock()
+	cred := m.threads[threadID]
+	if cred != nil && time.Now().Before(cred.forgeUntil) {
+		visible := cred.forge
+		m.mu.Unlock()
+		return visible
+	}
+	m.mu.Unlock()
+	visible := true
+	if thread, err := threadRow(s.exportReaders, threadID); err == nil {
+		project, _ := projectFrom(s.exportReaders, rawString(thread, "projectId"))
+		visible = project != nil && project["deletedAt"] == nil && s.githubProjectRoute(ctx, project).host != ""
+	}
+	m.mu.Lock()
+	if cred != nil && m.threads[threadID] == cred {
+		cred.forge, cred.forgeUntil = visible, time.Now().Add(time.Minute)
+	}
+	m.mu.Unlock()
+	return visible
+}
+
+var githubRepoComponent = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
+
+func mcpPullURL(route githubProjectRoute, repository string, number any) string {
+	parts := strings.Split(repository, "/")
+	if len(parts) != 2 || slices.ContainsFunc(parts, func(s string) bool { return s == "." || s == ".." || !githubRepoComponent.MatchString(s) }) {
+		return ""
+	}
+	origin := "https://" + route.host
+	if remote, err := url.Parse(route.remote); err == nil && (remote.Scheme == "http" || remote.Scheme == "https") && (strings.EqualFold(remote.Hostname(), route.host) || strings.EqualFold(remote.Host, route.host)) {
+		origin = remote.Scheme + "://" + remote.Host
+	}
+	return origin + "/" + repository + "/pull/" + jsJSON(number)
+}
+
+func (s *Server) mcpCallingThread(ctx context.Context, id string) (object, error) {
+	tx, err := s.exportReaders.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	stored, err := threadRow(tx, id)
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := decodeStoredShape(storageContracts.Roots["OrchestrationV2AppThreadJson"], stored, ""); !ok {
+		return nil, errors.New("invalid stored thread")
+	}
+	rows, err := shellThreadRows(tx, "t.thread_id=?", id)
+	if err != nil || len(rows) == 0 {
+		return nil, err
+	}
+	return rows[0], tx.Commit()
+}
+
+func (s *Server) mcpThreadMerge(ctx context.Context, args object, threadID string) object {
+	thread, err := s.mcpCallingThread(ctx, threadID)
+	if err != nil {
+		return mcpTextError("The operation could not be completed.")
+	}
+	background := slices.ContainsFunc(arrayField(thread, "pendingBackgroundTasks"), func(v any) bool {
+		t := asObject(v)
+		return t["kind"] == "subagent" && t["providerInstanceId"] == "codex"
+	})
+	if thread["archivedAt"] != nil || thread["providerInstanceId"] != "codex" || (thread["activeRunId"] == nil && !background) {
+		return mcpTextError("The calling provider no longer owns an active thread run.")
+	}
+	if link := asObject(thread["linkOrigin"]); link != nil && link["access"] != "full-access" {
+		return mcpTextError("This work was started from " + rawString(link, "label") + " through a linked environment, so it cannot start work here that is not its link's. A link paired with full access is not limited this way.")
+	}
+	projectID := rawString(thread, "projectId")
+	project, err := projectFrom(s.exportReaders, projectID)
+	if err != nil || project["deletedAt"] != nil {
+		return mcpTextError("No project in this environment is a checkout of " + str(args, "repository") + ", so its pull requests cannot be read here. Add one with t3_project_create.")
+	}
+	own := s.githubProjectRoute(ctx, project)
+	repo, number := str(args, "repository"), args["number"]
+	var unsynced bool
+	if number == nil {
+		link := asObject(thread["branchPullRequest"])
+		if link == nil {
+			for _, v := range storedPullLinks(thread) {
+				row := asObject(v)
+				snap := asObject(row["snapshot"])
+				if row["source"] == "created" && (snap == nil || snap["headBranch"] == thread["branch"]) {
+					link = row
+				}
+			}
+			unsynced = link != nil && link["snapshot"] == nil
+		}
+		if link == nil {
+			return mcpTextError(mcpBranchNoPR)
+		}
+		repo, number = str(link, "repository"), link["number"]
+	}
+	if repo == "" {
+		repo = own.repository
+	}
+	repo = strings.ToLower(repo)
+	pullURL := mcpPullURL(own, repo, number)
+	if pullURL == "" {
+		return mcpTextError("Pass repository as owner/repo, without the host.")
+	}
+	ref := object{"host": own.host, "repository": repo, "number": number, "projectId": projectID}
+	route, err := s.resolvePullRoute(ctx, ref, false)
+	if err != nil {
+		return mcpMergeFailure(err)
+	}
+	r := githubDiscussionRequest{server: s, route: route, operation: "summary"}
+	if unsynced {
+		summary, err := r.readActionSummary(ctx, number)
+		if err != nil {
+			return mcpMergeFailure(err)
+		}
+		if summary["headRefName"] != thread["branch"] {
+			return mcpTextError(mcpBranchNoPR)
+		}
+	}
+	ref["action"] = "merge"
+	if args["auto"] == true {
+		ref["action"] = "enable-auto-merge"
+	}
+	ref["expectedHeadSha"] = str(args, "expectedHeadSha")
+	if args["method"] != nil {
+		ref["mergeMethod"] = args["method"]
+	}
+	if args["stack"] == true {
+		failure := r.mcpMergeStackScope(ctx, ref)
+		if failure != nil {
+			return failure
+		}
+	}
+	if _, err = s.mutatePullDiscussion(ctx, "runAction", ref); err != nil {
+		return mcpMergeFailure(err)
+	}
+	summary, err := r.readActionSummary(ctx, number)
+	if err != nil {
+		return mcpMergeFailure(err)
+	}
+	result := object{"host": own.host, "repository": repo, "number": number, "url": pullURL, "state": stackLayerState(object{"state": summary["state"], "merged_at": summary["mergedAt"]})}
+	return mcpToolResult(orderedIdentityJSON(result, "host", "repository", "number", "url", "state"))
+}
+
+const mcpBranchNoPR = "This thread's branch has no known PR. Pass number, or open one with pull_request_create."
+
+func (r githubDiscussionRequest) mcpMergeStackScope(ctx context.Context, input object) object {
+	r.operation = "stack"
+	stack, err := r.stackDetails(ctx, input["number"], true)
+	if err != nil {
+		return mcpMergeFailure(err)
+	}
+	rows := arrayField(stack, "pull_requests")
+	target := slices.IndexFunc(rows, func(v any) bool { return asObject(v)["number"] == input["number"] })
+	if target < 0 {
+		return mcpTextError("PR #" + jsJSON(input["number"]) + " is not in a stack this host can merge. Merge it without stack.")
+	}
+	heads := []any{}
+	for _, v := range rows[:target+1] {
+		row := asObject(v)
+		if stackLayerState(row) == "merged" {
+			continue
+		}
+		head, ok := asObject(row["head"])["sha"].(string)
+		if row["number"] == input["number"] {
+			expected := str(input, "expectedHeadSha")
+			if head != expected && !(reviewHeadPrefix.MatchString(expected) && strings.HasPrefix(strings.ToLower(head), strings.ToLower(expected))) {
+				head = expected
+			}
+		} else if !ok {
+			return mcpTextError("The host did not report PR #" + jsJSON(row["number"]) + "'s head, so the stack cannot be pinned. Try again.")
+		}
+		heads = append(heads, object{"number": row["number"], "headSha": head})
+	}
+	input["stackNumber"], input["expectedStackHeads"] = stack["number"], heads
+	return nil
+}

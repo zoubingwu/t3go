@@ -1,0 +1,87 @@
+{
+  "name": "pull_request_merge",
+  "title": "Merge pull request",
+  "description": "Merge a PR. Refuses if the head moved from expectedHeadSha (headSha in pull_request_read).",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "environmentId": {
+        "type": "string"
+      },
+      "number": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "Default: the branch's PR."
+      },
+      "repository": {
+        "type": "string"
+      },
+      "expectedHeadSha": {
+        "type": "string"
+      },
+      "method": {
+        "type": "string",
+        "enum": [
+          "merge",
+          "squash",
+          "rebase",
+          "fast-forward"
+        ]
+      },
+      "auto": {
+        "type": "boolean",
+        "description": "Merge when required checks pass, including later pushes."
+      },
+      "stack": {
+        "type": "boolean",
+        "description": "Merge this PR and every open stack layer below it at once."
+      }
+    },
+    "required": [
+      "expectedHeadSha"
+    ]
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "host": {
+        "type": "string"
+      },
+      "repository": {
+        "type": "string"
+      },
+      "number": {
+        "type": "integer",
+        "minimum": -9007199254740991,
+        "maximum": 9007199254740991
+      },
+      "url": {
+        "type": "string"
+      },
+      "state": {
+        "type": "string",
+        "enum": [
+          "open",
+          "closed",
+          "merged"
+        ],
+        "description": "open while auto-merge or a merge queue waits for checks."
+      }
+    },
+    "required": [
+      "host",
+      "repository",
+      "number",
+      "url",
+      "state"
+    ],
+    "additionalProperties": true
+  },
+  "annotations": {
+    "title": "Merge pull request",
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": true
+  }
+}

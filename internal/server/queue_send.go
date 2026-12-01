@@ -1,0 +1,376 @@
+package server
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
+	"unicode"
+)
+
+type queuedSubmission struct {
+	sidebarCommand
+	input, shell, behind, model       object
+	queued                            []object
+	ordinal                           int
+	position                          float64
+	worktreePending, missingWorkspace bool
+}
+
+func (s *Server) enqueueMessage(tx *sql.Tx, input object) (object, bool, error) {
+	mode := rawString(asObject(input["dispatchMode"]), "type")
+	if mode != "queue_after_active" && mode != "start_immediately" {
+		return nil, false, nil
+	}
+	q := queuedSubmission{sidebarCommand: sidebarCommand{id: rawString(input, "commandId"), op: "message.dispatch", thread: rawString(input, "threadId")}, input: input}
+	loaded, err := q.load(tx)
+	if err != nil || !loaded {
+		return nil, false, err
+	}
+	if mode := input["deliveryIntent"]; mode == "steer" || mode == "restart" {
+		return nil, false, nil
+	}
+	if input["deliveryIntent"] == "auto" && q.behind["status"] == "running" && input["freshContext"] != true && input["outputSchema"] == nil && !queuedSlashCommand.MatchString(strings.TrimSpace(rawString(input, "text"))) {
+		var steering bool
+		if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_provider_turns WHERE thread_id=? AND run_attempt_id=? AND status='running')", q.shell["id"], q.behind["activeAttemptId"]).Scan(&steering); err != nil || steering {
+			return nil, false, err
+		}
+	}
+	if choice := asObject(input["modelSelection"]); choice != nil && !s.launchProviderEnabled(rawString(q.shell, "projectId"), rawString(choice, "instanceId")) {
+		detail := fmt.Sprintf("Provider instance %q is disabled for project %s.", choice["instanceId"], q.shell["projectId"])
+		return nil, true, q.failure(namedCause("ThreadManagementProviderInstanceDisabledError", detail, nil), detail)
+	}
+	ts := now()
+	seq, err := threadSequence(tx, q.thread)
+	if err != nil {
+		return nil, true, err
+	}
+	changes, err := q.plan(s, tx, ts)
+	if err != nil {
+		var rejection *rpcFailure
+		if errors.As(err, &rejection) {
+			result, err := q.reject(tx, ts, seq, asObject(rejection.value["cause"]), rawString(rejection.value, "detail"))
+			return result, true, err
+		}
+		return nil, true, err
+	}
+	result, err := q.commitChanges(tx, changes, ts, seq)
+	return result, true, err
+}
+
+func (q *queuedSubmission) load(tx *sql.Tx) (bool, error) {
+	id := q.thread
+	var candidate bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id=?1 AND (status IN ('preparing','starting','running','waiting') OR (status IN ('failed','interrupted') AND json_extract(payload_json,'$.workspacePreparation.type')='worktree' AND json_extract(payload_json,'$.startedAt') IS NULL))) OR EXISTS(SELECT 1 FROM orchestration_v2_effect_outbox WHERE thread_id=?1 AND effect_type='checkpoint.capture' AND status IN ('pending','running'))`, id).Scan(&candidate); err != nil || !candidate {
+		return false, err
+	}
+	thread, err := threadRow(tx, id)
+	if err != nil {
+		return false, err
+	}
+	runs, msgs, err := queueInputs(tx, id)
+	if err != nil {
+		return false, err
+	}
+	q.shell = thread
+	last, _ := latestAndQueuedRuns(runs)
+	for _, run := range runs {
+		q.ordinal = max(q.ordinal, int(queueNumber(run, "ordinal")))
+		switch run["status"] {
+		case "preparing", "starting", "running", "waiting":
+			if q.behind == nil {
+				q.behind = run
+			}
+		case "queued":
+			q.queued = append(q.queued, run)
+			q.position = max(q.position, queueNumber(run, "queuePosition"))
+			continue
+		case "cancelled":
+			if run["startedAt"] == nil {
+				continue
+			}
+		}
+		if pendingWorkspace(thread, run) {
+			q.worktreePending = true
+		}
+	}
+	if q.behind == nil && pendingWorkspace(thread, last) {
+		q.behind = last
+		q.missingWorkspace = true
+	}
+	if q.behind == nil {
+		return false, nil
+	}
+	q.ordinal++
+	q.position++
+	q.model = asObject(q.input["modelSelection"])
+	if q.model == nil {
+		q.model = asObject(thread["modelSelection"])
+		for _, r := range queueDeliveryOrder(slices.Clone(q.queued), msgs) {
+			m := msgs[rawString(r, "userMessageId")]
+			if !followsThreadModel(m) {
+				q.model = asObject(r["modelSelection"])
+			}
+		}
+	}
+	return true, nil
+}
+
+func pendingWorkspace(thread, run object) bool {
+	return thread["worktreePath"] == nil && (run["status"] == "failed" || run["status"] == "interrupted") && run["startedAt"] == nil && asObject(run["workspacePreparation"])["type"] == "worktree"
+}
+
+func (q queuedSubmission) rejectSend(detail string) error {
+	return q.failure(q.dispatchCause(detail), detail)
+}
+
+func (q queuedSubmission) plan(s *Server, tx *sql.Tx, ts string) ([]threadChange, error) {
+	in := q.input
+	if in["notification"] != nil {
+		return nil, q.rejectSend("Notifications must be server- or provider-created queued messages.")
+	}
+	if in["delegatedCompletion"] != nil {
+		return nil, q.rejectSend("Delegated completion delivery must be a server-created queued message.")
+	}
+	if cause, detail := q.validateQueuePrompt(s, strings.Trim(rawString(in, "text"), jsWhitespace), arrayField(in, "attachments"), q.model, in); cause != nil {
+		return nil, q.failure(cause, detail)
+	} else if detail != "" {
+		return nil, q.rejectSend(detail)
+	}
+	plan, err := q.sourcePlan(tx)
+	if err != nil {
+		return nil, err
+	}
+	var merging bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_context_transfers WHERE target_thread_id=? AND type='merge_back' AND status='pending')", q.shell["id"]).Scan(&merging); err != nil {
+		return nil, err
+	}
+	if merging {
+		return nil, q.rejectSend("Thread " + q.thread + " has a pending merge-back transfer; queued merge-back consumption is not implemented yet.")
+	}
+	pt, err := q.providerThread(tx)
+	if err != nil {
+		return nil, err
+	}
+	instance := rawString(q.model, "instanceId")
+	var cwd string
+	withScope := q.behind["status"] != "preparing" && !q.missingWorkspace
+	if withScope {
+		cwd, err = turnWorkspace(tx, q.shell)
+		if errors.Is(err, sql.ErrNoRows) {
+			detail := "Project not found."
+			return nil, q.failure(q.dispatchCause(object{"name": "RuntimePolicyResolveError", "message": fmt.Sprintf("Failed to resolve runtime policy for provider instance %s in project %s.", instance, q.shell["projectId"]), "cause": detail}), detail)
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	changes := messageThreadChanges(q.shell, in, ts)
+	held := q.missingWorkspace
+	for _, r := range q.queued {
+		if r["queueHeld"] != true {
+			continue
+		}
+		if q.worktreePending || !isQueueReleaseInput(in) {
+			held = true
+			continue
+		}
+		changes = append(changes, releaseQueuedRun(r, ts))
+	}
+	id := q.thread
+	rid := fmt.Sprintf("run:thread:%s:ordinal:%d", launchIDPart(id), q.ordinal)
+	if pt == nil {
+		driver := instance
+		raw, _ := readSettingsData(s.settingsPath())
+		if d := rawString(asObject(asObject(raw["providerInstances"])[instance]), "driver"); d != "" {
+			driver = d
+		}
+		pt = object{"id": "provider-thread:provider:" + launchIDPart(driver) + ":native-thread:" + launchIDPart("pending:"+rid), "driver": driver, "providerInstanceId": instance, "providerSessionId": nil, "appThreadId": id, "ownerNodeId": nil, "nativeThreadRef": nil, "nativeConversationHeadRef": nil, "status": "not_loaded", "firstRunOrdinal": nil, "lastRunOrdinal": nil, "handoffIds": []any{}, "forkedFrom": nil, "createdAt": ts, "updatedAt": ts}
+		changes = append(changes, threadChange{"provider-thread.updated", ts, pt, changeMeta(nil, nil, instance, nil), nil})
+	}
+	run := q.newRun(rid, pt, held, ts)
+	root := run["rootNodeId"]
+	execution := newPendingExecution(run)
+	meta := changeMeta(rid, root, instance, nil)
+	add := func(kind string, value object) { changes = append(changes, threadChange{kind, ts, value, meta, nil}) }
+	add("run.created", run)
+	if plan != nil {
+		plan["status"] = "completed"
+		changes = append(changes, threadChange{"plan.updated", ts, plan, changeMeta(plan["runId"], plan["nodeId"], nil, nil), nil})
+	}
+	add("run-attempt.created", execution.attempt)
+	if withScope {
+		execution.node["checkpointScopeId"] = "checkpoint-scope:thread:" + launchIDPart(id) + ":name:root"
+	}
+	add("node.updated", execution.node)
+	if withScope {
+		add("checkpoint-scope.created", rootCheckpointScope(execution.node, cwd, ts))
+	}
+	msg := q.message(run, ts)
+	add("message.updated", msg)
+	items, err := storedObjects(tx, "OrchestrationV2TurnItemJson", "SELECT payload_json FROM orchestration_v2_projection_turn_items WHERE thread_id=? AND type='user_message' AND json_extract(payload_json,'$.messageId')=? ORDER BY ordinal LIMIT 1", id, in["messageId"])
+	if err != nil {
+		return nil, err
+	}
+	if len(items) > 0 {
+		p := items[0]
+		p["runId"], p["nodeId"], p["providerThreadId"], p["providerTurnId"] = rid, root, pt["id"], nil
+		p["inputIntent"], p["status"], p["startedAt"], p["completedAt"], p["updatedAt"] = "queued_turn", "pending", nil, nil, ts
+		add("turn-item.updated", p)
+	}
+	return changes, nil
+}
+
+func (q queuedSubmission) providerThread(tx *sql.Tx) (object, error) {
+	providers, err := storedObjects(tx, "OrchestrationV2ProviderThreadJson", "SELECT payload_json FROM orchestration_v2_projection_provider_threads WHERE thread_id=? ORDER BY coalesce(last_run_ordinal,0) DESC,updated_at DESC,provider_thread_id", q.shell["id"])
+	if err != nil {
+		return nil, err
+	}
+	active := recordWithField(providers, "id", q.shell["activeProviderThreadId"])
+	if active == nil {
+		active = recordWithField(providers, "id", q.behind["providerThreadId"])
+	}
+	if active == nil {
+		return nil, q.rejectSend("Active run " + rawString(q.behind, "id") + " has no provider thread for queued dispatch.")
+	}
+	instance := rawString(q.model, "instanceId")
+	pt := active
+	if active["providerInstanceId"] != instance {
+		pt = nil
+		for _, p := range providers {
+			if p["providerInstanceId"] == instance && p["ownerNodeId"] == nil {
+				pt = p
+				break
+			}
+		}
+	}
+	if q.input["freshContext"] == true {
+		pt = nil
+	}
+	if session := pt["providerSessionId"]; session != nil {
+		sessions, err := storedObjects(tx, "OrchestrationV2ProviderSessionJson", `SELECT payload_json FROM orchestration_v2_projection_provider_sessions s WHERE provider_session_id=? AND EXISTS (SELECT 1 FROM orchestration_v2_projection_provider_session_bindings b WHERE b.thread_id=? AND b.provider_session_id=s.provider_session_id)`, session, q.thread)
+		if err != nil {
+			return nil, err
+		}
+		if len(sessions) > 0 && asObject(asObject(sessions[0]["capabilities"])["turns"])["supportsQueuedMessages"] != true {
+			detail := fmt.Sprintf("%s cannot satisfy queued_messages for command %s: providerInstanceId does not support app-owned queued turns", instance, q.id)
+			return nil, q.failure(q.dispatchCause(namedCause("CommandPolicyCapabilityUnsupportedError", detail, nil)), queueProviderName(instance)+" cannot queue messages behind an active run.")
+		}
+	}
+	return pt, nil
+}
+
+func (q queuedSubmission) newRun(rid string, pt object, held bool, ts string) object {
+	id, in, instance := q.thread, q.input, rawString(q.model, "instanceId")
+	root := "node:run:" + launchIDPart(rid) + ":root"
+	run := object{"id": rid, "threadId": id, "ordinal": q.ordinal, "providerInstanceId": instance, "modelSelection": q.model, "providerThreadId": pt["id"], "userMessageId": in["messageId"], "rootNodeId": root, "activeAttemptId": "run-attempt:run:" + launchIDPart(rid) + ":attempt:1", "status": "queued", "queuePosition": q.position, "requestedAt": ts, "startedAt": nil, "completedAt": nil, "checkpointId": nil, "contextHandoffId": nil}
+	if held {
+		run["queueHeld"] = true
+	}
+	for _, key := range []string{"explicitQueue", "freshContext"} {
+		if in[key] == true {
+			run[key] = true
+		}
+	}
+	for _, key := range []string{"sourcePlanRef", "outputSchema"} {
+		if in[key] != nil {
+			run[key] = in[key]
+		}
+	}
+	return run
+}
+
+func (q queuedSubmission) message(run object, ts string) object {
+	in := q.input
+	msg := object{"createdBy": "user", "creationSource": in["creationSource"], "id": in["messageId"], "threadId": q.thread, "runId": run["id"], "nodeId": run["rootNodeId"], "role": "user", "text": in["text"], "attachments": in["attachments"], "streaming": false, "createdAt": ts, "updatedAt": ts}
+	for _, key := range []string{"scheduledTaskId", "senderThreadId", "linkedSender", "idleCompaction", "context"} {
+		if in[key] != nil {
+			msg[key] = in[key]
+		}
+	}
+	if ctx := asObject(msg["context"]); ctx["guest"] != nil {
+		ctx = maps.Clone(ctx)
+		delete(ctx, "guest")
+		msg["context"] = ctx
+	}
+	if in["modelSelection"] == nil {
+		msg["followsThreadSelection"] = true
+	}
+	return msg
+}
+
+func (q queuedSubmission) sourcePlan(tx *sql.Tx) (object, error) {
+	ref := asObject(q.input["sourcePlanRef"])
+	if ref == nil {
+		return nil, nil
+	}
+	id, planID := rawString(ref, "threadId"), rawString(ref, "planId")
+	source, err := threadRow(tx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		detail := "No orchestration projection exists for thread " + id + "."
+		return nil, q.failure(namedCause("OrchestratorProjectionError", "Failed to load orchestration projection for thread "+id+".", namedCause("ProjectionStoreThreadNotFoundError", detail, nil)), detail)
+	}
+	if err != nil {
+		return nil, err
+	}
+	plans, err := storedObjects(tx, "OrchestrationV2PlanArtifact", "SELECT payload_json FROM orchestration_v2_projection_plans WHERE thread_id=? AND plan_id=?", id, planID)
+	if err != nil {
+		return nil, err
+	}
+	if len(plans) == 0 || plans[0]["kind"] != "proposed_plan" {
+		return nil, q.rejectSend(fmt.Sprintf("Proposed plan %s does not exist on thread %s.", planID, id))
+	}
+	if source["projectId"] != q.shell["projectId"] {
+		return nil, q.rejectSend("Proposed plan " + planID + " belongs to a different project.")
+	}
+	if plans[0]["status"] != "active" {
+		return nil, q.rejectSend("Proposed plan " + planID + " is not active.")
+	}
+	return plans[0], nil
+}
+
+func queueProviderName(instance string) string {
+	switch instance {
+	case "fx":
+		return "fx"
+	case "muse":
+		return "Muse Code"
+	case "acpRegistry":
+		return "ACP Registry"
+	case "opencode":
+		return "OpenCode"
+	}
+	name := instance
+	if strings.HasSuffix(strings.ToLower(name), "agent") {
+		name = name[:len(name)-len("agent")]
+	}
+	runes := []rune(strings.TrimSpace(name))
+	if len(runes) == 0 {
+		return instance
+	}
+	runes[0] = unicode.ToUpper(runes[0])
+	return string(runes)
+}
+
+// A completed provider turn owns the thread until its scheduled checkpoint capture finishes.
+func holdRunAwaitingCapture(tx *sql.Tx, runs []object) error {
+	for _, r := range slices.Backward(runs) {
+		if r["status"] == "queued" {
+			continue
+		}
+		if r["status"] != "completed" || r["checkpointId"] != nil {
+			return nil
+		}
+		var waiting bool
+		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM orchestration_v2_effect_outbox WHERE effect_id=? AND status IN ('pending','running'))", "effect:checkpoint.capture:"+rawString(r, "id")).Scan(&waiting); err != nil {
+			return err
+		}
+		if waiting {
+			r["status"], r["completedAt"] = "waiting", nil
+		}
+		break
+	}
+	return nil
+}

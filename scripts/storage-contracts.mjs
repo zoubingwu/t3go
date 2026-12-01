@@ -1,0 +1,446 @@
+// Extract historical import and persisted projection wire shapes from the pinned checkout. Runtime decoding is native Go.
+import path from "node:path";
+import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+
+const source = path.resolve(process.argv[2]);
+const revision = execFileSync("git", ["-C", source, "rev-parse", "HEAD"], {
+  encoding: "utf8",
+}).trim();
+if (revision !== "bc0f04da94f64b5e487c598761a43b4cf06b2ac9")
+  throw Error("Expected the v0.1.13 checkout");
+const contracts = await import(
+  path.join(source, "packages/contracts/src/index.ts")
+);
+const require = createRequire(path.join(source, "apps/server/package.json"));
+const S = await import(require.resolve("effect/Schema"));
+const seen = new Map();
+const nodes = [];
+function describe(ast) {
+  if (seen.has(ast)) return seen.get(ast);
+  const node = { type: ast._tag };
+  const id = nodes.length;
+  nodes.push(node);
+  seen.set(ast, id);
+  if (ast.propertySignatures?.length) {
+    node.fields = {};
+    node.order = ast.propertySignatures.map((field) => field.name);
+    node.required = [];
+    for (const { name, type } of ast.propertySignatures) {
+      node.fields[name] = describe(type);
+      const absent = S.decodeUnknownOption(S.Struct({ field: S.make(type) }))(
+        {},
+      );
+      if (absent._tag === "None") node.required.push(name);
+      else if (absent.value.field !== undefined)
+        (node.defaults ??= {})[name] = absent.value.field;
+    }
+  }
+  if (node.fields) {
+    const keys = Object.keys(node.fields).filter(
+      (k) => k === "id" || /Ids?$/.test(k),
+    );
+    if (keys.length) node.idKeys = keys;
+  }
+  if (ast._tag === "Declaration")
+    node.type =
+      ast.annotations?.expected === "JSON value" ? "Unknown" : ast.annotations?.expected === "Duration" && ast.encoding?.[0]?.to._tag === "Number" ? "DurationMillis" : "DateTime";
+  if (ast.indexSignatures?.length)
+    node.index = describe(ast.indexSignatures[0].type);
+  if (ast.types) node.members = ast.types.map(describe);
+  if (ast.rest?.length) node.item = describe(ast.rest[0]);
+  if (ast.thunk) node.item = describe(ast.thunk());
+  if (ast._tag === "Literal") node.value = ast.literal;
+  if (ast._tag === "String" && ast.encoding) {
+    node.trim = true;
+    if (ast.checks?.some((check) => contracts.GitRefName.ast.checks?.includes(check)))
+      node.asciiTrim = true;
+    for (const check of ast.encoding[0].to.checks ?? []) {
+      const max = check.annotations?.representation?.payload?.maxLength;
+      if (max !== undefined) node.encodedMaxLength = max;
+    }
+  }
+  for (const check of ast.checks ?? []) {
+    const rule = check.annotations?.representation;
+    if (check.annotations?.title === "otherTypename") {
+      const names = check.annotations.message.match(/"[^"]+"/g);
+      if (names) node.excludedTypenames = names.map((value) => JSON.parse(value));
+    }
+    if (check.annotations?.expected === "a non-blank string")
+      node.minLength = 1;
+    if (!rule) continue;
+    if (
+      ast._tag === "Number" &&
+      (rule.payload?.minimum !== undefined ||
+        rule.payload?.maximum !== undefined)
+    ) {
+      (node.bounds ??= []).push({
+        ...rule.payload,
+        expected: check.annotations.expected,
+      });
+    }
+    if (ast._tag === "String" && rule.payload?.minLength !== undefined)
+      node.minLengthExpected = check.annotations.expected;
+    if (rule.id.endsWith("/isInt")) node.integer = true;
+    if (rule.id.endsWith("/isPattern")) {
+      node.pattern = rule.payload.source;
+      node.ignoreCase = rule.payload.flags.includes("i");
+    } else Object.assign(node, rule.payload);
+  }
+  return id;
+}
+function addNullableRpcFields(key, variant, id = roots[key]) {
+  // Optional command fields also accept JSON null on the Effect RPC transport.
+  const wire = S.toEncoded(S.toCodecJson(S.make(variant))).ast;
+  for (const field of wire.propertySignatures) {
+    if (field.type.types?.some((member) => member._tag === "Null")) {
+      const fields = nodes[id].fields;
+      const original = fields[field.name];
+      const nullable = field.type.types.find(
+        (member) => member._tag === "Null",
+      );
+      const members =
+        nodes[original].type === "Union"
+          ? nodes[original].members
+          : [original];
+      if (!members.some((id) => nodes[id].type === "Null")) {
+        fields[field.name] = nodes.length;
+        nodes.push({
+          type: "Union",
+          members: [...members, describe(nullable)],
+        });
+      }
+    }
+  }
+}
+const roots = {};
+for (const name of [
+  "ModelSelection",
+  "ChatAttachment",
+  "ThreadLinkedPullRequest",
+  "ThreadPullRequestLink",
+  "OrchestrationMessageContext",
+  "ComposerContextRecord",
+  "OrchestrationV2AppThreadJson",
+  "OrchestrationV2ThreadShell",
+  "OrchestrationV2TurnItemJson",
+  "OrchestrationV2RunJson",
+  "OrchestrationV2RunAttemptJson",
+  "OrchestrationV2ExecutionNodeJson",
+  "OrchestrationV2SubagentJson",
+  "OrchestrationV2ProviderSessionJson",
+  "OrchestrationV2ProviderThreadJson",
+  "OrchestrationV2ProviderTurnJson",
+  "OrchestrationV2RuntimeRequestJson",
+  "OrchestrationV2ConversationMessageJson",
+  "OrchestrationV2PlanArtifact",
+  "OrchestrationV2CheckpointScopeJson",
+  "OrchestrationV2CheckpointJson",
+  "OrchestrationV2ContextHandoffJson",
+  "OrchestrationV2ContextTransferJson",
+  "ProjectSettingsOverrides",
+  "ProjectScript",
+  "SourceControlWritingStyleSettings",
+  "ProjectMutation",
+  "SecretReference",
+  "T3ProjectFile",
+  "WorkspaceApproveLayoutCommandsInput",
+  "TaskFolder",
+  "ProjectTrackedFolders",
+  "OrchestrationV2ThreadLaunchInput",
+  "ProviderRuntimeModeLimitsInput",
+  "AssetCreateUrlInput",
+  "AttachmentCreateUploadUrlInput",
+  "ThreadIssueKey",
+  "IssueLinkedThreadsResult",
+  "AttachmentDeleteInput",
+  "PersistChatAttachmentsInput",
+]) {
+  roots[name] = describe(contracts[name].ast);
+}
+function commandShape(type) {
+  return contracts.OrchestrationV2Command.ast.types.find((node) =>
+    node.propertySignatures?.some((field) => field.name === "type" && field.type.literal === type),
+  );
+}
+for (const [key, type] of Object.entries({
+  MessageDispatch: "message.dispatch",
+  ...Object.fromEntries(
+    [
+      "checkpoint.rollback",
+      "thread.stop",
+      "run.interrupt",
+      "subagent.stop",
+      "provider.switch",
+      "provider-session.detach",
+      "thread.model-selection.set",
+      "thread.interaction-mode.set",
+      "thread.runtime-mode.set",
+      "thread.visit",
+      "thread.mark-unread",
+      "thread.issue.link",
+      "thread.issue.unlink",
+      "thread.tag.set",
+      "thread.pin",
+      "thread.unpin",
+      "thread.pin.reorder",
+      "thread.active.reorder",
+      "thread.settle",
+      "thread.auto-settle",
+      "thread.unsettle",
+      "thread.snooze",
+      "thread.unsnooze",
+      "thread.auto-settle.set",
+      "queued-run.reorder",
+      "queued-run.edit",
+      "queued-run.cancel",
+      "queued-run.start",
+      "queue.resume",
+    ].map((type) => [type, type]),
+  ),
+})) {
+  const variant = commandShape(type);
+  roots[key] = describe(variant);
+  if (type === "thread.tag.set")
+    nodes[nodes[roots[key]].fields.tag].singleLineTag = true;
+  if (key !== "MessageDispatch") addNullableRpcFields(key, variant);
+}
+roots.OrchestrationV2SearchThreadInput = describe(contracts.OrchestrationV2SearchThreadInput.ast);
+const { OrchestrationEffectRequestV2 } = await import(
+  path.join(source, "apps/server/src/orchestration-v2/EffectOutbox.ts")
+);
+roots.OrchestrationEffectRequestV2 = describe(OrchestrationEffectRequestV2.ast);
+for (const name of ["OrchestrationGetTurnDiffInput", "OrchestrationGetFullThreadDiffInput"]) {
+  roots[name] = describe(contracts[name].ast);
+}
+roots.CheckpointQueryRun = describe(contracts.OrchestrationV2RunJson.mapFields(({ id, ordinal, status }) => ({ id, ordinal, status })).ast);
+roots.CheckpointQueryScope = describe(contracts.OrchestrationV2CheckpointScopeJson.mapFields(({ id, runId, kind, cwd }) => ({
+  id, runId, kind, cwd, label: S.NullOr(S.String), repositoryPath: S.NullOr(S.String),
+})).ast);
+roots.CheckpointQueryPoint = describe(contracts.OrchestrationV2CheckpointJson.mapFields(({ scopeId, runId, ordinalWithinScope, appRunOrdinal, status, ref }) => ({
+  scopeId, runId, ordinalWithinScope, appRunOrdinal, status, ref,
+})).ast);
+for (const name of [
+  "ManagedPolicyDocument",
+  "ServerSettings",
+  "ProviderDriverKind",
+]) {
+  roots[name] = describe(contracts[name].ast);
+}
+const recordKeys = {};
+for (const [name, field] of Object.entries(contracts.ServerSettings.fields)) {
+  for (const ast of [field.ast, ...(field.ast.types ?? [])]) {
+    const key = ast.indexSignatures?.[0]?.parameter;
+    if (key?.checks?.length) recordKeys[name] = describe(key);
+  }
+}
+for (const name of [
+  "AuthAccessStreamEvent",
+  "AuthCreatePairingCredentialInput",
+  "AuthRevokePairingLinkInput",
+  "AuthRevokeClientSessionInput",
+  "AuthApproveConnectDeviceInput",
+  "AuthRevokeConnectDeviceInput",
+]) roots[name] = describe(contracts[name].ast);
+roots.GitPullRequestRefInput = describe(contracts.GitPullRequestRefInput.ast);
+// The GitLab decoder exposes its private record schema on a structured decode failure.
+const { decodeGitLabMergeRequestJson } = await import(
+  path.join(source, "packages/source-control-gitlab/src/server/gitLabMergeRequests.ts")
+);
+const mergeRequestAst = decodeGitLabMergeRequestJson("{}").failure.reasons[0].error.issue.ast;
+if (!mergeRequestAst.propertySignatures.some((field) => field.name === "source_branch"))
+  throw Error("Expected the GitLab merge request record schema");
+roots.GitLabRepository = describe(S.Struct({
+  path_with_namespace: contracts.TrimmedNonEmptyString,
+  web_url: contracts.TrimmedNonEmptyString,
+  http_url_to_repo: contracts.TrimmedNonEmptyString,
+  ssh_url_to_repo: contracts.TrimmedNonEmptyString,
+}).ast);
+roots.GitLabMergeRequest = describe(mergeRequestAst);
+// OptionFromNullOr(DateTimeUtcFromString) also accepts an explicit JSON null.
+const updatedAt = nodes[nodes[roots.GitLabMergeRequest].fields.updated_at];
+updatedAt.members.splice(1, 0, describe(S.Null.ast));
+const github = await import(path.join(source, "packages/source-control-github/src/server/sourceControlProvider.graphql.ts"));
+roots.GitHubPullRequestNode = describe(github.PullRequestNode.ast);
+roots.GitHubPullRequestByNumber = describe(github.PullRequestByNumber.result.ast);
+roots.GitPreparePullRequestThreadInput = describe(contracts.GitPreparePullRequestThreadInput.ast);
+addNullableRpcFields("GitPreparePullRequestThreadInput", contracts.GitPreparePullRequestThreadInput.ast);
+// The GitHub provider keeps RawRepositorySchema private.
+roots.GitHubRepository = describe(S.Struct({
+  full_name: contracts.TrimmedNonEmptyString,
+  html_url: contracts.TrimmedNonEmptyString,
+  ssh_url: contracts.TrimmedNonEmptyString,
+  default_branch: S.optional(S.NullOr(S.String)),
+}).ast);
+roots.SourceControlRepositoryLookupInput = describe(contracts.SourceControlRepositoryLookupInput.ast);
+addNullableRpcFields("SourceControlRepositoryLookupInput", contracts.SourceControlRepositoryLookupInput.ast);
+roots.SourceControlCloneRepositoryInput = describe(contracts.SourceControlCloneRepositoryInput.ast);
+addNullableRpcFields("SourceControlCloneRepositoryInput", contracts.SourceControlCloneRepositoryInput.ast);
+// The GitHub provider's REST workflow schema is private.
+roots.GitHubWorkflowRuns = describe(S.Struct({
+  workflow_runs: S.Array(S.Struct({
+    id: S.Int,
+    pull_requests: S.optional(S.Array(S.Struct({number: S.Int}))),
+    name: S.optional(S.NullOr(S.String)),
+    html_url: S.optional(S.NullOr(S.String)),
+    status: S.optional(S.NullOr(S.String)),
+  })),
+}).ast);
+const nullableString = S.NullOr(S.String);
+const stackLayer = S.Struct({
+  title: S.optional(S.String), draft: S.optional(S.Boolean), number: S.Int,
+  head: S.Struct({ref: S.String, sha: S.optional(S.String)}),
+  state: S.optional(nullableString), merged_at: S.optional(nullableString),
+});
+roots.GitHubStacks = describe(S.Array(S.Struct({
+  id: S.optional(S.NullOr(S.Union([S.Int, S.String]))), number: S.Int,
+  node_id: S.optional(nullableString), url: S.String, html_url: S.optional(nullableString),
+  base: S.Union([S.String, S.Struct({ref: S.String})]), pull_requests: S.Array(stackLayer),
+})).ast);
+roots.GitHubAsyncMerge = describe(S.Struct({
+  status: S.Literals(["pending", "merged", "enqueued", "failed"]),
+  details: S.Struct({uuid: S.optional(S.String), message: S.optional(S.String)}),
+}).ast);
+roots.GitHubViewerLogin = describe(S.Struct({ login: contracts.TrimmedNonEmptyString }).ast);
+for (const name of ["ProjectCloneStartInput","ProjectCloneActionInput","ProjectCloneSubscribeInput"]) {
+  roots[name] = describe(contracts[name].ast);
+  addNullableRpcFields(name, contracts[name].ast);
+}
+roots.PullRequestInvalidateInput = describe(contracts.PullRequestInvalidateInput.ast);
+addNullableRpcFields("PullRequestInvalidateInput", contracts.PullRequestInvalidateInput.ast);
+roots.PullRequestSummary = describe(contracts.PullRequestSummary.ast);
+roots.PullRequestStack = describe(contracts.PullRequestStack.ast);
+roots.PullRequestRef = describe(contracts.PullRequestRef.ast);
+addNullableRpcFields("PullRequestRef", contracts.PullRequestRef.ast);
+roots.PullRequestLinkedThreadsResult = describe(contracts.PullRequestLinkedThreadsResult.ast);
+for (const type of ["thread.pull-request.link", "thread.pull-request.unlink", "thread.pull-request-link.sync", "thread.pull-request.sync"]) {
+  const variant = commandShape(type);
+  roots[type] = describe(variant);
+  addNullableRpcFields(type, variant);
+}
+roots.PullRequestRoutingIdentityInput = describe(contracts.PullRequestRoutingIdentityInput.ast);
+for (const name of ["PullRequestReportStateInput", "PullRequestActionInput", "PullRequestCommentInput", "PullRequestUpdateInput", "PullRequestCommentUpdateInput", "PullRequestSubmitReviewInput", "PullRequestThreadReplyInput", "PullRequestThreadResolutionInput", "PullRequestReactionInput"]) {
+  roots[name] = describe(contracts[name].ast);
+  addNullableRpcFields(name, contracts[name].ast);
+}
+const reviewDraft = contracts.PullRequestReviewCommentDraft.ast;
+addNullableRpcFields("PullRequestReviewCommentDraft", reviewDraft, describe(reviewDraft));
+const graphDocuments = {};
+for (const [file, names] of [
+  ["pullRequestReads", ["ViewerPermissions", "PullRequestNodeId", "PullRequestSubject", "PullRequestBranchToDelete", "PullRequestSourceBranch", "PullRequestActionState", "PullRequestMergeMessage", "PullRequestCore", "PullRequestCheckContexts", "PullRequestHeads"]],
+  ["pullRequestBatches", ["PullRequestSummary"]],
+  ["pullRequestMutations", ["DeletePullRequestBranch","UpdatePullRequestBranch", "ClosePullRequest", "ReopenPullRequest", "ConvertPullRequestToDraft", "MarkPullRequestReadyForReview", "RevertPullRequest", "MergePullRequest", "EnablePullRequestAutoMerge", "DisablePullRequestAutoMerge", "DisableStackAutoMerge", "AddComment", "UpdatePullRequest", "UpdateIssueComment", "UpdateReviewComment", "AddReviewThreadReply", "ResolveReviewThread", "UnresolveReviewThread", "AddReaction", "RemoveReaction"]],
+  ["stackActions", ["PullRequestBranchAccess"]],
+]) {
+  const operations = await import(path.join(source, "packages/source-control-github/src/server", file + ".graphql.ts"));
+  for (const name of names) {
+    roots["GitHub" + name] = describe(operations[name].result.ast);
+    graphDocuments[name] = operations[name].document;
+  }
+}
+const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
+writeFileSync(
+  new URL("../internal/server/storage_contracts.json", import.meta.url),
+  output,
+);
+
+const { listManageableSettings } = await import(
+  path.join(source, "apps/server/src/policy/managedSettings.ts")
+);
+const policySettings = listManageableSettings().map(
+  ([name, value]) =>
+    name +
+    " = " +
+    (value === undefined ? "(no default)" : JSON.stringify(value)),
+);
+writeFileSync(
+  new URL("../internal/server/policy_settings.txt", import.meta.url),
+  policySettings.join("\n") + "\n",
+);
+
+const { knownDriverLabels, makeManagedProviders } = await import(
+  path.join(source, "apps/server/src/policy/managedProviders.ts")
+);
+const drivers = Object.fromEntries(
+  knownDriverLabels().map(({ driver, label }) => {
+    const pins = ["binaryPath", "launchArgs"].filter(
+      (field) =>
+        makeManagedProviders(
+          { instances: { [driver]: { locked: true, [field]: "example" } } },
+          undefined,
+          "linux",
+        )._tag === "Valid",
+    );
+    return [driver, { label, pins }];
+  }),
+);
+const secrets = {};
+const providerFields = {
+  codex: contracts.CodexSettings,
+  claudeAgent: contracts.ClaudeSettings,
+  antigravity: contracts.AntigravitySettings,
+};
+for (const pkg of [
+  "cursor",
+  "grok",
+  "kiro",
+  "muse",
+  "opencode",
+  "pi",
+  "acp-registry",
+]) {
+  const defs = await import(
+    path.join(source, "packages/provider-" + pkg + "/src/client.ts")
+  );
+  const definition = Object.values(defs).find(
+    (v) => v?.driverKind && v?.settingsSchema,
+  );
+  providerFields[definition.driverKind] = definition.settingsSchema;
+}
+secrets.providers = Object.fromEntries(
+  Object.entries(providerFields).map(([id, schema]) => [
+    id,
+    contracts.secretSettingsFields(schema),
+  ]),
+);
+const { SOURCE_CONTROL_HOST_SECRET_FIELDS } = await import(
+  path.join(source, "apps/server/src/sourceControl/sourceControlHostSecrets.ts")
+);
+secrets.hosts = Object.fromEntries(SOURCE_CONTROL_HOST_SECRET_FIELDS);
+for (const [name, schema] of Object.entries({
+  cloudSpeechCredentials: "CloudSpeechCredentials",
+  easDeviceHosts: "EasDeviceHostConfig",
+  simlockDeviceHosts: "SimlockDeviceHostConfig",
+  usageLimitSources: "UsageLimitSourceConfig",
+  textGenerators: "TextGeneratorConfig",
+})) {
+  secrets[name] = contracts.secretSettingsFields(contracts[schema]);
+}
+writeFileSync(
+  new URL("../internal/server/policy_contract.json", import.meta.url),
+  JSON.stringify(
+    {
+      drivers,
+      recordKeys,
+      secrets,
+      defaults: S.encodeSync(contracts.ServerSettings)(
+        contracts.DEFAULT_SERVER_SETTINGS,
+      ),
+    },
+    null,
+    2,
+  ) + "\n",
+);
+const { windowsAdmx, windowsAdml } = await import(
+  path.join(source, "apps/server/src/policy/policyTemplates.ts")
+);
+for (const [name, xml] of [
+  ["t3code.admx", windowsAdmx()],
+  ["t3code.adml", windowsAdml()],
+]) {
+  writeFileSync(
+    new URL("../internal/server/policy_templates/" + name, import.meta.url),
+    xml,
+  );
+}

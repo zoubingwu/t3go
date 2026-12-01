@@ -1,0 +1,255 @@
+package server
+
+import (
+	"context"
+	"database/sql"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"sync"
+)
+
+// The two v0.1.13 tools advertise the same Project schema for a row and for a page item.
+//
+//go:embed mcp_project_tools.json
+var mcpProjectSchemas []byte
+
+var mcpProjectTools = sync.OnceValue(func() []object {
+	var tools []object
+	if err := json.Unmarshal(mcpProjectSchemas, &tools); err != nil {
+		panic(err)
+	}
+	listSchema := asObject(tools[0]["outputSchema"])
+	asObject(asObject(listSchema["properties"])["projects"])["items"] = tools[1]["outputSchema"]
+	return tools
+})
+
+func mcpToolFailure(code, message string) object {
+	f := object{"_tag": "OrchestratorMcpFailure", "code": code, "message": message}
+	return object{"isError": true, "content": []object{{"type": "text", "text": orderedIdentityJSON(f, "_tag", "code", "message")}}}
+}
+
+func mcpToolResult(raw string) object {
+	return object{"isError": false, "structuredContent": json.RawMessage(raw), "content": []object{{"type": "text", "text": raw}}}
+}
+
+func mcpProjectFields(p object) string {
+	for key, fields := range map[string][]string{
+		"scripts":        strings.Fields("id name command icon runOnWorktreeCreate runOnSettle stopOnSettle async previewUrl autoOpenPreview"),
+		"trackedFolders": strings.Fields("path name discovered"),
+	} {
+		arr := arrayField(p, key)
+		rows := make([]json.RawMessage, 0, len(arr))
+		for _, item := range arr {
+			rows = append(rows, json.RawMessage(orderedIdentityJSON(asObject(item), fields...)))
+		}
+		p[key] = rows
+	}
+	for key, fields := range map[string][]string{
+		"repositoryIdentity":    strings.Fields("canonicalKey locator rootPath displayName provider owner name origin"),
+		"projectIcon":           strings.Fields("kind emoji name text color"),
+		"defaultModelSelection": strings.Fields("provider instanceId model options"),
+	} {
+		if value := asObject(p[key]); value != nil {
+			p[key] = json.RawMessage(orderedIdentityJSON(value, fields...))
+		}
+	}
+	return orderedIdentityJSON(p, strings.Fields("id title workspaceRoot repositoryIdentity faviconPath projectIcon defaultModelSelection defaultThreadEnvMode autoPull scripts trackedFolders pinnedAt archivedAt createdAt updatedAt deletedAt")...)
+}
+
+func (s *Server) mcpProjectRow(ctx context.Context, settings, p object, resolve bool) string {
+	root := rawString(p, "workspaceRoot")
+	s.enrichProject(p)
+	if resolve && asObject(p["repositoryIdentity"]) == nil {
+		p["repositoryIdentity"] = s.resolveIdentity(ctx, root, false)
+	}
+	if p["faviconPath"] == nil {
+		if path, _ := s.faviconPath(root, ""); path != "" {
+			p["faviconPath"] = path
+		}
+	}
+	s.scheduleFolderSync(p)
+	if icon := asObject(p["projectIcon"]); icon != nil && icon["kind"] == "lucide" {
+		text := rawString(icon, "monogramText")
+		if text == "" {
+			text = rawString(icon, "monogram")
+		}
+		if text != "" {
+			p["projectIcon"] = object{"kind": "monogram", "text": text, "color": icon["color"]}
+		}
+	}
+	p["scripts"] = effectiveProjectScripts(settings, p)
+	if settings["projectSettingsFolded"] == true {
+		p["defaultModelSelection"] = nil
+	}
+	id := rawString(p, "id")
+	if model, ok := asObject(asObject(settings[projectOverrides])[id])["defaultModelSelection"]; ok {
+		p["defaultModelSelection"] = model
+	}
+	if model := asObject(p["defaultModelSelection"]); model != nil && !mcpProjectModelVisible(settings, id, model) {
+		p["defaultModelSelection"] = nil
+	}
+	return mcpProjectFields(p)
+}
+
+func mcpProjectModelVisible(settings object, project string, model object) bool {
+	instance, name := rawString(model, "instanceId"), rawString(model, "model")
+	if !projectProviderEnabled(settings, project, instance) {
+		return false
+	}
+	prefs := asObject(asObject(settings["providerModelPreferences"])[instance])
+	if !slices.Contains(arrayField(prefs, "hiddenModels"), any(name)) {
+		return true
+	}
+	config := asObject(asObject(asObject(settings["providerInstances"])[instance])["config"])
+	return slices.ContainsFunc(arrayField(config, "customModels"), func(entry any) bool {
+		if slug, ok := entry.(string); ok {
+			return strings.TrimSpace(slug) == name
+		}
+		return str(asObject(entry), "slug") == name
+	})
+}
+
+func mcpToolArguments(name string, args object, body []byte) string {
+	keys := []string{"environmentId", "cursor", "limit"}
+	required := ""
+	switch name {
+	case "t3_project_read":
+		required = "projectId"
+		keys = []string{"environmentId", required}
+	case "pull_request_merge":
+		required = "expectedHeadSha"
+		keys = []string{"environmentId", "number", "repository", required, "method", "auto", "stack"}
+	}
+	var unknown []string
+	for k := range args {
+		if !slices.Contains(keys, k) {
+			unknown = append(unknown, k)
+		}
+	}
+	if len(unknown) > 0 {
+		if len(unknown) > 1 {
+			raw := rawObjectField(rawObjectField(body, "params"), "arguments")
+			canonical, _ := legacyJSONStringify(raw)
+			unknown = unknown[:0]
+			for _, field := range policyFields([]byte(canonical)) {
+				if !slices.Contains(keys, field.name) {
+					unknown = append(unknown, field.name)
+				}
+			}
+		}
+		label, more := "argument", ""
+		if len(unknown) > 1 {
+			label = "arguments"
+		}
+		if len(unknown) > 5 {
+			more = fmt.Sprintf(" and %d more", len(unknown)-5)
+			unknown = unknown[:5]
+		}
+		for i, key := range unknown {
+			if cut := utf16Prefix(key, 64); cut != key {
+				key = cut + "…"
+			}
+			unknown[i] = jsJSON(key)
+		}
+		return "Unknown " + label + " " + strings.Join(unknown, ", ") + more + ". Accepted arguments: " + strings.Join(keys, ", ") + "."
+	}
+	var issues []string
+	for _, k := range keys {
+		value, ok := args[k]
+		message := ""
+		switch {
+		case k == required && !ok:
+			message = "Missing key"
+		case value == nil && k != required:
+			continue
+		case k == "cursor" || k == "limit" || k == "number":
+			minimum := 0
+			if k != "cursor" {
+				minimum = 1
+			}
+			if n, num := value.(float64); !num {
+				message = "Expected number | null"
+			} else if !safeInteger(n) {
+				message = "Expected an integer"
+			} else if n < float64(minimum) {
+				message = fmt.Sprintf("Expected a value greater than or equal to %d", minimum)
+			}
+		case k == "auto" || k == "stack":
+			if _, ok := value.(bool); !ok {
+				message = "Expected boolean | null"
+			}
+		case k == "method":
+			v, ok := value.(string)
+			if !slices.Contains([]string{"merge", "squash", "rebase", "fast-forward"}, v) {
+				message = `Expected "merge" | "squash" | "rebase" | "fast-forward"`
+				if !ok {
+					message += " | null"
+				}
+			}
+		default:
+			if text, ok := value.(string); !ok {
+				message = "Expected string"
+				if k != required {
+					message += " | null"
+				}
+			} else if strings.Trim(text, jsWhitespace) == "" {
+				message = "Expected a non-blank string"
+			}
+		}
+		if message != "" {
+			issues = append(issues, message+"\n  at ["+jsJSON(k)+"]")
+		}
+	}
+	return strings.Join(issues, "\n")
+}
+
+func (s *Server) mcpProjectCall(ctx context.Context, name string, args object) (object, string) {
+	unavailable := func() (object, string) {
+		return mcpToolFailure("orchestration_error", "The operation could not be completed."), ""
+	}
+	settings, err := readSettingsData(s.settingsPath())
+	if err != nil {
+		return unavailable()
+	}
+	if target := str(args, "environmentId"); target != "" && target != s.id {
+		if settings["linkedEnvironmentsEnabled"] != true {
+			return mcpToolFailure("capability_denied", "Linked environments is off on this machine, so no tool can act on another machine. Leave out environmentId to work here; the user can turn it on in Settings → Labs."), ""
+		}
+		return mcpToolFailure("orchestration_error", "This environment is not linked to "+target+". t3_environment_links lists the linked ones."), ""
+	}
+	if name == "t3_project_read" {
+		p, err := projectFrom(s.db, str(args, "projectId"))
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && p["deletedAt"] != nil) {
+			return mcpToolFailure("invalid_request", "The project was not found."), ""
+		}
+		if err != nil {
+			return unavailable()
+		}
+		return mcpToolResult(s.mcpProjectRow(ctx, settings, p, false)), ""
+	}
+	projects, err := projectRows(s.db, false)
+	if err != nil {
+		return unavailable()
+	}
+	start, limit := 0, 20
+	if n, ok := args["cursor"].(float64); ok {
+		start = int(min(n, float64(len(projects))))
+	}
+	if n, ok := args["limit"].(float64); ok {
+		limit = int(min(n, 100))
+	}
+	end := min(start+limit, len(projects))
+	var rows []string
+	for _, p := range projects[start:end] {
+		rows = append(rows, s.mcpProjectRow(ctx, settings, p, true))
+	}
+	cursor := "null"
+	if end < len(projects) {
+		cursor = fmt.Sprint(end)
+	}
+	return mcpToolResult(`{"projects":[` + strings.Join(rows, ",") + `],"nextCursor":` + cursor + "}"), ""
+}

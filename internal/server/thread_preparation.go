@@ -1,0 +1,269 @@
+package server
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"strings"
+	"time"
+)
+
+type preparedRun struct {
+	attempt, node, item object
+}
+
+func (t *turn) prepareMessageThread(tx *sql.Tx, cmd object, ts string) error {
+	for _, change := range messageThreadChanges(t.thread, cmd, ts) {
+		if err := saveThreadProjection(tx, change.thread); err != nil {
+			return err
+		}
+		if _, err := appendCommandEvent(tx, rawString(t.thread, "id"), rawString(cmd, "commandId"), change.kind, ts, t.thread["providerInstanceId"], change.thread); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func messageThreadChanges(thread, cmd object, ts string) []threadChange {
+	var changes []threadChange
+	emit := func(kind string) {
+		snapshot := maps.Clone(thread)
+		changes = append(changes, threadChange{kind, ts, snapshot, changeMeta(nil, nil, thread["providerInstanceId"], nil), snapshot})
+	}
+	text := strings.ToLower(strings.TrimSpace(rawString(cmd, "text")))
+	maintenance := len(arrayField(cmd, "attachments")) == 0 && (text == "/compact" || text == "/logout")
+	if thread["lastVisitedAt"] == nil && !maintenance {
+		timestamp, _ := time.Parse(time.RFC3339Nano, ts)
+		thread["lastVisitedAt"] = iso(timestamp.Add(-time.Millisecond))
+		emit("thread.metadata-updated")
+	}
+	if override := thread["settledOverride"]; override != nil {
+		anchor := thread["unsettledAt"]
+		if override != "active" {
+			anchor = ts
+		}
+		thread["settledOverride"], thread["settledAt"], thread["unsettledAt"], thread["updatedAt"] = nil, nil, anchor, ts
+		emit("thread.unsettled")
+	}
+	if thread["snoozedUntil"] != nil && cmd["notification"] == nil && cmd["delegatedCompletion"] == nil && cmd["scheduledTaskId"] == nil {
+		thread["snoozedUntil"], thread["snoozedAt"], thread["updatedAt"] = nil, nil, ts
+		emit("thread.unsnoozed")
+	}
+	return changes
+}
+
+func (t *turn) startExecution(tx *sql.Tx, cmd string, workspace bool) error {
+	r := t.run
+	id := str(t.thread, "id")
+	rid := fmt.Sprintf("run:thread:%s:ordinal:%d", launchIDPart(id), r["ordinal"])
+	r["id"] = rid
+	root := "node:run:" + launchIDPart(rid) + ":root"
+	attempt := "run-attempt:run:" + launchIDPart(rid) + ":attempt:1"
+	pt := rawString(t.thread, "activeProviderThreadId")
+	ts := rawString(r, "requestedAt")
+
+	if pt == "" {
+		pt = "provider-thread:provider:codex:native-thread:" + launchIDPart("pending:"+rid)
+		provider := object{"id": pt, "driver": "codex", "providerInstanceId": "codex", "providerSessionId": "provider-session:provider-instance:codex:shared", "appThreadId": id, "ownerNodeId": nil, "nativeThreadRef": nil, "nativeConversationHeadRef": nil, "status": "not_loaded", "firstRunOrdinal": r["ordinal"], "lastRunOrdinal": r["ordinal"], "handoffIds": []any{}, "forkedFrom": nil, "createdAt": ts, "updatedAt": ts}
+		if err := storeProviderThread(tx, provider); err != nil {
+			return err
+		}
+		if _, err := event(tx, id, cmd, "provider-thread.updated", provider); err != nil {
+			return err
+		}
+	} else if !workspace {
+		var raw string
+		if err := tx.QueryRow("SELECT payload_json FROM orchestration_v2_projection_provider_threads WHERE provider_thread_id=?", pt).Scan(&raw); err != nil {
+			return err
+		}
+		var provider object
+		if err := json.Unmarshal([]byte(raw), &provider); err != nil {
+			return err
+		}
+		provider["lastRunOrdinal"], provider["updatedAt"] = r["ordinal"], ts
+		if provider["providerSessionId"] == nil {
+			provider["providerSessionId"] = "provider-session:provider-instance:codex:shared"
+		}
+		if _, err := tx.Exec("UPDATE orchestration_v2_projection_provider_threads SET last_run_ordinal=?,updated_at=?,provider_session_id=?,payload_json=? WHERE provider_thread_id=?", r["ordinal"], ts, provider["providerSessionId"], jsonValue(provider), pt); err != nil {
+			return err
+		}
+		if _, err := event(tx, id, cmd, "provider-thread.updated", provider); err != nil {
+			return err
+		}
+	}
+	t.thread["activeProviderThreadId"] = pt
+	if _, err := tx.Exec("UPDATE orchestration_v2_projection_threads SET active_provider_thread_id=?,payload_json=? WHERE thread_id=?", pt, jsonValue(t.thread), id); err != nil {
+		return err
+	}
+	r["providerThreadId"], r["rootNodeId"], r["activeAttemptId"], r["queuePosition"] = pt, root, attempt, nil
+	t.prepared = newPendingExecution(r)
+	state := "starting"
+	if workspace {
+		state = "preparing"
+		t.prepared.item = object{"id": "turn-item:provider:codex:native-item:" + launchIDPart("workspace-preparation:"+rid), "threadId": id, "runId": rid, "nodeId": root, "providerThreadId": pt, "providerTurnId": nil, "nativeItemRef": nil, "parentItemId": nil, "status": "running", "title": "Preparing workspace", "startedAt": ts, "updatedAt": ts, "completedAt": nil, "type": "command_execution", "input": "Preparing workspace"}
+	} else {
+		t.prepared.node["checkpointScopeId"] = "checkpoint-scope:thread:" + launchIDPart(id) + ":name:root"
+	}
+	if _, err := t.setRun(tx, state, cmd); err != nil {
+		return err
+	}
+	if err := t.prepared.setExecution(tx, cmd, "pending"); err != nil {
+		return err
+	}
+	if !workspace {
+		return t.openCheckpointScope(tx, cmd, ts)
+	}
+	return nil
+}
+
+func newPendingExecution(r object) *preparedRun {
+	id, rid, pt, root, attempt := r["threadId"], r["id"], r["providerThreadId"], r["rootNodeId"], r["activeAttemptId"]
+	return &preparedRun{
+		attempt: object{"id": attempt, "runId": rid, "attemptOrdinal": 1, "rootNodeId": root, "providerInstanceId": r["providerInstanceId"], "providerThreadId": pt, "providerTurnId": nil, "reason": "initial", "status": "pending", "startedAt": nil, "completedAt": nil},
+		node:    object{"id": root, "threadId": id, "runId": rid, "parentNodeId": nil, "rootNodeId": root, "kind": "root_turn", "status": "pending", "countsForRun": true, "providerThreadId": pt, "providerTurnId": nil, "nativeItemRef": nil, "runtimeRequestId": nil, "checkpointScopeId": nil, "startedAt": nil, "completedAt": nil},
+	}
+}
+
+func (t *turn) openCheckpointScope(tx *sql.Tx, cmd, ts string) error {
+	n := t.prepared.node
+	scope := rootCheckpointScope(n, t.cwd, ts)
+	err := storeCheckpointScope(tx, scope)
+	if err != nil {
+		return err
+	}
+	_, err = event(tx, str(n, "threadId"), cmd, "checkpoint-scope.created", scope)
+	return err
+}
+
+func rootCheckpointScope(n object, cwd string, created any) object {
+	return object{"id": n["checkpointScopeId"], "threadId": n["threadId"], "runId": n["runId"], "nodeId": n["id"], "parentScopeId": nil, "providerThreadId": n["providerThreadId"], "kind": "root_run", "ordinalWithinParent": 0, "advancesAppRunCount": true, "cwd": cwd, "createdAt": created}
+}
+
+func storeCheckpointScope(tx *sql.Tx, scope object) error {
+	_, err := tx.Exec(`INSERT INTO orchestration_v2_projection_checkpoint_scopes(scope_id,thread_id,run_id,node_id,provider_thread_id,kind,ordinal_within_parent,advances_app_run_count,created_at,payload_json) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(scope_id) DO UPDATE SET thread_id=excluded.thread_id,kind=excluded.kind,ordinal_within_parent=excluded.ordinal_within_parent,advances_app_run_count=excluded.advances_app_run_count,run_id=excluded.run_id,node_id=excluded.node_id,provider_thread_id=excluded.provider_thread_id,created_at=excluded.created_at,payload_json=excluded.payload_json`, scope["id"], scope["threadId"], scope["runId"], scope["nodeId"], scope["providerThreadId"], scope["kind"], scope["ordinalWithinParent"], scope["advancesAppRunCount"], scope["createdAt"], jsonValue(scope))
+	return err
+}
+
+func (p *preparedRun) setExecution(tx *sql.Tx, cmd, status string) error {
+	if err := p.writeAttempt(tx, cmd, status); err != nil {
+		return err
+	}
+	return p.writeNode(tx, cmd)
+}
+
+func (p *preparedRun) writeAttempt(tx *sql.Tx, cmd, status string) error {
+	a, n := p.attempt, p.node
+	kind := "run-attempt.updated"
+	if status == "pending" {
+		kind = "run-attempt.created"
+	} else if status == "running" {
+		a["startedAt"], n["startedAt"] = now(), now()
+	} else {
+		a["completedAt"], n["completedAt"] = now(), now()
+	}
+	a["status"], n["status"] = status, status
+	err := storeAttempt(tx, str(n, "threadId"), a)
+	if err != nil {
+		return err
+	}
+	_, err = event(tx, str(n, "threadId"), cmd, kind, a)
+	return err
+}
+
+func (p *preparedRun) writeNode(tx *sql.Tx, cmd string) error {
+	n := p.node
+	err := storeNode(tx, n)
+	if err != nil {
+		return err
+	}
+	_, err = event(tx, str(n, "threadId"), cmd, "node.updated", n)
+	return err
+}
+func storeTurnItem(tx *sql.Tx, item object) error {
+	_, err := tx.Exec(`INSERT INTO orchestration_v2_projection_turn_items(turn_item_id,thread_id,run_id,node_id,provider_thread_id,ordinal,type,status,updated_at,payload_json) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(turn_item_id) DO UPDATE SET thread_id=excluded.thread_id,run_id=excluded.run_id,node_id=excluded.node_id,provider_thread_id=excluded.provider_thread_id,ordinal=excluded.ordinal,status=excluded.status,updated_at=excluded.updated_at,payload_json=excluded.payload_json`, item["id"], item["threadId"], item["runId"], item["nodeId"], item["providerThreadId"], item["ordinal"], item["type"], item["status"], item["updatedAt"], jsonValue(item))
+	return err
+}
+
+func putTurnItem(tx *sql.Tx, cmd string, item object) (int64, error) {
+	if err := positionUpdatedItem(tx, str(item, "threadId"), item); err != nil {
+		return 0, err
+	}
+	err := storeTurnItem(tx, item)
+	if err != nil {
+		return 0, err
+	}
+	return event(tx, str(item, "threadId"), cmd, "turn-item.updated", item)
+}
+
+func (t *turn) recordPreparation(command, stage string, failure error) error {
+	tx, err := t.s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := t.checkStart(tx); err != nil {
+		return err
+	}
+	p := t.prepared
+	ts := now()
+	it := p.item
+	it["updatedAt"] = ts
+	var cmd, kind string
+	switch stage {
+	case "checkout":
+		cmd, kind = command+":progress:worktree", "prepared-run.progress"
+		it["title"] = "Preparing worktree"
+	case "ready":
+		cmd, kind = command+":release", "prepared-run.release"
+		p.node["checkpointScopeId"] = "checkpoint-scope:thread:" + launchIDPart(str(t.thread, "id")) + ":name:root"
+		if err = t.openCheckpointScope(tx, cmd, ts); err != nil {
+			return err
+		}
+		if err = p.writeNode(tx, cmd); err != nil {
+			return err
+		}
+		it["output"] = "Workspace preparation completed."
+		it["status"], it["title"], it["exitCode"], it["completedAt"] = "completed", "Workspace ready", 0, ts
+	case "failed":
+		cmd, kind = command+":fail", "prepared-run.fail"
+		msg := "Workspace preparation failed during provision worktree: " + taskErrorDetail(failure)
+		it["status"], it["title"], it["output"], it["exitCode"], it["completedAt"] = "failed", "Workspace preparation failed", msg, 1, ts
+		if err = p.setExecution(tx, cmd, "failed"); err != nil {
+			return err
+		}
+	}
+	seq, err := putTurnItem(tx, cmd, it)
+	if err != nil {
+		return err
+	}
+	if stage == "ready" {
+		seq, err = t.setRun(tx, "starting", cmd)
+		if err != nil {
+			return err
+		}
+	}
+	if stage == "failed" {
+		errorItem := maps.Clone(it)
+		delete(errorItem, "input")
+		delete(errorItem, "exitCode")
+		delete(errorItem, "output")
+		errorItem["id"] = "turn-item:provider:codex:native-item:" + launchIDPart("workspace-preparation-failure:"+str(t.run, "id"))
+		errorItem["type"], errorItem["startedAt"] = "error", ts
+		errorItem["failure"] = object{"class": "validation_error", "message": it["output"], "code": "workspace_preparation_failed", "retryable": false}
+		if _, err = putTurnItem(tx, cmd, errorItem); err != nil {
+			return err
+		}
+		seq, err = t.setRun(tx, "failed", cmd)
+		if err != nil {
+			return err
+		}
+	}
+	if _, err = tx.Exec(`INSERT INTO orchestration_command_receipts(command_id,aggregate_kind,aggregate_id,accepted_at,result_sequence,status,command_type) VALUES(?,'thread',?,?,?,'accepted',?)`, cmd, t.thread["id"], ts, seq, kind); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err == nil {
+		t.changed()
+	}
+	return err
+}

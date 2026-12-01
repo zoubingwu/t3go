@@ -1,0 +1,516 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/google/uuid"
+	"t3go/internal/codex"
+	"t3go/internal/httpbody"
+	"t3go/internal/web"
+)
+
+type Config struct {
+	policy                                                                   *policyDocument
+	Desktop                                                                  *DesktopBootstrap
+	Base, Cwd, Host, Mode, Version, UpstreamVersion, DevURL                  string
+	Port, TailscalePort                                                      int
+	TailscaleServe                                                           bool
+	AutoPort, Browser, Bootstrap, PrivateNetworkOnly, ExplicitBase, Headless bool
+}
+type Server struct {
+	discoveryEnv      discoveryEnv
+	githubAppClientID string
+	appLogin          githubAppLogin
+	mcpThreads        mcpThreadRegistry
+	mcpEndpoint       string
+	mcpSessions       sync.Map            // Transport session IDs live until DELETE or restart.
+	mcpCodes          map[string]mcpGrant // guarded by accessWrites
+	mcpKey            []byte
+	identityRefreshes map[string]*turnIdentityRefresh
+	identities        projectIdentities
+	clones            projectClones
+	linkedRefreshes   linkedThreadRefreshes
+	pullRevisions     pullRevisions
+	pullReports       pullStateReports
+	findCache         threadFindCache
+	storage           storageMonitor
+	statuses          statusRegistry
+	statusFetch       gitFetchPool
+	reviewCache       reviewCache
+	github            githubClient
+	forges            map[string]detectedForge
+	branches          gitBranches
+	rpcSequence       atomic.Uint64
+	settlement        settlementWorker
+	effectWake        chan struct{}
+	codexSession      codexSessionState
+	terminals         *terminalManager
+	approvals         map[string]*approval
+	ctx               context.Context
+	runs              map[string]*turn
+	jobs              sync.WaitGroup
+	closing           bool
+	provider          object
+	Config
+	*store
+	dir, started, label string
+	trace               traceLog
+	traceRPC            bool
+	mu                  sync.Mutex
+	subs                map[*streamSubscription]struct{}
+	connections         map[string]map[*socket]bool
+	assets              assetState
+	scratch             scratchProbe
+	projectMu           sync.Mutex
+	launchLocks         [64]sync.Mutex
+	queueLocks          [64]sync.Mutex
+	captureLocks        workspaceCaptureLocks
+	captureSlots        chan struct{}
+	worktreeLeases      workspaceCaptureLocks
+	reservations        workspaceReservations
+	checkpointStates    sync.Map // scope ID -> repositoryBaseline, protected by the workspace lock
+	taskLeases          [64]sync.Mutex
+	layoutLocks         [64]sync.Mutex
+	folderSyncDue       map[string]time.Time
+	themes              themeCatalog
+	settleScriptMu      sync.Mutex
+	settleScriptAt      map[string]string
+	hostFiles           sync.RWMutex
+	settingsMu          sync.Mutex
+	keys                keyConfig
+	configSubs          map[*configSubscription]bool
+	accessSubs          map[*accessSubscription]bool
+	accessWrites        sync.Mutex
+	legacyLocks         [64]sync.Mutex
+	exportSlots         chan struct{}
+	browseStats         chan struct{}
+}
+
+type streamSubscription struct {
+	identities []identityChange
+	topic      string
+	wake       chan struct{}
+	refresh    bool // A notification without a log cursor requires a snapshot.
+}
+
+func (s *Server) notify(topic string) { s.signalStream(topic, true) }
+
+func (s *Server) signalStream(topic string, refresh bool) {
+	if topic == "shell" || strings.HasPrefix(topic, "thread/") {
+		s.linkedRefreshes.notify()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for sub := range s.subs {
+		if sub.topic != topic {
+			continue
+		}
+		sub.refresh = sub.refresh || refresh
+		select {
+		case sub.wake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (s *Server) descriptor() object {
+	arch := runtime.GOARCH
+	switch arch {
+	case "amd64":
+		arch = "x64"
+	case "arm64":
+	default:
+		arch = "other"
+	}
+	return object{"environmentId": s.id, "label": s.label, "platform": object{"os": runtime.GOOS, "arch": arch}, "serverVersion": s.UpstreamVersion, "databaseMigration": s.migrationHead, "orchestrationProtocolVersion": 2, "capabilities": object{"repositoryIdentity": true, "connectionProbe": true, "environmentThemes": true, "databaseStorage": true, "threadVisitedTracking": true, "threadSettlement": true, "threadPinning": true, "threadPinReorder": true, "threadActiveReorder": true, "threadSnooze": true, "threadAutoSettleOptOut": true, "linkedThreadRefreshes": true}}
+}
+func hostLabel() string {
+	if v := strings.TrimSpace(os.Getenv("T3CODE_ENVIRONMENT_LABEL")); v != "" {
+		return v
+	}
+	if runtime.GOOS == "darwin" {
+		if b, e := exec.Command("scutil", "--get", "ComputerName").Output(); e == nil && strings.TrimSpace(string(b)) != "" {
+			return strings.TrimSpace(string(b))
+		}
+	}
+	if h, e := os.Hostname(); e == nil && h != "" {
+		return h
+	}
+	return "T3 environment"
+}
+func (s *Server) routes() (http.Handler, error) {
+	static, e := web.New()
+	if e != nil {
+		return nil, e
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /.well-known/t3/desktop-readiness", func(w http.ResponseWriter, r *http.Request) {
+		challenge := r.URL.Query().Get("challenge")
+		if s.Desktop == nil || s.Desktop.DesktopReadinessSecret == nil || challenge == "" || jsLength(challenge) > 128 {
+			w.WriteHeader(404)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		fmt.Fprint(w, desktopMAC(*s.Desktop.DesktopReadinessSecret, "t3-desktop-readiness:"+challenge))
+	})
+	mux.HandleFunc("GET /.well-known/t3/environment", func(w http.ResponseWriter, r *http.Request) { response(w, 200, s.descriptor()) })
+	mux.HandleFunc("GET /api/auth/session", s.session)
+	mux.HandleFunc("POST /api/auth/connect-devices/approve", s.deviceAccess)
+	mux.HandleFunc("POST /api/auth/connect-devices/revoke", s.deviceAccess)
+	mux.HandleFunc("POST /api/auth/browser-session", s.login)
+	mux.HandleFunc("POST /oauth/token", s.login)
+	mux.HandleFunc("GET /.well-known/oauth-protected-resource", mcpMetadata)
+	mux.HandleFunc("GET /.well-known/oauth-protected-resource/mcp", mcpMetadata)
+	mux.HandleFunc("GET /.well-known/oauth-authorization-server", mcpMetadata)
+	mux.HandleFunc("POST /oauth/mcp/register", s.mcpRegister)
+	mux.HandleFunc("GET /oauth/mcp/authorize", s.mcpAuthorize)
+	mux.HandleFunc("POST /oauth/mcp/approval", s.mcpApproval)
+	mux.HandleFunc("POST /oauth/mcp/decision", s.mcpDecision)
+	mux.HandleFunc("POST /oauth/mcp/token", s.mcpExchange)
+	mux.HandleFunc("POST /oauth/mcp/revoke", s.mcpRevoke)
+	for _, pattern := range []string{"POST /api/auth/pairing-token", "POST /api/auth/pairing-links/revoke", "POST /api/auth/clients/revoke", "POST /api/auth/clients/revoke-others"} {
+		mux.HandleFunc(pattern, s.access)
+	}
+	mux.HandleFunc("POST /api/auth/websocket-ticket", s.ticket)
+	mux.HandleFunc("POST /api/auth/websocket-ticket/{use}", s.ticket)
+	mux.HandleFunc("POST /api/observability/v1/traces", s.traces)
+	mux.HandleFunc("GET /api/projects", s.projectHTTP)
+	mux.HandleFunc("POST /api/projects/mutate", s.projectHTTP)
+	mux.HandleFunc("GET /api/orchestration/shell", func(w http.ResponseWriter, r *http.Request) {
+		if !s.requireOrchestrationRead(w, r) {
+			return
+		}
+		query := r.URL.Query()
+		if query.Has("resumeFrom") {
+			if after, ok := jsNumber(query.Get("resumeFrom")); ok && safeInteger(after) && after >= 0 {
+				ok, e := s.httpShellResumable(r.Context(), int64(after))
+				if e != nil {
+					http.Error(w, "shell snapshot failed", 500)
+					return
+				}
+				if ok {
+					response(w, 200, object{"resumable": true})
+					return
+				}
+			}
+		}
+		v, e := s.shellSnapshot(false, shellTrim{idle: query.Get("omitIdleSubagents") == "1", older: query.Get("omitOlderSettled") == "1"})
+		if e != nil {
+			http.Error(w, "shell snapshot failed", 500)
+			return
+		}
+		v["projectIdentities"] = projectIdentitiesDigest(v["projects"].([]object))
+		response(w, 200, v)
+	})
+	mux.HandleFunc("GET /api/orchestration/threads/{thread}", s.threadHTTP)
+	mux.HandleFunc("GET /api/orchestration/threads/{thread}/{view}", s.threadHTTP)
+	mux.HandleFunc("GET /ws", s.socket)
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if s.DevURL != "" && loopback((&url.URL{Host: r.Host}).Hostname()) {
+			http.Redirect(w, r, strings.TrimRight(s.DevURL, "/")+r.URL.RequestURI(), 302)
+			return
+		}
+		static.ServeHTTP(w, r)
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.EscapedPath() == "/mcp" {
+			s.mcpHTTP(w, r)
+			return
+		}
+		if r.Method == http.MethodPost && strings.HasPrefix(r.URL.EscapedPath(), uploadPrefix) {
+			s.serveUpload(w, r)
+			return
+		}
+		if strings.HasPrefix(r.URL.EscapedPath(), "/api/assets/") && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+			s.serveAsset(w, r)
+			return
+		}
+		if s.DevURL == "" && publicMcpOAuthRoute(r.URL.Path) {
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+			if r.Method == http.MethodOptions {
+				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+				w.Header().Set("Access-Control-Allow-Headers", "authorization,b3,traceparent,content-type,dpop,x-t3-orchestration-protocol")
+				w.Header().Set("Access-Control-Max-Age", "600")
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			mux.ServeHTTP(w, r)
+			return
+		}
+		if o := r.Header.Get("Origin"); o != "" {
+			u, e := url.Parse(o)
+			same := e == nil && (u.Scheme == "http" || u.Scheme == "https") && strings.EqualFold(u.Host, r.Host)
+			if !same && o != "t3code://app" && o != "t3code-dev://app" {
+				http.Error(w, "Forbidden", 403)
+				return
+			}
+			w.Header().Set("Access-Control-Allow-Origin", o)
+			w.Header().Set("Access-Control-Allow-Credentials", "true")
+			w.Header().Add("Vary", "Origin")
+			if r.Method == "OPTIONS" {
+				w.Header().Set("Access-Control-Allow-Headers", "authorization, b3, traceparent, content-type, dpop, x-t3-orchestration-protocol")
+				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+				w.WriteHeader(204)
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	}), nil
+}
+func openBrowser(u string) error {
+	var cmd *exec.Cmd
+	switch runtime.GOOS {
+	case "darwin":
+		cmd = exec.Command("open", u)
+	case "windows":
+		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", u)
+	default:
+		cmd = exec.Command("xdg-open", u)
+	}
+	return cmd.Run()
+}
+func envNumber(name string, fallback int) int {
+	v, e := strconv.Atoi(os.Getenv(name))
+	if e != nil || v <= 0 {
+		return fallback
+	}
+	return v
+}
+func (c *Config) listen() (net.Listener, error) {
+	for {
+		ln, err := net.Listen("tcp", net.JoinHostPort(c.Host, strconv.Itoa(c.Port)))
+		if err == nil || !c.AutoPort || c.Port >= 65535 || !strings.Contains(err.Error(), "address already in use") {
+			return ln, err
+		}
+		c.Port++
+	}
+}
+
+func Serve(ctx context.Context, c Config) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	channel, err := serviceLauncherChannel(c.Version)
+	if err != nil {
+		return err
+	}
+	if channel != nil {
+		defer channel.Close()
+	}
+	desktop := c.Mode == "desktop" && c.Desktop != nil
+	supervised := channel != nil || desktop
+	watchLauncher(ctx, channel, cancel, desktop, os.Getppid())
+	bind := c
+	if err := bind.checkClientPolicy(); err != nil {
+		return err
+	}
+	if err := bind.checkPolicyPort(ctx); err != nil {
+		return err
+	}
+	dir := filepath.Join(c.Base, "userdata")
+	if c.DevURL != "" && !c.ExplicitBase {
+		dir = filepath.Join(c.Base, "dev")
+	}
+	db, e := openStore(dir)
+	if e != nil {
+		return e
+	}
+	defer runRequestedReclaim(dir)
+	defer db.close()
+	db.exportReaders, e = openTranscriptReaders(filepath.Join(dir, "statev2.sqlite"))
+	if e != nil {
+		return e
+	}
+	s := &Server{githubAppClientID: githubClientFlag(), clones: projectClones{actions: make(chan struct{}, 1)}, settlement: settlementWorker{full: make(chan struct{}, 1), targeted: make(chan struct{}, 1), pending: map[string]bool{}, running: map[string]bool{}}, effectWake: make(chan struct{}, 1), captureSlots: make(chan struct{}, 4), terminals: newTerminalManager(dir, c.Version), browseStats: make(chan struct{}, 2), exportSlots: make(chan struct{}, 2), ctx: ctx, runs: map[string]*turn{}, approvals: map[string]*approval{}, Config: c, store: db, dir: dir, started: now(), label: hostLabel(), subs: make(map[*streamSubscription]struct{})}
+	s.linkedRefreshes.wake = make(chan struct{}, 1)
+	s.linkedRefreshes.changed = make(chan struct{})
+	if e = os.MkdirAll(s.terminals.dir, 0700); e != nil {
+		return e
+	}
+	tracePath := os.Getenv("T3CODE_TRACE_FILE")
+	if tracePath == "" {
+		tracePath = filepath.Join(dir, "logs", "server.trace.ndjson")
+	}
+	s.traceRPC = true
+	if value := os.Getenv("T3CODE_TRACE_TIMING_ENABLED"); value != "" {
+		s.traceRPC, e = strconv.ParseBool(value)
+		if e != nil {
+			return e
+		}
+	}
+	s.trace = traceLog{path: tracePath, maxBytes: int64(envNumber("T3CODE_TRACE_MAX_BYTES", 10<<20)), files: envNumber("T3CODE_TRACE_MAX_FILES", 10)}
+	if e = s.reconcileLegacyThreads(); e != nil {
+		return fmt.Errorf("import legacy threads: %w", e)
+	}
+	if e = s.initKeys(); e != nil {
+		return e
+	}
+	if e = s.initProjectSettings(); e != nil {
+		return fmt.Errorf("initialize project settings: %w", e)
+	}
+	ln, e := bind.listen()
+	if e != nil {
+		return e
+	}
+	defer ln.Close()
+	if e = s.revokePolicyClients(ctx); e != nil {
+		return e
+	}
+	if _, err := loadCloudKeyPair(filepath.Join(s.dir, "secrets")); err != nil {
+		return err
+	}
+	s.mcpKey, e = loadSigningSecret(filepath.Join(s.dir, "secrets", "mcp-oauth-signing-key.bin"))
+	if e != nil {
+		return e
+	}
+	s.clearDisabledCloudLink()
+	address := ln.Addr().(*net.TCPAddr)
+	s.Port = address.Port
+	mcpHost := address.IP.String()
+	if address.IP.IsUnspecified() {
+		mcpHost = "127.0.0.1"
+	}
+	s.mcpEndpoint = "http://" + net.JoinHostPort(mcpHost, strconv.Itoa(s.Port)) + "/mcp"
+	defer s.mcpThreads.close()
+	display := c.Host
+	if net.ParseIP(display).IsUnspecified() {
+		display = "127.0.0.1"
+	}
+	if c.Host == "::" {
+		display = "::1"
+	}
+	origin := "http://" + net.JoinHostPort(display, strconv.Itoa(s.Port))
+	defer func() {
+		if err := s.recoverRuntimeQueues(context.WithoutCancel(ctx), "shutdown"); err != nil {
+			fmt.Fprintln(os.Stderr, "recover runtime queues:", err)
+		}
+	}()
+	if e = s.recoverRuntimeQueues(ctx, "startup"); e != nil {
+		return fmt.Errorf("ServerRuntimeStartupError: Server runtime startup failed before command readiness. %w", e)
+	}
+	s.jobs.Add(1)
+	go func() {
+		defer s.jobs.Done()
+		snap := codex.Discover(ctx, c.Cwd, c.Version)
+		s.mu.Lock()
+		s.provider = snap
+		s.mu.Unlock()
+		s.publishConfig(nil)
+	}()
+	defer func() {
+		s.mu.Lock()
+		s.closing = true
+		s.mu.Unlock()
+		cancel()
+		s.terminals.shutdown()
+		s.jobs.Wait()
+	}()
+	if e = s.startLinkedThreadRefreshes(); e != nil {
+		return e
+	}
+	s.startIdentityWorkers()
+	s.startStorage(cancel, supervised)
+	s.watchSettings()
+	s.watchThemes()
+	h, e := s.routes()
+	if e != nil {
+		return e
+	}
+	if c.Bootstrap {
+		var exists bool
+		if e = db.db.QueryRow("SELECT EXISTS(SELECT 1 FROM projection_projects WHERE workspace_root=? AND deleted_at IS NULL)", c.Cwd).Scan(&exists); e != nil {
+			return e
+		}
+		if !exists {
+			_, e = s.mutate(object{"type": "project.create", "commandId": uuid.NewString(), "projectId": uuid.NewString(), "title": filepath.Base(c.Cwd), "workspaceRoot": c.Cwd})
+			if e != nil {
+				return e
+			}
+		}
+	}
+	s.pullReports.wake = make(chan struct{}, 1)
+	s.jobs.Go(s.syncReportedPulls)
+	s.jobs.Go(s.prunePullCache)
+	s.jobs.Go(s.clearDetachedBranchPulls)
+	s.jobs.Go(s.autoPullProjectsAtStartup)
+	s.jobs.Go(s.importLegacyTranscripts)
+	s.jobs.Go(s.drainLocalEffects)
+	s.startSettlement()
+	link, announcement, e := s.startupAccess(origin, channel != nil)
+	if e != nil {
+		return e
+	}
+	runtimePath := filepath.Join(dir, "server-runtime.json")
+	state := object{"version": 1, "pid": os.Getpid(), "host": c.Host, "port": s.Port, "origin": origin, "startedAt": s.started, "serverVersion": s.Version, "managedPolicy": c.policy.loaded(), "ownerId": uuid.NewString()}
+	if channel != nil {
+		state["serviceManaged"] = true
+	}
+	if c.PrivateNetworkOnly {
+		state["privateNetworkOnly"] = true
+		ln = &lanListener{Listener: ln}
+	}
+	if c.DevURL != "" {
+		state["devUrl"] = c.DevURL
+	}
+	if e = atomicFile(runtimePath, []byte(jsonValue(state))); e != nil {
+		return e
+	}
+	defer os.Remove(runtimePath)
+	httpd := &http.Server{Handler: httpbody.Compress(h), ReadHeaderTimeout: 10 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
+	done := make(chan error, 1)
+	go func() { done <- httpd.Serve(ln) }()
+	if c.TailscaleServe {
+		stopRoute := s.startServeRoute(ctx, ln.Addr().(*net.TCPAddr))
+		defer stopRoute()
+	}
+	if announcement != "" {
+		fmt.Println(announcement)
+	}
+	if c.Browser {
+		go func() {
+			if err := openBrowser(link); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+			}
+		}()
+	}
+	select {
+	case <-ctx.Done():
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return httpd.Shutdown(shutdown)
+	case e = <-done:
+		if errors.Is(e, http.ErrServerClosed) {
+			return nil
+		}
+		return e
+	}
+}
+func loadObject(path string) (object, error) {
+	b, e := os.ReadFile(path)
+	if errors.Is(e, os.ErrNotExist) {
+		return object{}, nil
+	}
+	if e != nil {
+		return nil, e
+	}
+	var v object
+	e = json.Unmarshal(b, &v)
+	if e == nil && v == nil {
+		e = errors.New("expected a JSON object")
+	}
+	return v, e
+}

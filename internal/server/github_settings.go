@@ -1,0 +1,423 @@
+package server
+
+import (
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/google/uuid"
+)
+
+const secretMarker = "••••••"
+
+func githubSecretPrefix(field string) string {
+	encode := base64.RawURLEncoding.EncodeToString
+	return "source-control-" + encode([]byte("github")) + "-" + encode([]byte(field))
+}
+
+func githubTokenSlot(host string) string {
+	return githubSecretPrefix("tokens") + "-" + base64.RawURLEncoding.EncodeToString([]byte(host))
+}
+
+func githubHostSettings(raw object) object {
+	if fields := asObject(asObject(raw["sourceControlHosts"])["github"]); fields != nil {
+		return fields
+	}
+	return asObject(raw["github"])
+}
+
+func secretReference(v any) bool {
+	if _, ok := asObject(v)["reference"]; !ok {
+		return false
+	}
+	_, ok := decodeStoredShape(storageContracts.Roots["SecretReference"], v, "")
+	return ok
+}
+
+func hostTokens(v object) object {
+	m := object{}
+	for _, k := range slices.Sorted(maps.Keys(v)) {
+		m[strings.ToLower(strings.Trim(k, jsWhitespace))] = v[k]
+	}
+	return m
+}
+
+// Object entries are applied in wire order when differently cased names address the same host.
+func orderedGithubFields(fields object, raw func() json.RawMessage) object {
+	out := fields
+	for _, field := range []string{"tokens", "signIns"} {
+		values := asObject(fields[field])
+		if len(values) < 2 || len(hostTokens(values)) == len(values) {
+			continue
+		}
+		dec := json.NewDecoder(bytes.NewReader(rawObjectField(raw(), field)))
+		if _, err := dec.Token(); err != nil {
+			continue
+		}
+		ordered := object{}
+		for dec.More() {
+			name, err := dec.Token()
+			if err != nil {
+				break
+			}
+			var value any
+			if err := dec.Decode(&value); err != nil {
+				break
+			}
+			key := strings.ToLower(strings.Trim(name.(string), jsWhitespace))
+			ordered[key] = value
+		}
+		out = maps.Clone(out)
+		out[field] = ordered
+	}
+	return out
+}
+
+// The server stores each token and serialized app session separately, including legacy scalar fields.
+func mapGithubSecrets(fields object, visit func(string, any) any) object {
+	out := maps.Clone(fields)
+	for _, field := range []string{"tokens", "signIns"} {
+		v, ok := fields[field]
+		if !ok {
+			continue
+		}
+		prefix := githubSecretPrefix(field)
+		if _, literal := v.(string); literal || secretReference(v) {
+			out[field] = visit(prefix, v)
+			continue
+		}
+		m := hostTokens(asObject(v))
+		for _, host := range slices.Sorted(maps.Keys(m)) {
+			val := m[host]
+			if _, literal := val.(string); !literal && !secretReference(val) {
+				delete(m, host)
+				continue
+			}
+			slot := prefix + "-" + base64.RawURLEncoding.EncodeToString([]byte(host))
+			m[host] = visit(slot, val)
+		}
+		out[field] = m
+	}
+	return out
+}
+
+func patchGithubSettings(raw object, patch object) error {
+	for kind := range patch {
+		if kind != "github" {
+			return fmt.Errorf("unsupported source control host: %s", kind)
+		}
+	}
+	fields := asObject(patch["github"])
+	if fields == nil {
+		return nil
+	}
+	current := githubHostSettings(raw)
+	next := maps.Clone(current)
+	if next == nil {
+		next = object{}
+	}
+	maps.Copy(next, fields)
+	if tokens := asObject(fields["tokens"]); len(tokens) > 0 {
+		m := hostTokens(asObject(current["tokens"]))
+		maps.Copy(m, hostTokens(tokens))
+		next["tokens"] = m
+	}
+	hosts := asObject(raw["sourceControlHosts"])
+	if hosts == nil {
+		hosts = object{}
+		raw["sourceControlHosts"] = hosts
+	}
+	hosts["github"] = next
+	return nil
+}
+
+func (s *Server) slotPath(name string) string { return filepath.Join(s.dir, "secrets", name+".bin") }
+
+func (s *Server) slotError(name, op string, err error) error {
+	kind, verb, method, syscall := "SecretStoreReadError", "read", "readFile", "read"
+	switch op {
+	case "write-secret":
+		kind, verb, method, syscall = "SecretStorePersistError", "persist", "writeFile", "open"
+	case "remove-secret", "remove-stale-secret":
+		kind, verb, method, syscall = "SecretStoreRemoveError", "remove", "remove", "unlink"
+	}
+	path := s.slotPath(name)
+	if op == "write-secret" {
+		var pe *os.PathError
+		if errors.As(err, &pe) {
+			path = pe.Path
+		}
+	}
+	cause := namedCause(kind, "Failed to "+verb+" secret "+name+".", clonePathCause(err, method, syscall, path))
+	return &rpcFailure{object{"_tag": "ServerSettingsError", "settingsPath": s.settingsPath(), "operation": op, "providerInstanceId": nil, "environmentVariable": nil, "cause": cause}}
+}
+
+func (s *Server) readSlot(name string) ([]byte, error) {
+	b, e := os.ReadFile(s.slotPath(name))
+	if errors.Is(e, os.ErrNotExist) {
+		return nil, nil
+	}
+	if e != nil {
+		return nil, s.slotError(name, "read-secret", e)
+	}
+	return b, nil
+}
+
+func (s *Server) setSlot(name string, data []byte) error {
+	if data != nil {
+		target := s.slotPath(name)
+		temp := target + "." + uuid.NewString() + ".tmp"
+		f, err := os.OpenFile(temp, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		if err != nil {
+			return err
+		}
+		defer os.Remove(temp)
+		if _, err = f.Write(data); err == nil {
+			err = f.Chmod(0600)
+		}
+		closeErr := f.Close()
+		if err != nil {
+			return err
+		}
+		if closeErr != nil {
+			return closeErr
+		}
+		return os.Rename(temp, target)
+	}
+	e := os.Remove(s.slotPath(name))
+	if errors.Is(e, os.ErrNotExist) {
+		return nil
+	}
+	return e
+}
+
+// A legacy client sees markers for references too. The published configuration contains only
+// markers and references, so a subscriber can safely hold its own immutable snapshot.
+func (s *Server) visibleGithubSettings(fields object) (object, error) {
+	var err error
+	result := mapGithubSecrets(fields, func(slot string, v any) any {
+		t, ok := v.(string)
+		if !ok || t == "" {
+			return v
+		}
+		if t == secretMarker {
+			b, e := s.readSlot(slot)
+			if e != nil {
+				err = e
+			}
+			if len(b) == 0 {
+				return ""
+			}
+		}
+		return secretMarker
+	})
+	return result, err
+}
+
+func (c *socket) clientSettings(settings object) object {
+	hosts := asObject(settings["sourceControlHosts"])
+	fields := asObject(hosts["github"])
+	if c.secretReferences || fields == nil {
+		return settings
+	}
+	out := maps.Clone(settings)
+	out["sourceControlHosts"] = object{"github": mapGithubSecrets(fields, func(_ string, v any) any {
+		if secretReference(v) {
+			return secretMarker
+		}
+		return v
+	})}
+	return out
+}
+
+type githubSlotChange struct {
+	value []byte
+	op    string
+}
+
+// Imports run on load. A failed copy leaves the original slot available for retry.
+func (s *Server) copyLegacyGithubTokens(legacy object) ([]string, error) {
+	var obsolete []string
+	for host, v := range hostTokens(asObject(legacy["tokens"])) {
+		if v != secretMarker {
+			continue
+		}
+		old := "github-token-" + base64.RawURLEncoding.EncodeToString([]byte(host))
+		b, e := s.readSlot(old)
+		if e != nil {
+			return nil, e
+		}
+		if b != nil {
+			name := githubTokenSlot(host)
+			if e = s.setSlot(name, b); e != nil {
+				return nil, s.slotError(name, "write-secret", e)
+			}
+		}
+		obsolete = append(obsolete, old)
+	}
+	return obsolete, nil
+}
+
+func (s *Server) migrateGithubSettings(raw object, write bool, updating bool) error {
+	s.hostFiles.Lock()
+	defer s.hostFiles.Unlock()
+	hosts := asObject(raw["sourceControlHosts"])
+	fields := asObject(hosts["github"])
+	var obsolete []string
+	if legacy := asObject(raw["github"]); legacy != nil {
+		if fields == nil {
+			var err error
+			obsolete, err = s.copyLegacyGithubTokens(legacy)
+			if err != nil {
+				if updating {
+					return err
+				}
+				if write {
+					return s.writeSettings(raw)
+				}
+				return nil
+			}
+			fields = legacy
+		}
+		delete(raw, "github")
+		write = true
+	}
+	canonical := mapGithubSecrets(fields, func(slot string, v any) any {
+		if t, ok := v.(string); ok && t != "" && t != secretMarker && s.setSlot(slot, []byte(t)) == nil {
+			write = true
+			return secretMarker
+		}
+		return v
+	})
+	if !write {
+		return nil
+	}
+	if canonical != nil {
+		if hosts == nil {
+			hosts = object{}
+			raw["sourceControlHosts"] = hosts
+		}
+		hosts["github"] = canonical
+	}
+	if err := s.writeSettings(raw); err != nil {
+		return err
+	}
+	for _, name := range obsolete {
+		_ = s.setSlot(name, nil)
+	}
+	return nil
+}
+
+func (s *Server) persistHostSettings(raw, before object) error {
+	s.hostFiles.Lock()
+	defer s.hostFiles.Unlock()
+	fields := githubHostSettings(raw)
+	replaced := map[string]any{}
+	mapGithubSecrets(before, func(slot string, v any) any { replaced[slot] = v; return v })
+	changes := map[string]githubSlotChange{}
+	canonical := mapGithubSecrets(fields, func(slot string, v any) any {
+		old := replaced[slot]
+		delete(replaced, slot)
+		if v == secretMarker && secretReference(old) {
+			return old
+		}
+		switch t := v.(type) {
+		case string:
+			if t == secretMarker {
+				if prev, ok := old.(string); ok && prev != "" && prev != secretMarker {
+					changes[slot] = githubSlotChange{[]byte(prev), "write-secret"}
+				}
+				return t
+			}
+			if t != "" {
+				changes[slot] = githubSlotChange{[]byte(t), "write-secret"}
+				return secretMarker
+			}
+			changes[slot] = githubSlotChange{nil, "remove-secret"}
+		default:
+			if _, literal := old.(string); literal {
+				changes[slot] = githubSlotChange{nil, "remove-stale-secret"}
+			}
+		}
+		return v
+	})
+	for slot, old := range replaced {
+		if _, ok := old.(string); ok {
+			changes[slot] = githubSlotChange{nil, "remove-stale-secret"}
+		}
+	}
+	if fields != nil {
+		hosts := asObject(raw["sourceControlHosts"])
+		if hosts == nil {
+			hosts = object{}
+			raw["sourceControlHosts"] = hosts
+		}
+		hosts["github"] = canonical
+	}
+	delete(raw, "github")
+	return s.commitHostSettings(raw, changes)
+}
+
+func (s *Server) commitHostSettings(raw object, changes map[string]githubSlotChange) (err error) {
+	type undo struct {
+		name     string
+		previous []byte
+	}
+	var applied []undo
+	defer func() {
+		if err == nil {
+			return
+		}
+		for _, u := range slices.Backward(applied) {
+			if e := s.setSlot(u.name, u.previous); e != nil {
+				err = errors.Join(err, e)
+			}
+		}
+	}()
+	for _, name := range slices.Sorted(maps.Keys(changes)) {
+		change := changes[name]
+		old, e := s.readSlot(name)
+		if e != nil {
+			return e
+		}
+		if old == nil && change.value == nil {
+			continue
+		}
+		if e = s.setSlot(name, change.value); e != nil {
+			return s.slotError(name, change.op, e)
+		}
+		applied = append(applied, undo{name, old})
+	}
+	if _, e := s.visibleGithubSettings(githubHostSettings(raw)); e != nil {
+		return e
+	}
+	if e := s.writeSettings(raw); e != nil {
+		return &rpcFailure{object{"_tag": "ServerSettingsError", "settingsPath": s.settingsPath(), "operation": "write-file", "cause": configWriteCause(e, s.settingsPath())}}
+	}
+	return nil
+}
+
+func hostPatchDefect(patch object) string {
+	v, present := patch["sourceControlHosts"]
+	if !present {
+		return ""
+	}
+	path := settingPath(`["patch"]`, "sourceControlHosts")
+	hosts := asObject(v)
+	if hosts == nil {
+		return "Expected object\n  at " + path
+	}
+	for _, kind := range slices.Sorted(maps.Keys(hosts)) {
+		if asObject(hosts[kind]) == nil {
+			return "Expected object\n  at " + settingPath(path, kind)
+		}
+	}
+	return ""
+}
