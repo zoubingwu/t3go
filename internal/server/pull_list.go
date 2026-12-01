@@ -14,9 +14,16 @@ import (
 )
 
 type pullListingCache struct {
-	pages    pullReadMemoryCache[string, object]
-	viewers  pullReadMemoryCache[string, string]
+	pages         pullReadMemoryCache[string, object]
+	viewerFlights pullReadMemoryCache[string, string]
+	// Successful identities are shared by host across different project selections.
+	viewers  map[string]listViewerIdentity
 	coverage pullReadMemoryCache[string, bool]
+}
+
+type listViewerIdentity struct {
+	login   string
+	expires time.Time
 }
 
 var errListCoverage = errors.New("could not check GitHub search coverage")
@@ -222,23 +229,53 @@ func (s *Server) readPullListGroup(ctx context.Context, q pullListQuery, routes 
 
 var githubListActions = []any{"merge", "ready", "draft", "close", "reopen", "delete-branch", "update-branch", "enable-auto-merge", "disable-auto-merge", "revert", "approve-workflows"}
 
-func (s *Server) listViewer(ctx context.Context, host string) (string, error) {
-	cache := &s.pullRevisions.lists.viewers
-	return cache.get(ctx, host, 32, func() (string, time.Duration, error) {
-		if _, ok := s.github.quota.providerLease(host+"\x00", false); !ok {
-			return "", 0, githubPROperationError("list", "getViewer", pausedGitHub(host))
+func (s *Server) listViewer(ctx context.Context, host string, roots []string) (string, error) {
+	c := &s.pullRevisions.lists
+	flights := &c.viewerFlights
+	flights.mu.Lock()
+	held := c.viewers[host]
+	flights.mu.Unlock()
+	if time.Now().Before(held.expires) {
+		return held.login, nil
+	}
+	if _, ok := s.github.quota.providerLease(host+"\x00", false); !ok {
+		return "", githubPROperationError("list", "getViewer", pausedGitHub(host))
+	}
+	slices.Sort(roots)
+	key := jsJSON([]any{host, roots})
+	return flights.get(ctx, key, 32, func() (string, time.Duration, error) {
+		var err error
+		for range roots {
+			var login string
+			login, err = s.readListViewer(ctx, host)
+			if err == nil {
+				flights.mu.Lock()
+				if c.viewers == nil {
+					c.viewers = make(map[string]listViewerIdentity)
+				}
+				c.viewers[host] = listViewerIdentity{login, time.Now().Add(10 * time.Minute)}
+				flights.mu.Unlock()
+				return login, time.Second, nil
+			}
+			if ctx.Err() != nil {
+				return "", 0, ctx.Err()
+			}
 		}
-		token, f := s.githubToken(ctx, host)
-		if f != nil {
-			return "", 0, githubPROperationError("list", "getViewer", f)
-		}
-		id, err := s.routingIdentityWithToken(ctx, host, token)
-		if e, yes := err.(*rpcFailure); yes {
-			underlying := asObject(asObject(e.value["cause"])["cause"])
-			return "", 0, githubPROperationError("list", "getViewer", &githubFailure{str(underlying, "message"), underlying})
-		}
-		return id.viewer, 10 * time.Minute, err
+		return "", 0, err
 	})
+}
+
+func (s *Server) readListViewer(ctx context.Context, host string) (string, error) {
+	token, f := s.githubToken(ctx, host)
+	if f != nil {
+		return "", githubPROperationError("list", "getViewer", f)
+	}
+	id, err := s.routingIdentityWithToken(ctx, host, token)
+	if e, ok := err.(*rpcFailure); ok {
+		underlying := asObject(asObject(e.value["cause"])["cause"])
+		return "", githubPROperationError("list", "getViewer", &githubFailure{str(underlying, "message"), underlying})
+	}
+	return id.viewer, err
 }
 
 type listHostResults struct {
@@ -273,14 +310,7 @@ func (s *Server) listHosts(ctx context.Context, checkouts, routes []githubProjec
 		err   error
 	}
 	accounts := mapPullReads(ctx, hosts, func(host string) account {
-		var v string
-		var e error
-		for range roots[host] {
-			v, e = s.listViewer(ctx, host)
-			if e == nil || ctx.Err() != nil {
-				break
-			}
-		}
+		v, e := s.listViewer(ctx, host, roots[host])
 		return account{v, e}
 	})
 	providers := []any{}

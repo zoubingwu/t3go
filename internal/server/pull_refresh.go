@@ -35,8 +35,9 @@ func (s *Server) invalidatePulls(ctx context.Context, p object) {
 		}
 	} else if !filesOnly {
 		s.pullRevisions.listing.Add(1)
-		viewers := &s.pullRevisions.lists.viewers
+		viewers := &s.pullRevisions.lists.viewerFlights
 		viewers.mu.Lock()
+		s.pullRevisions.lists.viewers = nil
 		viewers.entries = pullCacheWindow[string, *pullMemoryResult[string]]{}
 		viewers.mu.Unlock()
 		// Listings and file revisions each acquire a new epoch.
