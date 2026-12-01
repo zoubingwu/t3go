@@ -166,9 +166,7 @@ func (q *queuedSubmission) plan(s *Server, tx *sql.Tx, ts string) ([]threadChang
 	if in["notification"] != nil {
 		return nil, q.rejectSend("Notifications must be server- or provider-created queued messages.")
 	}
-	if in["delegatedCompletion"] != nil {
-		return nil, q.rejectSend("Delegated completion delivery must be a server-created queued message.")
-	}
+
 	if cause, detail := q.validateQueuePrompt(s, strings.Trim(rawString(in, "text"), jsWhitespace), arrayField(in, "attachments"), q.model, in); cause != nil {
 		return nil, q.failure(cause, detail)
 	} else if detail != "" {
@@ -359,8 +357,8 @@ func (q queuedSubmission) newRun(rid string, pt object, held bool, ts string) ob
 
 func (q queuedSubmission) message(run object, ts string) object {
 	in := q.input
-	msg := object{"createdBy": "user", "creationSource": in["creationSource"], "id": in["messageId"], "threadId": q.thread, "runId": run["id"], "nodeId": run["rootNodeId"], "role": "user", "text": in["text"], "attachments": in["attachments"], "streaming": false, "createdAt": ts, "updatedAt": ts}
-	for _, key := range []string{"scheduledTaskId", "senderThreadId", "linkedSender", "idleCompaction", "context"} {
+	msg := object{"createdBy": in["createdBy"], "creationSource": in["creationSource"], "id": in["messageId"], "threadId": q.thread, "runId": run["id"], "nodeId": run["rootNodeId"], "role": "user", "text": in["text"], "attachments": in["attachments"], "streaming": false, "createdAt": ts, "updatedAt": ts}
+	for _, key := range []string{"scheduledTaskId", "senderThreadId", "linkedSender", "idleCompaction", "context", "delegatedCompletion"} {
 		if in[key] != nil {
 			msg[key] = in[key]
 		}

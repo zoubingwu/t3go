@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { at, item, runRow, thread } from "./thread-fixture.mjs";
 import { message, set } from "./queue-fixture.mjs";
+import { until } from "./server-fixture.mjs";
 import { childTask } from "./native-stop-fixture.mjs";
 
-export async function checkChildReads(db, call, dispatch) {
+export async function checkChildReads(db, call, dispatch, releaseProvider) {
   const parent = "agent",
     child = "review";
   const get = (table, key, id) =>
@@ -17,6 +18,7 @@ export async function checkChildReads(db, call, dispatch) {
   const parentRun = db
     .prepare("SELECT run_id FROM orchestration_v2_projection_runs WHERE thread_id=?")
     .get(parent).run_id;
+  const providerThreadId = get("runs", "run_id", parentRun).providerThreadId;
   const wake = "wake";
   const read = async (args = {}) => {
     const result = await call("read child", { threadId: child, ...args }, "t3_thread_read");
@@ -148,8 +150,10 @@ export async function checkChildReads(db, call, dispatch) {
     "run.updated",
   ]);
   // The idle credential can read a report, but cannot claim that a run observed it.
-  db.prepare("UPDATE orchestration_v2_projection_runs SET status='completed' WHERE run_id=?").run(
-    parentRun,
+  await releaseProvider();
+  await until(
+    () => get("runs", "run_id", parentRun).status === "completed",
+    "parent turn finished",
   );
   set(db, "runs", "run_id", parentRun, {
     status: "completed",
@@ -212,5 +216,30 @@ export async function checkChildReads(db, call, dispatch) {
     state: "disposed",
     observedByRunId: null,
   });
+  // A real provider binding turns a new reservation into exactly one received prompt.
+  set(db, "runs", "run_id", parentRun, {
+    providerThreadId,
+    delegatedCompletion: { disposition: "open", nextGeneration: 4, delivery: null },
+  });
+  outstanding("resume", 6);
+  await read({ itemId: "resume-answer" });
+  await until(
+    () => get("subagents", "subagent_id", "resume").completionDelivery.state === "delivered",
+    "parent received delegated result",
+  );
+  const sent = db
+    .prepare(`SELECT payload_json FROM orchestration_v2_projection_messages WHERE thread_id=? AND
+    json_extract(payload_json,'$.delegatedCompletion.taskIds[0]')='resume'`)
+    .all(parent);
+  assert.equal(sent.length, 1);
+  const received = JSON.parse(sent[0].payload_json);
+  assert.equal(
+    received.text,
+    "Delegated task resume in child thread review [completed]:\nprevious result",
+  );
+  assert.equal(received.createdBy, "agent");
+  assert.equal(received.creationSource, "server");
+  assert.equal(get("runs", "run_id", received.runId).status, "completed");
+  assert.equal(get("runs", "run_id", parentRun).delegatedCompletion.delivery, null);
   return events();
 }

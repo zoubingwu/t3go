@@ -42,6 +42,9 @@ func (s *Server) acknowledgeTask(ctx context.Context, caller mcpCaller, id strin
 	if _, err = c.commitChanges(tx, d.changes, ts, seq); err != nil {
 		return err
 	}
+	if observer == nil {
+		s.requestTaskWakes()
+	}
 	if len(d.changes) > 0 {
 		s.signalStream("shell", false)
 		s.signalStream("thread/"+caller.thread, false)
@@ -202,7 +205,7 @@ func (s *threadSettlement) reserveTaskDelivery(cohort object, ids []any) (object
 	return cohort, nil
 }
 
-func (s *threadSettlement) acceptTaskDelivery(messageID any, ts string) error {
+func (s *threadSettlement) settleTaskDelivery(messageID any, ts string, terminal bool) error {
 	msg, err := s.deliveryRecord("SELECT payload_json FROM orchestration_v2_projection_messages WHERE thread_id=? AND message_id=?", messageID)
 	if err != nil {
 		return err
@@ -214,8 +217,10 @@ func (s *threadSettlement) acceptTaskDelivery(messageID any, ts string) error {
 	}
 	cohort := asObject(parent["delegatedCompletion"])
 	delivery := asObject(cohort["delivery"])
-	if cohort["disposition"] != "open" || delivery == nil || delivery["messageId"] != messageID || delivery["generation"] != owner["generation"] {
-		s.changes = append(s.changes, threadChange{"thread.metadata-updated", ts, s.thread, object{}, s.thread})
+	if (!terminal && cohort["disposition"] != "open") || delivery == nil || delivery["messageId"] != messageID || delivery["generation"] != owner["generation"] {
+		if !terminal {
+			s.changes = append(s.changes, threadChange{"thread.metadata-updated", ts, s.thread, object{}, s.thread})
+		}
 		return nil
 	}
 	tasks, err := s.read("OrchestrationV2SubagentJson", "SELECT payload_json FROM orchestration_v2_projection_subagents WHERE thread_id=? AND run_id=? ORDER BY coalesce(started_at,''),subagent_id", parent["id"])
@@ -228,7 +233,7 @@ func (s *threadSettlement) acceptTaskDelivery(messageID any, ts string) error {
 	for _, task := range tasks {
 		state := asObject(task["completionDelivery"])["state"]
 		switch {
-		case state == "pending" && task["origin"] == "app_owned" && terminalTaskOutcome(task["status"]) && s.thread["archivedAt"] == nil && s.thread["deletedAt"] == nil && (!live || task["completionWake"] == "always"):
+		case state == "pending" && cohort["disposition"] == "open" && task["origin"] == "app_owned" && terminalTaskOutcome(task["status"]) && s.thread["archivedAt"] == nil && s.thread["deletedAt"] == nil && (terminal || !live || task["completionWake"] == "always"):
 			pending = append(pending, task["id"])
 			state = "claimed"
 		case state == "claimed" && slices.Contains(accepted, task["id"]):
@@ -245,6 +250,10 @@ func (s *threadSettlement) acceptTaskDelivery(messageID any, ts string) error {
 			return err
 		}
 	}
-	s.add("run.updated", ts, parent, changeMeta(parent["id"], nil, parent["providerInstanceId"], nil))
+	var node any
+	if terminal {
+		node = parent["rootNodeId"]
+	}
+	s.add("run.updated", ts, parent, changeMeta(parent["id"], node, parent["providerInstanceId"], nil))
 	return nil
 }

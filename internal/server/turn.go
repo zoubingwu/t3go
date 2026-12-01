@@ -130,6 +130,7 @@ func (t *turn) message(tx *sql.Tx, who, text, id, itemID, created, cmd string, s
 		item["createdBy"] = actor
 		item["creationSource"] = source
 		maps.Copy(item, t.messageOrigin)
+		delete(item, "delegatedCompletion")
 		item["attachments"] = m["attachments"]
 		item["inputIntent"] = "turn_start"
 		if t.messageContext != nil {
@@ -220,6 +221,20 @@ func (s *Server) beginWorkspaceTurn(cmd object, prep *launchWorkspace, claim obj
 		}
 	}
 	if claim == nil && prep == nil {
+		if cmd["delegatedCompletion"] != nil {
+			detail, err := prepareTaskMessage(tx, cmd)
+			if err != nil {
+				return nil, err
+			}
+			if detail != "" {
+				c := sidebarCommand{id: command, thread: id, op: receiptType}
+				seq, err := threadSequence(tx, id)
+				if err != nil {
+					return nil, err
+				}
+				return c.reject(tx, now(), seq, c.dispatchCause(detail), detail)
+			}
+		}
 		result, handled, err := s.enqueueMessage(tx, cmd)
 		if handled || err != nil {
 			if err == nil {
@@ -340,7 +355,7 @@ func (s *Server) recordTurn(tx *sql.Tx, cmd object, prep *launchWorkspace) (*tur
 	rid := uuid.NewString()
 	r := object{"id": rid, "threadId": id, "ordinal": ordinal, "providerInstanceId": "codex", "modelSelection": model, "providerThreadId": thread["activeProviderThreadId"], "userMessageId": mid, "rootNodeId": nil, "activeAttemptId": nil, "status": "starting", "requestedAt": ts, "startedAt": nil, "completedAt": nil, "checkpointId": nil, "contextHandoffId": nil}
 	origin := object{}
-	for _, k := range []string{"creationSource", "scheduledTaskId", "senderThreadId", "linkedSender", "idleCompaction"} {
+	for _, k := range []string{"createdBy", "creationSource", "delegatedCompletion", "scheduledTaskId", "senderThreadId", "linkedSender", "idleCompaction"} {
 		if cmd[k] != nil {
 			origin[k] = cmd[k]
 		}
@@ -374,6 +389,11 @@ func (s *Server) recordTurn(tx *sql.Tx, cmd object, prep *launchWorkspace) (*tur
 			if err = change.project(tx, c); err != nil {
 				return nil, 0, err
 			}
+		}
+	}
+	if cmd["delegatedCompletion"] != nil {
+		if err := stampTaskWork(tx, id, r); err != nil {
+			return nil, 0, err
 		}
 	}
 	if e = t.startExecution(tx, command, prep != nil); e != nil {
@@ -520,8 +540,23 @@ func (t *turn) finish(state string, problem error) error {
 			return e
 		}
 	}
+	delivery := t.messageOrigin["delegatedCompletion"] != nil
+	if delivery {
+		d := threadSettlement{tx: tx, thread: t.thread}
+		if err := d.settleTaskDelivery(t.run["userMessageId"], now(), true); err != nil {
+			return err
+		}
+		for _, change := range d.changes {
+			if err := storeSystemThreadChange(tx, rawString(t.thread, "id"), change); err != nil {
+				return err
+			}
+		}
+	}
 	if e = tx.Commit(); e != nil {
 		return e
+	}
+	if delivery {
+		t.s.requestTaskWakes()
 	}
 	t.s.refreshPullProject(rawString(t.thread, "projectId"))
 	t.s.wakeEffects()

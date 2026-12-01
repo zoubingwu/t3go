@@ -58,6 +58,7 @@ type Server struct {
 	rpcSequence       atomic.Uint64
 	settlement        settlementWorker
 	effectWake        chan struct{}
+	taskWake          chan struct{}
 	codexSession      codexSessionState
 	terminals         *terminalManager
 	approvals         map[string]*approval
@@ -337,6 +338,7 @@ func Serve(ctx context.Context, c Config) error {
 		return e
 	}
 	s := &Server{githubAppClientID: githubClientFlag(), clones: projectClones{actions: make(chan struct{}, 1)}, settlement: settlementWorker{full: make(chan struct{}, 1), targeted: make(chan struct{}, 1), pending: map[string]bool{}, running: map[string]bool{}}, effectWake: make(chan struct{}, 1), captureSlots: make(chan struct{}, 4), terminals: newTerminalManager(dir, c.Version), browseStats: make(chan struct{}, 2), exportSlots: make(chan struct{}, 2), ctx: ctx, runs: map[string]*turn{}, approvals: map[string]*approval{}, Config: c, store: db, dir: dir, started: now(), label: hostLabel(), subs: make(map[*streamSubscription]struct{})}
+	s.taskWake = make(chan struct{}, 1)
 	s.linkedRefreshes.wake = make(chan struct{}, 1)
 	s.linkedRefreshes.changed = make(chan struct{})
 	if e = os.MkdirAll(s.terminals.dir, 0700); e != nil {
@@ -462,6 +464,7 @@ func Serve(ctx context.Context, c Config) error {
 	s.jobs.Go(s.autoPullProjectsAtStartup)
 	s.jobs.Go(s.importLegacyTranscripts)
 	s.jobs.Go(s.drainLocalEffects)
+	s.jobs.Go(s.deliverTaskWakes)
 	s.startSettlement()
 	link, announcement, e := s.startupAccess(origin, channel != nil)
 	if e != nil {
