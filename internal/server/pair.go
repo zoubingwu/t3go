@@ -43,33 +43,44 @@ type pairTarget struct {
 
 func probePairServer(ctx context.Context, origin string) (pairDescriptor, string) {
 	var desc pairDescriptor
-	u, err := url.Parse(origin)
-	if err != nil {
-		return desc, "unreachable"
-	}
-	u.Path, u.RawPath, u.RawQuery, u.Fragment = "/.well-known/t3/environment", "", "", ""
-	req, err := http.NewRequestWithContext(ctx, "GET", u.String(), nil)
-	if err != nil {
-		return desc, "unreachable"
-	}
-	client := http.Client{Timeout: 2500 * time.Millisecond}
-	res, err := client.Do(req)
-	if err != nil {
-		return desc, "unreachable"
-	}
-	defer res.Body.Close()
-	switch res.StatusCode {
-	case 502, 503, 504:
-		return desc, "unreachable"
+	raw, status := readEnvironmentDescriptor(ctx, origin, &http.Client{Timeout: 2500 * time.Millisecond})
+	if status != "" {
+		return desc, status
 	}
 	desc.OrchestrationProtocolVersion = 1
-	if res.StatusCode/100 != 2 || json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&desc) != nil ||
+	if json.Unmarshal(raw, &desc) != nil ||
 		strings.TrimSpace(desc.EnvironmentID) == "" || strings.TrimSpace(desc.Label) == "" || strings.TrimSpace(desc.ServerVersion) == "" ||
 		!slices.Contains([]string{"darwin", "linux", "windows", "unknown"}, desc.Platform.OS) ||
 		!slices.Contains([]string{"arm64", "x64", "other"}, desc.Platform.Arch) || desc.Capabilities == nil {
 		return desc, "occupied"
 	}
 	return desc, "descriptor"
+}
+
+func readEnvironmentDescriptor(ctx context.Context, origin string, client *http.Client) (json.RawMessage, string) {
+	u, err := url.Parse(origin)
+	if err != nil || u.User != nil {
+		return nil, "unreachable"
+	}
+	u.Path, u.RawPath, u.RawQuery, u.Fragment = "/.well-known/t3/environment", "", "", ""
+	req, err := http.NewRequestWithContext(ctx, "GET", u.String(), nil)
+	if err != nil {
+		return nil, "unreachable"
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return nil, "unreachable"
+	}
+	defer res.Body.Close()
+	switch res.StatusCode {
+	case 502, 503, 504:
+		return nil, "unreachable"
+	}
+	var raw json.RawMessage
+	if res.StatusCode/100 != 2 || json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&raw) != nil {
+		return nil, "occupied"
+	}
+	return raw, ""
 }
 
 func worktreeHome(dir string) string {

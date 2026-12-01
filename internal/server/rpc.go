@@ -546,6 +546,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 	var e error
 	scope := "orchestration:read"
 	switch f.Tag {
+	case "peerLinks.list":
+		scope = "access:read"
 	case "workspace.approveLayoutCommands", "terminal.open", "terminal.write", "terminal.resize", "terminal.clear", "terminal.close":
 		scope = "terminal:operate"
 	case "pullRequests.runAction", "pullRequests.submitReview", "pullRequests.update", "pullRequests.comment", "pullRequests.updateComment", "pullRequests.replyToThread", "pullRequests.setThreadResolution", "pullRequests.setReaction", "sourceControl.star", "projectClone.start", "projectClone.cancel", "projectClone.retry", "sourceControl.cloneRepository", "git.preparePullRequestThread", "workspace.addTaskFolderRepository", "vcs.createWorktree", "vcs.removeWorktree", "vcs.pull", "vcs.createRef", "vcs.switchRef", "vcs.init":
@@ -647,6 +649,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		return
 	case "server.getTraceDiagnostics":
 		v = c.trace.diagnostics()
+	case "peerLinks.list", "peerLinks.names":
+		v, e = c.listPeerLinks(ctx, f.Tag == "peerLinks.names")
 	case "server.probe":
 		v = object{"serverTime": now()}
 	case "server.getProviderRuntimeModeLimits":
