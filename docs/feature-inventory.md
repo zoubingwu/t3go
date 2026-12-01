@@ -102,7 +102,7 @@
 | `pullRequests.filterOptions` | 待移植 | 请求 · AuthOrchestrationReadScope | [rpc.ts L1249](https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/packages/contracts/src/rpc.ts#L1249) |
 | `pullRequests.routing` | 部分实现 | 请求 · AuthOrchestrationReadScope | [rpc.ts L1255](https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/packages/contracts/src/rpc.ts#L1255) |
 | `pullRequests.routingIdentity` | 部分实现 | 请求 · AuthOrchestrationReadScope | [rpc.ts L1261](https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/packages/contracts/src/rpc.ts#L1261) |
-| `pullRequests.summary` | 待移植 | 请求 · AuthOrchestrationReadScope | [rpc.ts L1267](https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/packages/contracts/src/rpc.ts#L1267) |
+| `pullRequests.summary` | 部分实现 | 请求 · AuthOrchestrationReadScope | [rpc.ts L1267](https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/packages/contracts/src/rpc.ts#L1267) |
 | `pullRequests.stack` | 部分实现 | 请求 · AuthOrchestrationReadScope | [rpc.ts L1273](https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/packages/contracts/src/rpc.ts#L1273) |
 | `pullRequests.linkedThreads` | 部分实现 | 请求 · AuthOrchestrationReadScope | [rpc.ts L1279](https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/packages/contracts/src/rpc.ts#L1279) |
 | `pullRequests.detail` | 待移植 | 请求 · AuthOrchestrationReadScope | [rpc.ts L1285](https://github.com/pingdotgg/t3code/blob/bc0f04da94f64b5e487c598761a43b4cf06b2ac9/packages/contracts/src/rpc.ts#L1285) |

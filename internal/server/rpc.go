@@ -106,6 +106,7 @@ var rpcPayloadShapes = map[string]string{
 	"orchestration.getFullThreadDiff":     "OrchestrationGetFullThreadDiffInput",
 	"issues.linkedThreads":                "ThreadIssueKey",
 	"pullRequests.stack":                  "PullRequestRef",
+	"pullRequests.summary":                "PullRequestRef",
 	"pullRequests.routing":                "PullRequestRef",
 	"pullRequests.runAction":              "PullRequestActionInput",
 	"pullRequests.submitReview":           "PullRequestSubmitReviewInput",
@@ -430,7 +431,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 				switch f.Tag {
 				case "orchestration.searchThreadStream":
 					topic = "thread-find"
-				case "pullRequests.stack", "pullRequests.reportState", "pullRequests.invalidate", "sourceControl.appAccess", "sourceControl.starred", "sourceControl.star", "sourceControl.signInStart", "sourceControl.signInWait", "sourceControl.signInCancel", "server.discoverSourceControl", "orchestration.getTurnDiff", "orchestration.getFullThreadDiff", "orchestration.searchThread", "orchestration.getOlderSettledThreads", "orchestration.searchThreads", "review.getBranchCommits", "review.getDiffPreview", "review.getDiffFileContents":
+				case "pullRequests.summary", "pullRequests.stack", "pullRequests.reportState", "pullRequests.invalidate", "sourceControl.appAccess", "sourceControl.starred", "sourceControl.star", "sourceControl.signInStart", "sourceControl.signInWait", "sourceControl.signInCancel", "server.discoverSourceControl", "orchestration.getTurnDiff", "orchestration.getFullThreadDiff", "orchestration.searchThread", "orchestration.getOlderSettledThreads", "orchestration.searchThreads", "review.getBranchCommits", "review.getDiffPreview", "review.getDiffFileContents":
 					topic = "unary"
 				case "pullRequests.runAction", "pullRequests.submitReview", "pullRequests.update", "pullRequests.comment", "pullRequests.updateComment", "pullRequests.replyToThread", "pullRequests.setThreadResolution", "pullRequests.setReaction", "pullRequests.routing", "pullRequests.routingIdentity", "projectClone.start", "projectClone.cancel", "projectClone.retry", "sourceControl.cloneRepository", "sourceControl.lookupRepository", "git.preparePullRequestThread", "vcs.switchRef", "vcs.createRef", "git.resolvePullRequest", "projects.createNew", "projects.createFromThread", "workspace.addTaskFolderRepository", "vcs.createWorktree", "vcs.removeWorktree", "vcs.refreshStatus", "vcs.pull":
 					topic = "unary"
@@ -687,6 +688,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		}
 	case "pullRequests.reportState":
 		e = c.reportPullState(ctx, f.Payload)
+	case "pullRequests.summary":
+		v, e = c.pullSummary(ctx, f.Payload)
 	case "pullRequests.stack":
 		v, e = c.pullStack(ctx, f.Payload)
 	case "pullRequests.invalidate":

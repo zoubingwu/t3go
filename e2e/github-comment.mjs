@@ -1,4 +1,5 @@
 // Observe public PR comment requests, including the identity and bearer token at each GitHub call.
+import { summaryReadCases } from "./github-summary-read-cases.mjs";
 import { stackReadCases } from "./github-stack-read-cases.mjs";
 import { threadMergeCases } from "./github-mcp-merge.mjs";
 import { workflowFixture } from "./github-workflow-cases.mjs";
@@ -1192,6 +1193,7 @@ async function exercise(binary, peer) {
         phase = mode = "";
       }
     };
+    await summaryReadCases({ binary, peer, base, env, actions, calls, seen, block: blockStackRead });
     await stackReadCases({ binary, peer, base, repo, env, actions, calls, seen, blockStackRead });
     await threadMergeCases(binary, root, repo, env, actions, calls, seen);
     return seen;

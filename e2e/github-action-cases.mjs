@@ -131,12 +131,14 @@ export function actionFixture() {
       };
     } else if (op === "PullRequestSummary") {
       const merged = state.confirmed === true;
-      data = {
-        _0_repository: {
-          pullRequest: {
-            number: 710,
+      data = {};
+      for (const [key, number] of Object.entries(json.variables)) {
+        if (!key.endsWith("_number")) continue;
+        data[key.replace("number", "repository")] = {
+          pullRequest: state.missing ? null : {
+            number,
             title: "Ship",
-            url: "https://github.com/org/repo/pull/710",
+            url: "https://github.com/org/repo/pull/" + number,
             state: merged ? "MERGED" : "OPEN",
             isDraft: false,
             mergeable: "UNKNOWN",
@@ -154,9 +156,10 @@ export function actionFixture() {
             commits: { nodes: [] },
             stack: null,
             stackEntry: null,
+            ...state.summaryFields,
           },
-        },
-      };
+        };
+      }
     } else if (writes.has(op)) {
       const key = op[0].toLowerCase() + op.slice(1);
       const merged = op === "MergePullRequest";

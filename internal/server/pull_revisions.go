@@ -16,6 +16,7 @@ import (
 
 // Upstream shares these scope revisions with the on-disk PR read cache.
 type pullRevisions struct {
+	summaries  pullSummaryCache
 	init       sync.Once
 	memoryOnly bool
 	slots      chan struct{}
@@ -94,6 +95,7 @@ func (s *Server) invalidatePullScope(scope string) {
 	stripe := &cache.stripes[pullStripe(scope)]
 	stripe.Lock()
 	defer stripe.Unlock()
+	defer cache.summaries.invalidate(scope)
 	cache.mu.Lock()
 	defer cache.mu.Unlock()
 	if cache.disabled {

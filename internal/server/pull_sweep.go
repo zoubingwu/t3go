@@ -269,7 +269,7 @@ func (w *pullSyncSweep) read(g pullSyncGroup, requested, retry bool) error {
 	if invalidated {
 		invalidate()
 	}
-	pr, err := r.cachedSummary(s.ctx, ref)
+	pr, err := r.summary(s.ctx, ref, false)
 	w.markMissing(g, err)
 	if err != nil {
 		return err
