@@ -301,6 +301,23 @@ export async function activityCases({
     seen[key].calls.sort(([a], [b]) => a.localeCompare(b));
     return result;
   };
+  const readWithReviewStarted = async (label, number) => {
+    let result;
+    await block("PullRequestActivity", async (entered, release) => {
+      const before = calls.length;
+      const pending = read(label, number);
+      try {
+        await entered;
+        await until(() => calls.slice(before).some(([op, , query]) =>
+          op === "ReviewThreads" && query.variables.number === number
+        ), "concurrent review lookup");
+      } finally {
+        release();
+        result = await pending;
+      }
+    });
+    return result;
+  };
   try {
     set("rich");
     const rich = await read("rich");
@@ -336,7 +353,9 @@ export async function activityCases({
       "forbidden reviewer",
     ]) {
       set(scenario);
-      const result = await read(scenario, number++);
+      // A failed conversation cancels its sibling. Let both reach the fixture before replying.
+      const run = ["missing", "bad data", "blank comment"].includes(scenario) ? readWithReviewStarted : read;
+      const result = await run(scenario, number++);
       if (scenario === "thread failure") {
         assert.equal(result.value.reviewThreadsTruncated, true);
         assert.equal(result.value.commits.length, 2);
