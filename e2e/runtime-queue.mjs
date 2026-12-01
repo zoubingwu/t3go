@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { withServer, until, connect } from "./server-fixture.mjs";
-import { addRun, message, set } from "./queue-fixture.mjs";
+import { addRun, message, seedActive, set } from "./queue-fixture.mjs";
 import { at, thread, item } from "./thread-fixture.mjs";
 
 const [official, native] = process.argv.slice(2);
@@ -437,8 +437,109 @@ async function run(binary, dir) {
     snapshots.push(s);
   });
   snapshots.push(...(await failedBatch(binary, dir + "-rollback")));
+  snapshots.push(await unreadAfterRestart(binary, dir + "-unread"));
   snapshots.push(await failedStartup(binary, dir + "-startup-failure"));
   return snapshots;
+}
+async function unreadAfterRestart(binary, dir) {
+  await mkdir(dir);
+  await withServer(binary, dir, async () => {});
+  offline(dir, (db) => {
+    db.prepare(
+      "INSERT INTO projection_projects(project_id,title,workspace_root,scripts_json,created_at,updated_at) VALUES('p','Unread',?,'[]',?,?)",
+    ).run(root, at, at);
+    for (const tid of ["stopped", "lost"]) {
+      seedActive(db, tid, "cancelled");
+      const run = "active-" + tid;
+      for (const [i, intent] of ["steer", "promoted_queued_to_steer", "steer"].entries()) {
+        const id = tid + "-" + i;
+        const fields = {
+          createdBy: "user",
+          creationSource: "web",
+          attachments: [],
+          text: 'Check "' + id + '"',
+          messageId: id,
+          inputIntent: intent,
+        };
+        message(db, tid, run, { id, text: fields.text });
+        item(db, tid, "turn-item:message:" + id, 1000001 + i, "user_message", fields, run);
+        db.prepare(
+          "INSERT INTO orchestration_v2_turn_item_positions(thread_id,turn_item_id,ordinal) VALUES(?,?,?)",
+        ).run(tid, "turn-item:message:" + id, 1000001 + i);
+        if (i < 2)
+          db.prepare(
+            "UPDATE orchestration_v2_projection_turn_items SET status='pending',payload_json=json_set(payload_json,'$.status','pending','$.completedAt',NULL) WHERE turn_item_id=?",
+          ).run("turn-item:message:" + id);
+      }
+      if (tid === "stopped")
+        item(
+          db,
+          tid,
+          "stop",
+          1000004,
+          "run_interrupt_request",
+          { message: "Stopped by user" },
+          run,
+        );
+    }
+  });
+  const snapshot = (db) => ({
+    runs: db
+      .prepare(
+        "SELECT run_id,status,json_extract(payload_json,'$.queueHeld') AS held,json_extract(payload_json,'$.queuePosition') AS pos,json_extract(payload_json,'$.userMessageId') AS msg FROM orchestration_v2_projection_runs ORDER BY thread_id,ordinal",
+      )
+      .all(),
+    items: db
+      .prepare(
+        "SELECT turn_item_id,ordinal,status,type,json_extract(payload_json,'$.message') AS text,json_extract(payload_json,'$.inputIntent') AS intent,run_id FROM orchestration_v2_projection_turn_items ORDER BY thread_id,ordinal,turn_item_id",
+      )
+      .all(),
+    events: db
+      .prepare(
+        "SELECT event_type,command_id,json_extract(payload_json,'$.id') AS id,metadata_json FROM orchestration_events ORDER BY sequence",
+      )
+      .all()
+      .map(({ metadata_json, ...e }) => ({ ...e, meta: JSON.parse(metadata_json) })),
+    receipts: db
+      .prepare(
+        "SELECT command_id,status FROM orchestration_command_receipts ORDER BY result_sequence",
+      )
+      .all(),
+  });
+  const observed = await withServer(binary, dir, async (db) => {
+    await until(
+      () =>
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM orchestration_v2_projection_turn_items WHERE type='system_notice' AND thread_id='stopped'",
+          )
+          .get().n === 2,
+      "Stop notices for unread steers",
+    );
+    const result = snapshot(db);
+    assert.deepEqual(
+      result.receipts.map((r) => [r.command_id, r.status]),
+      [
+        ["command:unread-steer:active-lost:lost-0", "accepted"],
+        ["command:unread-steer:active-lost:lost-1", "accepted"],
+      ],
+    );
+    assert.deepEqual(
+      result.runs.filter((r) => r.status === "queued").map((r) => [r.msg, r.held, r.pos]),
+      [
+        ["lost-0", 1, 1],
+        ["lost-1", 1, 2],
+      ],
+    );
+    for (const [i, status] of ["cancelled", "cancelled", "completed"].entries())
+      assert.equal(
+        result.items.find((r) => r.turn_item_id === "turn-item:message:stopped-" + i).status,
+        status,
+      );
+    return result;
+  });
+  await withServer(binary, dir, async (db) => assert.deepEqual(snapshot(db), observed));
+  return observed;
 }
 async function failedBatch(binary, dir) {
   await mkdir(dir);

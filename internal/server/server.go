@@ -429,6 +429,9 @@ func Serve(ctx context.Context, c Config) error {
 		s.terminals.shutdown()
 		s.jobs.Wait()
 	}()
+	if err := s.recoverUnreadSteers(); err != nil {
+		fmt.Fprintln(os.Stderr, "inspect unread steering messages:", err)
+	}
 	if e = s.startLinkedThreadRefreshes(); e != nil {
 		return e
 	}

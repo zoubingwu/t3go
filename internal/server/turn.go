@@ -174,7 +174,7 @@ func (s *Server) beginTurn(cmd object) (object, error) {
 			return nil, err
 		}
 		if !known {
-			if err = s.deliverQueuedTurn(id, queueStart{latestEnded: true}); err != nil {
+			if err = s.advanceAfterRun(id, queueStart{latestEnded: true}); err != nil {
 				return nil, err
 			}
 		}
@@ -446,7 +446,7 @@ func (s *Server) startTurn(t *turn, input string, prep *launchWorkspace) {
 		} else if s.ctx.Err() == nil {
 			lock := s.lockQueue(id)
 			defer lock.Unlock()
-			if nextErr := s.deliverQueuedTurn(id, queueStart{ended: rawString(t.run, "id")}); nextErr != nil {
+			if nextErr := s.advanceAfterRun(id, queueStart{ended: rawString(t.run, "id")}); nextErr != nil {
 				fmt.Fprintln(os.Stderr, "start queued turn:", nextErr)
 			}
 		}

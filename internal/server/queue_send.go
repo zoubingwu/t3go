@@ -14,7 +14,7 @@ type queuedSubmission struct {
 	sidebarCommand
 	input, shell, behind, model       object
 	queued                            []object
-	target                            object
+	source, target                    object
 	targetMessage                     object
 	targetFinished                    bool
 	parked                            string
@@ -66,7 +66,7 @@ func (q *queuedSubmission) load(tx *sql.Tx) (bool, error) {
 	mode := asObject(q.input["dispatchMode"])
 	explicitTarget := mode["type"] == "steer_active" && q.input["deliveryIntent"] == nil
 	var candidate bool
-	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id=?1 AND (status IN ('preparing','starting','running','waiting') OR (status IN ('failed','interrupted') AND json_extract(payload_json,'$.workspacePreparation.type')='worktree' AND json_extract(payload_json,'$.startedAt') IS NULL))) OR EXISTS(SELECT 1 FROM orchestration_v2_effect_outbox WHERE thread_id=?1 AND effect_type='checkpoint.capture' AND status IN ('pending','running'))`, id).Scan(&candidate); err != nil || !candidate && !explicitTarget {
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id=?1 AND (status IN ('preparing','starting','running','waiting') OR (status IN ('failed','interrupted') AND json_extract(payload_json,'$.workspacePreparation.type')='worktree' AND json_extract(payload_json,'$.startedAt') IS NULL))) OR EXISTS(SELECT 1 FROM orchestration_v2_effect_outbox WHERE thread_id=?1 AND effect_type='checkpoint.capture' AND status IN ('pending','running'))`, id).Scan(&candidate); err != nil || !candidate && !explicitTarget && q.input["steerFollowUpOfRunId"] == nil {
 		return false, err
 	}
 	thread, err := threadRow(tx, id)
@@ -106,6 +106,10 @@ func (q *queuedSubmission) load(tx *sql.Tx) (bool, error) {
 		q.behind = last
 		q.missingWorkspace = true
 	}
+	q.source = recordWithField(runs, "id", q.input["steerFollowUpOfRunId"])
+	if q.behind == nil {
+		q.behind = q.source
+	}
 	q.target = q.behind
 	if explicitTarget {
 		q.target = recordWithField(runs, "id", mode["targetRunId"])
@@ -120,7 +124,7 @@ func (q *queuedSubmission) load(tx *sql.Tx) (bool, error) {
 		}
 	}
 	q.targetMessage = msgs[rawString(q.target, "userMessageId")]
-	if q.behind == nil && (!explicitTarget || q.steerNeedsSeparateTurn()) {
+	if q.input["steerFollowUpOfRunId"] == nil && q.behind == nil && (!explicitTarget || q.steerNeedsSeparateTurn()) {
 		return false, nil
 	}
 	q.ordinal++
@@ -130,7 +134,7 @@ func (q *queuedSubmission) load(tx *sql.Tx) (bool, error) {
 		q.model = asObject(thread["modelSelection"])
 		for _, r := range queueDeliveryOrder(slices.Clone(q.queued), msgs) {
 			m := msgs[rawString(r, "userMessageId")]
-			if !followsThreadModel(m) {
+			if (q.source == nil || q.behind["id"] != q.source["id"]) && !followsThreadModel(m) {
 				q.model = asObject(r["modelSelection"])
 			}
 		}
@@ -148,6 +152,17 @@ func (q queuedSubmission) rejectSend(detail string) error {
 
 func (q *queuedSubmission) plan(s *Server, tx *sql.Tx, ts string) ([]threadChange, error) {
 	in := q.input
+	if source := in["steerFollowUpOfRunId"]; source != nil {
+		var current bool
+		err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_messages WHERE thread_id=?1 AND run_id=?2 AND message_id=?3)
+ AND NOT EXISTS(SELECT 1 FROM orchestration_v2_projection_turn_items WHERE thread_id=?1 AND run_id=?2 AND type='run_interrupt_request')`, q.thread, source, in["messageId"]).Scan(&current)
+		if err != nil {
+			return nil, err
+		}
+		if !current || q.source == nil || asObject(in["dispatchMode"])["type"] != "queue_after_active" || q.shell["archivedAt"] != nil || q.shell["deletedAt"] != nil {
+			return []threadChange{{"thread.metadata-updated", ts, q.shell, changeMeta(nil, nil, nil, nil), q.shell}}, nil
+		}
+	}
 	if in["notification"] != nil {
 		return nil, q.rejectSend("Notifications must be server- or provider-created queued messages.")
 	}
@@ -191,7 +206,7 @@ func (q *queuedSubmission) plan(s *Server, tx *sql.Tx, ts string) ([]threadChang
 		}
 	}
 	changes := messageThreadChanges(q.shell, in, ts)
-	held := q.missingWorkspace
+	held := q.missingWorkspace || q.source["status"] == "cancelled"
 	for _, r := range q.queued {
 		if r["queueHeld"] != true {
 			continue

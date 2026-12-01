@@ -343,17 +343,22 @@ func (s *Server) executeSteerEffect(id, thread string, req object) error {
 	if msg["notification"] != nil || msg["delegatedCompletion"] != nil {
 		mode = "queue_after_active"
 	}
-	cmd := object{"type": "message.dispatch", "threadId": thread, "commandId": "command:steer-follow-up:" + id, "messageId": msg["id"], "dispatchMode": object{"type": mode}}
-	for _, key := range strings.Fields("text context attachments createdBy creationSource scheduledTaskId senderThreadId linkedSender delegatedCompletion notification") {
-		if v, ok := msg[key]; ok {
-			cmd[key] = v
-		}
-	}
+	cmd := steerFollowUp(thread, "command:steer-follow-up:"+id, mode, msg)
 	if after, ok := req["steerFollowUpAfterRunOrdinal"]; ok {
 		cmd["steerFollowUpAfterRunOrdinal"] = after
 	}
 	_, err = s.beginTurn(cmd)
 	return err
+}
+
+func steerFollowUp(thread, command, mode string, msg object) object {
+	cmd := object{"type": "message.dispatch", "threadId": thread, "commandId": command, "messageId": msg["id"], "dispatchMode": object{"type": mode}}
+	for _, key := range strings.Fields("text context attachments createdBy creationSource scheduledTaskId senderThreadId linkedSender delegatedCompletion notification") {
+		if v, ok := msg[key]; ok {
+			cmd[key] = v
+		}
+	}
+	return cmd
 }
 
 func (t *turn) deliverParkedSteers() {

@@ -136,7 +136,7 @@ func (s *Server) completeLocalEffects() (time.Duration, error) {
 				if problem == nil || attempt >= 5 {
 					lock := s.lockQueue(thread)
 					defer lock.Unlock()
-					if err := s.deliverQueuedTurn(thread, queueStart{ended: rawString(request, "runId")}); err != nil && s.ctx.Err() == nil {
+					if err := s.advanceAfterRun(thread, queueStart{ended: rawString(request, "runId")}); err != nil && s.ctx.Err() == nil {
 						fmt.Fprintln(os.Stderr, "deliver after checkpoint:", err)
 					}
 				}

@@ -23,6 +23,13 @@ type queueStart struct {
 	user, latestEnded bool
 }
 
+func (s *Server) advanceAfterRun(id string, start queueStart) error {
+	if err := s.reconcileUnreadSteers(id, start.ended); err != nil {
+		return err
+	}
+	return s.deliverQueuedTurn(id, start)
+}
+
 // Claim the next run on the command writer so a concurrent send sees the new owner.
 func (s *Server) deliverQueuedTurn(id string, start queueStart) error {
 	tx, err := s.db.BeginTx(s.ctx, nil)

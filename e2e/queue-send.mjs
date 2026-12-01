@@ -364,6 +364,8 @@ async function liveDelivery(binary, dir, mode) {
     { mode: 0o755 },
   );
   let stopFailure, repeatedBefore, nativeFinished;
+  const unread = mode === "unread";
+  const automatic = unread || mode === "automatic";
   const staleTarget = mode === "stale-target";
   const secondGate = path.join(dir, "release-second");
   const repeated = mode === "interrupt-twice";
@@ -486,6 +488,43 @@ async function liveDelivery(binary, dir, mode) {
               explicitQueue: true,
             }),
           );
+        if (repeated || cut || unread) {
+          await until(
+            () =>
+              db
+                .prepare(
+                  "SELECT 1 FROM orchestration_v2_projection_provider_turns WHERE status='running'",
+                )
+                .get(),
+            "steer target active",
+          );
+          ok(
+            await c.call("orchestration.dispatchCommand", {
+              type: "message.dispatch",
+              threadId: "real",
+              commandId: "unread",
+              messageId: "unread",
+              createdBy: "user",
+              creationSource: "web",
+              text: "Still unread?",
+              attachments: [],
+              dispatchMode: { type: "steer_active", targetRunId: "run:thread:real:ordinal:1" },
+            }),
+          );
+          await until(
+            () =>
+              db
+                .prepare(
+                  "SELECT status FROM orchestration_v2_effect_outbox WHERE command_id='unread'",
+                )
+                .get()?.status === "succeeded",
+            "steer delivered",
+          );
+          // Simulate a provider that marks its accepted input pending until it reads it.
+          db.exec(
+            "UPDATE orchestration_v2_projection_turn_items SET status='pending',payload_json=json_set(payload_json,'$.status','pending','$.completedAt',NULL) WHERE turn_item_id='turn-item:message:unread'",
+          );
+        }
         assert.equal(prompts().length, prestart ? 0 : 1);
         assert.deepEqual(states(db).slice(1), ["queued", "queued"]);
         if (staleTarget) {
@@ -652,6 +691,29 @@ async function liveDelivery(binary, dir, mode) {
           }
           await writeFile(gate, "go");
           await until(() => states(db)[0] === "interrupted", "stopped active run");
+          if (repeated) {
+            const notice = await until(
+              () =>
+                db
+                  .prepare(
+                    "SELECT payload_json FROM orchestration_v2_projection_turn_items WHERE type='system_notice' AND json_extract(payload_json,'$.title')='Steer delivery not confirmed'",
+                  )
+                  .get(),
+              "live Stop marks unread steer",
+            );
+            assert.equal(
+              JSON.parse(notice.payload_json).message,
+              'The agent did not confirm reading your steer before Stop. It may not have been delivered. Resend it if needed: "Still unread?"',
+            );
+            assert.equal(
+              db
+                .prepare(
+                  "SELECT status FROM orchestration_v2_projection_turn_items WHERE turn_item_id='turn-item:message:unread'",
+                )
+                .get().status,
+              "cancelled",
+            );
+          }
           await until(
             () =>
               db
@@ -698,17 +760,17 @@ async function liveDelivery(binary, dir, mode) {
           if (mode === "crash") process.kill(auth.pid, "SIGKILL");
           return;
         }
-        if (mode !== "automatic")
+        if (!automatic)
           db.exec(
             "UPDATE orchestration_v2_projection_runs SET payload_json=json_set(payload_json,'$.queueHeld',json('true')) WHERE status='queued'",
           );
         await writeFile(gate, "go");
         await until(
           () =>
-            states(db).filter((s) => s === "completed").length === (mode === "automatic" ? 3 : 1),
+            states(db).filter((s) => s === "completed").length === (unread ? 4 : automatic ? 3 : 1),
           "first completion",
         );
-        if (mode !== "automatic")
+        if (!automatic)
           await until(
             () =>
               db
@@ -865,13 +927,23 @@ async function liveDelivery(binary, dir, mode) {
               ["cancelled", null],
               ["queued", 1],
               ["queued", 1],
+              ["queued", 1],
             ],
+          );
+          const recovered = db
+            .prepare(
+              "SELECT run_id,json_extract(payload_json,'$.queuePosition') AS pos FROM orchestration_v2_projection_runs WHERE json_extract(payload_json,'$.userMessageId')='unread'",
+            )
+            .all();
+          assert.deepEqual(
+            recovered.map((r) => [r.run_id, r.pos]),
+            [["run:thread:real:ordinal:4", 3]],
           );
           assert.equal(provider[0].status, "cancelled");
           assert.equal(notices.length, 1);
           return { prompts: prompts(), runs, attempts, nodes, provider, notices };
         }
-        if (mode !== "automatic" && !staleTarget) {
+        if (!automatic && !staleTarget) {
           assert.deepEqual(
             db
               .prepare(
@@ -907,7 +979,8 @@ async function liveDelivery(binary, dir, mode) {
         }
         await until(
           () =>
-            states(db).filter((s) => s === "completed").length === (mode === "new-send" ? 4 : 3),
+            states(db).filter((s) => s === "completed").length ===
+            (mode === "new-send" || unread ? 4 : 3),
           "completed queued turns after restart",
         );
         const items = db
@@ -999,6 +1072,7 @@ try {
   for (const k of Object.keys(a)) assert.deepEqual(b[k], a[k], k);
   for (const mode of [
     "automatic",
+    "unread",
     "resume",
     "selected",
     "new-send",
@@ -1047,7 +1121,9 @@ try {
               : ["first", "second", "third"];
     assert.deepEqual(
       live[1].value.prompts,
-      order.map((s) => s + " prompt"),
+      mode === "unread"
+        ? ["first prompt", "second prompt", "third prompt", "Still unread?"]
+        : order.map((s) => s + " prompt"),
     );
   }
   console.log(
