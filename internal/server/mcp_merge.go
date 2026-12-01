@@ -37,7 +37,7 @@ func (s *Server) mcpMerge(ctx context.Context, args object, caller mcpCaller) ob
 		return mcpTextError("This work was started from " + caller.label + " through a linked environment, so it cannot start work here that is not its link's. A link paired with full access is not limited this way.")
 	}
 	if caller.thread != "" {
-		return s.mcpThreadMerge(ctx, args, caller.thread)
+		return s.mcpThreadMerge(ctx, args, caller)
 	}
 	return mcpTextError("Pass threadId: this MCP client is not running inside a T3 thread.")
 }
@@ -117,20 +117,21 @@ func (s *Server) mcpCallingThread(ctx context.Context, id string) (object, error
 	return rows[0], tx.Commit()
 }
 
-func liveMcpThread(thread object) bool {
+func (caller mcpCaller) liveThread(thread object) bool {
 	background := slices.ContainsFunc(arrayField(thread, "pendingBackgroundTasks"), func(v any) bool {
 		t := asObject(v)
-		return t["kind"] == "subagent" && t["providerInstanceId"] == "codex"
+		return t["kind"] == "subagent" && t["providerInstanceId"] == caller.provider
 	})
-	return thread["archivedAt"] == nil && thread["providerInstanceId"] == "codex" && (thread["activeRunId"] != nil || background)
+	return thread["archivedAt"] == nil && thread["providerInstanceId"] == caller.provider && (thread["activeRunId"] != nil || background)
 }
 
-func (s *Server) mcpThreadMerge(ctx context.Context, args object, threadID string) object {
+func (s *Server) mcpThreadMerge(ctx context.Context, args object, caller mcpCaller) object {
+	threadID := caller.thread
 	thread, err := s.mcpCallingThread(ctx, threadID)
 	if err != nil {
 		return mcpTextError("The operation could not be completed.")
 	}
-	if !liveMcpThread(thread) {
+	if !caller.liveThread(thread) {
 		return mcpTextError("The calling provider no longer owns an active thread run.")
 	}
 	if link := asObject(thread["linkOrigin"]); link != nil && link["access"] != "full-access" {

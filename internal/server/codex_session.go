@@ -29,12 +29,13 @@ func storeProviderSession(tx *sql.Tx, thread string, p object, attach bool) erro
 // The runtime generation belongs to the server process. Old bindings can outlive it.
 type codexSessionState struct {
 	mu   sync.Mutex
-	open bool
+	open map[string]bool
 }
 
 func (t *turn) readCodexSession(tx *sql.Tx, ts string) (object, bool, error) {
+	id := codexSessionID(rawString(t.selection, "instanceId"))
 	var raw string
-	err := tx.QueryRow("SELECT payload_json FROM orchestration_v2_projection_provider_sessions WHERE provider_session_id=?", sharedCodexSession).Scan(&raw)
+	err := tx.QueryRow("SELECT payload_json FROM orchestration_v2_projection_provider_sessions WHERE provider_session_id=?", id).Scan(&raw)
 	p := object{}
 	if err == nil {
 		if err = json.Unmarshal([]byte(raw), &p); err != nil {
@@ -43,9 +44,9 @@ func (t *turn) readCodexSession(tx *sql.Tx, ts string) (object, bool, error) {
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return nil, false, err
 	}
-	fresh := !t.s.codexSession.open || len(p) == 0 || !liveSession(p)
+	fresh := !t.s.codexSession.open[id] || len(p) == 0 || !liveSession(p)
 	if fresh {
-		p = object{"id": sharedCodexSession, "driver": "codex", "providerInstanceId": "codex", "status": "ready", "cwd": t.cwd, "model": t.selection["model"], "createdAt": ts, "updatedAt": ts, "lastError": nil, "capabilities": codexCapabilities}
+		p = object{"id": id, "driver": "codex", "providerInstanceId": t.selection["instanceId"], "status": "ready", "cwd": t.cwd, "model": t.selection["model"], "createdAt": ts, "updatedAt": ts, "lastError": nil, "capabilities": codexCapabilities}
 	}
 	if len(arrayField(p, "extensionStatuses")) == 0 {
 		delete(p, "extensionStatuses")
@@ -53,8 +54,8 @@ func (t *turn) readCodexSession(tx *sql.Tx, ts string) (object, bool, error) {
 	return p, fresh, nil
 }
 
-func codexSessionOwners(tx *sql.Tx) ([]string, error) {
-	rows, err := tx.Query("SELECT thread_id FROM orchestration_v2_projection_provider_session_bindings WHERE provider_session_id=? ORDER BY rowid", sharedCodexSession)
+func codexSessionOwners(tx *sql.Tx, id string) ([]string, error) {
+	rows, err := tx.Query("SELECT thread_id FROM orchestration_v2_projection_provider_session_bindings WHERE provider_session_id=? ORDER BY rowid", id)
 	if err != nil {
 		return nil, err
 	}
@@ -99,9 +100,10 @@ func (t *turn) publishCodexSession(stage sessionStage) error {
 		return err
 	}
 	thread := rawString(t.thread, "id")
-	meta := changeMeta(nil, nil, "codex", "codex")
+	id := rawString(p, "id")
+	meta := changeMeta(nil, nil, p["providerInstanceId"], "codex")
 	var bound bool
-	if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_provider_session_bindings WHERE provider_session_id=? AND thread_id=?)", sharedCodexSession, thread).Scan(&bound); err != nil {
+	if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_provider_session_bindings WHERE provider_session_id=? AND thread_id=?)", id, thread).Scan(&bound); err != nil {
 		return err
 	}
 	opening := stage == sessionAttach || stage == sessionResume
@@ -118,7 +120,7 @@ func (t *turn) publishCodexSession(stage sessionStage) error {
 			p["startupPhase"] = "resume"
 		}
 		p["updatedAt"] = ts
-		owners, err = codexSessionOwners(tx)
+		owners, err = codexSessionOwners(tx, id)
 		if err != nil {
 			return err
 		}
@@ -135,7 +137,10 @@ func (t *turn) publishCodexSession(stage sessionStage) error {
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	state.open = true
+	if state.open == nil {
+		state.open = make(map[string]bool)
+	}
+	state.open[id] = true
 	for _, owner := range owners {
 		if owner != thread {
 			t.s.notify("thread/" + owner)

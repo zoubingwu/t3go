@@ -77,7 +77,11 @@ func (s *Server) deliverQueuedTurn(id string, start queueStart) error {
 	}
 	ended := start.latestEnded || (start.ended != "" && start.ended == latest["id"])
 	providerFailed := ended && latest["providerInstanceId"] == instance && failure["class"] != nil && failure["class"] != "validation_error"
-	if ended && pendingWorkspace(thread, latest) || providerFailed || !s.launchProviderEnabled(rawString(thread, "projectId"), instance) {
+	settings, err := readSettingsData(s.settingsPath())
+	if err != nil {
+		return err
+	}
+	if ended && pendingWorkspace(thread, latest) || providerFailed || !projectProviderEnabled(settings, rawString(thread, "projectId"), instance) {
 		for _, r := range queued {
 			r["queueHeld"] = true
 			change := threadChange{"run.updated", ts, r, changeMeta(r["id"], nil, r["providerInstanceId"], nil), nil}
@@ -91,7 +95,7 @@ func (s *Server) deliverQueuedTurn(id string, start queueStart) error {
 		}
 		return err
 	}
-	if model["instanceId"] != "codex" {
+	if configuredProvider(settings, instance).driver != "codex" {
 		return nil
 	}
 	execution, provider, err := queuedExecution(tx, id, next)
@@ -154,6 +158,9 @@ func (s *Server) prepareQueueDelivery(tx *sql.Tx, thread, run, msg, model object
 		}
 		provider = rows[0]
 	}
+	if provider["providerInstanceId"] != model["instanceId"] {
+		return fmt.Errorf("queued run %s requires a provider handoff", rid)
+	}
 	if provider["driver"] != "codex" {
 		return fmt.Errorf("queued run %s requires driver %s", rid, provider["driver"])
 	}
@@ -189,7 +196,7 @@ func (s *Server) prepareQueueDelivery(tx *sql.Tx, thread, run, msg, model object
 		provider["status"] = "not_loaded"
 	}
 	if provider["providerSessionId"] == nil {
-		provider["providerSessionId"] = "provider-session:provider-instance:codex:shared"
+		provider["providerSessionId"] = codexSessionID(rawString(model, "instanceId"))
 	}
 	changes = append(changes, threadChange{"provider-thread.updated", ts, provider, changeMeta(nil, nil, model["instanceId"], nil), nil})
 	item, err := queuedTurnItem(tx, id, run, msg, pID, ts)

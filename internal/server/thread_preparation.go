@@ -65,11 +65,11 @@ func (t *turn) startExecution(tx *sql.Tx, cmd string, workspace bool) error {
 
 	if pt == "" {
 		pt = "provider-thread:provider:codex:native-thread:" + launchIDPart("pending:"+rid)
-		provider := object{"id": pt, "driver": "codex", "providerInstanceId": "codex", "providerSessionId": "provider-session:provider-instance:codex:shared", "appThreadId": id, "ownerNodeId": nil, "nativeThreadRef": nil, "nativeConversationHeadRef": nil, "status": "not_loaded", "firstRunOrdinal": r["ordinal"], "lastRunOrdinal": r["ordinal"], "handoffIds": []any{}, "forkedFrom": nil, "createdAt": ts, "updatedAt": ts}
+		provider := object{"id": pt, "driver": "codex", "providerInstanceId": r["providerInstanceId"], "providerSessionId": codexSessionID(rawString(r, "providerInstanceId")), "appThreadId": id, "ownerNodeId": nil, "nativeThreadRef": nil, "nativeConversationHeadRef": nil, "status": "not_loaded", "firstRunOrdinal": r["ordinal"], "lastRunOrdinal": r["ordinal"], "handoffIds": []any{}, "forkedFrom": nil, "createdAt": ts, "updatedAt": ts}
 		if err := storeProviderThread(tx, provider); err != nil {
 			return err
 		}
-		if _, err := event(tx, id, cmd, "provider-thread.updated", provider); err != nil {
+		if _, err := event(tx, id, cmd, "provider-thread.updated", provider, r["providerInstanceId"]); err != nil {
 			return err
 		}
 	} else if !workspace {
@@ -83,12 +83,12 @@ func (t *turn) startExecution(tx *sql.Tx, cmd string, workspace bool) error {
 		}
 		provider["lastRunOrdinal"], provider["updatedAt"] = r["ordinal"], ts
 		if provider["providerSessionId"] == nil {
-			provider["providerSessionId"] = "provider-session:provider-instance:codex:shared"
+			provider["providerSessionId"] = codexSessionID(rawString(r, "providerInstanceId"))
 		}
 		if _, err := tx.Exec("UPDATE orchestration_v2_projection_provider_threads SET last_run_ordinal=?,updated_at=?,provider_session_id=?,payload_json=? WHERE provider_thread_id=?", r["ordinal"], ts, provider["providerSessionId"], jsonValue(provider), pt); err != nil {
 			return err
 		}
-		if _, err := event(tx, id, cmd, "provider-thread.updated", provider); err != nil {
+		if _, err := event(tx, id, cmd, "provider-thread.updated", provider, r["providerInstanceId"]); err != nil {
 			return err
 		}
 	}
@@ -132,7 +132,7 @@ func (t *turn) openCheckpointScope(tx *sql.Tx, cmd, ts string) error {
 	if err != nil {
 		return err
 	}
-	_, err = event(tx, str(n, "threadId"), cmd, "checkpoint-scope.created", scope)
+	_, err = event(tx, str(n, "threadId"), cmd, "checkpoint-scope.created", scope, t.run["providerInstanceId"])
 	return err
 }
 
@@ -167,7 +167,7 @@ func (p *preparedRun) writeAttempt(tx *sql.Tx, cmd, status string) error {
 	if err != nil {
 		return err
 	}
-	_, err = event(tx, str(n, "threadId"), cmd, kind, a)
+	_, err = event(tx, str(n, "threadId"), cmd, kind, a, a["providerInstanceId"])
 	return err
 }
 
@@ -177,7 +177,7 @@ func (p *preparedRun) writeNode(tx *sql.Tx, cmd string) error {
 	if err != nil {
 		return err
 	}
-	_, err = event(tx, str(n, "threadId"), cmd, "node.updated", n)
+	_, err = event(tx, str(n, "threadId"), cmd, "node.updated", n, p.attempt["providerInstanceId"])
 	return err
 }
 func storeTurnItem(tx *sql.Tx, item object) error {
@@ -185,7 +185,7 @@ func storeTurnItem(tx *sql.Tx, item object) error {
 	return err
 }
 
-func putTurnItem(tx *sql.Tx, cmd string, item object) (int64, error) {
+func putTurnItem(tx *sql.Tx, cmd string, item object, instance any) (int64, error) {
 	if err := positionUpdatedItem(tx, str(item, "threadId"), item); err != nil {
 		return 0, err
 	}
@@ -193,7 +193,7 @@ func putTurnItem(tx *sql.Tx, cmd string, item object) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return event(tx, str(item, "threadId"), cmd, "turn-item.updated", item)
+	return event(tx, str(item, "threadId"), cmd, "turn-item.updated", item, instance)
 }
 
 func (t *turn) recordPreparation(command, stage string, failure error) error {
@@ -233,7 +233,7 @@ func (t *turn) recordPreparation(command, stage string, failure error) error {
 			return err
 		}
 	}
-	seq, err := putTurnItem(tx, cmd, it)
+	seq, err := putTurnItem(tx, cmd, it, t.run["providerInstanceId"])
 	if err != nil {
 		return err
 	}
@@ -251,7 +251,7 @@ func (t *turn) recordPreparation(command, stage string, failure error) error {
 		errorItem["id"] = "turn-item:provider:codex:native-item:" + launchIDPart("workspace-preparation-failure:"+str(t.run, "id"))
 		errorItem["type"], errorItem["startedAt"] = "error", ts
 		errorItem["failure"] = object{"class": "validation_error", "message": it["output"], "code": "workspace_preparation_failed", "retryable": false}
-		if _, err = putTurnItem(tx, cmd, errorItem); err != nil {
+		if _, err = putTurnItem(tx, cmd, errorItem, t.run["providerInstanceId"]); err != nil {
 			return err
 		}
 		seq, err = t.setRun(tx, "failed", cmd)

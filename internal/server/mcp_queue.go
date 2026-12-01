@@ -227,7 +227,7 @@ func (s *Server) mcpQueue(ctx context.Context, args object, caller mcpCaller) ob
 		if err != nil {
 			return mcpQueueError(err)
 		}
-		if write && !liveMcpThread(source) {
+		if write && !caller.liveThread(source) {
 			return mcpToolFailure("parent_not_active", "The calling provider no longer owns an active thread run.")
 		}
 	}

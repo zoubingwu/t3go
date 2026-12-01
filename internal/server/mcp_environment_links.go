@@ -72,7 +72,7 @@ func (s *Server) mcpLinkCaller(ctx context.Context, caller mcpCaller, write bool
 		if err != nil {
 			return nil, queueCaller{}, &mcpRefusal{"orchestration_error", "The operation could not be completed."}
 		}
-		if write && !liveMcpThread(thread) {
+		if write && !caller.liveThread(thread) {
 			return nil, queueCaller{}, &mcpRefusal{"parent_not_active", "The calling provider no longer owns an active thread run."}
 		}
 	}

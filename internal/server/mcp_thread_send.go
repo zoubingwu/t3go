@@ -28,7 +28,7 @@ func (s *Server) mcpThreadSend(ctx context.Context, caller mcpCaller, args objec
 		if err != nil {
 			return mcpQueueError(err)
 		}
-		if !liveMcpThread(parent) {
+		if !caller.liveThread(parent) {
 			return mcpToolFailure("parent_not_active", "The calling provider no longer owns an active thread run.")
 		}
 	} else if !slices.Contains(caller.Scopes, "orchestration:operate") {

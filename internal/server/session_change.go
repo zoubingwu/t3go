@@ -10,13 +10,15 @@ import (
 	"time"
 )
 
-const sharedCodexSession = "provider-session:provider-instance:codex:shared"
+func codexSessionID(instance string) string {
+	return "provider-session:provider-instance:" + launchIDPart(instance) + ":shared"
+}
 
 type liveCodexControl struct {
-	client                 *codex.Client
-	native, turn, provider string
-	work                   map[string]bool
-	ended                  chan struct{}
+	client                            *codex.Client
+	native, turn, provider, sessionID string
+	work                              map[string]bool
+	ended                             chan struct{}
 }
 
 func runningModelTarget(tx *sql.Tx, thread string) (object, object, error) {
@@ -40,7 +42,7 @@ func (s *Server) liveModelTarget(thread string, run, provider object) *liveCodex
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t := s.runs[thread]
-	if t == nil || t.session == nil || t.id != run["id"] || t.session.provider != provider["id"] || provider["providerSessionId"] != sharedCodexSession {
+	if t == nil || t.session == nil || t.id != run["id"] || t.session.provider != provider["id"] || provider["providerSessionId"] != t.session.sessionID {
 		return nil
 	}
 	return t.session
@@ -54,7 +56,7 @@ func (s *Server) detachingBackgroundWork(thread string, changes []threadChange) 
 		return false
 	}
 	for _, change := range changes {
-		if change.payload["providerSessionId"] == sharedCodexSession {
+		if change.payload["providerSessionId"] == t.session.sessionID {
 			return true
 		}
 	}
@@ -87,9 +89,6 @@ func (t *turn) trackCodexWork(f codex.Frame) {
 }
 
 func (s *Server) deliverSessionChange(thread string, req object) error {
-	if req["providerSessionId"] != sharedCodexSession {
-		return nil
-	}
 	s.mu.Lock()
 	t := s.runs[thread]
 	var session *liveCodexControl
@@ -97,7 +96,7 @@ func (s *Server) deliverSessionChange(thread string, req object) error {
 		session = t.session
 	}
 	s.mu.Unlock()
-	if session == nil {
+	if session == nil || session.sessionID != req["providerSessionId"] {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)

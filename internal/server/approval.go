@@ -73,10 +73,10 @@ func (t *turn) approval(ctx context.Context, client *codex.Client, f codex.Frame
 		if e != nil {
 			return e
 		}
-		if _, e = event(tx, thread, command, "runtime-request.updated", req); e != nil {
+		if _, e = event(tx, thread, command, "runtime-request.updated", req, t.run["providerInstanceId"]); e != nil {
 			return e
 		}
-		_, e = putTurnItem(tx, command, item)
+		_, e = putTurnItem(tx, command, item, t.run["providerInstanceId"])
 		return e
 	}
 	save := func(state, cmd string) error {

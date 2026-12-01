@@ -351,7 +351,7 @@ async function persisted(binary, dir) {
   return seen;
 }
 
-async function live(binary, dir) {
+async function live(binary, dir, instance = "codex") {
   const bin = path.join(dir, "bin"),
     log = path.join(dir, "requests"),
     gate = path.join(dir, "release");
@@ -379,6 +379,13 @@ async function live(binary, dir) {
           { name: "CODEX_HOME", value: "~/overridden" },
         ],
       },
+      ...(instance === "codex" ? {} : { [instance]: {
+        driver: "codex", enabled: true, config: { binaryPath: executable, homePath: "~/named" },
+        environment: [
+          { name: "T3GO_INSTANCE", value: instance },
+          { name: "T3CODE_CODEX_LAUNCH_ARGS", value: "--profile 'named profile'" },
+        ],
+      } }),
     },
   }));
   return await withServer(
@@ -401,7 +408,7 @@ async function live(binary, dir) {
             threadId,
             projectId: "p",
             title: "Live",
-            ...model("codex", "fixture"),
+            ...model(threadId === "peer" ? "codex" : instance, "fixture"),
             runtimeMode: "auto",
             interactionMode: "default",
             workspaceStrategy: { type: "root" },
@@ -429,12 +436,14 @@ async function live(binary, dir) {
         );
         assert.deepEqual(session.capabilities, capabilities);
         assert.equal(session.cwd, dir);
+        assert.equal(session.providerInstanceId, instance);
+        assert.equal(session.id, "provider-session:provider-instance:" + instance + ":shared");
         const doCommand = (id, type, extra) =>
           c.call(rpc, { commandId: id, threadId: "real", type, ...extra });
         seen.busy = await doCommand("busy", switchTo, model("claudeAgent"));
         seen.model = await doCommand("live-model", selection, {
           modelSelection: {
-            instanceId: "codex",
+            instanceId: instance,
             model: "next",
             options: [{ id: "fastMode", value: true }],
           },
@@ -456,7 +465,7 @@ async function live(binary, dir) {
         );
         seen.beforeCompletion = db
           .prepare(
-            "SELECT event_type, json_extract(payload_json,'$.status') status FROM orchestration_events WHERE stream_id='real' ORDER BY sequence",
+            "SELECT event_type, json_extract(payload_json,'$.status') status, json_extract(metadata_json,'$.providerInstanceId') instance FROM orchestration_events WHERE stream_id='real' ORDER BY sequence",
           )
           .all();
         await writeFile(gate, "done");
@@ -524,13 +533,16 @@ async function live(binary, dir) {
           .map(JSON.parse);
         const launchProcess = frames.find(([m]) => m === "fixture/launch")?.[1];
         assert.deepEqual(launchProcess, {
-          args: ["app-server", "-c", "thread_unload_delay_secs=0", "--profile", "two words", "-c", "empty="],
-          home: path.join(dir, "instance"),
-          marker: "selected",
+          args: ["app-server", "-c", "thread_unload_delay_secs=0", "--profile", ...(instance === "codex" ? ["two words", "-c", "empty="] : ["named profile"])],
+          home: path.join(dir, instance === "codex" ? "instance" : "named"),
+          marker: instance === "codex" ? "selected" : instance,
           originator: "T3 Code",
           client: { name: "T3 Code", title: "T3 Code", version: "0.1.13" },
         });
         seen.configuredLaunch = true;
+        seen.runOwners = db.prepare(
+          "SELECT thread_id, ordinal, provider_instance_id FROM orchestration_v2_projection_runs ORDER BY thread_id, ordinal",
+        ).all();
         const stops = frames
           .filter(([m]) => m === "turn/interrupt")
           .map(([, p]) => p);
@@ -593,9 +605,13 @@ async function live(binary, dir) {
   );
 }
 
+async function named(binary, dir) {
+  return live(binary, dir, "work-codex");
+}
+
 const binaries = process.argv.slice(2);
 assert.equal(binaries.length, 2);
-for (const workflow of [persisted, live]) {
+for (const workflow of [persisted, live, named]) {
   const results = [];
   for (const binary of binaries) {
     const dir = await realpath(

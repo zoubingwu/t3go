@@ -459,7 +459,7 @@ func (q *queuedSubmission) planDirectSteer(s *Server, tx *sql.Tx, ts string) (bo
 			return true, nil, q.rejectSend("Wait for sign-out to finish before steering the thread.")
 		}
 	}
-	if automatic && (state.stopping || state.turn == nil || target["providerInstanceId"] != "codex") {
+	if automatic && (state.stopping || state.turn == nil || asObject(state.turn["nativeTurnRef"])["driver"] != "codex") {
 		return false, nil, nil
 	}
 	if jsLength(providerCitations(rawString(in, "text"))) > 120000 {

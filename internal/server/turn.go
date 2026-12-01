@@ -35,13 +35,13 @@ type turn struct {
 	messageContext, messageOrigin object
 }
 
-func event(tx *sql.Tx, thread, command, kind string, payload object) (int64, error) {
+func event(tx *sql.Tx, thread, command, kind string, payload object, instance any) (int64, error) {
 	ts := now()
 	key := "event:thread:" + launchIDPart(thread)
 	if command != "" {
 		key += ":command:" + launchIDPart(command)
 	}
-	meta := object{"providerInstanceId": "codex"}
+	meta := object{"providerInstanceId": instance}
 	run, node := payload["runId"], payload["nodeId"]
 	switch kind {
 	case "provider-thread.updated":
@@ -92,7 +92,7 @@ func (t *turn) setRun(tx *sql.Tx, state, cmd string) (int64, error) {
 	if state == "preparing" || state == "starting" && (t.prepared == nil || t.prepared.item == nil) {
 		kind = "run.created"
 	}
-	return event(tx, str(t.thread, "id"), cmd, kind, r)
+	return event(tx, str(t.thread, "id"), cmd, kind, r, r["providerInstanceId"])
 }
 func (t *turn) message(tx *sql.Tx, who, text, id, itemID, created, cmd string, streaming bool) (int64, error) {
 	tid, rid := str(t.thread, "id"), str(t.run, "id")
@@ -122,7 +122,7 @@ func (t *turn) message(tx *sql.Tx, who, text, id, itemID, created, cmd string, s
 	if e != nil {
 		return 0, &projectionWriteError{event: "message.updated", err: e}
 	}
-	if _, e = event(tx, tid, cmd, "message.updated", m); e != nil {
+	if _, e = event(tx, tid, cmd, "message.updated", m, t.run["providerInstanceId"]); e != nil {
 		return 0, e
 	}
 	item := object{"id": itemID, "threadId": tid, "runId": rid, "nodeId": t.run["rootNodeId"], "providerThreadId": t.run["providerThreadId"], "providerTurnId": nil, "nativeItemRef": nil, "parentItemId": nil, "status": "completed", "title": nil, "startedAt": created, "completedAt": ts, "updatedAt": ts, "type": kind, "messageId": id, "text": text}
@@ -149,7 +149,7 @@ func (t *turn) message(tx *sql.Tx, who, text, id, itemID, created, cmd string, s
 	if who == "user" {
 		applyNotificationItem(item, asObject(m["notification"]))
 	}
-	return putTurnItem(tx, cmd, item)
+	return putTurnItem(tx, cmd, item, t.run["providerInstanceId"])
 }
 func (s *Server) beginTurn(cmd object) (object, error) {
 	return s.beginTurnAs(cmd, nil)
@@ -392,14 +392,15 @@ func (s *Server) recordTurn(tx *sql.Tx, cmd object, prep *launchWorkspace) (*tur
 	if choice, ok := cmd["modelSelection"].(map[string]any); ok {
 		model = choice
 	}
-	if str(model, "instanceId") != "codex" || str(model, "model") == "" {
+	instance := rawString(model, "instanceId")
+	if instance == "" || str(model, "model") == "" {
 		return nil, 0, errors.New("unsupported provider instance")
 	}
 	raw, e := readSettingsData(s.settingsPath())
 	if e != nil {
 		return nil, 0, e
 	}
-	if !projectProviderEnabled(raw, rawString(thread, "projectId"), "codex") || configuredProvider(raw, "codex").driver != "codex" {
+	if !projectProviderEnabled(raw, rawString(thread, "projectId"), instance) || configuredProvider(raw, instance).driver != "codex" {
 		return nil, 0, errors.New("unsupported provider instance")
 	}
 	var active, ordinal int
@@ -415,7 +416,7 @@ func (s *Server) recordTurn(tx *sql.Tx, cmd object, prep *launchWorkspace) (*tur
 	}
 	ts := now()
 	rid := uuid.NewString()
-	r := object{"id": rid, "threadId": id, "ordinal": ordinal, "providerInstanceId": "codex", "modelSelection": model, "providerThreadId": thread["activeProviderThreadId"], "userMessageId": mid, "rootNodeId": nil, "activeAttemptId": nil, "status": "starting", "requestedAt": ts, "startedAt": nil, "completedAt": nil, "checkpointId": nil, "contextHandoffId": nil}
+	r := object{"id": rid, "threadId": id, "ordinal": ordinal, "providerInstanceId": instance, "modelSelection": model, "providerThreadId": thread["activeProviderThreadId"], "userMessageId": mid, "rootNodeId": nil, "activeAttemptId": nil, "status": "starting", "requestedAt": ts, "startedAt": nil, "completedAt": nil, "checkpointId": nil, "contextHandoffId": nil}
 	if cmd["freshContext"] == true {
 		r["freshContext"] = true
 		thread["activeProviderThreadId"] = nil
@@ -426,7 +427,7 @@ func (s *Server) recordTurn(tx *sql.Tx, cmd object, prep *launchWorkspace) (*tur
 	t := &turn{messageOrigin: messageOrigin(cmd), messageContext: asObject(cmd["context"]), attachments: arrayField(cmd, "attachments"), s: s, thread: thread, selection: model, run: r, cwd: cwd, messageID: uuid.NewString(), itemID: uuid.NewString()}
 	if native := str(thread, "activeProviderThreadId"); native != "" {
 		var nativeRef sql.NullString
-		if e = tx.QueryRow("SELECT json_extract(payload_json,'$.nativeThreadRef.nativeId') FROM orchestration_v2_projection_provider_threads WHERE thread_id=? AND provider_thread_id=? AND driver='codex'", id, native).Scan(&nativeRef); e != nil {
+		if e = tx.QueryRow("SELECT json_extract(payload_json,'$.nativeThreadRef.nativeId') FROM orchestration_v2_projection_provider_threads WHERE thread_id=? AND provider_thread_id=? AND driver='codex' AND provider_instance_id=?", id, native, instance).Scan(&nativeRef); e != nil {
 			return nil, 0, errors.New("provider thread cannot be resumed")
 		}
 		t.native = nativeRef.String
@@ -464,7 +465,7 @@ func (s *Server) recordTurn(tx *sql.Tx, cmd object, prep *launchWorkspace) (*tur
 	}
 	seq, e := t.message(tx, "user", input, mid, itemID, ts, command, false)
 	if e == nil && prep != nil {
-		seq, e = putTurnItem(tx, command, t.prepared.item)
+		seq, e = putTurnItem(tx, command, t.prepared.item, t.run["providerInstanceId"])
 
 	}
 	if e != nil {
@@ -662,7 +663,7 @@ func (t *turn) bindNative(native string) error {
 	if e = storeProviderThread(tx, p); e != nil {
 		return e
 	}
-	if _, e = event(tx, id, "", "provider-thread.updated", p); e != nil {
+	if _, e = event(tx, id, "", "provider-thread.updated", p, p["providerInstanceId"]); e != nil {
 		return e
 	}
 	cur, e := threadRow(tx, id)
@@ -731,7 +732,7 @@ func (t *turn) execute(ctx context.Context, input string, started func()) error 
 		return e
 	}
 	config, _ := client.Call("config/read", object{"cwd": t.cwd, "includeLayers": false})
-	mcp, releaseMcp := t.s.codexMcpConfig(t.thread, asObject(asObject(config["config"])["mcp_servers"]))
+	mcp, releaseMcp := t.s.codexMcpConfig(t.thread, rawString(t.selection, "instanceId"), asObject(asObject(config["config"])["mcp_servers"]))
 	p["config"] = mcp
 	defer releaseMcp()
 	result, e := client.Call(method, p)
@@ -788,7 +789,7 @@ func (t *turn) executeAttempt(ctx context.Context, client *codex.Client, native 
 		t.s.mu.Lock()
 		t.interrupt = func() error { return client.Interrupt(native, id) }
 		if t.session == nil {
-			t.session = &liveCodexControl{client: client, native: native, turn: id, provider: rawString(t.run, "providerThreadId"), ended: make(chan struct{}), work: make(map[string]bool)}
+			t.session = &liveCodexControl{client: client, native: native, turn: id, provider: rawString(t.run, "providerThreadId"), sessionID: codexSessionID(rawString(t.selection, "instanceId")), ended: make(chan struct{}), work: make(map[string]bool)}
 		}
 		t.s.mu.Unlock()
 		if t.native != "" && t.providerTurn == nil {

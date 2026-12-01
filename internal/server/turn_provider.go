@@ -72,7 +72,7 @@ func (t *turn) finishProviderTurn(tx *sql.Tx, state, ts string) error {
 }
 
 func (t *turn) writeProviderTurn(tx *sql.Tx, p object, ts string) error {
-	return storeSystemThreadChange(tx, rawString(t.thread, "id"), threadChange{"provider-turn.updated", ts, p, changeMeta(t.run["id"], p["nodeId"], "codex", "codex"), nil})
+	return storeSystemThreadChange(tx, rawString(t.thread, "id"), threadChange{"provider-turn.updated", ts, p, changeMeta(t.run["id"], p["nodeId"], t.run["providerInstanceId"], "codex"), nil})
 }
 
 func storeProviderTurn(tx *sql.Tx, thread string, p object) error {

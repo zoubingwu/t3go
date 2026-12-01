@@ -300,7 +300,11 @@ func (s *Server) finishInterrupt(tx *sql.Tx, thread, providerTurn string, timedO
 		if len(items) > 0 {
 			item := items[0]
 			item["updatedAt"], item["unresponsiveAt"] = ts, ts
-			changes = append(changes, threadChange{"turn-item.updated", ts, item, changeMeta(item["runId"], item["nodeId"], "codex", nil), nil})
+			var instance string
+			if err := tx.QueryRow("SELECT provider_instance_id FROM orchestration_v2_projection_runs WHERE thread_id=? AND run_id=?", thread, item["runId"]).Scan(&instance); err != nil {
+				return err
+			}
+			changes = append(changes, threadChange{"turn-item.updated", ts, item, changeMeta(item["runId"], item["nodeId"], instance, nil), nil})
 		}
 	} else {
 		c.control = control
