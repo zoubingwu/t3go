@@ -1,0 +1,163 @@
+// Run with: node e2e/compatibility.mjs /absolute/path/to/t3go
+import assert from 'node:assert/strict';
+import { spawn, execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
+
+import { binaryRelease } from './server-fixture.mjs';
+
+const binary = path.resolve(process.argv[2] ?? './t3go');
+const dir = await mkdtemp(path.join(os.tmpdir(), 't3go-compat-'));
+const cwd = path.join(dir, 'project');
+const commands = path.join(dir, 'bin');
+const workspaceMode=process.argv[3]??'root';
+assert.ok(['root','existing_worktree','worktree','scratch'].includes(workspaceMode));
+let workspaceStrategy={type:'root'};
+await Promise.all([mkdir(cwd), mkdir(commands)]);
+if(['worktree','existing_worktree'].includes(workspaceMode)){
+  const git=(...args)=>execFileSync('git',['-C',cwd,...args],{stdio:'pipe'});
+  git('init','-b','main');git('-c','user.name=Fixture','-c','user.email=t@local','commit','--allow-empty','-m','base');
+  workspaceStrategy={type:'worktree',baseRef:'main',branch:'from-launch'};
+  if(workspaceMode==='existing_worktree'){
+    const checkout=path.join(dir,'existing');
+    git('worktree','add','-b','from-launch',checkout);
+    workspaceStrategy={type:'existing_worktree',worktreePath:checkout,branch:'from-launch'};
+  }
+}
+const collector = http.createServer((_req, res) => { uploads++; res.writeHead(204).end(); });
+let uploads = 0;
+collector.listen(0, '127.0.0.1');
+await once(collector, 'listening');
+const endpoint = 'http://127.0.0.1:' + collector.address().port;
+const env = { ...process.env, PATH: commands + path.delimiter + process.env.PATH,
+  T3CODE_TELEMETRY_ENABLED:'true', T3CODE_TELEMETRY_HOST:endpoint, T3CODE_OTLP_TRACES_URL:endpoint,
+  OTEL_EXPORTER_OTLP_ENDPOINT:endpoint, T3CODE_HOME:dir, T3GO_CWD_LOG:path.join(dir,'provider-cwd.ndjson') };
+const fixture = `#!/usr/bin/env node
+import readline from 'node:readline';
+import {appendFileSync} from 'node:fs';
+if (process.argv[2] === '--version') { console.log('codex-cli 1.0.0'); process.exit(0); }
+const emit = value => console.log(JSON.stringify(value));
+for await (const line of readline.createInterface({input:process.stdin})) {
+  const {id,method,params,result}=JSON.parse(line);
+  if(id==="approval" && !method){
+    if(result?.decision!=="accept")throw Error('incorrect approval response');
+    const p={threadId:'local-native',turnId:'local-turn'};
+    emit({method:'item/agentMessage/delta',params:{...p,itemId:'assistant',delta:'local reply'}});
+    emit({method:'item/completed',params:{...p,item:{id:'assistant',type:'agentMessage',text:'local reply'}}});
+    emit({method:'turn/completed',params:{...p,turn:{id:'local-turn',status:'completed'}}});
+    continue;
+  }
+  if(id===undefined)continue;
+  if(method==='thread/start'||method==='turn/start')appendFileSync(process.env.T3GO_CWD_LOG,JSON.stringify([method,process.cwd(),params.cwd])+'\\n');
+  const results={initialize:{},'account/read':{account:{type:'apiKey'}},'model/list':{data:[{model:'fixture',displayName:'Fixture',isDefault:true}]},'thread/start':{thread:{id:'local-native'}},'thread/resume':{thread:{id:'local-native'}},'turn/start':{turn:{id:'local-turn'}}};
+  if (!Object.hasOwn(results,method)) {emit({id,error:{code:-32601,message:'Unexpected method'}});continue}
+  if(method==='turn/start' && (params.approvalPolicy!=='untrusted'||params.sandboxPolicy?.type!=='readOnly')) throw Error('incorrect permission mode');
+  emit({id,result:results[method]});
+  if(method==='turn/start'){
+    const p={threadId:'local-native',turnId:'local-turn'};
+    emit({id:'approval',method:'item/commandExecution/requestApproval',params:{...p,command:'pwd',reason:'fixture approval'}});
+  }
+}
+`;
+await writeFile(path.join(commands,'codex'),fixture,{mode:0o700});
+let child, socket;
+async function start() {
+  const listener=http.createServer().listen(0,'127.0.0.1');
+  await once(listener,'listening');
+  const port=String(listener.address().port);
+  await new Promise(resolve=>listener.close(resolve));
+  child=spawn(binary,['serve','--port',port,'--base-dir',dir,cwd],{env,stdio:['ignore','pipe','pipe']});
+  let output='';
+  child.stderr.on('data',chunk=>process.stderr.write(chunk));
+  const exit=once(child,'exit').then(([code])=>{throw Error('server exited: '+code)});
+  const ready=(async()=>{for await(const b of child.stdout){output+=b;const match=output.match(/Pairing URL: (\S+)/);if(match)return new URL(match[1]);}throw Error('no pairing URL')})();
+  return Promise.race([exit,ready]);
+}
+async function stop(){if(!child||child.exitCode!==null||child.signalCode!==null)return;const end=once(child,'exit');child.kill('SIGTERM');const [code]=await end;child=null;assert.equal(code,0);}
+try{
+  const url=await start();const base=url.origin;
+  const req=(route,options)=>fetch(base+route,options);
+  assert.equal((await req('/')).status,200);
+  assert.match(await (await req('/projects/example')).text(),/<!doctype html>/i);
+  const descriptor = await (await req('/.well-known/t3/environment')).json();
+  assert.equal(descriptor.serverVersion, '0.1.13');
+  const runtime = JSON.parse(await readFile(path.join(dir, 'userdata', 'server-runtime.json'), 'utf8'));
+  assert.equal(runtime.serverVersion, binaryRelease(binary).version);
+  assert.equal((await req('/ws')).status,426);
+  assert.equal((await req('/api/projects')).status,401);
+  const credential=new URLSearchParams(url.hash.slice(1)).get('token');
+  const login=()=>req('/api/auth/browser-session',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({credential})});
+  const logins=await Promise.all([login(),login()]);
+  assert.deepEqual(logins.map(v=>v.status).sort(),[200,401]);
+  const cookie=logins.find(v=>v.ok).headers.get('set-cookie').split(';')[0];
+  const headers={cookie,'content-type':'application/json','x-t3-orchestration-protocol':'2'};
+  const {ticket}=await(await req('/api/auth/websocket-ticket/rpc',{method:'POST',headers})).json();
+  socket=new WebSocket(base.replace('http:','ws:')+'/ws?orchestrationProtocol=2&wsTicket='+encodeURIComponent(ticket));
+  await once(socket,'open');
+  let seq=0;
+  const calls=new Map();
+  socket.addEventListener('message',e=>{const f=JSON.parse(e.data);if(f._tag==='Exit')calls.get(f.requestId)?.(f.exit)});
+  const rpc=async(tag,payload)=>{const id=++seq;const pending=new Promise(resolve=>calls.set(id,resolve));socket.send(JSON.stringify({_tag:'Request',id,tag,payload,headers:[]}));const result=await pending;calls.delete(id);assert.equal(result._tag,'Success',JSON.stringify(result));return result.value};
+  assert.ok((await rpc('server.probe',{})).serverTime);
+  assert.equal((await rpc('server.getConfig', {})).environment.serverVersion, descriptor.serverVersion);
+  const projectId=randomUUID(), commandId=randomUUID();
+  const add={type:'project.create',commandId,projectId,title:'Example',workspaceRoot:cwd};
+  assert.deepEqual(await rpc('projects.mutate',add),await rpc('projects.mutate',add));
+  assert.equal((await(await req('/api/projects',{headers})).json()).projects.length,1);
+  const threadId=randomUUID();
+  const launchProjectId=workspaceMode==='scratch'?(await rpc('projects.ensureScratch',{})).projectId:projectId;
+  const launch={threadId,commandId:randomUUID(),projectId:launchProjectId,title:'Example conversation',runtimeMode:'approval-required',interactionMode:'default',modelSelection:{instanceId:'codex',model:'fixture'},workspaceStrategy,initialMessage:{messageId:randomUUID(),text:'hello',attachments:[]}};
+  const started=await rpc('orchestration.launchThread',launch);
+  assert.equal(started.threadId,threadId);assert.equal(started.resumed,false);
+  assert.equal((await rpc('orchestration.launchThread',launch)).resumed,true);
+  let projection;
+  for(let i=0;i<100;i++){projection=await rpc('orchestration.getThreadProjection',{threadId});const approval=projection.runtimeRequests.find(a=>a.status==='pending');
+    if(approval){
+      const shell=await(await req('/api/orchestration/shell',{headers})).json();
+      assert.equal(shell.threads.find(t=>t.id===threadId).pendingRuntimeRequest.id,approval.id);
+      await rpc('orchestration.dispatchCommand',{type:'runtime-request.respond',commandId:randomUUID(),requestId:approval.id,threadId,decision:'accept'});
+    }
+    if(projection.runs[0]?.status==='completed')break;await delay(50);}
+  const actualCwd=projection.thread.worktreePath??cwd;
+  if(['worktree','existing_worktree'].includes(workspaceMode)){assert.notEqual(actualCwd,cwd);assert.equal(execFileSync('git',['-C',actualCwd,'branch','--show-current'],{encoding:'utf8'}).trim(),'from-launch');}
+  if(workspaceMode==='scratch'){
+    assert.equal(await realpath(path.dirname(actualCwd)),await realpath(path.join(dir,'scratch')));
+    assert.match(path.basename(actualCwd),/^\d{4}-\d{2}-\d{2}-hello-[a-f0-9]{8}$/);
+  }
+  const callsByDirectory=(await readFile(env.T3GO_CWD_LOG,'utf8')).trim().split('\n').map(line=>JSON.parse(line));
+  assert.deepEqual(callsByDirectory.map(x=>x[0]),['thread/start','turn/start']);
+  for(const [,processDirectory,wireDirectory] of callsByDirectory){
+    assert.equal(await realpath(processDirectory),await realpath(actualCwd));assert.equal(await realpath(wireDirectory),await realpath(actualCwd));
+  }
+  assert.deepEqual(projection.messages.map(m=>m.text),['hello','local reply']);
+  assert.equal(projection.runtimeRequests[0].status,'resolved');assert.equal(projection.runs.length,1);assert.equal(projection.runs[0].status,'completed');
+  const span={name:'compatibility check',spanId:'11'.repeat(8),traceId:'22'.repeat(16),startTimeUnixNano:'1700000000000000000',endTimeUnixNano:'1700000000002000000',attributes:[{key:'url.full',value:{stringValue:'http://localhost/ws?wsTicket=PRIVATE'}}]};
+  const body=JSON.stringify({resourceSpans:[{scopeSpans:[{spans:[span]}]}]});
+  assert.equal((await req('/api/observability/v1/traces',{method:'POST',body,headers})).status,204);
+  const trace=await readFile(path.join(dir,'userdata/logs/server.trace.ndjson'),'utf8');
+  assert.ok(trace.includes('compatibility check'));assert.ok(trace.includes('ws.rpc.projects.mutate'));assert.ok(!trace.includes('PRIVATE'));
+  const diagnostics=await rpc('server.getTraceDiagnostics',{});
+  assert.ok(diagnostics.recordCount>=2);assert.ok(diagnostics.topSpansByCount.some(s=>s.name==='ws.rpc.projects.mutate'));
+  assert.equal(diagnostics.error._tag,'None');
+  const summary=execFileSync(binary,['trace','summary','--base-dir',dir],{encoding:'utf8',env});
+  assert.ok(summary.includes('2ms'));assert.equal(uploads,0);
+  socket.close();await stop();
+  const restart=await start();
+  assert.equal((await (await fetch(restart.origin+'/api/auth/session',{headers})).json()).authenticated,false); // The new port changes the web cookie name.
+  const restartToken=new URLSearchParams(restart.hash.slice(1)).get('token');
+  const renewed=await fetch(restart.origin+'/api/auth/browser-session',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({credential:restartToken})});
+  assert.equal(renewed.status,200);
+  const res=await fetch(restart.origin+'/api/orchestration/threads/'+threadId,{headers:{...headers,cookie:renewed.headers.get('set-cookie').split(';')[0]}});
+  assert.equal(res.status,200);
+  const restored=(await res.json()).projection;
+  assert.deepEqual(restored.messages.map(m=>m.text),['hello','local reply']);
+  assert.equal(restored.runtimeRequests[0].status,'resolved');
+  const retained=execFileSync(binary,['project','rename','--base-dir',dir,projectId,'Retained'],{encoding:'utf8',env});
+  assert.ok(retained.includes('Retained'));assert.equal(uploads,0);
+  console.log(workspaceMode+' passed: SPA, protocol version, authentication, one-use pairing, project replay, Codex stdio approval and streaming fixture, thread persistence, local-only trace and restart.');
+} finally {socket?.close();await stop();collector.close();await rm(dir,{recursive:true,force:true});}

@@ -1,0 +1,599 @@
+// Compare thread configuration, session ownership and live Codex control on released backends.
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import capabilities from "./fixtures/codex-capabilities-0113.json" with { type: "json" };
+import { connect, firstFrame, until, withServer } from "./server-fixture.mjs";
+import { at, thread } from "./thread-fixture.mjs";
+import { seedActive, set } from "./queue-fixture.mjs";
+
+const rpc = "orchestration.dispatchCommand";
+const model = (instanceId, model = "selected") => ({
+  modelSelection: { model, instanceId },
+});
+const interaction = "thread.interaction-mode.set",
+  runtime = "thread.runtime-mode.set",
+  selection = "thread.model-selection.set",
+  switchTo = "provider.switch",
+  detach = "provider-session.detach";
+
+function bind(db, threadId, id, status, canSwitch) {
+  const caps = {
+    ...capabilities,
+    sessions: {
+      ...capabilities.sessions,
+      supportsRuntimeModeSwitchInSession: canSwitch,
+    },
+  };
+  const session = {
+    id,
+    driver: "codex",
+    providerInstanceId: "codex",
+    status,
+    cwd: "/fixture",
+    model: null,
+    capabilities: caps,
+    createdAt: at,
+    updatedAt: at,
+    lastError: null,
+  };
+  db.prepare(
+    "INSERT INTO orchestration_v2_projection_provider_sessions(provider_session_id,thread_id,provider,driver,provider_instance_id,status,updated_at,payload_json) VALUES(?,?,'codex','codex','codex',?,?,?)",
+  ).run(id, threadId, status, at, JSON.stringify(session));
+  db.prepare(
+    "INSERT INTO orchestration_v2_projection_provider_session_bindings VALUES(?,?)",
+  ).run(id, threadId);
+}
+
+async function persisted(binary, dir) {
+  const seen = {};
+  await mkdir(path.join(dir, "userdata"), { recursive: true });
+  await writeFile(
+    path.join(dir, "userdata/settings.json"),
+    JSON.stringify({
+      providerInstances: {
+        same: { driver: "codex", enabled: true },
+        different: {
+          driver: "codex",
+          enabled: true,
+          config: { homePath: "~/separate" },
+        },
+      },
+    }),
+  );
+  await withServer(binary, dir, async (db, http, auth) => {
+    const c = await connect(auth),
+      other = await connect(auth);
+    try {
+      await c.call("projects.mutate", {
+        type: "project.create",
+        projectId: "p",
+        commandId: "p",
+        title: "Modes",
+        workspaceRoot: dir,
+      });
+      for (const id of [
+        "modes",
+        "archived",
+        "deleted",
+        "owner",
+        "sibling",
+        "fault",
+        "same",
+        "different",
+        "corrupt",
+      ])
+        thread(db, id);
+      set(db, "threads", "thread_id", "archived", { archivedAt: at });
+      set(db, "threads", "thread_id", "deleted", { deletedAt: at });
+      db.prepare(
+        "UPDATE orchestration_v2_projection_threads SET archived_at=? WHERE thread_id='archived'",
+      ).run(at);
+      db.prepare(
+        "UPDATE orchestration_v2_projection_threads SET deleted_at=? WHERE thread_id='deleted'",
+      ).run(at);
+      for (const [id, status, canSwitch] of [
+        ["a", "ready", false],
+        ["b", "ready", true],
+        ["c", "stopped", false],
+        ["d", "error", false],
+      ])
+        bind(db, "owner", id, status, canSwitch);
+      db.prepare(
+        "INSERT INTO orchestration_v2_projection_provider_session_bindings VALUES('a','sibling')",
+      ).run();
+      for (const owner of [
+        "same",
+        "different",
+        "deleted",
+        "fault",
+        "corrupt",
+      ]) {
+        bind(db, owner, owner + "1", "ready", false);
+        if (owner === "same" || owner === "different")
+          bind(db, owner, owner + "2", "ready", false);
+      }
+      db.exec(
+        "UPDATE orchestration_v2_projection_provider_sessions SET payload_json=json_remove(payload_json,'$.id') WHERE thread_id='corrupt'",
+      );
+      const normalize = (values) =>
+        JSON.parse(
+          JSON.stringify(values, (_, value) => {
+            if (
+              typeof value === "string" &&
+              value !== at &&
+              /^\d{4}-\d\d-\d\dT/.test(value)
+            )
+              return "clock";
+            if (typeof value === "string" && value.startsWith("event:thread:"))
+              return value.replace(/:[a-f0-9-]{36}$/, ":UUID");
+            return value;
+          }),
+        );
+      const stream = other.stream("orchestration.subscribeThread", {
+        threadId: "owner",
+        requestCompletionMarker: true,
+      });
+      await until(
+        () => stream.list.some((v) => v.kind === "synchronized"),
+        "initial mode snapshot",
+      );
+      const call = async (id, type, threadId, extra) =>
+        (seen[id] = await c.call(rpc, {
+          commandId: id,
+          threadId,
+          type,
+          ...extra,
+        }));
+      await call("interaction", interaction, "modes", {
+        interactionMode: "plan",
+      });
+      await call("runtime", runtime, "modes", {
+        runtimeMode: "approval-required",
+      });
+      await call("select", selection, "modes", model("codex"));
+      await call("switch", switchTo, "modes", model("claudeAgent"));
+      await call("replay-switch", selection, "modes", model("codex"));
+      await call("disabled", selection, "modes", model("cursor"));
+      await call("unknown", switchTo, "modes", model("unregistered"));
+      for (const [id, op, extra] of [
+        ["m", selection, model("codex")],
+        ["r", runtime, { runtimeMode: "auto" }],
+        ["i", interaction, { interactionMode: "plan" }],
+        ["s", switchTo, model("codex")],
+      ]) {
+        await call("archived-" + id, op, "archived", extra);
+        await call("deleted-" + id, op, "deleted", extra);
+      }
+      await call("owned", runtime, "owner", { runtimeMode: "full-access" });
+      await until(
+        () =>
+          stream.list.some(
+            (v) => v.event?.type === "provider-session.detached",
+          ),
+        "live runtime change",
+      );
+      seen.liveEvents = normalize(
+        stream.list.filter((v) => v.kind === "event"),
+      );
+      stream.stop();
+      const replay = other.stream("orchestration.subscribeThread", {
+        threadId: "owner",
+        afterSequence: 0,
+        requestCompletionMarker: true,
+      });
+      await until(
+        () => replay.list.some((v) => v.kind === "synchronized"),
+        "replayed runtime change",
+      );
+      seen.replayedEvents = normalize(replay.list);
+      replay.stop();
+      await call("deleted-detach", detach, "deleted", {
+        providerSessionId: "deleted1",
+        reason: "manual",
+      });
+      await call("foreign", detach, "modes", { providerSessionId: "a" });
+      await call("sibling", detach, "sibling", { providerSessionId: "a" });
+      await call("stopped", detach, "owner", { providerSessionId: "c" });
+      for (const target of ["same", "different"])
+        await call("select-" + target, switchTo, target, model(target));
+      for (const status of [
+        "queued",
+        "starting",
+        "running",
+        "waiting",
+        "preparing",
+      ]) {
+        const id = "with-" + status;
+        seedActive(db, id, status);
+        await call("busy-" + status, switchTo, id, model("claudeAgent"));
+      }
+      for (const [op, extra] of [
+        [runtime, { runtimeMode: "auto" }],
+        [selection, model("codex")],
+        [detach, { providerSessionId: "corrupt1" }],
+      ])
+        await call("corrupt-" + op, op, "corrupt", extra);
+      db.exec(
+        "UPDATE orchestration_v2_projection_provider_sessions SET payload_json=json_set(payload_json,'$.id',provider_session_id) WHERE thread_id='corrupt'",
+      );
+      db.exec(
+        "UPDATE orchestration_v2_projection_runs SET payload_json=json_remove(payload_json,'$.id') WHERE thread_id='with-running'",
+      );
+      await call(
+        "corrupt-running-model",
+        selection,
+        "with-running",
+        model("codex"),
+      );
+      await call(
+        "corrupt-running-switch",
+        switchTo,
+        "with-running",
+        model("claudeAgent"),
+      );
+      db.exec(
+        "UPDATE orchestration_v2_projection_runs SET payload_json=json_set(payload_json,'$.id',run_id) WHERE thread_id='with-running'",
+      );
+      const command = {
+        commandId: "concurrent",
+        threadId: "archived",
+        type: interaction,
+        interactionMode: "default",
+      };
+      seen.concurrent = await Promise.all([
+        c.call(rpc, command),
+        other.call(rpc, command),
+      ]);
+      assert.deepEqual(...seen.concurrent);
+      db.exec(
+        "CREATE TRIGGER deny_mode BEFORE INSERT ON orchestration_v2_effect_outbox BEGIN SELECT RAISE(ABORT,'injected mode failure'); END",
+      );
+      await call("rollback", runtime, "fault", { runtimeMode: "full-access" });
+      seen.rollbackState = db
+        .prepare(
+          "SELECT runtime_mode, (SELECT count(*) FROM orchestration_events WHERE command_id='rollback') events, (SELECT count(*) FROM orchestration_command_receipts WHERE command_id='rollback') receipts FROM orchestration_v2_projection_threads WHERE thread_id='fault'",
+        )
+        .get();
+      db.exec("DROP TRIGGER deny_mode");
+      seen.retry = await c.call(rpc, {
+        commandId: "rollback",
+        threadId: "fault",
+        type: runtime,
+        runtimeMode: "full-access",
+      });
+      seen.missing = await c.call(rpc, {
+        commandId: "missing",
+        threadId: "no-thread",
+        type: interaction,
+        interactionMode: "plan",
+      });
+      seen.repeatMissing = await c.call(rpc, {
+        commandId: "missing",
+        threadId: "no-thread",
+        type: interaction,
+        interactionMode: "plan",
+      });
+      const scopes = db
+        .prepare(
+          "SELECT scopes FROM auth_sessions WHERE revoked_at IS NULL LIMIT 1",
+        )
+        .get().scopes;
+      db.prepare("UPDATE auth_sessions SET scopes=?").run(
+        JSON.stringify(["orchestration:read"]),
+      );
+      try {
+        seen.denied = await firstFrame(auth, rpc, {
+          commandId: "denied",
+          threadId: "owner",
+          type: runtime,
+          runtimeMode: "auto",
+        });
+        assert.equal(seen.denied._tag, "Failure");
+        assert.equal(
+          db
+            .prepare(
+              "SELECT count(*) n FROM orchestration_command_receipts WHERE command_id='denied'",
+            )
+            .get().n,
+          0,
+        );
+      } finally {
+        db.prepare("UPDATE auth_sessions SET scopes=?").run(scopes);
+      }
+      seen.invalid = await c.call(rpc, {
+        type: runtime,
+        threadId: "owner",
+        commandId: "invalid",
+        runtimeMode: "invalid",
+      });
+      seen.events = db
+        .prepare(
+          "SELECT command_id,event_type,metadata_json, json_extract(payload_json,'$.reason') reason, json_extract(payload_json,'$.providerSessionId') session FROM orchestration_events WHERE stream_id!='p' ORDER BY sequence",
+        )
+        .all()
+        .map((r) => ({ ...r, metadata_json: JSON.parse(r.metadata_json) }));
+      seen.bindings = db
+        .prepare(
+          "SELECT * FROM orchestration_v2_projection_provider_session_bindings ORDER BY thread_id,provider_session_id",
+        )
+        .all();
+      assert.equal(seen.owned._tag, "Success");
+      assert.equal(seen.rollback._tag, "Failure");
+      assert.equal(seen.retry._tag, "Success");
+    } finally {
+      c.close();
+      other.close();
+    }
+  });
+  await withServer(binary, dir, async (db, http, auth) => {
+    seen.restart = await firstFrame(auth, rpc, {
+      commandId: "switch",
+      type: switchTo,
+      threadId: "modes",
+      ...model("claudeAgent"),
+    });
+    seen.modes = db
+      .prepare(
+        "SELECT runtime_mode,interaction_mode,provider_instance_id,json_extract(payload_json,'$.modelSelection.model') model FROM orchestration_v2_projection_threads WHERE thread_id='modes'",
+      )
+      .get();
+  });
+  return seen;
+}
+
+async function live(binary, dir) {
+  const bin = path.join(dir, "bin"),
+    log = path.join(dir, "requests"),
+    gate = path.join(dir, "release");
+  await mkdir(bin);
+  await writeFile(
+    path.join(bin, "codex"),
+    "#!" +
+      process.execPath +
+      "\n" +
+      (await readFile(
+        new URL("./fixtures/codex-attachments.mjs", import.meta.url),
+        "utf8",
+      )),
+    { mode: 0o755 },
+  );
+  return await withServer(
+    binary,
+    dir,
+    async (db, http, auth) => {
+      const c = await connect(auth),
+        seen = {};
+      try {
+        await c.call("projects.mutate", {
+          type: "project.create",
+          commandId: "p",
+          projectId: "p",
+          title: "Live",
+          workspaceRoot: dir,
+        });
+        const launch = (commandId, threadId, messageId, text) =>
+          c.call("orchestration.launchThread", {
+            commandId,
+            threadId,
+            projectId: "p",
+            title: "Live",
+            ...model("codex", "fixture"),
+            runtimeMode: "auto",
+            interactionMode: "default",
+            workspaceStrategy: { type: "root" },
+            initialMessage: {
+              messageId,
+              text,
+              attachments: [],
+            },
+          });
+        const launched = await launch("launch", "real", "m1", "first prompt");
+        seen.launch = launched.value.sequence;
+        const active = () =>
+          db
+            .prepare(
+              "SELECT * FROM orchestration_v2_projection_provider_turns WHERE status='running'",
+            )
+            .get();
+        await until(active, "first native turn");
+        const session = JSON.parse(
+          db
+            .prepare(
+              "SELECT payload_json FROM orchestration_v2_projection_provider_sessions",
+            )
+            .get().payload_json,
+        );
+        assert.deepEqual(session.capabilities, capabilities);
+        assert.equal(session.cwd, dir);
+        const doCommand = (id, type, extra) =>
+          c.call(rpc, { commandId: id, threadId: "real", type, ...extra });
+        seen.busy = await doCommand("busy", switchTo, model("claudeAgent"));
+        seen.model = await doCommand("live-model", selection, {
+          modelSelection: {
+            instanceId: "codex",
+            model: "next",
+            options: [{ id: "fastMode", value: true }],
+          },
+        });
+        seen.plan = await doCommand("plan", interaction, {
+          interactionMode: "plan",
+        });
+        seen.runtime = await doCommand("runtime", runtime, {
+          runtimeMode: "approval-required",
+        });
+        await until(
+          () =>
+            db
+              .prepare(
+                "SELECT status FROM orchestration_v2_effect_outbox WHERE effect_type='provider-session.apply-model-selection'",
+              )
+              .get()?.status === "succeeded",
+          "live control",
+        );
+        seen.beforeCompletion = db
+          .prepare(
+            "SELECT event_type, json_extract(payload_json,'$.status') status FROM orchestration_events WHERE stream_id='real' ORDER BY sequence",
+          )
+          .all();
+        await writeFile(gate, "done");
+        await until(
+          () =>
+            db
+              .prepare("SELECT status FROM orchestration_v2_projection_runs")
+              .get()?.status === "completed",
+          "first completion",
+        );
+
+        const send = await doCommand("second", "message.dispatch", {
+          messageId: "m2",
+          text: "second prompt",
+          createdBy: "user",
+          creationSource: "web",
+          attachments: [],
+          dispatchMode: { type: "queue_after_active" },
+        });
+        assert.equal(send._tag, "Success");
+        await until(active, "resumed turn");
+        const peer = await launch("peer-launch", "peer", "m3", "peer prompt");
+        assert.equal(peer._tag, "Success");
+        await until(
+          () =>
+            db
+              .prepare(
+                "SELECT count(*) n FROM orchestration_v2_projection_provider_turns WHERE status='running'",
+              )
+              .get().n === 2,
+          "two active threads",
+        );
+        const activeIds = Object.fromEntries(
+          db
+            .prepare(
+              "SELECT thread_id, json_extract(payload_json,'$.nativeTurnRef.nativeId') id FROM orchestration_v2_projection_provider_turns WHERE status='running'",
+            )
+            .all()
+            .map((r) => [r.thread_id, r.id]),
+        );
+        const nativeId = JSON.parse(
+          db
+            .prepare(
+              "SELECT payload_json FROM orchestration_v2_projection_provider_threads WHERE thread_id='real'",
+            )
+            .get().payload_json,
+        ).nativeThreadRef.nativeId;
+        const detachResult = await doCommand("detach", detach, {
+          providerSessionId: session.id,
+          reason: "finished",
+        });
+        assert.equal(detachResult._tag, "Success");
+        await until(
+          () =>
+            db
+              .prepare(
+                "SELECT status FROM orchestration_v2_effect_outbox WHERE effect_type='provider-session.detach'",
+              )
+              .get()?.status === "succeeded",
+          "detach delivery",
+        );
+        const frames = readFileSync(log, "utf8")
+          .trim()
+          .split("\n")
+          .map(JSON.parse);
+        const stops = frames
+          .filter(([m]) => m === "turn/interrupt")
+          .map(([, p]) => p);
+        assert.deepEqual(stops, [
+          { threadId: nativeId, turnId: activeIds.real },
+        ]);
+        assert.deepEqual(
+          frames
+            .filter(([m]) => m === "thread/unsubscribe")
+            .map(([, p]) => p.threadId),
+          [nativeId],
+        );
+        seen.peerEvents = db
+          .prepare(
+            "SELECT event_type FROM orchestration_events WHERE stream_id='peer' AND event_type LIKE 'provider-session.%' ORDER BY sequence",
+          )
+          .all();
+        seen.requests = frames
+          .filter(([m]) =>
+            [
+              "turn/start",
+              "turn/interrupt",
+              "thread/unsubscribe",
+              "thread/settings/update",
+            ].includes(m),
+          )
+          .map(([method, p]) => ({
+            method,
+            collaboration: p.collaborationMode,
+            tier: p.serviceTier,
+            input: p.input,
+            approval: p.approvalPolicy,
+          }));
+        seen.sessions = db
+          .prepare(
+            "SELECT event_type,substr(event_id,1,length(event_id)-36) prefix,json_extract(payload_json,'$.startupPhase') phase FROM orchestration_events WHERE event_type LIKE 'provider-session.%' AND stream_id='real' ORDER BY sequence",
+          )
+          .all();
+        seen.bindings = db
+          .prepare(
+            "SELECT * FROM orchestration_v2_projection_provider_session_bindings",
+          )
+          .all();
+        assert.deepEqual(
+          seen.bindings.map((r) => r.thread_id),
+          ["peer"],
+        );
+        return seen;
+      } finally {
+        c.close();
+      }
+    },
+    {
+      PATH: bin + path.delimiter + process.env.PATH,
+      T3GO_FIXTURE_NEXT_GATE: gate + ".next",
+      T3GO_FIXTURE_GATE: gate,
+      T3GO_FIXTURE_LOG: log,
+      T3GO_FIXTURE_PARAMS: "1",
+    },
+  );
+}
+
+const binaries = process.argv.slice(2);
+assert.equal(binaries.length, 2);
+for (const workflow of [persisted, live]) {
+  const results = [];
+  for (const binary of binaries) {
+    const dir = await realpath(
+      await mkdtemp(path.join(os.tmpdir(), "t3go-modes-")),
+    );
+    try {
+      results.push(await workflow(binary, dir));
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  }
+  for (const key of Object.keys(results[0]))
+    assert.deepEqual(
+      results[1][key],
+      results[0][key],
+      workflow.name + " " + key,
+    );
+  console.log(
+    workflow.name +
+      " matched " +
+      Object.keys(results[0]).length +
+      " observations",
+  );
+}

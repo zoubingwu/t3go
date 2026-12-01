@@ -1,0 +1,140 @@
+import readline from "node:readline";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
+import { randomUUID } from "node:crypto";
+if (process.argv.includes("--version")) {
+  console.log("codex-cli 0.156.1");
+  process.exit(0);
+}
+if (process.argv.includes("--help")) {
+  console.log("Usage: codex app-server");
+  process.exit(0);
+}
+const log = process.env.T3GO_FIXTURE_LOG,
+  emit = (x) => console.log(JSON.stringify(x));
+const interrupted = new Set();
+const activeTurns = new Map();
+for await (const line of readline.createInterface({ input: process.stdin })) {
+  const { method, id, params } = JSON.parse(line);
+  if (!method) continue;
+  appendFileSync(
+    log,
+    JSON.stringify([method, process.env.T3GO_FIXTURE_PARAMS ? params : method === "turn/start" ? params.input : null]) + "\n",
+  );
+  if (id === undefined) continue;
+  let result = {};
+  const status = { type: "idle" },
+    turn = { id: randomUUID(), items: [], status: "inProgress", error: null };
+  if (method === "initialize")
+    result = {
+      userAgent: "codex/0.156.1",
+      codexHome: process.cwd(),
+      platformFamily: "unix",
+      platformOs: process.platform,
+    };
+  else if (method === "config/read" && process.env.T3GO_FIXTURE_MCP_CONFIG)
+    result = {
+      config: { mcp_servers: JSON.parse(process.env.T3GO_FIXTURE_MCP_CONFIG) },
+      origins: {},
+      layers: null,
+    };
+  else if (method === "thread/start" || method === "thread/resume" || (process.env.T3GO_FIXTURE_HISTORY && ["thread/read", "thread/revert"].includes(method))) {
+    if (process.env.T3GO_FIXTURE_REJECT_THREAD && params.config?.["shell_environment_policy.set.T3CODE_THREAD_ID"] === process.env.T3GO_FIXTURE_REJECT_THREAD) {
+      emit({id,error:{code:-32603,message:"failed provider attach"}});
+      continue;
+    }
+    const openGate = process.env.T3GO_FIXTURE_THREAD_GATE;
+    while (openGate && !existsSync(openGate)) await delay(15);
+    const threadId = params.threadId ?? randomUUID();
+    result = {
+      thread: {
+        id: threadId,
+        sessionId: threadId,
+        projectId: null,
+        forkedFromId: null,
+        preview: "",
+        ephemeral: false,
+        modelProvider: "openai",
+        createdAt: 1782622440,
+        updatedAt: 1782622440,
+        status,
+        ...(process.env.T3GO_FIXTURE_HISTORY ? { historyMode: process.env.T3GO_FIXTURE_LEGACY ? "legacy" : "paginated" } : {}),
+        path: process.cwd() + "/fixture.jsonl",
+        cwd: params.cwd ?? process.cwd(),
+        cliVersion: "0.156.1",
+        source: "vscode",
+        threadSource: null,
+        agentNickname: null,
+        agentRole: null,
+        gitInfo: null,
+        name: null,
+        turns: [],
+      },
+      model: "fixture",
+      modelProvider: "openai",
+      cwd: params.cwd ?? process.cwd(),
+      serviceTier: null,
+      instructionSources: [],
+      approvalPolicy: "on-request",
+      approvalsReviewer: "user",
+      sandbox: {
+        type: "workspaceWrite",
+        writableRoots: [],
+        networkAccess: false,
+      },
+      reasoningEffort: "medium",
+    };
+    if (method === "thread/revert") {
+      const file = process.env.T3GO_FIXTURE_HISTORY;
+      const turns = JSON.parse(readFileSync(file));
+      const index = turns.findIndex(t => t.id === params.beforeTurnId);
+      if (index < 0) throw Error("unknown rewind boundary");
+      writeFileSync(file, JSON.stringify(turns.slice(0, index)));
+    }
+  } else if (method === "thread/turns/list" && process.env.T3GO_FIXTURE_HISTORY) {
+    const turns = JSON.parse(readFileSync(process.env.T3GO_FIXTURE_HISTORY)).reverse();
+    const start = Number(params.cursor || 0);
+    const end = start + Math.min(params.limit, 1);
+    result = {data: turns.slice(start, end), nextCursor: end < turns.length ? String(end) : null, backwardsCursor: null};
+  } else if (method === "turn/start") {
+    if (process.env.T3GO_FIXTURE_HISTORY) {
+      const file = process.env.T3GO_FIXTURE_HISTORY;
+      const turns = existsSync(file) ? JSON.parse(readFileSync(file)) : [];
+      writeFileSync(file, JSON.stringify([...turns, {...turn, status: "completed"}]));
+    }
+    activeTurns.set(turn.id, params.threadId);
+    result = { turn };
+  } else if (method === "turn/interrupt") {
+    if (params.threadId !== activeTurns.get(params.turnId) || process.env.T3GO_FIXTURE_STOP_ERROR) {
+      emit({
+        id,
+        error: {
+          code: -32000,
+          message: process.env.T3GO_FIXTURE_STOP_ERROR || "Unexpected interrupt target",
+        },
+      });
+      continue;
+    }
+    interrupted.add(params.turnId);
+  } else if (method === "account/read")
+    result = { account: { type: "apiKey" }, requiresOpenaiAuth: false };
+  else if (method === "model/list") result = { data: [], nextCursor: null };
+  emit({ id, result });
+  if (method === "turn/start") {
+    const threadId = params.threadId;
+    setTimeout(async () => {
+      emit({ method: "turn/started", params: { threadId, turn } });
+      const second = params.input?.some((item) => item.text === "second prompt" || item.text === "peer prompt");
+      const gate = (second && process.env.T3GO_FIXTURE_NEXT_GATE) || process.env.T3GO_FIXTURE_GATE;
+      while (gate && !existsSync(gate)) await delay(15);
+      activeTurns.delete(turn.id);
+      emit({
+        method: "turn/completed",
+        params: {
+          threadId,
+          turn: { ...turn, status: interrupted.has(turn.id) ? "interrupted" : "completed" },
+        },
+      });
+    }, 60);
+  }
+}

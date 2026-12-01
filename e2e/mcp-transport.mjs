@@ -1,0 +1,403 @@
+// Shared with the OAuth differential so every transport request uses a genuinely issued token.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { binaryRelease, firstFrame } from "./server-fixture.mjs";
+import { mkdir } from "node:fs/promises";
+
+const legacy = "2025-06-18",
+  modern = "2026-07-28";
+let previousSession;
+const ns = "io.modelcontextprotocol/";
+export async function transportChecks({ binary, base, cookie, token, home, db }) {
+  const { version } = binaryRelease(binary);
+  const records = [];
+  const headers = {
+    authorization: "Bearer " + token,
+    accept: "application/json, text/event-stream",
+    "content-type": "application/json",
+  };
+  const rpc = (method, params, id = 1) => ({
+    jsonrpc: "2.0",
+    id,
+    method,
+    params,
+  });
+  let sid;
+  async function call(label, method, msg, extra = {}) {
+    const r = await fetch(base + "/mcp", {
+      method,
+      headers: { ...headers, ...extra },
+      ...(msg === undefined ? {} : { body: typeof msg === "string" ? msg : JSON.stringify(msg) }),
+    });
+    const raw = await r.text(),
+      data = raw ? JSON.parse(raw) : null;
+    const h = {};
+    for (const k of [
+      "allow",
+      "content-type",
+      "content-encoding",
+      "vary",
+      "cache-control",
+      "mcp-protocol-version",
+      "www-authenticate",
+      "access-control-allow-origin",
+    ])
+      if (r.headers.has(k)) h[k] = r.headers.get(k).replaceAll(base, "<base>");
+    if (r.headers.has("mcp-session-id")) {
+      sid = r.headers.get("mcp-session-id");
+      assert.match(sid, /^[a-f\d-]{36}$/);
+      h.session = "<new>";
+    }
+    if (data?.result?.tools) {
+      data.result.tools = data.result.tools.filter((t) =>
+        ["t3_project_read", "t3_project_list", "pull_request_merge"].includes(t.name),
+      );
+      assert.equal(data.result.tools.length, 3);
+    }
+    for (const info of [data?.result?.serverInfo, data?.result?._meta?.[ns + "serverInfo"]]) {
+      if (info) {
+        assert.equal(info.version, version, label);
+        info.version = "<server version>";
+      }
+    }
+    records.push([label, r.status, h, data]);
+    return data;
+  }
+  for (const method of ["GET", "POST", "DELETE", "OPTIONS", "HEAD", "PATCH"]) {
+    await call("no credential " + method, method, undefined, {
+      authorization: "",
+      cookie,
+    });
+    await call("browser " + method, method, undefined, {
+      origin: "http://localhost",
+    });
+    await call("verb " + method, method);
+  }
+  for (const auth of ["Basic Zm9v", "Bearer opaque", "Bearer malformed.signed"])
+    await call(auth, "GET", undefined, { authorization: auth });
+  for (const v of [
+    "",
+    "approval-required/plan",
+    "full-access/default",
+    "full-access /default",
+    "other/default",
+  ])
+    await call("mode " + v, "GET", undefined, { "t3-mode-limit": v });
+  for (const [key, values] of [
+    [
+      "accept",
+      [
+        "application/json",
+        "*/*",
+        "application/json;q=0,text/event-stream",
+        "APPLICATION/JSON;q=0.2,text/event-stream",
+      ],
+    ],
+    ["content-type", ["text/plain", "application/json;q=0", "APPLICATION/JSON; charset=utf-8"]],
+  ])
+    for (const value of values) await call(key + value, "POST", "{", { [key]: value });
+  for (const msg of [
+    "",
+    null,
+    {},
+    [],
+    [rpc("ping")],
+    { jsonrpc: "2.0", method: "ping", id: null },
+    rpc("ping"),
+    rpc("initialize", {}),
+  ])
+    await call("invalid " + JSON.stringify(msg), "POST", msg);
+  await call("unknown session", "POST", rpc("ping"), {
+    "mcp-session-id": "expired",
+  });
+  await call("unsupported version", "POST", rpc("ping"), {
+    "mcp-protocol-version": "unreleased",
+  });
+  const init = (version) =>
+    rpc("initialize", {
+      protocolVersion: version,
+      capabilities: {},
+      clientInfo: { name: "test", version: "1" },
+    });
+  for (const fields of [
+    {
+      clientInfo: {
+        name: "demo",
+        version: "1",
+        icons: [{ src: "icon", sizes: [32] }],
+      },
+    },
+    {
+      clientInfo: {
+        name: "demo",
+        version: "1",
+        icons: [{ src: "icon", sizes: ["32x32"], theme: "light" }],
+      },
+    },
+    { capabilities: { roots: { listChanged: 3 } } },
+    { capabilities: { experimental: { agent: {} } } },
+    { capabilities: { extensions: { "my.vendor/feature": true } } },
+    { capabilities: { extensions: { invalid: true } } },
+    { capabilities: { sampling: { tools: null } } },
+    { capabilities: { elicitation: { form: [] } } },
+    { _meta: { progressToken: {} } },
+    { _meta: { progressToken: "run" } },
+  ]) {
+    const msg = init(legacy);
+    Object.assign(msg.params, fields);
+    await call("initialize parameters " + JSON.stringify(fields), "POST", msg);
+  }
+  for (const version of [modern, "unreleased", legacy])
+    await call("initialize " + version, "POST", init(version));
+  if (previousSession) {
+    const r = await fetch(base + "/mcp", {
+      method: "POST",
+      headers: { ...headers, "mcp-session-id": previousSession },
+      body: JSON.stringify(rpc("ping")),
+    });
+    assert.equal(r.status, 404, "an initialized transport session ends on restart");
+  }
+  previousSession = sid;
+  await call("second transport session", "POST", init(legacy));
+  const session = { "mcp-session-id": sid };
+  await call("double init", "POST", init(legacy), session);
+  for (const method of [
+    "ping",
+    "unknown",
+    "resources/list",
+    "resources/templates/list",
+    "prompts/list",
+    "tools/list",
+  ])
+    await call("legacy " + method, "POST", rpc(method, {}, "str"), session);
+  for (const coding of ["br", "deflate", "gzip", "identity"]) {
+    await call("tool catalogue " + coding, "POST", rpc("tools/list", {}), {
+      ...session,
+      "accept-encoding": coding,
+    });
+    assert.equal(records.at(-1)[2]["content-encoding"], coding === "identity" ? undefined : coding);
+  }
+  await call(
+    "initialized",
+    "POST",
+    { jsonrpc: "2.0", method: "notifications/initialized" },
+    session,
+  );
+  await call("response", "POST", { jsonrpc: "2.0", id: 13, result: {} }, session);
+  async function modernCall(method, params = {}, h = {}) {
+    return await call(
+      "stateless " + method + JSON.stringify([params, h]),
+      "POST",
+      rpc(method, {
+        _meta: {
+          [ns + "protocolVersion"]: modern,
+          [ns + "clientCapabilities"]: {},
+        },
+        ...params,
+      }),
+      { "mcp-protocol-version": modern, "mcp-method": method, ...h },
+    );
+  }
+  for (const method of ["server/discover", "ping", "resources/list", "prompts/list", "tools/list"])
+    await modernCall(method);
+  await modernCall("server/discover", { _meta: {} });
+  await modernCall("server/discover", {
+    _meta: { [ns + "protocolVersion"]: modern },
+  });
+  await modernCall("server/discover", {}, { "mcp-method": "tools/list" });
+  await call(
+    "unused notification",
+    "POST",
+    { jsonrpc: "2.0", method: "notifications/roots/list_changed" },
+    {
+      "mcp-protocol-version": modern,
+      "mcp-method": "notifications/roots/list_changed",
+    },
+  );
+  await call(
+    "unused notification before media checks",
+    "POST",
+    { jsonrpc: "2.0", method: "notifications/roots/list_changed" },
+    {
+      "mcp-protocol-version": modern,
+      "mcp-method": "notifications/roots/list_changed",
+      accept: "text/plain",
+      "content-type": "text/plain",
+    },
+  );
+  const project = (name, args = {}) =>
+    call(
+      name + JSON.stringify(args),
+      "POST",
+      rpc("tools/call", { name, arguments: args }),
+      session,
+    );
+  for (const args of [
+    {},
+    { number: -1 },
+    { repository: 7 },
+    { expectedHeadSha: null },
+    { expectedHeadSha: " " },
+    { expectedHeadSha: "abc", method: "unknown" },
+    { expectedHeadSha: "abc", method: false },
+    { expectedHeadSha: "abc", stack: "yes" },
+    { expectedHeadSha: "abc", auto: 43 },
+    { expectedHeadSha: "abc", auto: null, repository: null },
+    { number: 0, wrong: true },
+    { z: null, a: 2, b: false },
+    { expectedHeadSha: "abc", threadId: "other" },
+    { expectedHeadSha: "abc", environmentId: "other" },
+  ]) {
+    await project("pull_request_merge", args);
+    await modernCall(
+      "tools/call",
+      { name: "pull_request_merge", arguments: args },
+      { "mcp-name": "pull_request_merge" },
+    );
+  }
+  await project("absent");
+  for (const args of [
+    { cursor: -1 },
+    { limit: 0 },
+    { limit: 1.3 },
+    { limit: "2" },
+    { unknown: true },
+    { z: 1, a: 2, c: 3, d: 4, e: 5, f: 6 },
+    { ["a".repeat(63) + "🙂🙃"]: false },
+    { environmentId: " " },
+    { environmentId: "other" },
+  ])
+    await project("t3_project_list", args);
+  await project("t3_project_read", {});
+  await project("t3_project_read", { projectId: "missing" });
+  const root = home + "/mcp-projects";
+  await mkdir(root, { recursive: true });
+  const fixtureIDs = ["mcp-a", "mcp-b", "mcp-c"];
+  const remove = () =>
+    db
+      .prepare("DELETE FROM projection_projects WHERE project_id IN ('mcp-a','mcp-b','mcp-c')")
+      .run();
+  remove();
+  try {
+    for (const id of fixtureIDs) {
+      const path = root + "/" + id;
+      await mkdir(path, { recursive: true });
+      execFileSync("git", ["init", "-q", path]);
+      execFileSync("git", [
+        "-C",
+        path,
+        "config",
+        "remote.origin.url",
+        "https://github.com/example/" + id + ".git",
+      ]);
+      db.prepare(
+        "INSERT INTO projection_projects(project_id,title,workspace_root,created_at,updated_at,scripts_json) VALUES (?,?,?,'2025-01-01T00:00:00.000Z','2025-01-01T00:00:00.000Z','[]')",
+      ).run(id, id, path);
+    }
+    db.prepare("UPDATE projection_projects SET project_icon_json=? WHERE project_id='mcp-a'").run(
+      JSON.stringify({ kind: "emoji", emoji: "🍊" }),
+    );
+    const first = await project("t3_project_list", { limit: 1 });
+    assert.equal(first.result.structuredContent.nextCursor, 1);
+    assert(first.result.structuredContent.projects[0].repositoryIdentity);
+    await project("t3_project_read", { projectId: "mcp-a" });
+    const saved = {
+      id: "serve",
+      name: "Serve",
+      command: "echo ok",
+      icon: "play",
+      runOnWorktreeCreate: false,
+    };
+    const patch = async (overrides) => {
+      const r = await firstFrame({ base, cookie }, "server.updateSettings", {
+        patch: { projectSettingsOverrides: { "mcp-a": overrides } },
+      });
+      assert.equal(r._tag, "Success", JSON.stringify(r));
+    };
+    await patch({
+      defaultProjectScripts: [saved],
+      defaultModelSelection: { instanceId: "codex", model: "gpt-5" },
+    });
+    const configured = await project("t3_project_read", {
+      projectId: " mcp-a ",
+    });
+    assert.deepEqual(configured.result.structuredContent.scripts, [saved]);
+    assert.equal(configured.result.structuredContent.defaultModelSelection.model, "gpt-5");
+    db.prepare("UPDATE projection_projects SET project_icon_json=? WHERE project_id='mcp-a'").run(
+      JSON.stringify({
+        kind: "lucide",
+        name: "box",
+        color: "red",
+        monogramText: "T",
+      }),
+    );
+    await patch({
+      providerInstances: { codex: { enabled: false } },
+      defaultModelSelection: { instanceId: "codex", model: "gpt-5" },
+    });
+    const disabled = await project("t3_project_read", { projectId: "mcp-a" });
+    assert.equal(disabled.result.structuredContent.defaultModelSelection, null);
+    assert.equal(disabled.result.structuredContent.projectIcon.kind, "monogram");
+    await patch(null);
+    db.prepare(
+      "UPDATE projection_projects SET deleted_at=updated_at WHERE project_id='mcp-a'",
+    ).run();
+    await project("t3_project_read", { projectId: "mcp-a" });
+    const shifted = await project("t3_project_list", { cursor: 1, limit: 1 });
+    assert.deepEqual(
+      shifted.result.structuredContent.projects.map((p) => p.id),
+      ["mcp-c"],
+    );
+    for (const args of [{ limit: 400 }, { cursor: 600 }, { limit: null }])
+      await project("t3_project_list", args);
+    await modernCall(
+      "tools/call",
+      { name: "t3_project_list", arguments: { limit: 1 } },
+      { "mcp-name": "t3_project_list" },
+    );
+    await modernCall("tools/call", { name: "t3_project_list" });
+  } finally {
+    remove();
+  }
+  const endings = await Promise.all(
+    Array.from({ length: 4 }, () =>
+      fetch(base + "/mcp", {
+        method: "DELETE",
+        headers: { ...headers, ...session },
+      }).then((r) => r.status),
+    ),
+  );
+  assert.deepEqual(endings.sort(), [204, 404, 404, 404]);
+  await call("terminated session", "POST", rpc("ping"), session);
+  return records;
+}
+
+export async function outsideMerge(base, token, fields = {}, extra = {}) {
+  const ns = "io.modelcontextprotocol/";
+  const reply = await fetch(base + "/mcp", {
+    method: "POST",
+    headers: {
+      authorization: "Bearer " + token,
+      accept: "application/json, text/event-stream",
+      "content-type": "application/json",
+      "mcp-protocol-version": modern,
+      "mcp-method": "tools/call",
+      "mcp-name": "pull_request_merge",
+      ...extra,
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: {
+        name: "pull_request_merge",
+        arguments: { expectedHeadSha: "abc1234", ...fields },
+        _meta: { [ns + "protocolVersion"]: modern, [ns + "clientCapabilities"]: {} },
+      },
+    }),
+  });
+  const result = (await reply.json()).result;
+  assert.equal(result.isError, true);
+  assert.equal(result.content.length, 1);
+  return result.content[0].text;
+}
