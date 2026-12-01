@@ -1,0 +1,143 @@
+{
+  "name": "t3_environment_link",
+  "title": "Link another environment",
+  "description": "Ask the user to link another machine, in a card. For a machine the user names that is not linked. Pass `hint` from their words, `environmentId` when one names it (already linked: returns `linked`), `url` only when the user gave an address. Returns `pending`; the outcome arrives as a message in this thread. Do not wait, poll, or call it again to check. Never ask for a pairing code in chat.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "environmentId": {
+        "type": "string",
+        "description": "The machine, when known, e.g. from a mentioned machine. Otherwise the user picks it in the card."
+      },
+      "url": {
+        "type": "string",
+        "description": "Only an address the user gave: https, Tailscale, LAN or loopback. Never guess one."
+      },
+      "hint": {
+        "type": "string",
+        "description": "The user's words for the machine, e.g. \"vps\". Preselects it in the card."
+      },
+      "reason": {
+        "type": "string",
+        "description": "One sentence for the card."
+      },
+      "requestedAccess": {
+        "type": "string",
+        "enum": [
+          "read-only",
+          "approval-required",
+          "auto-accept-edits",
+          "auto",
+          "full-access"
+        ],
+        "description": "Suggested access. The user picks; default approval-required."
+      },
+      "clientRequestId": {
+        "type": "string"
+      }
+    }
+  },
+  "outputSchema": {
+    "anyOf": [
+      {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending"
+            ],
+            "description": "The card is waiting for the user. Their answer arrives as a message in this thread."
+          },
+          "turnItemId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "turnItemId"
+        ],
+        "additionalProperties": true
+      },
+      {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "linked"
+            ]
+          },
+          "environmentId": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "access": {
+            "type": "string",
+            "enum": [
+              "read-only",
+              "approval-required",
+              "auto-accept-edits",
+              "auto",
+              "full-access"
+            ],
+            "description": "The access the user chose."
+          }
+        },
+        "required": [
+          "status",
+          "environmentId",
+          "label",
+          "access"
+        ],
+        "additionalProperties": true
+      },
+      {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "declined",
+              "cancelled"
+            ],
+            "description": "declined: the user chose not to. cancelled: the card closed unanswered, when the thread was stopped or archived."
+          }
+        },
+        "required": [
+          "status"
+        ],
+        "additionalProperties": true
+      },
+      {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "failed"
+            ]
+          },
+          "message": {
+            "type": "string",
+            "description": "Why the other environment refused the link, as the user saw it."
+          }
+        },
+        "required": [
+          "status",
+          "message"
+        ],
+        "additionalProperties": true
+      }
+    ]
+  },
+  "annotations": {
+    "title": "Link another environment",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": true
+  }
+}

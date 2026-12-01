@@ -21,6 +21,7 @@ type queuedSubmission struct {
 	ordinal                           int
 	position                          float64
 	worktreePending, missingWorkspace bool
+	serverNotice                      bool
 }
 
 func (s *Server) enqueueMessage(tx *sql.Tx, input object, limits *queueCaller) (object, bool, error) {
@@ -193,7 +194,7 @@ func (q *queuedSubmission) plan(s *Server, tx *sql.Tx, ts string) ([]threadChang
 			return []threadChange{{"thread.metadata-updated", ts, q.shell, changeMeta(nil, nil, nil, nil), q.shell}}, nil
 		}
 	}
-	if in["notification"] != nil {
+	if in["notification"] != nil && !q.serverNotice {
 		return nil, q.rejectSend("Notifications must be server- or provider-created queued messages.")
 	}
 
@@ -388,7 +389,7 @@ func (q queuedSubmission) newRun(rid string, pt object, held bool, ts string) ob
 func (q queuedSubmission) message(run object, ts string) object {
 	in := q.input
 	msg := object{"createdBy": in["createdBy"], "creationSource": in["creationSource"], "id": in["messageId"], "threadId": q.thread, "runId": run["id"], "nodeId": run["rootNodeId"], "role": "user", "text": in["text"], "attachments": in["attachments"], "streaming": false, "createdAt": ts, "updatedAt": ts}
-	for _, key := range []string{"scheduledTaskId", "senderThreadId", "linkedSender", "idleCompaction", "context", "delegatedCompletion"} {
+	for _, key := range []string{"scheduledTaskId", "senderThreadId", "linkedSender", "idleCompaction", "context", "delegatedCompletion", "notification"} {
 		if in[key] != nil {
 			msg[key] = in[key]
 		}

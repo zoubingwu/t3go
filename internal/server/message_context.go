@@ -81,7 +81,7 @@ var leadingProviderCommand = regexp.MustCompile(`^(?:/|\p{Sc}[A-Za-z0-9:_-]*[A-Z
 
 func messageOrigin(msg object) object {
 	origin := object{}
-	for _, k := range []string{"createdBy", "creationSource", "delegatedCompletion", "scheduledTaskId", "senderThreadId", "linkedSender", "idleCompaction"} {
+	for _, k := range []string{"createdBy", "creationSource", "notification", "delegatedCompletion", "scheduledTaskId", "senderThreadId", "linkedSender", "idleCompaction"} {
 		if msg[k] != nil {
 			origin[k] = msg[k]
 		}

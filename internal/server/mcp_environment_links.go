@@ -13,12 +13,15 @@ import (
 //go:embed mcp_environment_links_tool.json
 var environmentLinksSchema []byte
 
+//go:embed mcp_environment_link_tool.json
+var environmentLinkSchema []byte
+
 //go:embed mcp_environment_unlink_tool.json
 var environmentUnlinkSchema []byte
 
 var mcpLinkTools = sync.OnceValue(func() []object {
 	var tools []object
-	for _, schema := range [][]byte{environmentLinksSchema, environmentUnlinkSchema} {
+	for _, schema := range [][]byte{environmentLinksSchema, environmentLinkSchema, environmentUnlinkSchema} {
 		var tool object
 		if err := json.Unmarshal(schema, &tool); err != nil {
 			panic(err)
@@ -82,7 +85,7 @@ func (s *Server) mcpLinkCaller(ctx context.Context, caller mcpCaller, write bool
 	return thread, limits, nil
 }
 
-func (s *Server) mcpEnvironmentUnlink(ctx context.Context, caller mcpCaller, id string) object {
+func (s *Server) checkEnvironmentWrite(ctx context.Context, caller mcpCaller) object {
 	_, limits, refusal := s.mcpLinkCaller(ctx, caller, true)
 	if refusal != nil {
 		return mcpToolFailure(refusal.code, refusal.message)
@@ -92,6 +95,13 @@ func (s *Server) mcpEnvironmentUnlink(ctx context.Context, caller mcpCaller, id 
 	}
 	if limits.mode != "full-access" || limits.interaction != "default" {
 		return mcpToolFailure("capability_denied", "Changing projects or environment settings needs a live full-access/default calling thread or a full-access client.")
+	}
+	return nil
+}
+
+func (s *Server) mcpEnvironmentUnlink(ctx context.Context, caller mcpCaller, id string) object {
+	if failure := s.checkEnvironmentWrite(ctx, caller); failure != nil {
+		return failure
 	}
 	result, err := s.unlinkPeer(ctx, id)
 	if err != nil {

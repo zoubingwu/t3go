@@ -360,6 +360,7 @@ for (const [dir, toolkit, names] of [
   for (const name of names) roots["peer-result:" + name] = describe(module[toolkit].tools[name].successSchema.ast);
 }
 roots.PeerMcpFailureCode = describe(contracts.OrchestratorMcpFailure.fields.code.ast);
+roots.PeerLinkRequestAnswerInput = describe(contracts.PeerLinkRequestAnswerInput.ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

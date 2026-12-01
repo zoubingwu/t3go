@@ -120,6 +120,8 @@ func mcpToolArguments(name string, args object, body []byte) string {
 	switch name {
 	case "t3_environment_links":
 		keys = nil
+	case "t3_environment_link":
+		keys = strings.Fields("environmentId url hint reason requestedAccess clientRequestId")
 	case "t3_environment_unlink":
 		required = "environmentId"
 		keys = []string{required}
@@ -202,6 +204,14 @@ func mcpToolArguments(name string, args object, body []byte) string {
 				message = "Expected an integer"
 			} else if n < float64(minimum) {
 				message = fmt.Sprintf("Expected a value greater than or equal to %d", minimum)
+			}
+		case k == "requestedAccess":
+			v, ok := value.(string)
+			if v != "read-only" && !slices.Contains(mcpRuntimeModes, v) {
+				message = `Expected "read-only" | "approval-required" | "auto-accept-edits" | "auto" | "full-access"`
+				if !ok {
+					message += " | null"
+				}
 			}
 		case k == "outputSchema":
 			if asObject(value) == nil {

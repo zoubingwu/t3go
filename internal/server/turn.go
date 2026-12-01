@@ -146,6 +146,9 @@ func (t *turn) message(tx *sql.Tx, who, text, id, itemID, created, cmd string, s
 			item["completedAt"] = nil
 		}
 	}
+	if who == "user" {
+		applyNotificationItem(item, asObject(m["notification"]))
+	}
 	return putTurnItem(tx, cmd, item)
 }
 func (s *Server) beginTurn(cmd object) (object, error) {

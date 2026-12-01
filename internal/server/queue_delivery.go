@@ -91,7 +91,7 @@ func (s *Server) deliverQueuedTurn(id string, start queueStart) error {
 		}
 		return err
 	}
-	if model["instanceId"] != "codex" || msg["notification"] != nil {
+	if model["instanceId"] != "codex" {
 		return nil
 	}
 	execution, provider, err := queuedExecution(tx, id, next)
@@ -301,5 +301,6 @@ func queuedTurnItem(tx *sql.Tx, id string, run, msg object, pID any, ts string) 
 	}
 	item["providerThreadId"], item["status"], item["inputIntent"] = pID, "completed", "queued_turn"
 	item["startedAt"], item["completedAt"], item["updatedAt"] = ts, ts, ts
+	applyNotificationItem(item, asObject(msg["notification"]))
 	return item, nil
 }

@@ -100,6 +100,7 @@ var rpcPayloadShapes = map[string]string{
 	"peerLinks.pairLink":                  "PeerLinkLinkPairingInput",
 	"peerLinks.link":                      "PeerLinkCreateInput",
 	"peerLinks.unlink":                    "PeerLinkRemoveInput",
+	"peerLinks.answerRequest":             "PeerLinkRequestAnswerInput",
 	"projectClone.start":                  "ProjectCloneStartInput",
 	"projectClone.cancel":                 "ProjectCloneActionInput",
 	"projectClone.retry":                  "ProjectCloneActionInput",
@@ -436,7 +437,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 				}
 				topic := ""
 				switch f.Tag {
-				case "peerLinks.list", "peerLinks.link", "peerLinks.unlink", "peerLinks.pairClient", "peerLinks.pairLink", "peerLinks.threadHistoryPage", "peerLinks.threadItem":
+				case "peerLinks.list", "peerLinks.link", "peerLinks.unlink", "peerLinks.answerRequest", "peerLinks.pairClient", "peerLinks.pairLink", "peerLinks.threadHistoryPage", "peerLinks.threadItem":
 					topic = "unary"
 				case "orchestration.searchThreadStream":
 					topic = "thread-find"
@@ -561,7 +562,7 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 	switch f.Tag {
 	case "peerLinks.list":
 		scope = "access:read"
-	case "peerLinks.link", "peerLinks.unlink", "peerLinks.pairClient", "peerLinks.pairLink":
+	case "peerLinks.link", "peerLinks.unlink", "peerLinks.answerRequest", "peerLinks.pairClient", "peerLinks.pairLink":
 		scope = "access:write"
 	case "workspace.approveLayoutCommands", "terminal.open", "terminal.write", "terminal.resize", "terminal.clear", "terminal.close":
 		scope = "terminal:operate"
@@ -679,6 +680,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		v, e = c.requestPeerPairing(ctx, f.Payload)
 	case "peerLinks.link":
 		v, e = c.linkPeer(ctx, f.Payload)
+	case "peerLinks.answerRequest":
+		e = c.answerLinkRequest(ctx, f.Payload)
 	case "peerLinks.unlink":
 		v, e = c.unlinkPeer(ctx, rawString(f.Payload, "environmentId"))
 	case "server.probe":

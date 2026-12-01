@@ -1,3 +1,7 @@
+import {
+  linkRequestChecks,
+  pairFromCard,
+} from "./peer-link-request-checks.mjs";
 import { readFileSync } from "node:fs";
 import { mkdir, writeFile, readFile } from "node:fs/promises";
 import { join, dirname } from "node:path";
@@ -495,6 +499,16 @@ export async function peerMcpChecks(
       observations["forget environment arguments " + JSON.stringify(args)] =
         reply.content;
     }
+    await pairFromCard(auth, peer, remoteDB, tid, observations);
+    await linkRequestChecks(
+      auth,
+      db,
+      sourceId,
+      bearer,
+      account,
+      id,
+      observations,
+    );
     const enabled = async (value) =>
       assert.equal(
         (
