@@ -420,7 +420,7 @@ func (q *queuedSubmission) planDirectSteer(s *Server, tx *sql.Tx, ts string) (bo
 	if !automatic && in["deliveryIntent"] != "steer" && asObject(in["dispatchMode"])["type"] != "steer_active" {
 		return false, nil, nil
 	}
-	if q.steerNeedsSeparateTurn() {
+	if q.waitsForSender || q.steerNeedsSeparateTurn() {
 		return false, nil, nil
 	}
 	target := q.target

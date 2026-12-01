@@ -16,7 +16,7 @@ type queuedSubmission struct {
 	queued                            []object
 	source, target                    object
 	targetMessage                     object
-	targetFinished                    bool
+	targetFinished, waitsForSender    bool
 	parked                            string
 	ordinal                           int
 	position                          float64
@@ -90,6 +90,12 @@ func (q *queuedSubmission) load(tx *sql.Tx) (bool, error) {
 				q.behind = run
 			}
 		case "queued":
+			if q.input["deliveryIntent"] == "auto" && q.input["createdBy"] == "agent" && run["queueHeld"] != true && run["explicitQueue"] != true {
+				earlier := msgs[rawString(run, "userMessageId")]
+				if earlier["createdBy"] == "agent" && earlier["senderThreadId"] == q.input["senderThreadId"] {
+					q.waitsForSender = true
+				}
+			}
 			q.queued = append(q.queued, run)
 			q.position = max(q.position, queueNumber(run, "queuePosition"))
 			continue

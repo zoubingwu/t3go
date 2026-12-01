@@ -200,6 +200,18 @@ async function run(binary, index, parked, childReads = false) {
             );
           assert.deepEqual(run(queued.runId).outputSchema, schema);
           assert.equal(run(queued.runId).freshContext, true);
+          const barrier = await send("auto separate", {
+            mode: "auto",
+            message: "first queued automatically",
+            freshContext: true,
+          });
+          const following = await send("auto following", {
+            mode: "auto",
+            message: "second queued automatically",
+          });
+          assert.equal(barrier.delivery, "queued");
+          assert.equal(following.delivery, "queued");
+          assert(run(barrier.runId).queuePosition < run(following.runId).queuePosition);
           thread(db, "target");
           const target = await call(
             "start target",
