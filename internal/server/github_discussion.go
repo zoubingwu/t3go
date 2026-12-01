@@ -5,7 +5,7 @@ import (
 	"strings"
 )
 
-func (r githubDiscussionRequest) variables(number any) object {
+func (r githubDiscussionRequest) repositoryVariables() object {
 	parts := strings.FieldsFunc(strings.TrimSpace(r.route.repository), func(c rune) bool { return c == '/' })
 	owner, name := "", ""
 	if len(parts) > 0 {
@@ -14,7 +14,13 @@ func (r githubDiscussionRequest) variables(number any) object {
 	if len(parts) > 1 {
 		owner = parts[len(parts)-2]
 	}
-	return object{"owner": owner, "name": name, "number": number}
+	return object{"owner": owner, "name": name}
+}
+
+func (r githubDiscussionRequest) variables(number any) object {
+	vars := r.repositoryVariables()
+	vars["number"] = number
+	return vars
 }
 
 func (r githubDiscussionRequest) refused(detail string) error {

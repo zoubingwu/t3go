@@ -138,19 +138,13 @@ func (s *Server) pullListStats(ctx context.Context, input object) (object, error
 }
 
 func (s *Server) readListStats(ctx context.Context, refs []wantedStat) ([]object, error) {
-	projects, err := projectRows(s.exportReaders, true)
+	routes, err := s.githubListingProjects(ctx, nil)
 	if err != nil {
-		return nil, pullProjectsError(err, "")
+		return nil, err
 	}
-	byProject := make(map[string]githubProjectRoute)
-	seen := make(map[string]bool)
-	for _, project := range projects {
-		route := s.githubProjectRoute(ctx, project)
-		key := route.host + "/" + strings.ToLower(route.repository)
-		if route.host != "" && !seen[key] {
-			byProject[str(project, "id")] = route
-			seen[key] = true
-		}
+	byProject := make(map[string]githubProjectRoute, len(routes))
+	for _, route := range routes {
+		byProject[str(route.project, "id")] = route
 	}
 	groups := make(map[string][]statsRef)
 	var hosts []string
@@ -170,19 +164,11 @@ func (s *Server) readListStats(ctx context.Context, refs []wantedStat) ([]object
 		}
 		groups[route.host] = append(groups[route.host], ref.statsRef)
 	}
-	var wg sync.WaitGroup
-	slots := make(chan struct{}, 12)
-	byHost := make([][]object, len(hosts))
-	for i, host := range hosts {
-		slots <- struct{}{}
-		wg.Go(func() {
-			defer func() { <-slots }()
-			group := groups[host]
-			r := githubDiscussionRequest{server: s, operation: "listStats", route: byProject[group[0].project]}
-			byHost[i] = r.readHostStats(ctx, group)
-		})
-	}
-	wg.Wait()
+	byHost := mapPullReads(ctx, hosts, func(host string) []object {
+		group := groups[host]
+		r := githubDiscussionRequest{server: s, operation: "listStats", route: byProject[group[0].project]}
+		return r.readHostStats(ctx, group)
+	})
 	return slices.Concat(byHost...), ctx.Err()
 }
 

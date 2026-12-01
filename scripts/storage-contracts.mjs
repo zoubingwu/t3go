@@ -398,6 +398,13 @@ roots.PullRequestListStatsResult = describe(contracts.PullRequestListStatsResult
 const { PullRequestStats } = await import(path.join(source, "packages/source-control-github/src/server/pullRequestBatches.graphql.ts"));
 roots.GitHubPullRequestStats = describe(PullRequestStats.result.ast);
 graphDocuments.PullRequestStats = PullRequestStats.document;
+roots.PullRequestFilterOptionsInput = describe(contracts.PullRequestFilterOptionsInput.ast);
+addNullableRpcFields("PullRequestFilterOptionsInput", contracts.PullRequestFilterOptionsInput.ast);
+roots.PullRequestFilterOptions = describe(contracts.PullRequestFilterOptions.ast);
+for (const name of ["RepositoryAuthors", "RepositoryLabels", "RepositoryReferences"]) {
+  roots["GitHub" + name] = describe(pullReadQueries[name].result.ast);
+  graphDocuments[name] = pullReadQueries[name].document;
+}
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

@@ -1,3 +1,4 @@
+import { filterCases, filterResponse } from "./github-filter-cases.mjs";
 import { listStatsCases, listStatsResponse } from "./github-list-stats-cases.mjs";
 import { previewCases, previewResponse } from "./github-preview-cases.mjs";
 import { threadCommentCases, threadCommentResponse } from "./github-thread-comment-cases.mjs";
@@ -299,6 +300,8 @@ async function exercise(binary, peer) {
             },
           },
         };
+      else if (["RepositoryLabels", "RepositoryAuthors", "RepositoryReferences"].includes(op))
+        value = filterResponse(op,json.variables);
       else if (op === "PullRequestStats")
         value = listStatsResponse(json.variables);
       else if (op === "PullRequestPreview")
@@ -1252,11 +1255,12 @@ async function exercise(binary, peer) {
         c.close();
       }
     }, { ...env, GH_ENTERPRISE_TOKEN: "enterprise" });
-    await withServer(binary, base, async (_db, _get, session) => {
+    await withServer(binary, base, async (db, _get, session) => {
       const c = await connect(session);
       try {
         await captureWith(c)("list stats after restart", { refs: [{ projectId: "local", repository: "Org/Repo", number: 863 }] }, "listStats");
         assert.equal(seen["list stats after restart"].calls.length, 1);
+        await filterCases({c,db,session,capture:captureWith(c),seen,block:blockStackRead});
       } finally {
         c.close();
       }

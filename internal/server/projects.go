@@ -36,30 +36,27 @@ func (s *Server) projects(shell bool) ([]object, error) {
 	return rows, err
 }
 func projectRows(q queryer, shell bool) ([]object, error) {
-	rows, e := q.Query("SELECT " + projectFields + " FROM projection_projects WHERE deleted_at IS NULL ORDER BY created_at, project_id")
-	if e != nil {
-		return nil, e
+	return filteredProjectRows(q, shell, nil)
+}
+
+func filteredProjectRows(q queryer, shell bool, ids []any) ([]object, error) {
+	query := "SELECT " + projectFields + " FROM projection_projects WHERE deleted_at IS NULL"
+	var args []any
+	if ids != nil {
+		query += " AND project_id IN (SELECT value FROM json_each(?))"
+		args = append(args, jsonValue(ids))
 	}
-	defer rows.Close()
-	all := []object{}
-	for rows.Next() {
-		var b string
-		if e = rows.Scan(&b); e != nil {
-			return nil, e
-		}
-		var p object
-		if e = json.Unmarshal([]byte(b), &p); e != nil {
-			return nil, e
-		}
+	rows, err := objects(q, query+" ORDER BY created_at, project_id", args...)
+	for _, p := range rows {
 		if shell {
 			delete(p, "deletedAt")
 		} else {
 			delete(p, "hasCustomTitle")
 		}
-		all = append(all, p)
 	}
-	return all, rows.Err()
+	return rows, err
 }
+
 func projectFrom(tx queryer, id string) (object, error) {
 	var raw string
 	e := tx.QueryRow("SELECT "+projectFields+" FROM projection_projects WHERE project_id=?", id).Scan(&raw)
