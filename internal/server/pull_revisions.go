@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -16,6 +17,8 @@ import (
 
 // Upstream shares these scope revisions with the on-disk PR read cache.
 type pullRevisions struct {
+	listing    atomic.Uint64
+	lists      pullListingCache
 	stats      pullStatsCache
 	summaries  pullSummaryCache
 	breakdowns pullReadMemoryCache[pullSummaryKey, pullBreakdown]

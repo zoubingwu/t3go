@@ -143,6 +143,7 @@ func (s *Server) routingIdentityWithToken(ctx context.Context, host, token strin
 type githubProjectRoute struct {
 	project                  object
 	host, repository, remote string
+	refinedHost              bool
 }
 
 func (s *Server) githubProjectRoute(ctx context.Context, project object) githubProjectRoute {
@@ -161,6 +162,7 @@ func (s *Server) githubProjectRoute(ctx context.Context, project object) githubP
 		return route
 	}
 	route.host, _, _ = strings.Cut(str(identity, "canonicalKey"), "/")
+	canonicalHost := route.host
 	host, scheme := gitRemoteHost(remote)
 	ssh := scheme == "ssh" || !strings.Contains(remote, "://")
 	if ssh && ((!strings.Contains(host, ".") && strings.Contains(host, "github")) || githubSSHOrg.MatchString(host)) {
@@ -168,6 +170,7 @@ func (s *Server) githubProjectRoute(ctx context.Context, project object) githubP
 	} else if str(recognizeGitRemote(remote), "kind") == "github" {
 		route.host = host
 	}
+	route.refinedHost = route.host != canonicalHost
 	return route
 }
 

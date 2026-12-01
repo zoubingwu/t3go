@@ -19,16 +19,17 @@ import (
 var errClientInterrupt = errors.New("client interrupted RPC")
 
 type rpcFrame struct {
-	hostSettings object
-	keyEdit      keyEdit
-	review       reviewInput
-	git          gitInput
-	terminal     terminalInput
-	Type         string          `json:"_tag"`
-	ID           json.RawMessage `json:"id"`
-	RequestID    json.RawMessage `json:"requestId"`
-	Tag          string          `json:"tag"`
-	Payload      object          `json:"payload"`
+	listCursorOrder []policyField
+	hostSettings    object
+	keyEdit         keyEdit
+	review          reviewInput
+	git             gitInput
+	terminal        terminalInput
+	Type            string          `json:"_tag"`
+	ID              json.RawMessage `json:"id"`
+	RequestID       json.RawMessage `json:"requestId"`
+	Tag             string          `json:"tag"`
+	Payload         object          `json:"payload"`
 }
 
 // Future composer record kinds carry opaque JSON whose property order is visible
@@ -37,6 +38,15 @@ func (f *rpcFrame) UnmarshalJSON(data []byte) error {
 	type frame rpcFrame
 	if err := json.Unmarshal(data, (*frame)(f)); err != nil {
 		return err
+	}
+	if f.Tag == "pullRequests.list" {
+		for k := range asObject(f.Payload["cursors"]) {
+			if strings.Trim(k, jsWhitespace) != k || k == "" {
+				f.listCursorOrder = policyFields(rawObjectField(rawObjectField(data, "payload"), "cursors"))
+				break
+			}
+		}
+		return nil
 	}
 	if f.Tag == "server.updateSettings" {
 		fields := asObject(asObject(asObject(f.Payload["patch"])["sourceControlHosts"])["github"])
@@ -118,6 +128,7 @@ var rpcPayloadShapes = map[string]string{
 	"pullRequests.requestReviewers":       "PullRequestReviewerRequestInput",
 	"pullRequests.changeBreakdown":        "PullRequestRef",
 	"pullRequests.filterOptions":          "PullRequestFilterOptionsInput",
+	"pullRequests.list":                   "PullRequestListInput",
 	"pullRequests.listStats":              "PullRequestListStatsInput",
 	"pullRequests.preview":                "PullRequestRef",
 	"pullRequests.threadComments":         "PullRequestThreadCommentsInput",
@@ -345,6 +356,11 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					}
 				}
 				switch f.Tag {
+				case "pullRequests.list":
+					if msg := f.normalizeListCursorKeys(); msg != "" {
+						c.fail(f.ID, object{"_tag": "Die", "defect": msg})
+						continue
+					}
 				case "sourceControl.appAccess", "sourceControl.starred", "sourceControl.star", "sourceControl.signInStart", "sourceControl.signInWait", "sourceControl.signInCancel":
 					e = decodeSignInInput(f.Payload)
 					if e == nil && (f.Tag == "sourceControl.appAccess" || f.Tag == "sourceControl.starred" || f.Tag == "sourceControl.star") {
@@ -458,7 +474,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					topic = "unary"
 				case "orchestration.searchThreadStream":
 					topic = "thread-find"
-				case "pullRequests.filterOptions", "pullRequests.listStats", "pullRequests.preview", "pullRequests.threadComments", "pullRequests.filesViewed", "pullRequests.setFilesViewed", "pullRequests.changeBreakdown", "pullRequests.reviewerCandidates", "pullRequests.labelCandidates", "pullRequests.summary", "pullRequests.stack", "pullRequests.reportState", "pullRequests.invalidate", "sourceControl.appAccess", "sourceControl.starred", "sourceControl.star", "sourceControl.signInStart", "sourceControl.signInWait", "sourceControl.signInCancel", "server.discoverSourceControl", "orchestration.getTurnDiff", "orchestration.getFullThreadDiff", "orchestration.getThreadFamily", "orchestration.getWorktreeThreadIds", "orchestration.getWorkflowScript", "orchestration.getNativeChildWork", "orchestration.searchThread", "orchestration.getOlderSettledThreads", "orchestration.searchThreads", "review.getBranchCommits", "review.getDiffPreview", "review.getDiffFileContents":
+				case "pullRequests.list", "pullRequests.filterOptions", "pullRequests.listStats", "pullRequests.preview", "pullRequests.threadComments", "pullRequests.filesViewed", "pullRequests.setFilesViewed", "pullRequests.changeBreakdown", "pullRequests.reviewerCandidates", "pullRequests.labelCandidates", "pullRequests.summary", "pullRequests.stack", "pullRequests.reportState", "pullRequests.invalidate", "sourceControl.appAccess", "sourceControl.starred", "sourceControl.star", "sourceControl.signInStart", "sourceControl.signInWait", "sourceControl.signInCancel", "server.discoverSourceControl", "orchestration.getTurnDiff", "orchestration.getFullThreadDiff", "orchestration.getThreadFamily", "orchestration.getWorktreeThreadIds", "orchestration.getWorkflowScript", "orchestration.getNativeChildWork", "orchestration.searchThread", "orchestration.getOlderSettledThreads", "orchestration.searchThreads", "review.getBranchCommits", "review.getDiffPreview", "review.getDiffFileContents":
 					topic = "unary"
 				case "pullRequests.requestReviewers", "pullRequests.setLabels", "pullRequests.runAction", "pullRequests.submitReview", "pullRequests.update", "pullRequests.comment", "pullRequests.updateComment", "pullRequests.replyToThread", "pullRequests.setThreadResolution", "pullRequests.setReaction", "pullRequests.routing", "pullRequests.routingIdentity", "projectClone.start", "projectClone.cancel", "projectClone.retry", "sourceControl.cloneRepository", "sourceControl.lookupRepository", "git.preparePullRequestThread", "vcs.switchRef", "vcs.createRef", "git.resolvePullRequest", "projects.createNew", "projects.createFromThread", "workspace.addTaskFolderRepository", "vcs.createWorktree", "vcs.removeWorktree", "vcs.refreshStatus", "vcs.pull":
 					topic = "unary"
@@ -748,6 +764,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		}
 	case "pullRequests.reviewerCandidates", "pullRequests.labelCandidates":
 		v, e = c.pullCandidates(ctx, strings.TrimPrefix(f.Tag, "pullRequests."), f.Payload)
+	case "pullRequests.list":
+		v, e = c.pullList(ctx, f.Payload)
 	case "pullRequests.filterOptions":
 		v, e = c.pullFilterOptions(ctx, f.Payload)
 	case "pullRequests.listStats":

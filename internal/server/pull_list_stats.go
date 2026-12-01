@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"golang.org/x/text/collate"
@@ -39,7 +38,6 @@ type cachedStat struct {
 }
 
 type pullStatsCache struct {
-	listing atomic.Uint64
 	mu      sync.Mutex
 	rows    pullCacheWindow[statsRowKey, cachedStat]
 	batches pullReadMemoryCache[string, pullStatsPage]
@@ -49,7 +47,7 @@ func (s *Server) canonicalStats(ctx context.Context, refs []any) []wantedStat {
 	type address struct{ project, host, repository string }
 	routes := make(map[address]githubProjectRoute)
 	result := make([]wantedStat, 0, len(refs))
-	listing := s.pullRevisions.stats.listing.Load()
+	listing := s.pullRevisions.listing.Load()
 	for _, raw := range refs {
 		input := asObject(raw)
 		target := address{str(input, "projectId"), str(input, "host"), str(input, "repository")}

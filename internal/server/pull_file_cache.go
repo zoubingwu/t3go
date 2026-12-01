@@ -70,6 +70,18 @@ func (c *pullReadMemoryCache[K, V]) get(ctx context.Context, key K, limit int, f
 	}
 }
 
+func (c *pullReadMemoryCache[K, V]) store(key K, v V, limit int, ttl time.Duration, onlyMissing bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := time.Now()
+	if held := c.entries.values[key]; onlyMissing && held != nil && (held.expires.IsZero() || now.Before(held.expires)) {
+		return
+	}
+	read := &pullMemoryResult[V]{value: v, expires: now.Add(ttl), done: make(chan struct{})}
+	close(read.done)
+	c.entries.put(key, read, limit, true)
+}
+
 func (r *pullRevisions) invalidateViewed(scope string) {
 	c := &r.viewed
 	c.mu.Lock()

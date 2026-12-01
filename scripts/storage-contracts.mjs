@@ -405,6 +405,19 @@ for (const name of ["RepositoryAuthors", "RepositoryLabels", "RepositoryReferenc
   roots["GitHub" + name] = describe(pullReadQueries[name].result.ast);
   graphDocuments[name] = pullReadQueries[name].document;
 }
+const listingModels = await import(path.join(source, "packages/source-control-github/src/server/pullRequestListings.graphql.ts"));
+const listingCodec = await import(path.join(source, "packages/source-control-github/src/server/gitHubPullRequestJson.ts"));
+const { PullRequestStackMembership } = await import(path.join(source, "packages/source-control-github/src/server/pullRequestBatches.graphql.ts"));
+for (const op of [listingCodec.LenientPullRequestSearch, listingCodec.LenientPullRequestList, PullRequestStackMembership]) {
+  roots["GitHub" + op.name] = describe(op.result.ast);
+  graphDocuments[op.name] = op.document;
+}
+roots.GitHubPullRequestRow = describe(listingModels.PullRequestRow.ast);
+roots.PullRequestListInput = describe(contracts.PullRequestListInput.ast);
+addNullableRpcFields("PullRequestListInput", contracts.PullRequestListInput.ast);
+addNullableRpcFields("PullRequestListFilters", contracts.PullRequestListFilters.ast, describe(contracts.PullRequestListFilters.ast));
+roots.PullRequestListResult = describe(contracts.PullRequestListResult.ast);
+addNullableRpcFields("PullRequestProviderSummary", contracts.PullRequestProviderSummary.ast, describe(contracts.PullRequestProviderSummary.ast));
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

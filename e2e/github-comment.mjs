@@ -1,3 +1,4 @@
+import { listCases, listResponse } from "./github-list-cases.mjs";
 import { filterCases, filterResponse } from "./github-filter-cases.mjs";
 import { listStatsCases, listStatsResponse } from "./github-list-stats-cases.mjs";
 import { previewCases, previewResponse } from "./github-preview-cases.mjs";
@@ -172,6 +173,7 @@ async function exercise(binary, peer) {
   const workflows = workflowFixture();
   const calls = [],
     seen = {};
+  let listingMode = "";
   let mode = "",
     phase = "",
     gate,
@@ -302,6 +304,8 @@ async function exercise(binary, peer) {
         };
       else if (["RepositoryLabels", "RepositoryAuthors", "RepositoryReferences"].includes(op))
         value = filterResponse(op,json.variables);
+      else if (["PullRequestSearch", "PullRequestList", "PullRequestStackMembership"].includes(op))
+        value = listResponse(op, json.variables, listingMode, res);
       else if (op === "PullRequestStats")
         value = listStatsResponse(json.variables);
       else if (op === "PullRequestPreview")
@@ -1261,6 +1265,18 @@ async function exercise(binary, peer) {
         await captureWith(c)("list stats after restart", { refs: [{ projectId: "local", repository: "Org/Repo", number: 863 }] }, "listStats");
         assert.equal(seen["list stats after restart"].calls.length, 1);
         await filterCases({c,db,session,capture:captureWith(c),seen,block:blockStackRead});
+      } finally {
+        c.close();
+      }
+    }, env);
+    await withServer(binary, base, async (db, _get, session) => {
+      const c = await connect(session);
+      try {
+        await listCases({
+          c, db, session, calls, seen, until, firstFrame,
+          capture: captureWith(c), block: blockStackRead,
+          setListingMode: value => { listingMode = value; },
+        });
       } finally {
         c.close();
       }

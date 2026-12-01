@@ -33,15 +33,20 @@ func githubSummaryReading(pr object, host string) object {
 	default:
 		v["mergeability"] = "unknown"
 	}
-	if stack, ok := pr["stack"]; ok {
-		v["stack"] = nil
-		if membership, entry := asObject(stack), asObject(pr["stackEntry"]); membership != nil && entry != nil {
-			v["stack"] = object{"number": membership["number"], "size": membership["size"], "base": membership["baseRefName"], "position": entry["position"]}
-		}
+	if _, ok := pr["stack"]; ok {
+		v["stack"] = pullStackMembership(pr)
 	}
 	v["reviewDecision"] = githubSummaryReview(pr)
 	v["checksState"] = githubSummaryChecks(pr)
 	return v
+}
+
+func pullStackMembership(pr object) any {
+	stack, entry := asObject(pr["stack"]), asObject(pr["stackEntry"])
+	if stack == nil || entry == nil {
+		return nil
+	}
+	return object{"number": stack["number"], "size": stack["size"], "base": stack["baseRefName"], "position": entry["position"]}
 }
 
 func githubSummaryReview(pr object) any {

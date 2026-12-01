@@ -34,7 +34,11 @@ func (s *Server) invalidatePulls(ctx context.Context, p object) {
 			}
 		}
 	} else if !filesOnly {
-		s.pullRevisions.stats.listing.Add(1)
+		s.pullRevisions.listing.Add(1)
+		viewers := &s.pullRevisions.lists.viewers
+		viewers.mu.Lock()
+		viewers.entries = pullCacheWindow[string, *pullMemoryResult[string]]{}
+		viewers.mu.Unlock()
 		// Listings and file revisions each acquire a new epoch.
 		steps = 2
 	} else {
@@ -49,7 +53,16 @@ func (s *Server) invalidatePulls(ctx context.Context, p object) {
 	s.github.comments.refreshes.advance(steps, !filesOnly)
 }
 
-func (f *pullRefreshFeed) afterMutation() { f.advance(2, true) }
+func (s *Server) afterPullMutation() {
+	s.pullRevisions.listing.Add(1)
+	s.github.comments.refreshes.advance(2, true)
+}
+
+func (f *pullRefreshFeed) currentEpoch() int64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.epoch
+}
 
 func (f *pullRefreshFeed) advance(steps int64, notify bool) {
 	f.mu.Lock()

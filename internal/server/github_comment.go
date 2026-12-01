@@ -290,7 +290,7 @@ func (s *Server) mutatePullDiscussion(ctx context.Context, operation string, p o
 		pr, err := req.runAction(ctx, p)
 		s.invalidatePullScope(scope)
 		if ctx.Err() == nil {
-			s.github.comments.refreshes.afterMutation()
+			s.afterPullMutation()
 		}
 		if err != nil {
 			return nil, err
@@ -306,7 +306,7 @@ func (s *Server) mutatePullDiscussion(ctx context.Context, operation string, p o
 	err = req.mutate(ctx, p)
 	s.invalidatePullScope(scope)
 	if err == nil {
-		s.github.comments.refreshes.afterMutation()
+		s.afterPullMutation()
 	}
 	return nil, err
 }

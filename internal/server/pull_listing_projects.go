@@ -10,6 +10,24 @@ import (
 )
 
 func (s *Server) githubListingProjects(ctx context.Context, filter object) ([]githubProjectRoute, error) {
+	routes, err := s.githubListingCheckouts(ctx, filter)
+	return uniqueListingRepositories(routes), err
+}
+
+func uniqueListingRepositories(routes []githubProjectRoute) []githubProjectRoute {
+	seen := make(map[string]bool, len(routes))
+	out := make([]githubProjectRoute, 0, len(routes))
+	for _, r := range routes {
+		key := r.cursorKey()
+		if !seen[key] {
+			seen[key] = true
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+func (s *Server) githubListingCheckouts(ctx context.Context, filter object) ([]githubProjectRoute, error) {
 	var projects []object
 	projectID := str(filter, "projectId")
 	ids, scoped := filter["projectIds"].([]any)
@@ -30,27 +48,28 @@ func (s *Server) githubListingProjects(ctx context.Context, filter object) ([]gi
 	}
 	host := strings.ToLower(str(filter, "host"))
 	var routes []githubProjectRoute
-	seen := make(map[string]bool)
 	for _, project := range projects {
 		if projectID != "" && scoped && !slices.Contains(ids, project["id"]) {
 			continue
 		}
 		route := s.githubProjectRoute(ctx, project)
-		key := route.host + "/" + strings.ToLower(route.repository)
-		if route.host == "" || seen[key] || host != "" && host != route.host {
+		if route.host == "" || host != "" && host != route.host {
 			continue
 		}
 		routes = append(routes, route)
-		seen[key] = true
 	}
 	return routes, ctx.Err()
 }
 
 // Results keep project or host order even when individual reads finish out of order.
 func mapPullReads[T, U any](ctx context.Context, items []T, read func(T) U) []U {
+	return mapPullReadsLimit(ctx, items, 12, read)
+}
+
+func mapPullReadsLimit[T, U any](ctx context.Context, items []T, limit int, read func(T) U) []U {
 	out := make([]U, len(items))
 	var wg sync.WaitGroup
-	slots := make(chan struct{}, 12)
+	slots := make(chan struct{}, limit)
 	for i, item := range items {
 		select {
 		case slots <- struct{}{}:
