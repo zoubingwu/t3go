@@ -7,6 +7,8 @@ import { answerProblem } from "t3-workflow-agent";
 import { checkOutput, rejectionText } from "t3-workflow-output";
 import * as Result from "effect/Result";
 import {
+  holding,
+  PLACE_PREFIX,
   answerStamped,
   ANY_JSON,
   engineWorkflow,
@@ -188,7 +190,10 @@ async function perform({ op, tag, input, key, runId, reason, wait, sender }, sig
   }
   const body = Effect.suspend(() => d.body(payload, { id: runId }));
   return runEffect(
-    body.pipe(
+    (d.concurrency === undefined
+      ? body
+      : holding(PLACE_PREFIX + d.name, d.name, d.concurrency, body, true)
+    ).pipe(
       Effect.flatMap((value) =>
         d.returns === ANY_JSON
           ? untypedResult(value)

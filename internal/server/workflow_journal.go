@@ -36,6 +36,17 @@ func (s *Server) workflowOperation(ctx context.Context, id, tag string, op workf
 	var value any
 	at := now()
 	switch op.Method {
+	case "pool.ask":
+		var place struct {
+			Pool string
+			Size float64
+		}
+		if err = json.Unmarshal(op.Value, &place); err == nil {
+			_, err = tx.ExecContext(ctx, `INSERT INTO workflow_pool_places(pool,size,run_id,name,state) VALUES(?,?,?,?,'queued')
+   ON CONFLICT(run_id,name) DO NOTHING`, place.Pool, place.Size, id, op.Name)
+		}
+	case "pool.leave":
+		_, err = tx.ExecContext(ctx, "DELETE FROM workflow_pool_places WHERE run_id=? AND name=?", id, op.Name)
 	case "start":
 		var kind string
 		if err = json.Unmarshal(op.Value, &kind); err != nil {
@@ -76,6 +87,9 @@ func (s *Server) workflowOperation(ctx context.Context, id, tag string, op workf
 	}
 	if err != nil {
 		return nil, err
+	}
+	if op.Method == "pool.ask" || op.Method == "pool.leave" || op.Method == "pause" {
+		return nil, s.commitWorkflowPlaces(ctx, tx)
 	}
 	if err = tx.Commit(); err != nil {
 		return nil, err

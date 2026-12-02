@@ -21,6 +21,12 @@ func workflowResultPreview(full string) string {
 	return full
 }
 
+const workflowResumeStatus = `WITH pending AS (SELECT CASE WHEN kind IN ('agent','sleep') THEN kind||' '||name
+  WHEN kind='queue' THEN 'queue '||COALESCE(detail,name) ELSE name END AS detail FROM workflow_steps
+  WHERE run_id=? AND status='running' AND kind IN ('wait','ask','agent','sleep','queue') ORDER BY started_at,rowid LIMIT 1)
+  UPDATE workflow_runs SET status=CASE WHEN EXISTS(SELECT 1 FROM pending) THEN 'waiting' ELSE 'running' END,
+  detail=(SELECT detail FROM pending),updated_at=? WHERE run_id=? AND status!='paused' AND ended_at IS NULL`
+
 func workflowWaitOperation(ctx context.Context, tx *sql.Tx, id string, op workflows.Operation, at string) (any, error) {
 	var v object
 	var str *string
@@ -54,11 +60,7 @@ func workflowWaitOperation(ctx context.Context, tx *sql.Tx, id string, op workfl
 	case "wait.result":
 		return exec("UPDATE workflow_steps SET result_json=?,said=NULL WHERE run_id=? AND name=?", workflowResultPreview(string(op.Value)), id, op.Name)
 	case "wait.resume":
-		return exec(`WITH pending AS (SELECT CASE WHEN kind IN ('agent','sleep') THEN kind||' '||name
-  WHEN kind='queue' THEN 'queue '||COALESCE(detail,name) ELSE name END AS detail FROM workflow_steps
-  WHERE run_id=? AND status='running' AND kind IN ('wait','ask','agent','sleep','queue') ORDER BY started_at,rowid LIMIT 1)
-  UPDATE workflow_runs SET status=CASE WHEN EXISTS(SELECT 1 FROM pending) THEN 'waiting' ELSE 'running' END,
-  detail=(SELECT detail FROM pending),updated_at=? WHERE run_id=? AND status!='paused'`, id, at, id)
+		return exec(workflowResumeStatus, id, at, id)
 	case "wait.next":
 		return nextWorkflowMail(ctx, tx, v, at)
 	case "wait.deleteMail":

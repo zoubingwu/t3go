@@ -90,6 +90,9 @@ export function executionContext(definition, runId, invoke) {
     names: new Set(),
     forStep: () => stepContext(invoke),
     inFlight: { track: (_, effect) => Effect.uninterruptible(effect) },
+    placeAsked: (name, pool, size) => call("pool.ask", name, { pool, size }),
+    placeLeft: (name) => call("pool.leave", name),
+    // Go grants freed places in the transaction that pauses or ends their owner.
     placesFreed: Effect.void,
   };
   const engine = {

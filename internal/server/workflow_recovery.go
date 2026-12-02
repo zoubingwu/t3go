@@ -21,6 +21,7 @@ type workflowJob struct {
 }
 
 func (s *Server) recoverWorkflowRuns(defs map[string]workflows.Definition) {
+	s.recoverWorkflowPlaces()
 	defer s.pruneWorkflowHistory()
 	defer s.recoverCancelledCleanups(defs)
 	rows, err := s.exportReaders.QueryContext(s.ctx, `SELECT run_id,engine_tag,status,input_json,pauses,held,updated_at
@@ -148,11 +149,8 @@ func (s *Server) cancelWorkflow(ctx context.Context, id string, reason any, defs
 			return err
 		}
 	}
-	if err = tx.Commit(); err != nil {
+	if err = s.commitWorkflowPlaces(ctx, tx); err != nil {
 		return err
-	}
-	if len(ids) > 0 {
-		s.workflows.runUpdated()
 	}
 	for _, id := range ids {
 		if value, ok := s.workflows.runs.Load(id); ok {

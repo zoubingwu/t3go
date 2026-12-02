@@ -109,8 +109,8 @@ func (s *Server) launchWorkflow(run workflowExecution, d workflows.Definition) {
 
 func (s *Server) executeWorkflow(ctx context.Context, run workflowExecution, d workflows.Definition, interrupt <-chan struct{}) error {
 	// A duplicate start may finish preparing after the first execution already ended.
-	var live bool
-	if err := s.exportReaders.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM workflow_runs WHERE run_id=? AND status IN ('running','waiting') AND ended_at IS NULL)", run.id).Scan(&live); err != nil || !live {
+	live, err := s.awaitWorkflowPlaces(ctx, run.id, interrupt)
+	if err != nil || !live {
 		return err
 	}
 	if err := s.ensureWorkflowJournal(ctx); err != nil {
@@ -121,7 +121,7 @@ func (s *Server) executeWorkflow(ctx context.Context, run workflowExecution, d w
 		Reason *string         `json:"reason"`
 		Value  json.RawMessage `json:"value"`
 	}
-	err := d.Module.Call(ctx, object{"op": "execute", "tag": d.Tag, "runId": run.id, "input": json.RawMessage(run.input)}, &result, s.workflowHandler(run.id, run.tag), interrupt)
+	err = d.Module.Call(ctx, object{"op": "execute", "tag": d.Tag, "runId": run.id, "input": json.RawMessage(run.input)}, &result, s.workflowHandler(run.id, run.tag), interrupt)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -150,8 +150,5 @@ func (s *Server) executeWorkflow(ctx context.Context, run workflowExecution, d w
 	if err = journalWorkflowOutcome(ctx, tx, run.id, result.Status, result.Reason, result.Value); err != nil {
 		return err
 	}
-	if err = tx.Commit(); err == nil {
-		s.workflows.runUpdated()
-	}
-	return err
+	return s.commitWorkflowPlaces(ctx, tx)
 }

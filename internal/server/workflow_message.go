@@ -141,6 +141,13 @@ func workflowRootMessage(ctx context.Context, tx *sql.Tx, id string) (int64, err
 }
 
 func journalWorkflowOutcome(ctx context.Context, tx *sql.Tx, id, status string, reason *string, value json.RawMessage) error {
+	q := "DELETE FROM workflow_pool_places WHERE run_id=?"
+	if status == "paused" {
+		q = "UPDATE workflow_pool_places SET state='away' WHERE run_id=? AND state='held'"
+	}
+	if _, err := tx.ExecContext(ctx, q, id); err != nil {
+		return err
+	}
 	req, err := workflowRootMessage(ctx, tx, id)
 	if err != nil {
 		return err
@@ -187,5 +194,12 @@ func (s *Server) unpauseWorkflow(ctx context.Context, id string, pauses int, upd
 	if _, err = tx.ExecContext(ctx, "UPDATE cluster_messages SET processed=0,last_reply_id=NULL,last_read=NULL WHERE id=?", req); err != nil {
 		return false, err
 	}
-	return true, tx.Commit()
+	if _, err = tx.ExecContext(ctx, "UPDATE workflow_pool_places SET state='returning' WHERE run_id=? AND state='away'", id); err != nil {
+		return false, err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE workflow_runs SET status='waiting',detail='queue '||(SELECT pool FROM workflow_pool_places WHERE run_id=? AND state='returning' ORDER BY seq LIMIT 1)
+ WHERE run_id=? AND EXISTS(SELECT 1 FROM workflow_pool_places WHERE run_id=? AND state='returning')`, id, id, id); err != nil {
+		return false, err
+	}
+	return true, s.commitWorkflowPlaces(ctx, tx)
 }
