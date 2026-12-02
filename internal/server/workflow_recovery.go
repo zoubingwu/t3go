@@ -18,6 +18,7 @@ type workflowJob struct {
 }
 
 func (s *Server) recoverWorkflowRuns(defs map[string]workflows.Definition) {
+	defer s.pruneWorkflowHistory()
 	defer s.recoverCancelledCleanups(defs)
 	rows, err := s.exportReaders.QueryContext(s.ctx, `SELECT run_id,engine_tag,status,input_json,pauses,held,updated_at
 	FROM workflow_runs WHERE ended_at IS NULL AND input_json IS NOT NULL AND status IN ('running','paused')`)

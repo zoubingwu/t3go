@@ -87,7 +87,10 @@ async function exercise(binary, dir, isReference, resumer = binary) {
   const switched = binary !== resumer;
   await mkdir(join(dir, "workflows"), { recursive: true });
   await mkdir(join(dir, "userdata"));
-  await writeFile(join(dir, "userdata/settings.json"), '{"workflowsEnabled":true}');
+  await writeFile(
+    join(dir, "userdata/settings.json"),
+    '{"workflowsEnabled":true,"workflowSkippedRunsKept":1}',
+  );
   await writeFile(join(dir, "workflows/steps.mjs"), source);
   const env = { PATH: bin + ":" + process.env.PATH };
   let id;
@@ -214,6 +217,21 @@ async function exercise(binary, dir, isReference, resumer = binary) {
           record("finished step before cleanup", entries);
         }
       }
+      const { run: newSkip } = await call({
+        action: "start",
+        workflow: "steps",
+        input: { mode: "skip" },
+        idempotencyKey: "new-skip",
+      });
+      await inspect("new-skip", newSkip.runId, "skipped");
+      db.exec(
+        "UPDATE workflow_runs SET ended_at='2020-01-01T00:00:00.000Z' WHERE idempotency_key IN ('skip','new-skip','typed')",
+      );
+      db.exec(`INSERT INTO workflow_runs(run_id,workflow,version,engine_tag,idempotency_key,title,status,started_at,updated_at,ended_at,parent_run_id) VALUES
+        ('parent','steps',1,'steps@1','protected-skip','parent','skipped','2019','2020','2020',NULL),
+        ('child','steps',1,'steps@1','child','child','completed','2019','2020','2020','parent'),
+        ('busy','steps',1,'steps@1','still-cleaning','busy','skipped','2019','2020','2020',NULL);
+        INSERT INTO workflow_steps(run_id,name,kind,status,attempts,started_at) VALUES('busy','finishing','step','running',1,'2020')`);
       // Fire the next cancellation recovery sweep without waiting five minutes.
       db.exec(
         "UPDATE workflow_steps SET ended_at='2020-01-01T00:00:00.000Z' WHERE name='onEnd' AND status='failed'",
@@ -226,6 +244,31 @@ async function exercise(binary, dir, isReference, resumer = binary) {
   await writeFile(join(dir, "workflows/retry-cleanup"), "ready");
   await serve(async (call, inspect, auth, db) => {
     if (!switched) {
+      await until(
+        () => !db.prepare("SELECT 1 FROM workflow_runs WHERE idempotency_key='skip'").get(),
+        "skipped history retention",
+      );
+      const kept = db
+        .prepare(
+          "SELECT idempotency_key FROM workflow_runs WHERE engine_pruned_at IS NOT NULL ORDER BY idempotency_key",
+        )
+        .all();
+      assert.deepEqual(
+        kept.map((row) => row.idempotency_key),
+        ["child", "new-skip", "protected-skip", "typed"],
+      );
+      const retained = await call({ action: "list", status: "skipped" });
+      record(
+        "retained skipped runs",
+        retained.runs.map((r) => r.runId),
+      );
+      const journals = db
+        .prepare(
+          "SELECT count(*) AS n FROM cluster_messages WHERE entity_id IN (SELECT run_id FROM workflow_runs WHERE engine_pruned_at IS NOT NULL)",
+        )
+        .get();
+      assert.equal(journals.n, 0);
+      record("pruned journals with retained runs", kept);
       const retry = await until(
         () =>
           db
