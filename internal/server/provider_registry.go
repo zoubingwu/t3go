@@ -205,13 +205,20 @@ func (s *Server) probeInstance(ctx context.Context, id string, entry object, sel
 				}
 				base["message"] = msg
 			}
-		} else if base["version"] != nil {
-			base["compatibilityAdvisory"] = object{"status": "supported", "message": nil, "recommendedVersion": nil, "recommendedRange": ">=0.159.0"}
+
 		}
 	} else {
 		probeOtherInstance(ctx, base, cfg)
 	}
+	if base["installed"] == true && sel.enabled {
+		if advisory := providerCompatibility(driver, rawString(base, "version"), s.UpstreamVersion); advisory != nil {
+			base["compatibilityAdvisory"] = advisory
+		}
+	}
 	base["models"] = configuredCatalogModels(providerRows(base["models"]), arrayField(cfg, "customModels"))
+	if driver == "codex" {
+		applyCodexCatalog(base, bundledManifest.Providers["codex"])
+	}
 	return base
 }
 

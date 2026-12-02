@@ -44,7 +44,6 @@ func probeOtherInstance(ctx context.Context, row, cfg object) {
 		row["status"], row["message"] = "warning", "Select an ACP Registry agent or configure a local ACP executable before starting a thread."
 	case "cursor":
 		row["installed"], row["auth"], row["message"] = true, object{"status": "unauthenticated", "canLogout": true}, "Sign in with Cursor or add CURSOR_API_KEY in provider settings."
-		row["compatibilityAdvisory"] = object{"status": "unknown", "message": nil, "recommendedVersion": nil, "recommendedRange": ">=2026.05.09"}
 		return
 	}
 	if binary == "" {

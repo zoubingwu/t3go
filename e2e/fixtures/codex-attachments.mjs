@@ -2,8 +2,9 @@ import readline from "node:readline";
 import { appendFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
+const version = process.env.T3GO_FIXTURE_VERSION ?? "0.156.1";
 if (process.argv.includes("--version")) {
-  console.log("codex-cli 0.156.1");
+  console.log("codex-cli " + version);
   process.exit(0);
 }
 if (process.argv.includes("--help")) {
@@ -51,7 +52,7 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     turn = { id: randomUUID(), items: [], status: "inProgress", error: null };
   if (method === "initialize")
     result = {
-      userAgent: "codex/0.156.1",
+      userAgent: "codex/" + version,
       codexHome: process.cwd(),
       platformFamily: "unix",
       platformOs: process.platform,

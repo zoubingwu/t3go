@@ -35,10 +35,27 @@ async function observe(binary, dir) {
       hidden: false,
     },
   ]);
+  const versions = {
+    broken: ["0.148.99", "broken"],
+    oldestUnsupported: ["0.149.0", "unsupported"],
+    lastUnsupported: ["0.155.99", "unsupported"],
+    oldestSupported: ["0.156.0", "supported"],
+    prerelease: ["0.159.0-preview.1", "unknown"],
+  };
   const settings = {
     enableProviderUpdateChecks: false,
     providerInstances: {
       local: { driver: "codex", enabled: true, displayName: "Extra Codex", accentColor: "#aa00aa" },
+      ...Object.fromEntries(
+        Object.entries(versions).map(([id, [version]]) => [
+          id,
+          {
+            driver: "codex",
+            enabled: true,
+            environment: [{ name: "T3GO_FIXTURE_VERSION", value: version }],
+          },
+        ]),
+      ),
       off: { driver: "codex", enabled: false },
       future: { driver: "futureKind", enabled: true },
     },
@@ -88,6 +105,12 @@ async function observe(binary, dir) {
         assert.ok(machine.some((p) => p.instanceId === "local" && p.enabled));
         assert.equal(machine.find((p) => p.instanceId === "codex").status, "ready");
         out.machine = normalize(machine);
+        for (const [id, [version, expected]] of Object.entries(versions)) {
+          const provider = machine.find((provider) => provider.instanceId === id);
+          assert.equal(provider.version, version);
+          assert.equal(provider.compatibilityAdvisory.status, expected);
+          out[id] = provider.compatibilityAdvisory;
+        }
         out.instance = normalize(await call({ instanceId: "local" }));
         out.unknown = normalize(
           await call({ instanceId: "missing", workspaceSnapshotsOnDemand: true }),

@@ -2,7 +2,7 @@
 import path from "node:path";
 import { createRequire } from "node:module";
 import { execFileSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 
 const source = path.resolve(process.argv[2]);
 const revision = execFileSync("git", ["-C", source, "rev-parse", "HEAD"], {
@@ -629,6 +629,7 @@ const refreshInput = WsServerRefreshProvidersRpc.payloadSchema.ast;
 roots.ProviderRefreshInput = describe(refreshInput);
 addNullableRpcFields("ProviderRefreshInput", refreshInput);
 
+writeFileSync(new URL("../internal/server/model_manifest.json", import.meta.url), readFileSync(path.join(source, "apps/server/src/provider/model-manifest.json")));
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),
