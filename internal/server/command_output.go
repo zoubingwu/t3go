@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 	"unicode/utf16"
+	"unicode/utf8"
 )
 
 func commandOutputText(item object) string {
@@ -43,23 +44,46 @@ func commandOutputTail(text string, limit int, fullLine bool) (string, bool) {
 	if len(text) <= limit {
 		return text, false
 	}
-	units := utf16.Encode([]rune(text))
-	if len(units) <= limit {
+	// Scan from the end. A very large persisted output only costs one bounded tail to decode.
+	start := len(text)
+	remaining := limit
+	for start > 0 && remaining > 0 {
+		ch, n := utf8.DecodeLastRuneInString(text[:start])
+		if size := utf16.RuneLen(ch); size > remaining {
+			break
+		} else {
+			remaining -= size
+		}
+		start -= n
+	}
+	if start == 0 {
 		return text, false
 	}
-	tail := units[len(units)-limit:]
-	for i, u := range tail {
-		if u == '\n' {
-			if fullLine && i+1 < len(tail) || !fullLine && i < limit/4 {
-				tail = tail[i+1:]
-			}
-			break
+	tail := text[start:]
+	if newline := strings.IndexByte(tail, '\n'); newline >= 0 {
+		if fullLine && newline+1 < len(tail) || !fullLine && jsLength(tail[:newline]) < limit/4 {
+			return tail[newline+1:], true
 		}
 	}
-	if len(tail) > 0 && tail[0] >= 0xdc00 && tail[0] <= 0xdfff {
-		tail = tail[1:]
+	if fullLine {
+		return tail, true
 	}
-	return string(utf16.Decode(tail)), true
+	line := strings.LastIndexByte(text[:start], '\n') + 1
+	before := text[line:start]
+	if i := strings.LastIndex(before, "\x1b["); i >= 0 {
+		pos := line + i
+		if length := strings.IndexByte(text[pos:], 'm'); length >= 0 {
+			end := pos + length + 1
+			pen := text[pos:end]
+			if end > start {
+				return pen + text[end:], true
+			}
+			if pen != "\x1b[0m" {
+				return pen + tail, true
+			}
+		}
+	}
+	return tail, true
 }
 
 func normalizedCommandFrame(item object, running bool) object {
@@ -67,45 +91,11 @@ func normalizedCommandFrame(item object, running bool) object {
 	if !running {
 		source = commandOutputText(item)
 	}
-	return normalizedOutputFrame(source, running)
-}
-
-func normalizedOutputFrame(source string, running bool) object {
-	const limit = 64 << 10
-	source, cut := commandOutputTail(source, 4*limit, true)
-	var out strings.Builder
-	var line []rune
-	column, state := 0, termGround
-	for _, ch := range source {
-		if state != termGround || ch == 27 {
-			state, _, _ = nextTerminalState(state, ch)
-			continue
-		}
-		switch ch {
-		case '\r':
-			column = 0
-		case '\b':
-			column = max(0, column-1)
-		case '\n':
-			out.WriteString(string(line))
-			out.WriteByte('\n')
-			line = line[:0]
-			column = 0
-		default:
-			if ch != '\t' && (ch < 32 || ch >= 127 && ch < 160) {
-				continue
-			}
-			if column < len(line) {
-				line[column] = ch
-			} else {
-				line = append(line, ch)
-			}
-			column++
-		}
-	}
-	out.WriteString(string(line))
-	text, trimmed := commandOutputTail(out.String(), limit, false)
-	return object{"kind": "replace", "text": text, "truncated": cut || trimmed, "running": running}
+	source, cut := commandOutputTail(source, 4*commandScreenLimit, true)
+	screen := commandScreen{lines: []commandRow{{}}}
+	screen.feed(source)
+	text, truncated := commandOutputTail(screen.output(false), commandScreenLimit, false)
+	return object{"kind": "replace", "text": text, "truncated": cut || screen.cut || truncated, "running": running}
 }
 
 func commandReadError(thread, message string) error {
@@ -150,11 +140,14 @@ func (s *Server) commandOutputFrames(ctx context.Context, thread, id string, sen
 				nextFrame = time.Time{}
 				continue
 			}
-			frame := normalizedCommandFrame(item, running)
+			var frame object
 			interval := 100 * time.Millisecond
 			if tail.end > 0 && (running || item["output"] == nil) {
-				frame = normalizedOutputFrame(tail.source, running)
-				frame["truncated"] = frame["truncated"] == true || tail.cut
+				text := tail.text
+				if running {
+					text = tail.resume
+				}
+				frame = object{"kind": "replace", "text": text, "truncated": tail.cut, "running": running}
 				start := cursor - tail.end + int64(len(tail.source))
 				if running && !first && previous == item["output"] && cursor < tail.end {
 					if start >= 0 && jsLength(tail.source[start:]) <= 16<<10 {
@@ -164,6 +157,9 @@ func (s *Server) commandOutputFrames(ctx context.Context, thread, id string, sen
 						interval = 500 * time.Millisecond
 					}
 				}
+			}
+			if frame == nil {
+				frame = normalizedCommandFrame(item, running)
 			}
 			nextFrame = time.Now().Add(interval)
 			cursor = tail.end

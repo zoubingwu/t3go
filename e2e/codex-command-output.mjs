@@ -107,11 +107,11 @@ async function run(binary) {
             method: "item/commandExecution/outputDelta",
             params: { itemId: native, delta },
           });
-          await emit(delta("first "));
+          await emit(delta("old text\r\x1b[31mfirst \x1b7\x1b["));
           await until(() => early.list.length === 2, "first live output");
           const late = subscribe();
           await until(() => late.list.length, "cached tail");
-          await emit(delta("line\n"));
+          await emit(delta("0mline\n"));
           await until(
             () => late.list.length === 2 && early.list.length === 3,
             "second live output",
@@ -192,10 +192,56 @@ async function run(binary) {
             e.event_type,
             ...Object.keys(JSON.parse(e.metadata_json)).sort(),
           ]);
+          const display = [];
+          const samples = [
+            "old progress\r\x1b[2Knew progress\n",
+            "\x1b[1;31mred\nsecond\x1b[22;39m default",
+            "abc\nxyz\x1b[1A\rA\x1b[2C!\x1b[1B\x1b[1Gend",
+            "界宽\r\x1b[2G?e\u0301",
+            "before\x1b]0;window title\x07after\x1bPignored\x1b\\!",
+            "a\x1b[38:2::125:5:200mb\x1b[48;5;123mc\x1b[0md",
+            "one\nsecond\x1b[2Jafter",
+            "start\x1b[38;2:255:0:0;1mRGB\x1b[22;39mend",
+            "a\nwide\x1b[1:2A?\x1b[1$K!\x1b[2Gz",
+            "ab\x1b7\ncd\x1b8X",
+            "a".repeat(68000) + "\n" + "b".repeat(4000),
+            "\x1b[31m" + "界".repeat(65550) + " tail\x1b[0m",
+          ];
+          for (const [index, output] of samples.entries()) {
+            const nativeID = "display-" + index,
+              id = "turn-item:provider:codex:native-item:" + nativeID;
+            await emit({
+              method: "item/completed",
+              params: {
+                completedAtMs: Date.now(),
+                item: {
+                  ...item,
+                  id: nativeID,
+                  status: "completed",
+                  aggregatedOutput: output,
+                  exitCode: 0,
+                },
+              },
+            });
+            await until(
+              () =>
+                db
+                  .prepare(
+                    "SELECT 1 FROM orchestration_v2_projection_turn_items WHERE turn_item_id=?",
+                  )
+                  .get(id),
+              "display fixture " + index,
+            );
+            const r = c.stream("orchestration.subscribeCommandOutput", { threadId, itemId: id });
+            await until(() => r.exit(), "display completion");
+            assert.equal(r.list.length, 1);
+            display.push(r.list[0].text);
+          }
           await writeFile(gate, "1");
-          assert.ok(early.list.some((f) => f.kind === "append" && f.text === "line\n"));
+          assert.ok(early.list.some((f) => f.kind === "append" && f.text === "0mline\n"));
           assert.equal(replay.list[0].text, "final result\n");
           return {
+            display,
             rows,
             events,
             overflow: slow.list.map((f) => ({ ...f, text: f.text.length })),

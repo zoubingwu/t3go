@@ -2,15 +2,18 @@ package server
 
 import (
 	"strings"
+	"sync"
 )
 
 type commandKey struct{ thread, item string }
 
 type commandTail struct {
+	mu       sync.Mutex
+	screen   commandScreen
+	cached   *commandTailView
 	source   strings.Builder
 	end      int64
 	used     uint64
-	cut      bool
 	finished bool
 }
 
@@ -45,27 +48,37 @@ func (s *Server) appendCommandOutput(thread, id, chunk string) {
 	}
 	key := commandKey{thread, id}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	h := &s.commandTails
 	if h.values == nil {
 		h.values = make(map[commandKey]*commandTail)
 	}
 	v := h.values[key]
 	if v == nil || v.finished {
-		v = &commandTail{}
+		v = &commandTail{screen: commandScreen{lines: []commandRow{{}}}}
 		h.values[key] = v
 	}
 	h.clock++
 	v.used = h.clock
-	v.end += int64(len(chunk))
-	v.source.WriteString(chunk)
-	if v.source.Len() > 512<<10 {
-		source, cut := commandOutputTail(v.source.String(), 128<<10, false)
-		v.source.Reset()
-		v.source.WriteString(source)
-		v.cut = v.cut || cut
-	}
 	h.trim(false, 64)
+	s.mu.Unlock()
+	v.mu.Lock()
+	v.end += int64(len(chunk))
+	v.screen.feed(chunk)
+	v.source.WriteString(chunk)
+	if v.source.Len() > 128<<10 {
+		// A reader over 16K UTF-16 units behind gets a replacement, so it needs no older bytes.
+		raw := v.source.String()
+		start := len(raw) - (64 << 10)
+		for start < len(raw) && raw[start]&0xc0 == 0x80 {
+			start++
+		}
+		v.source.Reset()
+		v.source.WriteString(raw[start:])
+	}
+	v.cached = nil
+	v.mu.Unlock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for sub := range s.subs {
 		if sub.commandKey == key {
 			select {
@@ -89,16 +102,23 @@ func (s *Server) finishCommandOutput(thread, id string) {
 }
 
 type commandTailView struct {
-	source string
-	end    int64
-	cut    bool
+	source, text, resume string
+	end                  int64
+	cut                  bool
 }
 
 func (s *Server) commandTailView(key commandKey) commandTailView {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if v := s.commandTails.values[key]; v != nil {
-		return commandTailView{v.source.String(), v.end, v.cut}
+	v := s.commandTails.values[key]
+	s.mu.Unlock()
+	if v == nil {
+		return commandTailView{}
 	}
-	return commandTailView{}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if v.cached == nil {
+		text, resume, cut := v.screen.display()
+		v.cached = &commandTailView{source: v.source.String(), end: v.end, text: text, resume: resume, cut: cut}
+	}
+	return *v.cached
 }
