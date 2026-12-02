@@ -24,7 +24,7 @@ async function exercise(firstBinary, secondBinary, provider) {
     env.T3GO_FIXTURE_FORKS = join(dir, "native");
     await mkdir(env.T3GO_FIXTURE_FORKS);
     await writeFile(env.T3GO_FIXTURE_GATE, "");
-    if (provider === "claudeAgent") {
+    {
       const script = await readFile(
         new URL("./fixtures/claude-conversation.mjs", import.meta.url),
         "utf8",
@@ -41,7 +41,7 @@ async function exercise(firstBinary, secondBinary, provider) {
         JSON.stringify({
           providerInstances: {
             claudeAgent: {
-              driver: provider,
+              driver: "claudeAgent",
               enabled: true,
               config: { binaryPath },
             },
@@ -57,7 +57,7 @@ async function exercise(firstBinary, secondBinary, provider) {
       await withServer(
         binary,
         dir,
-        async (_, get, auth) => {
+        async (db, get, auth) => {
           const c = await connect(auth);
           const call = async (method, payload) => {
             const r = await c.call(method, payload);
@@ -129,6 +129,21 @@ async function exercise(firstBinary, secondBinary, provider) {
                 createdBy: "user",
                 creationSource: "web",
               };
+              const target =
+                provider === "codex"
+                  ? { instanceId: "claudeAgent", model: "sonnet" }
+                  : { instanceId: "codex", model: "fixture" };
+              await command({
+                ...fork,
+                commandId: "fork-portable",
+                targetThreadId: "portable",
+              });
+              await command({
+                type: "thread.model-selection.set",
+                commandId: "select-portable",
+                threadId: "portable",
+                modelSelection: target,
+              });
               const receipt = await command(fork);
               assert.deepEqual(await command(fork), receipt);
               const branch = await read("branch");
@@ -180,6 +195,62 @@ async function exercise(firstBinary, secondBinary, provider) {
               assert.notEqual(
                 result.resolution.providerThreadRef.nativeId,
                 source.providerThreads[0].nativeThreadRef.nativeId,
+              );
+              const portable = await send(
+                "portable",
+                provider === "codex"
+                  ? "List the inherited labels"
+                  : "marker-new",
+              );
+              if (provider === "codex") {
+                assert.equal(portable.messages.at(-1).text, "marker-alpha");
+              } else {
+                const frames = (await readFile(env.T3GO_FIXTURE_LOG, "utf8"))
+                  .trim()
+                  .split("\n")
+                  .map(JSON.parse);
+                const inject = frames.find(
+                  ([method, params]) =>
+                    method === "thread/inject_items" &&
+                    params.threadId ===
+                      portable.providerThreads[0].nativeThreadRef.nativeId,
+                );
+                assert.ok(inject, "Codex received the branch history");
+                assert.ok(JSON.stringify(inject).includes("marker-alpha"));
+                assert.ok(!JSON.stringify(inject).includes("marker-beta"));
+              }
+              const transfer = portable.contextTransfers.find(
+                (v) => v.targetThreadId === "portable",
+              );
+              assert.equal(transfer.status, "consumed");
+              assert.equal(transfer.resolution.strategy, "portable_context");
+              const handoff = portable.contextHandoffs.find(
+                (v) => v.id === transfer.resolution.contextHandoffId,
+              );
+              assert.equal(handoff.id, portable.runs[0].contextHandoffId);
+              assert.deepEqual(handoff.coveredRunOrdinals, { from: 1, to: 1 });
+              assert.deepEqual(handoff.fromProviderThreadIds, [
+                source.providerThreads[0].id,
+              ]);
+              assert.equal(handoff.summaryText, "");
+              const stored = JSON.parse(
+                db
+                  .prepare(
+                    "SELECT payload_json FROM orchestration_v2_projection_context_handoffs WHERE context_handoff_id=?",
+                  )
+                  .get(handoff.id).payload_json,
+              );
+              assert.ok(stored.history.coverage.includes("Thread: source."));
+              assert.deepEqual(
+                stored.history.messages.map((m) => m.text),
+                ["marker-alpha", "marker-alpha"],
+              );
+              assert.ok(
+                portable.turnItems.some(
+                  (v) =>
+                    v.contextHandoffId === handoff.id &&
+                    v.title === "Fork context",
+                ),
               );
               if (provider === "claudeAgent") {
                 const native = branch.providerThreads[0];

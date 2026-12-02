@@ -116,7 +116,7 @@ func (t *turn) switchHistory(tx *sql.Tx, provider object, boundary int, ts strin
 	}
 	latest := runs[len(runs)-1]
 	firstOrdinal, lastOrdinal := int(queueNumber(runs[0], "ordinal")), int(queueNumber(latest, "ordinal"))
-	h := composeProviderHandoff(thread, t.run, t.selection, latest, provider, nil, t.messageOrigin, items, runs, firstOrdinal, lastOrdinal, ts, false)
+	h := composeProviderHandoff(thread, t.run, t.selection, latest, provider, nil, t.messageOrigin, items, runs, firstOrdinal, lastOrdinal, ts, false, nil)
 	h.record["fromProviderThreadIds"], h.item["fromProviderThreadIds"] = providers, providers
 	h.transfer["sourcePoint"], err = transferSourcePoint(tx, latest, nil)
 	if err != nil {

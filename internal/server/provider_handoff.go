@@ -1,8 +1,10 @@
 package server
 
 import (
+	"cmp"
 	"database/sql"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/google/uuid"
@@ -11,11 +13,14 @@ import (
 type providerHandoff struct{ provider, record, transfer, item object }
 
 func handoffBoundary(tx *sql.Tx, thread string) (int, error) {
+	return handoffBoundaryIn(tx, thread, nil)
+}
+func handoffBoundaryIn(tx *sql.Tx, thread string, membership any) (int, error) {
 	var boundary int
-	err := tx.QueryRow(`SELECT coalesce(max(r.ordinal),0) FROM orchestration_v2_projection_runs r WHERE r.thread_id=? AND json_extract(r.payload_json,'$.freshContext')=1 AND r.status!='queued'
+	err := tx.QueryRow(`SELECT coalesce(max(r.ordinal),0) FROM orchestration_v2_projection_runs r WHERE r.thread_id=?1 AND (?2 IS NULL OR r.run_id IN (SELECT value FROM json_each(?2))) AND json_extract(r.payload_json,'$.freshContext')=1 AND r.status!='queued'
  AND NOT (r.status='cancelled' AND json_extract(r.payload_json,'$.startedAt') IS NULL AND json_extract(r.payload_json,'$.restartContinuationOfRunId') IS NULL)
  AND coalesce((SELECT json_type(i.payload_json,'$.scheduledTaskId') IS NOT NULL FROM orchestration_v2_projection_turn_items i WHERE i.thread_id=r.thread_id AND i.type='user_message' AND i.run_id=r.run_id ORDER BY i.ordinal LIMIT 1),
- (SELECT json_type(i.payload_json,'$.scheduledTaskId') IS NOT NULL FROM orchestration_v2_projection_turn_items i WHERE i.thread_id=r.thread_id AND i.type='user_message' AND json_extract(i.payload_json,'$.messageId')=json_extract(r.payload_json,'$.userMessageId') ORDER BY i.ordinal LIMIT 1),0)=0`, thread).Scan(&boundary)
+ (SELECT json_type(i.payload_json,'$.scheduledTaskId') IS NOT NULL FROM orchestration_v2_projection_turn_items i WHERE i.thread_id=r.thread_id AND i.type='user_message' AND json_extract(i.payload_json,'$.messageId')=json_extract(r.payload_json,'$.userMessageId') ORDER BY i.ordinal LIMIT 1),0)=0`, thread, membership).Scan(&boundary)
 	return boundary, err
 }
 
@@ -72,10 +77,10 @@ func buildProviderHandoff(tx *sql.Tx, thread string, run, model, previous, provi
 	if err != nil {
 		return nil, err
 	}
-	return composeProviderHandoff(thread, run, model, previous, provider, turn, msg, items, runs, boundary, end, ts, recovery), nil
+	return composeProviderHandoff(thread, run, model, previous, provider, turn, msg, items, runs, boundary, end, ts, recovery, nil), nil
 }
 
-func composeProviderHandoff(thread string, run, model, previous, provider, turn, msg object, items, runs []object, boundary, end int, ts string, recovery bool) *providerHandoff {
+func composeProviderHandoff(thread string, run, model, previous, provider, turn, msg object, items, runs []object, boundary, end int, ts string, recovery bool, fork object) *providerHandoff {
 	to := rawString(model, "instanceId")
 	statuses := map[any]any{}
 	instances := []string{}
@@ -112,7 +117,8 @@ func composeProviderHandoff(thread string, run, model, previous, provider, turn,
 	if len(items) > 0 {
 		first, last = rawString(items[0], "id"), rawString(items[len(items)-1], "id")
 	}
-	coverage := fmt.Sprintf("Provider context handoff. Thread: %s. Covered app runs: %d-%v.\nSource item range: %s through %s.\nRecover an omitted item only when the request needs it, with t3_thread_read({threadId:\"%s\",view:\"activity\",itemId:\"<omitted item ID>\",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Items included below need no read. Run/item IDs identify historical activity; no foreign tool calls are replayed.", thread, max(1, boundary), end, first, last, thread)
+	sourceThread := cmp.Or(rawString(previous, "appThreadId"), thread)
+	coverage := fmt.Sprintf("Provider context handoff. Thread: %s. Covered app runs: %d-%v.\nSource item range: %s through %s.\nRecover an omitted item only when the request needs it, with t3_thread_read({threadId:\"%s\",view:\"activity\",itemId:\"<omitted item ID>\",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Items included below need no read. Run/item IDs identify historical activity; no foreign tool calls are replayed.", sourceThread, max(1, boundary), end, first, last, sourceThread)
 	selected := selectHistory(messages, coverage, nil, 0, handoffTokenCap())
 	from := rawString(previous, "providerInstanceId")
 	part := launchIDPart(thread)
@@ -123,7 +129,10 @@ func composeProviderHandoff(thread string, run, model, previous, provider, turn,
 	} else {
 		provider["handoffIds"] = append(arrayField(provider, "handoffIds"), hid)
 	}
-	tid := "context-transfer:type:" + transferKind + ":source-thread:" + part + ":target-thread:" + part + ":" + uuid.NewString()
+	tid := rawString(fork, "id")
+	if tid == "" {
+		tid = "context-transfer:type:" + transferKind + ":source-thread:" + part + ":target-thread:" + part + ":" + uuid.NewString()
+	}
 	h := object{
 		"id":                          hid,
 		"transferId":                  tid,
@@ -189,6 +198,13 @@ func composeProviderHandoff(thread string, run, model, previous, provider, turn,
 		"toModel":                 model["model"],
 		"strategy":                h["strategy"],
 		"summary":                 h["summaryText"],
+	}
+	if fork != nil {
+		transfer = maps.Clone(fork)
+		transfer["targetRunId"], transfer["targetProviderInstanceId"] = run["id"], to
+		transfer["status"], transfer["resolution"], transfer["error"] = "resolved_portable", object{"strategy": "portable_context", "contextHandoffId": hid}, nil
+		transfer["updatedAt"] = ts
+		item["title"] = "Fork context"
 	}
 	if recovery {
 		transfer["sourcePoint"] = object{"threadId": thread}

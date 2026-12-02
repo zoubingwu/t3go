@@ -102,7 +102,17 @@ func (v threadChange) project(tx *sql.Tx, c sidebarCommand) error {
 	p := v.payload
 	c.thread = v.eventThread(c)
 	if v.thread != nil {
-		return saveThreadProjection(tx, v.thread)
+		if err := saveThreadProjection(tx, v.thread); err != nil {
+			return err
+		}
+		fork := asObject(v.thread["forkedFrom"])
+		if v.kind == "thread.created" && fork["type"] == "run" {
+			_, err := tx.Exec(`UPDATE orchestration_v2_projection_threads SET fork_run_ids_json=(
+ SELECT json_group_array(run_id) FROM orchestration_v2_projection_runs WHERE thread_id=?1 AND ordinal<=(SELECT ordinal FROM orchestration_v2_projection_runs WHERE thread_id=?1 AND run_id=?2) AND status!='rolled_back')
+ WHERE thread_id=?3 AND fork_run_ids_json IS NULL`, fork["threadId"], fork["runId"], c.thread)
+			return err
+		}
+		return nil
 	}
 	raw, id := jsonValue(p), p["id"]
 	var err error

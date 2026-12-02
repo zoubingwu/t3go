@@ -99,7 +99,7 @@ func (t *turn) deliverHistory(client *codex.Client, native, prompt string, slash
 	}
 	thread := rawString(t.thread, "id")
 	all, err := storedObjects(t.s.exportReaders, "OrchestrationV2ContextHandoffJson", `SELECT h.payload_json FROM orchestration_v2_projection_context_handoffs h
- JOIN orchestration_v2_projection_context_transfers x ON x.context_transfer_id=json_extract(h.payload_json,'$.transferId') AND x.type='provider_handoff'
+ JOIN orchestration_v2_projection_context_transfers x ON x.context_transfer_id=json_extract(h.payload_json,'$.transferId') AND x.type IN ('provider_handoff','fork')
  JOIN orchestration_v2_projection_runs r ON r.run_id=h.target_run_id
  WHERE h.thread_id=? AND h.to_provider_thread_id=? AND h.status='ready' AND (h.target_run_id=? OR
  (json_extract(h.payload_json,'$.delivery.nativeThreadId')=? AND json_extract(h.payload_json,'$.delivery.status') IN ('injected','inline')) OR

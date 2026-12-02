@@ -93,14 +93,19 @@ func timelineRow(visibility string, thread any, item object) object {
 	return object{"visibility": visibility, "sourceThreadId": thread, "sourceItemId": item["id"], "item": item}
 }
 
-func inheritedRows(tx *sql.Tx, t, fork, source object) ([]object, error) {
-	sourceID := rawString(fork, "threadId")
-	var membershipJSON string
+func forkMembership(tx *sql.Tx, child, source, run any) (string, error) {
+	var ids string
 	err := tx.QueryRow(`SELECT coalesce(f.fork_run_ids_json,(
  SELECT json_group_array(r.run_id) FROM orchestration_v2_projection_runs r
  WHERE r.thread_id=? AND r.ordinal<=(SELECT ordinal FROM orchestration_v2_projection_runs WHERE run_id=?)
  AND NOT coalesce(r.status='rolled_back' AND julianday(r.completed_at)<julianday(f.created_at),0)
- )) FROM orchestration_v2_projection_threads f WHERE f.thread_id=?`, sourceID, fork["runId"], t["id"]).Scan(&membershipJSON)
+ )) FROM orchestration_v2_projection_threads f WHERE f.thread_id=?`, source, run, child).Scan(&ids)
+	return ids, err
+}
+
+func inheritedRows(tx *sql.Tx, t, fork, source object) ([]object, error) {
+	sourceID := rawString(fork, "threadId")
+	membershipJSON, err := forkMembership(tx, t["id"], sourceID, fork["runId"])
 	if err != nil {
 		return nil, err
 	}

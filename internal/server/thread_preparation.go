@@ -10,6 +10,7 @@ import (
 
 type preparedRun struct {
 	attempt, node, item object
+	portableFork        object
 }
 
 func (t *turn) prepareMessageThread(tx *sql.Tx, cmd object, ts string) error {
@@ -65,6 +66,16 @@ func (t *turn) startExecution(tx *sql.Tx, cmd string, workspace bool, settings o
 	if err != nil {
 		return err
 	}
+	fork, err := t.portableForkHandoff(tx, provider, ts)
+	if err != nil {
+		return err
+	}
+	if fork != nil {
+		handoff = fork
+		if _, err := t.storeForkStage(tx, cmd, fork.transfer); err != nil {
+			return err
+		}
+	}
 	pt := rawString(provider, "id")
 	t.native = rawString(asObject(provider["nativeThreadRef"]), "nativeId")
 	if !workspace || t.thread["activeProviderThreadId"] != pt {
@@ -85,10 +96,12 @@ func (t *turn) startExecution(tx *sql.Tx, cmd string, workspace bool, settings o
 	if handoff != nil {
 		c := sidebarCommand{thread: id, id: cmd, op: "message.dispatch"}
 		meta := changeMeta(rid, nil, r["providerInstanceId"], nil)
-		if _, err := c.applyChangeBatch(tx, []threadChange{
-			{"context-transfer.created", ts, handoff.transfer, meta, nil},
-			{"context-handoff.updated", ts, handoff.record, meta, nil},
-		}, ts, 0); err != nil {
+		var changes []threadChange
+		if fork == nil {
+			changes = append(changes, threadChange{"context-transfer.created", ts, handoff.transfer, meta, nil})
+		}
+		changes = append(changes, threadChange{"context-handoff.updated", ts, handoff.record, meta, nil})
+		if _, err := c.applyChangeBatch(tx, changes, ts, 0); err != nil {
 			return err
 		}
 		r["contextHandoffId"] = handoff.record["id"]
@@ -99,6 +112,9 @@ func (t *turn) startExecution(tx *sql.Tx, cmd string, workspace bool, settings o
 	}
 	r["providerThreadId"], r["activeAttemptId"], r["queuePosition"] = pt, attempt, nil
 	t.prepared = newPendingExecution(r)
+	if fork != nil {
+		t.prepared.portableFork = consumedFork(fork.transfer, ts)
+	}
 	state := "starting"
 	if workspace {
 		state = "preparing"
@@ -117,7 +133,7 @@ func (t *turn) startExecution(tx *sql.Tx, cmd string, workspace bool, settings o
 			return err
 		}
 	}
-	if handoff != nil {
+	if handoff != nil && (fork == nil || asObject(t.thread["lineage"])["sideChat"] != true) {
 		_, err := putTurnItem(tx, cmd, handoff.item, r["providerInstanceId"])
 		return err
 	}

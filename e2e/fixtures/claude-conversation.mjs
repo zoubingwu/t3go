@@ -288,8 +288,20 @@ for await (const line of createInterface({ input: process.stdin })) {
       typeof content === "string"
         ? content
         : content.map((v) => v.text).join("");
+    if (prompt.includes("List the inherited labels")) {
+      replyFromTranscript(
+        [...new Set(prompt.match(/marker-[a-z]+/g) ?? [])].join(" / "),
+        frame.uuid ?? randomUUID(),
+      );
+      continue;
+    }
     if (prompt.includes("Recall the queued label")) {
-      replyFromTranscript((prompt.includes("marker-queued") ? "marker-queued" : "missing context") + " received", frame.uuid ?? randomUUID());
+      replyFromTranscript(
+        (prompt.includes("marker-queued")
+          ? "marker-queued"
+          : "missing context") + " received",
+        frame.uuid ?? randomUUID(),
+      );
       continue;
     }
     if (prompt.includes("Repeat the previous label")) {

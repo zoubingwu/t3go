@@ -482,6 +482,13 @@ func (s *Server) recordTurn(tx *sql.Tx, cmd object, prep *launchWorkspace) (*tur
 	if e != nil {
 		return nil, 0, e
 	}
+	if transfer := t.prepared.portableFork; transfer != nil {
+		seq, e = t.storeForkStage(tx, command, transfer)
+		if e != nil {
+			return nil, 0, e
+		}
+		t.prepared.portableFork = nil
+	}
 	return t, seq, nil
 }
 func (s *Server) startTurn(t *turn, input string, prep *launchWorkspace) {
