@@ -31,6 +31,11 @@ var mcpThreadTools = sync.OnceValue(func() []object {
 		catalogue = append(catalogue, tool)
 	}
 	catalogue = append(catalogue, mcpProjectTools()...)
+	var worktrees object
+	if err := json.Unmarshal(mcpWorktreeListSchema, &worktrees); err != nil {
+		panic(err)
+	}
+	catalogue = append(catalogue, worktrees)
 	var links []object
 	if err := json.Unmarshal(mcpPullLinkSchemas, &links); err != nil {
 		panic(err)

@@ -480,6 +480,12 @@ export async function peerMcpChecks(
     assert.equal(linkedWait.isError,false, linkedWait.content[0].text);
     assert.deepEqual(linkedWait.structuredContent,localWait.structuredContent);
     observations["relayed wait on idle thread"] = true;
+    const refArgs = {threadId: linkedId, refKind: "local", limit: 1};
+    const directRefs = await outsideCall(peer.base, peerToken, "t3_worktree_list", refArgs);
+    const relayedRefs = await outsideCall(auth.base, reader, "t3_worktree_list", {...refArgs, environmentId:id});
+    assert.equal(relayedRefs.isError, false, relayedRefs.content[0].text);
+    assert.deepEqual(relayedRefs.content, directRefs.content);
+    observations["relayed workspace refs"] = true;
 
     const queued = async (client, key) =>
       outsideCall(auth.base, client, "t3_thread_send", {
@@ -547,6 +553,11 @@ export async function peerMcpChecks(
     const bearer = Object.entries(config.http_headers)
       .find(([k]) => k.toLowerCase() === "authorization")[1]
       .slice(7);
+    const implicitRefs = await outsideCall(auth.base, bearer, "t3_worktree_list", {});
+    const explicitRefs = await outsideCall(auth.base, account, "t3_worktree_list", { threadId: sourceId });
+    assert.equal(implicitRefs.isError, false, implicitRefs.content[0].text);
+    assert.deepEqual(implicitRefs.content, explicitRefs.content);
+    observations["provider reads refs in its own thread"] = true;
     const threadSent = await queued(bearer, "same");
     assert.equal(threadSent.isError, false, threadSent.content[0].text);
     const source = JSON.parse(

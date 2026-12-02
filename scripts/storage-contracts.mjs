@@ -542,6 +542,10 @@ roots["peer-result:t3_thread_wait"] = describe(waitTool.successSchema.ast);
 const launchTool = ProjectToolkit.tools.t3_thread_launch;
 roots["mcp-input:t3_thread_launch"] = describe(launchTool.parametersSchema.ast);
 roots["peer-result:t3_thread_launch"] = describe(launchTool.successSchema.ast);
+const { WorktreeToolkit } = await import(path.join(source, "apps/server/src/mcp/toolkits/worktree/tools.ts"));
+const listWorktrees = WorktreeToolkit.tools.t3_worktree_list;
+roots["mcp-input:t3_worktree_list"] = describe(listWorktrees.parametersSchema.ast);
+roots["peer-result:t3_worktree_list"] = describe(listWorktrees.successSchema.ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),
