@@ -2,7 +2,13 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { connect, firstFrame, until, withServer } from "./server-fixture.mjs";
+import {
+  connect,
+  firstFrame,
+  normalizeMissingTableStage,
+  until,
+  withServer,
+} from "./server-fixture.mjs";
 
 const [official, native] = process.argv.slice(2);
 const list = "scheduledTasks.subscribe",
@@ -53,6 +59,63 @@ function seed(db) {
   ).run(hook);
 }
 
+const toggle = "scheduledTasks.setEnabled";
+
+async function checkToggles(db, frame, result) {
+  const id = "interval";
+  const set = (enabled) => frame(toggle, { id, enabled });
+  const prepare = db.prepare(
+    "UPDATE scheduled_tasks SET schedule_json=?,enabled=0,next_run_at=NULL,updated_at=? WHERE task_id=?",
+  );
+  for (const [i, schedule] of [
+    { type: "interval", everyMs: 5 },
+    { type: "interval", everyMs: 7200000 },
+    { type: "once", runAt: "2033-12-31T23:12:13.12345+07:00" },
+    { type: "once", runAt: "2020-12-31T13:15Z" },
+    { type: "fixed_time", timeOfDay: "9:17", weekdays: [2, 4] },
+    { type: "webhook", signature: null },
+  ].entries()) {
+    prepare.run(JSON.stringify(schedule), clock, id);
+    const before = await set(false);
+    assert.equal(before.value.task.updatedAt, clock);
+    const reply = await set(true);
+    if (i === 3) {
+      assert.equal(reply._tag, "Failure");
+      result["past-once"] = reply;
+      continue;
+    }
+    assert.equal(reply._tag, "Success", JSON.stringify(reply));
+    const task = reply.value.task;
+    const stored = db
+      .prepare(
+        "SELECT enabled,next_run_at,updated_at FROM scheduled_tasks WHERE task_id=?",
+      )
+      .get(id);
+    assert.equal(stored.enabled, 1);
+    assert.equal(stored.next_run_at, task.nextRunAt);
+    assert.equal(stored.updated_at, task.updatedAt);
+    assert.deepEqual(await set(true), reply);
+    const { updatedAt, nextRunAt, ...stable } = task;
+    const next =
+      schedule.type === "interval"
+        ? Date.parse(nextRunAt) - Date.parse(updatedAt)
+        : nextRunAt;
+    result["enabled-" + i] = { ...stable, next };
+    const off = await set(false);
+    assert.equal(off.value.task.enabled, false);
+    assert.equal(off.value.task.nextRunAt, null);
+  }
+  prepare.run('{"type":"interval","everyMs":3600000}', clock, id);
+  for (const [i, input] of [
+    { id, enabled: null },
+    { id },
+    { id, enabled: "true" },
+    { id: "missing", enabled: true },
+    {},
+  ].entries())
+    result["toggle-invalid-" + i] = await frame(toggle, input);
+}
+
 async function run(binary) {
   const home = await mkdtemp(join(tmpdir(), "t3-tasks-"));
   const result = {};
@@ -97,6 +160,7 @@ async function run(binary) {
           ].entries())
             result[method + i] = await frame(method, input);
         }
+        await checkToggles(db, frame, result);
         result.ordinary = await frame(rotate, { id: "interval" });
         const read = await connect(client);
         try {
@@ -176,6 +240,10 @@ async function run(binary) {
           .prepare("SELECT scopes FROM auth_sessions LIMIT 1")
           .get().scopes;
         db.exec(`UPDATE auth_sessions SET scopes='["orchestration:read"]'`);
+        result.deniedToggle = await frame(toggle, {
+          id: "interval",
+          enabled: true,
+        });
         for (const m of [remove, rotate])
           result["denied-" + m] = await frame(m, { id: "interval" });
         db.exec(`UPDATE auth_sessions SET scopes='["orchestration:operate"]'`);
@@ -213,6 +281,10 @@ async function run(binary) {
 }
 const want = await run(official),
   got = await run(native);
+for (const label of ["brokenList", "brokenGet"]) {
+  normalizeMissingTableStage(want[label]);
+  normalizeMissingTableStage(got[label]);
+}
 for (const key in want) assert.deepEqual(got[key], want[key], key);
 console.log(
   Object.keys(want).length + " scheduled task RPC comparisons matched.",

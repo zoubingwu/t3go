@@ -198,3 +198,16 @@ export async function connect({ base, cookie }, capabilities = []) {
     },
   };
 }
+
+// A removed table can fail at preparation or execution on a pooled SQLite reader.
+// Only the two statement-stage messages vary with that connection's prepare cache.
+export function normalizeMissingTableStage(exit) {
+  const cause = exit.cause[0].error.cause;
+  assert.equal(cause.name, "effect/sql/SqlError");
+  assert.equal(cause.cause.name, "effect/sql/SqlError/UnknownError");
+  assert.match(cause.cause.cause.message, /^no such table: /);
+  assert.match(cause.message, /^Failed to (prepare|execute) statement$/);
+  assert.equal(cause.cause.message, cause.message);
+  cause.message = cause.cause.message = "missing table";
+  return exit;
+}

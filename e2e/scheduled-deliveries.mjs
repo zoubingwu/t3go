@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { firstFrame, withServer } from "./server-fixture.mjs";
+import {
+  firstFrame,
+  normalizeMissingTableStage,
+  withServer,
+} from "./server-fixture.mjs";
 
 const [official, native] = process.argv.slice(2);
 const list = "scheduledTasks.listWebhookDeliveries";
@@ -137,6 +141,10 @@ assert.equal(want["get-undefined-d0"].value.delivery.pendingWindow, true);
 assert.equal(want["get-undefined-d1"]._tag, "Failure");
 assert.equal(want["no-list-permission"]._tag, "Failure");
 const got = await exercise(native);
+for (const label of ["list-db-error", "get-db-error"]) {
+  normalizeMissingTableStage(want[label]);
+  normalizeMissingTableStage(got[label]);
+}
 for (const key of Object.keys(want)) assert.deepEqual(got[key], want[key], key);
 console.log(
   Object.keys(want).length + " scheduled delivery RPC comparisons matched.",
