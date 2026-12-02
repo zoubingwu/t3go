@@ -4,7 +4,13 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Exit from "effect/Exit";
-import { KeyValues } from "t3-step-services";
+import {
+  WorkflowInputError,
+  WorkflowNotRegisteredError,
+  WorkflowRunNotFoundError,
+} from "t3-workflow-services";
+import { serialize } from "node:v8";
+import { Runs, KeyValues } from "t3-step-services";
 import * as Schema from "effect/Schema";
 import { Workflow, WorkflowEngine } from "effect/workflow";
 import { claim, END_RETRY, END_STEP, engineWorkflow, RunContext, stepAs } from "t3-workflow-error";
@@ -23,10 +29,21 @@ const transactionId = Context.Reference("t3go/workflow-store/transaction", {
   defaultValue: () => 0,
 });
 
-export function stepContext(invoke) {
+export function stepContext(invoke, runId) {
   const query = (method, name, value) =>
     Effect.flatMap(transactionId, (transaction) =>
       Effect.promise(() => invoke({ method: "store." + method, transaction, name, value })),
+    );
+  const action = (method, name, value) =>
+    Effect.flatMap(
+      Effect.promise(() => invoke({ method: "runs." + method, name, value })),
+      (result) => {
+        if (!result?.failure) return Effect.succeed(result);
+        if (method !== "start") return Effect.fail(new WorkflowRunNotFoundError({ runId: name }));
+        const missing = new WorkflowNotRegisteredError({ workflow: name, version: value.version });
+        if (result.failure === missing.message) return Effect.fail(missing);
+        return Effect.fail(new WorkflowInputError({ problem: result.failure }));
+      },
     );
   return Context.make(KeyValues, {
     get: (key) => Effect.map(query("get", key), (value) => value ?? undefined),
@@ -44,7 +61,18 @@ export function stepContext(invoke) {
             id,
           ),
       ),
-  });
+  }).pipe(
+    Context.add(Runs, {
+      start: (workflow, input, options) =>
+        action("start", workflow, { ...options, serialized: serialize(input).toString("base64") }),
+      cancel: (target, reason) =>
+        target === runId
+          ? Effect.die(new Error("A run cannot cancel itself. End it from its body with `stop`."))
+          : action("cancel", target, { reason }),
+      withdraw: (target, wait, reason) => action("withdraw", target, { wait, reason }),
+      list: (filter) => action("list", "", filter),
+    }),
+  );
 }
 
 export function executionContext(definition, runId, invoke) {
@@ -80,6 +108,8 @@ export function executionContext(definition, runId, invoke) {
     mailDeliver: (signalId, _, name, woke) => call("wait.deliver", name, { signalId, woke }),
     mailDelete: (id) => call("wait.deleteMail", id),
     runPaused: (_, reason, held) => call("pause", "", { reason, held }),
+    runSubject: (_, subject) => call("subject", "", subject),
+    referenceNoted: () => Effect.void,
     runTitle: (_, title) => call("title", "", title),
     runTags: (_, tags) => call("tags", "", tags),
   };
@@ -88,7 +118,7 @@ export function executionContext(definition, runId, invoke) {
     workflow: definition.name,
     store,
     names: new Set(),
-    forStep: () => stepContext(invoke),
+    forStep: () => stepContext(invoke, runId),
     inFlight: { track: (_, effect) => Effect.uninterruptible(effect) },
     placeAsked: (name, pool, size) => call("pool.ask", name, { pool, size }),
     placeLeft: (name) => call("pool.leave", name),

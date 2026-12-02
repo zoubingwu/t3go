@@ -36,6 +36,9 @@ func (s *Server) watchWorkflowSchedules() {
 		}
 		w.mu.Unlock()
 		if good != nil {
+			if err := s.recoverWorkflowChildren(s.ctx, good.byTag()); err != nil && s.ctx.Err() == nil {
+				fmt.Fprintln(os.Stderr, "recover workflow children:", err)
+			}
 			if err := s.fireWorkflowSchedules(s.ctx, good); err != nil && s.ctx.Err() == nil {
 				fmt.Fprintln(os.Stderr, "workflow schedules:", err)
 			}

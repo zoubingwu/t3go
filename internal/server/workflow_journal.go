@@ -10,6 +10,9 @@ import (
 )
 
 func (s *Server) workflowOperation(ctx context.Context, id, tag string, op workflows.Operation) (any, error) {
+	if strings.HasPrefix(op.Method, "runs.") {
+		return s.workflowRunOperation(ctx, id, op)
+	}
 	if op.Method == "clock" {
 		return nil, s.workflowClock(ctx, id, tag, op)
 	}
@@ -74,6 +77,11 @@ func (s *Server) workflowOperation(ctx context.Context, id, tag string, op workf
 			if err == nil {
 				err = journalWorkflowOutcome(ctx, tx, id, "paused", &failure.Reason, nil)
 			}
+		}
+	case "subject":
+		var subject object
+		if err = json.Unmarshal(op.Value, &subject); err == nil {
+			err = workflowSubject(ctx, tx, id, subject)
 		}
 	case "title":
 		var title string

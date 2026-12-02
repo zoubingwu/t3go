@@ -127,6 +127,7 @@ func (s *Server) cancelWorkflow(ctx context.Context, id string, reason any, defs
 		return err
 	}
 	at := now()
+	parents := map[string]bool{}
 	for _, id := range ids {
 		if _, err = tx.ExecContext(ctx, `UPDATE workflow_runs SET status='cancelled',detail=?,result_json='null',pauses=0,ended_at=?,updated_at=? WHERE run_id=?`, reason, at, at, id); err != nil {
 			return err
@@ -148,9 +149,20 @@ func (s *Server) cancelWorkflow(ctx context.Context, id string, reason any, defs
 		if _, err = tx.ExecContext(ctx, "DELETE FROM workflow_pool_places WHERE run_id=?", id); err != nil {
 			return err
 		}
+		parent, e := notifyWorkflowParent(ctx, tx, id)
+		if e != nil {
+			return e
+		}
+		if parent != "" {
+			parents[parent] = true
+		}
+
 	}
 	if err = s.commitWorkflowPlaces(ctx, tx); err != nil {
 		return err
+	}
+	for p := range parents {
+		s.workflows.wakeRun(p)
 	}
 	for _, id := range ids {
 		if value, ok := s.workflows.runs.Load(id); ok {

@@ -1,4 +1,5 @@
 // Workflow modules run in a child process. The Go server owns their files and durable state.
+import { deserialize } from "node:v8";
 import { writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -139,7 +140,11 @@ const definitions = new Map(Array.from(registered, (d) => [d.name + "@" + d.vers
 const calls = new Map();
 const runEffect = (effect, signal) => Effect.runPromise(effect, { signal });
 
-async function perform({ op, tag, input, key, runId, reason, wait, sender }, signal, invoke) {
+async function perform(
+  { op, tag, input, key, runId, reason, wait, sender, serialized },
+  signal,
+  invoke,
+) {
   if (op === "signal") {
     const problem = answerProblem(wait.request, input);
     if (problem !== undefined) return { problem };
@@ -171,7 +176,12 @@ async function perform({ op, tag, input, key, runId, reason, wait, sender }, sig
   }
   const codec = Schema.toCodecJson(d.payload);
   if (op === "prepare") {
-    const encoded = await runEffect(Schema.encodeUnknownEffect(codec)(input), signal);
+    const encoded = await runEffect(
+      Schema.encodeUnknownEffect(codec)(
+        serialized ? deserialize(Buffer.from(serialized, "base64")) : input,
+      ),
+      signal,
+    );
     const id = await runEffect(
       engineWorkflow(d).executionId({ input: encoded, idempotencyKey: key }),
       signal,
@@ -183,7 +193,7 @@ async function perform({ op, tag, input, key, runId, reason, wait, sender }, sig
     await runEffect(
       Effect.suspend(() =>
         d.onEnd(payload, { id: runId, outcome: "cancelled", reason: reason ?? undefined }),
-      ).pipe(Effect.provideContext(stepContext(invoke))),
+      ).pipe(Effect.provideContext(stepContext(invoke, runId))),
       signal,
     );
     return null;

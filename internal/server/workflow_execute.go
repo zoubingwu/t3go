@@ -19,69 +19,112 @@ type workflowExecution struct {
 }
 
 func (s *Server) startWorkflow(ctx context.Context, args object, defs map[string]workflows.Definition) (object, error) {
+	id, err := s.startWorkflowID(ctx, args, defs, workflowStartOptions{})
+	if err != nil {
+		return nil, err
+	}
+	return s.workflowRun(ctx, id)
+}
+
+type workflowStartOptions struct {
+	Version    *float64
+	Serialized string
+	Parent     *struct {
+		RunID string
+		Wait  string
+	}
+	Subject object
+}
+
+func (s *Server) startWorkflowID(ctx context.Context, args object, defs map[string]workflows.Definition, options workflowStartOptions) (string, error) {
 	name, key := rawString(args, "workflow"), rawString(args, "idempotencyKey")
 	var latest workflows.Definition
 	for _, d := range defs {
-		if d.Summary.Name == name && (latest.Module == nil || d.Summary.Version > latest.Summary.Version) {
+		if d.Summary.Name == name && (options.Version == nil || *options.Version == d.Summary.Version) && (latest.Module == nil || d.Summary.Version > latest.Summary.Version) {
 			latest = d
 		}
 	}
 	if latest.Module == nil {
-		return nil, workflowError("No workflow named " + name + " is registered.")
+		if options.Version != nil {
+			return "", workflowError("Version " + jsJSON(*options.Version) + " of workflow " + name + " is not registered.")
+		}
+		return "", workflowError("No workflow named " + name + " is registered.")
 	}
-	const byKey = "SELECT run_id,engine_tag,status,ended_at IS NOT NULL,input_json FROM workflow_runs WHERE workflow=? AND idempotency_key=?"
+	const byKey = "SELECT run_id,engine_tag,status,ended_at IS NOT NULL,input_json,parent_run_id,parent_wait FROM workflow_runs WHERE workflow=? AND idempotency_key=?"
 	var run workflowExecution
-	err := s.exportReaders.QueryRowContext(ctx, byKey, name, key).Scan(&run.id, &run.tag, &run.status, &run.ended, &run.input)
+	var parent, wait *string
+	checkParent := func() error {
+		if options.Parent != nil && (parent == nil || wait == nil || *parent != options.Parent.RunID || *wait != options.Parent.Wait) {
+			return workflowError("Run " + run.id + " of " + name + " was started by something else under this key, so it cannot be invoked. Give the invoke a key of its own.")
+		}
+		return nil
+	}
+	err := s.exportReaders.QueryRowContext(ctx, byKey, name, key).Scan(&run.id, &run.tag, &run.status, &run.ended, &run.input, &parent, &wait)
 	if err == nil && (run.tag != latest.Tag || run.ended) {
+		if err = checkParent(); err != nil {
+			return "", err
+		}
 		s.launchWorkflow(run, defs[run.tag])
-		return s.workflowRun(ctx, run.id)
+		return run.id, nil
 	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return nil, err
+		return "", err
 	}
 	if !latest.Module.Retain() {
-		return nil, workflowError("The workflow definition changed while starting.")
+		return "", workflowError("The workflow definition changed while starting.")
 	}
 	defer latest.Module.Release()
 	var prepared struct {
 		ID    string          `json:"id"`
 		Input json.RawMessage `json:"input"`
 	}
-	err = latest.Module.Call(ctx, object{"op": "prepare", "tag": latest.Tag, "key": key, "input": args["input"]}, &prepared, nil, nil)
+	err = latest.Module.Call(ctx, object{"op": "prepare", "tag": latest.Tag, "key": key, "input": args["input"], "serialized": options.Serialized}, &prepared, nil, nil)
 	if err != nil {
-		return nil, workflowError("The payload does not fit workflow " + name + ": " + err.Error())
+		return "", workflowError("The payload does not fit workflow " + name + ": " + err.Error())
 	}
 	if err = s.ensureWorkflowJournal(ctx); err != nil {
-		return nil, err
+		return "", err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	defer tx.Rollback()
 	at := now()
-	inserted, err := tx.ExecContext(ctx, `INSERT INTO workflow_runs(run_id,workflow,version,engine_tag,idempotency_key,title,status,input_json,started_at,updated_at)
-		VALUES(?,?,?,?,?,?,'running',?,?,?) ON CONFLICT DO NOTHING`, prepared.ID, name, latest.Summary.Version, latest.Tag, key, name+" "+key, string(prepared.Input), at, at)
-	if err != nil {
-		return nil, err
+	if options.Parent != nil {
+		parent = &options.Parent.RunID
+		wait = &options.Parent.Wait
 	}
-	err = tx.QueryRowContext(ctx, byKey, name, key).Scan(&run.id, &run.tag, &run.status, &run.ended, &run.input)
+	inserted, err := tx.ExecContext(ctx, `INSERT INTO workflow_runs(run_id,workflow,version,engine_tag,idempotency_key,title,status,input_json,started_at,updated_at,parent_run_id,parent_wait)
+		VALUES(?,?,?,?,?,?,'running',?,?,?,?,?) ON CONFLICT DO NOTHING`, prepared.ID, name, latest.Summary.Version, latest.Tag, key, name+" "+key, string(prepared.Input), at, at, parent, wait)
 	if err != nil {
-		return nil, err
+		return "", err
+	}
+	err = tx.QueryRowContext(ctx, byKey, name, key).Scan(&run.id, &run.tag, &run.status, &run.ended, &run.input, &parent, &wait)
+	if err != nil {
+		return "", err
+	}
+	if err = checkParent(); err != nil {
+		return "", err
+	}
+	if n, _ := inserted.RowsAffected(); n != 0 && options.Subject != nil {
+		if err = workflowSubject(ctx, tx, run.id, options.Subject); err != nil {
+			return "", err
+		}
 	}
 	if !run.ended {
 		if _, err = workflowRootMessage(ctx, tx, run.id); err != nil {
-			return nil, err
+			return "", err
 		}
 	}
 	if err = tx.Commit(); err != nil {
-		return nil, err
+		return "", err
 	}
 	if n, _ := inserted.RowsAffected(); n != 0 {
 		s.workflows.runUpdated()
 	}
 	s.launchWorkflow(run, defs[run.tag])
-	return s.workflowRun(ctx, run.id)
+	return run.id, nil
 }
 
 func (s *Server) launchWorkflow(run workflowExecution, d workflows.Definition) {
@@ -150,5 +193,15 @@ func (s *Server) executeWorkflow(ctx context.Context, run workflowExecution, d w
 	if err = journalWorkflowOutcome(ctx, tx, run.id, result.Status, result.Reason, result.Value); err != nil {
 		return err
 	}
-	return s.commitWorkflowPlaces(ctx, tx)
+	var parent string
+	if result.Status != "paused" {
+		parent, err = notifyWorkflowParent(ctx, tx, run.id)
+		if err != nil {
+			return err
+		}
+	}
+	if err = s.commitWorkflowPlaces(ctx, tx); err == nil && parent != "" {
+		s.workflows.wakeRun(parent)
+	}
+	return err
 }
