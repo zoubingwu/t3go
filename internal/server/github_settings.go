@@ -202,23 +202,28 @@ func (s *Server) setSlot(name string, data []byte) error {
 // markers and references, so a subscriber can safely hold its own immutable snapshot.
 func (s *Server) visibleGithubSettings(fields object) (object, error) {
 	var err error
-	result := mapGithubSecrets(fields, func(slot string, v any) any {
-		t, ok := v.(string)
-		if !ok || t == "" {
-			return v
+	result := mapGithubSecrets(fields, s.clientSecretReader(&err))
+	return result, err
+}
+
+func (s *Server) clientSecretReader(readErr *error) func(string, any) any {
+	return func(slot string, value any) any {
+		key, literal := value.(string)
+		if !literal {
+			return value
 		}
-		if t == secretMarker {
-			b, e := s.readSlot(slot)
-			if e != nil {
-				err = e
+		if key == secretMarker {
+			b, err := s.readSlot(slot)
+			if err != nil {
+				*readErr = err
 			}
-			if len(b) == 0 {
-				return ""
-			}
+			key = string(b)
+		}
+		if key == "" {
+			return ""
 		}
 		return secretMarker
-	})
-	return result, err
+	}
 }
 
 func (c *socket) clientSettings(settings object) object {
@@ -234,6 +239,9 @@ func (c *socket) clientSettings(settings object) object {
 	}
 	if fields := githubHostSettings(settings); fields != nil {
 		out["sourceControlHosts"] = object{"github": mapGithubSecrets(fields, legacy)}
+	}
+	if entries := asObject(settings["textGenerators"]); len(entries) > 0 {
+		out["textGenerators"] = mapGeneratorKeys(entries, legacy)
 	}
 	if entries := asObject(settings["providerInstances"]); len(entries) > 0 {
 		instances := object{}
@@ -298,13 +306,17 @@ func (s *Server) migrateGithubSettings(raw object, write bool, updating bool) er
 		delete(raw, "github")
 		write = true
 	}
-	canonical := mapGithubSecrets(fields, func(slot string, v any) any {
+	migrateKey := func(slot string, v any) any {
 		if t, ok := v.(string); ok && t != "" && t != secretMarker && s.setSlot(slot, []byte(t)) == nil {
 			write = true
 			return secretMarker
 		}
 		return v
-	})
+	}
+	canonical := mapGithubSecrets(fields, migrateKey)
+	if entries := asObject(raw["textGenerators"]); len(entries) > 0 {
+		raw["textGenerators"] = mapGeneratorKeys(entries, migrateKey)
+	}
 	if !write {
 		return nil
 	}
@@ -324,15 +336,17 @@ func (s *Server) migrateGithubSettings(raw object, write bool, updating bool) er
 	return nil
 }
 
-func (s *Server) persistSettings(raw, before, beforeInstances object) error {
+func (s *Server) persistSettings(raw, before, beforeInstances, beforeGenerators object) error {
 	s.hostFiles.Lock()
 	defer s.hostFiles.Unlock()
 	fields := githubHostSettings(raw)
 	replaced := map[string]any{}
-	mapGithubSecrets(before, func(slot string, v any) any { replaced[slot] = v; return v })
+	remember := func(slot string, v any) any { replaced[slot] = v; return v }
+	mapGithubSecrets(before, remember)
+	mapGeneratorKeys(beforeGenerators, remember)
 	changes := map[string]settingsSlotChange{}
 	prepareInstanceSecrets(raw, beforeInstances, changes)
-	canonical := mapGithubSecrets(fields, func(slot string, v any) any {
+	canonicalKey := func(slot string, v any) any {
 		old := replaced[slot]
 		delete(replaced, slot)
 		if v == secretMarker && secretReference(old) {
@@ -357,7 +371,11 @@ func (s *Server) persistSettings(raw, before, beforeInstances object) error {
 			}
 		}
 		return v
-	})
+	}
+	canonical := mapGithubSecrets(fields, canonicalKey)
+	if generators := asObject(raw["textGenerators"]); len(generators) > 0 {
+		raw["textGenerators"] = mapGeneratorKeys(generators, canonicalKey)
+	}
 	for slot, old := range replaced {
 		if _, ok := old.(string); ok {
 			changes[slot] = settingsSlotChange{value: nil, op: "remove-stale-secret"}
@@ -409,6 +427,9 @@ func (s *Server) commitSettingsFiles(raw object, changes map[string]settingsSlot
 		return e
 	}
 	if _, e := s.instanceSettings(asObject(raw["providerInstances"]), true); e != nil {
+		return e
+	}
+	if _, e := s.visibleGenerators(asObject(raw["textGenerators"])); e != nil {
 		return e
 	}
 	if e := s.writeSettings(raw); e != nil {

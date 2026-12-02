@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import { createServer } from "node:http";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect, withServer } from "./server-fixture.mjs";
@@ -81,7 +81,7 @@ const mock = createServer(async (req, res) => {
 mock.listen(0, "127.0.0.1");
 await once(mock, "listening");
 const baseUrl = "http://127.0.0.1:" + mock.address().port + "/api";
-async function run(binary, dir) {
+async function run(binary, restartBinary, dir) {
   const config = {
     kind: "openaiCompatible",
     label: "Test API",
@@ -95,7 +95,7 @@ async function run(binary, dir) {
     JSON.stringify({ enableProviderUpdateChecks: false, textGenerators: { fixture: config } }),
   );
   state = { requests: [] };
-  return withServer(
+  const observations = await withServer(
     binary,
     dir,
     async (db, __, auth) => {
@@ -108,6 +108,8 @@ async function run(binary, dir) {
         return r;
       }
       try {
+        const initialFile = JSON.parse(await readFile(join(dir, "userdata/settings.json"), "utf8"));
+        out["initial disk redacted"] = initialFile.textGenerators.fixture.apiKey === "••••••";
         assert.equal((await call("saved"))._tag, "Success");
         await call("cached");
         assert.equal(state.requests.length, 0);
@@ -171,6 +173,88 @@ async function run(binary, dir) {
         } finally {
           db.prepare("UPDATE auth_sessions SET scopes=?").run(saved);
         }
+        const refs = await connect(auth, ["settingsSecretReferences"]);
+        const marker = "••••••";
+        const reference = { provider: "missing", reference: "fixture/item" };
+        const write = async (name, changes, who = client) => {
+          const reply = await who.call("server.updateSettings", {
+            patch: { textGenerators: changes },
+          });
+          assert.equal(reply._tag, "Success", JSON.stringify(reply.cause));
+          return (out[name] = reply.value.textGenerators);
+        };
+        const settings = async (name, who = client) => {
+          const reply = await who.call("server.getSettings", {});
+          return (out[name] = reply.value.textGenerators);
+        };
+        try {
+          assert.equal((await settings("initial settings")).fixture.apiKey, marker);
+          await write("add second", { second: { ...config, apiKey: "rotated-synthetic" } });
+          const slot = join(
+            dir,
+            "userdata/secrets/text-generator-" +
+              Buffer.from("second").toString("base64url") +
+              "-YXBpS2V5.bin",
+          );
+          assert.equal(await readFile(slot, "utf8"), "rotated-synthetic");
+          assert.ok(
+            !(await readFile(join(dir, "userdata/settings.json"), "utf8")).includes(
+              "rotated-synthetic",
+            ),
+          );
+          await write("echo key", {
+            second: { ...config, baseUrl: baseUrl + "/", apiKey: marker },
+          });
+          await call("echoed credential", { id: "second", refresh: true });
+          assert.equal(state.requests[0][2], "Bearer rotated-synthetic");
+          await write("changed destination", {
+            second: { ...config, baseUrl: baseUrl + "/alt", apiKey: marker },
+          });
+          await call("cleared credential", { id: "second", refresh: true });
+          assert.equal(state.requests[0][2], null);
+          await write("reference", { second: { ...config, apiKey: reference } }, refs);
+          await settings("hidden reference");
+          await write("legacy echo", { second: { ...config, apiKey: marker } });
+          assert.deepEqual(
+            (await settings("echo preserved reference", refs)).second.apiKey,
+            reference,
+          );
+          await write(
+            "rebound reference",
+            { second: { ...config, baseUrl: baseUrl + "/alt", apiKey: reference } },
+            refs,
+          );
+          await write("fresh credential", { second: { ...config, apiKey: "replacement" } });
+          await write("delete", { second: null });
+          await assert.rejects(readFile(slot), { code: "ENOENT" });
+          const result = await Promise.all(
+            [
+              ["one", client],
+              ["two", refs],
+            ].map(([id, who]) =>
+              who.call("server.updateSettings", {
+                patch: { textGenerators: { [id]: { kind: "anthropic", baseUrl } } },
+              }),
+            ),
+          );
+          assert.ok(result.every((reply) => reply._tag === "Success"));
+          assert.deepEqual(Object.keys(await settings("concurrent merge")).sort(), [
+            "fixture",
+            "one",
+            "two",
+          ]);
+          for (const [name, val] of [
+            ["invalid patch URL", { second: { ...config, baseUrl: "ftp://example.com" } }],
+            ["invalid config", { second: { baseUrl } }],
+            ["invalid patch", []],
+          ]) {
+            out[name] = await client.call("server.updateSettings", {
+              patch: { textGenerators: val },
+            });
+          }
+        } finally {
+          refs.close();
+        }
         return out;
       } finally {
         client.close();
@@ -178,10 +262,30 @@ async function run(binary, dir) {
     },
     { PATH: join(dir, "bin") },
   );
+  await withServer(
+    restartBinary,
+    dir,
+    async (_, __, auth) => {
+      const ws = await connect(auth);
+      try {
+        observations["restart settings"] = (
+          await ws.call("server.getSettings", {})
+        ).value.textGenerators;
+        state.requests = [];
+        const models = await ws.call("server.listTextGeneratorModels", { id: "fixture" });
+        assert.equal(state.requests[0][2], "Bearer sample");
+        observations["restart saved model API"] = [models, [...state.requests]];
+      } finally {
+        ws.close();
+      }
+    },
+    { PATH: join(dir, "bin") },
+  );
+  return observations;
 }
 try {
-  const expected = await run(process.argv[2], join(root, "official"));
-  const actual = await run(process.argv[3], join(root, "go"));
+  const expected = await run(process.argv[2], process.argv[3], join(root, "official"));
+  const actual = await run(process.argv[3], process.argv[2], join(root, "go"));
   for (const key of Object.keys(expected)) assert.deepEqual(actual[key], expected[key], key);
   console.log(
     Object.keys(expected).length + " matching text generator model listings, requests and errors",

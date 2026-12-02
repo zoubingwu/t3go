@@ -33,10 +33,8 @@ func textGeneratorError(message string) error {
 }
 
 func (s *Server) generatorConfig(input object) (object, object, error) {
-	if s.policy != nil {
-		if _, ok := policyGet(s.policy.data, []string{"limits", "providers", "allowedDrivers"}); ok {
-			return nil, nil, textGeneratorError("Your organization's provider policy turns off text generators.")
-		}
+	if s.generatorsRestricted() {
+		return nil, nil, textGeneratorError("Your organization's provider policy turns off text generators.")
 	}
 	s.hostFiles.RLock()
 	defer s.hostFiles.RUnlock()
@@ -54,7 +52,7 @@ func (s *Server) generatorConfig(input object) (object, object, error) {
 		}
 		saved = asObject(decoded)
 		if saved["apiKey"] == secretMarker {
-			data, err := s.readSlot("text-generator-" + slotPart(id) + "-" + slotPart("apiKey"))
+			data, err := s.readSlot(generatorKeySlot(id))
 			if err != nil {
 				return nil, nil, readError
 			}

@@ -424,6 +424,10 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 						c.fail(f.ID, object{"_tag": "Die", "defect": err.Error()})
 						continue
 					}
+					if err := decodeGeneratorPatch(asObject(f.Payload["patch"])); err != nil {
+						c.fail(f.ID, object{"_tag": "Die", "defect": err.Error()})
+						continue
+					}
 					if msg := hostPatchDefect(asObject(f.Payload["patch"])); msg != "" {
 						c.fail(f.ID, object{"_tag": "Die", "defect": msg})
 						continue

@@ -44,6 +44,13 @@ func (s *Server) settings() (object, error) {
 		return nil, err
 	}
 	result["providerInstances"] = instances
+	if !s.generatorsRestricted() {
+		generators, err := s.visibleGenerators(asObject(raw["textGenerators"]))
+		if err != nil {
+			return nil, err
+		}
+		result["textGenerators"] = generators
+	}
 	if fields := githubHostSettings(raw); fields != nil {
 		visible, err := s.visibleGithubSettings(fields)
 		if err != nil {
@@ -90,10 +97,11 @@ func (s *Server) changeSettings(change func(object) error) (object, error) {
 	}
 	before := githubHostSettings(raw)
 	beforeInstances := asObject(raw["providerInstances"])
+	beforeGenerators := asObject(raw["textGenerators"])
 	if e = change(raw); e != nil {
 		return nil, e
 	}
-	if e = s.persistSettings(raw, before, beforeInstances); e != nil {
+	if e = s.persistSettings(raw, before, beforeInstances, beforeGenerators); e != nil {
 		return nil, e
 	}
 	settings, e := s.settings()
@@ -125,6 +133,10 @@ func (s *Server) updateSettings(patch, mutation object) (object, error) {
 			}
 			expected, known := spec[k]
 			if !known || slices.Contains([]string{"projectSettingsFolded", "defaultTheme", "defaultAppearance", "defaultThemeSetAt", "defaultAppearanceSetAt"}, k) {
+				continue
+			}
+			if k == "textGenerators" {
+				patchGenerators(raw, asObject(v))
 				continue
 			}
 			if k == "providerInstances" {
