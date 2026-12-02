@@ -22,6 +22,7 @@ const guestTTL = 24 * time.Hour
 const guestCookiePrefix = "t3_guest_"
 
 var guestAccessMessages = map[string]string{
+	"unavailable":      "This item is not available.",
 	"empty":            "Write a message or attach a file.",
 	"busy":             "Wait for the owner to answer your earlier messages.",
 	"files_busy":       "Wait for the owner to answer your earlier messages before you attach more files.",

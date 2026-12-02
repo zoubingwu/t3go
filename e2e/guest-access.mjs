@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHmac } from "node:crypto";
 import { withServer, connect, firstFrame, until } from "./server-fixture.mjs";
-import { thread, at } from "./thread-fixture.mjs";
+import { forkThread, runRow, item, thread, at } from "./thread-fixture.mjs";
 import { set } from "./queue-fixture.mjs";
 
 async function checkProposals({ db, c, base, request, cookie, share, note, fail, dir }) {
@@ -22,6 +22,74 @@ async function checkProposals({ db, c, base, request, cookie, share, note, fail,
       body.append("file", new Blob([data], { type: mime }), name);
     return body;
   };
+  const get = (route) => request(base, route + "&share=" + share, { headers: { cookie } });
+  for (const [route, param] of [
+    ["item", "item"],
+    ["history", "cursor"],
+    ["render", "item"],
+    ["attachment", "id"],
+  ]) {
+    fail(route + " missing parameter", await get(route + "?x="), 400, "invalid");
+    fail(
+      route + " requires guest",
+      await request(base, route + "?" + param + "=missing"),
+      403,
+      "invalid",
+    );
+    fail(
+      route + " unknown resource",
+      await get(route + "?" + param + "=no-such-value"),
+      403,
+      "unavailable",
+    );
+  }
+  fail("other thread item", await get("item?item=unshared-item"), 403, "unavailable");
+  const inherited = await get("item?item=parent-cut");
+  assert.equal(inherited.body.item.text, "cut");
+  note("inherited item", inherited);
+  fail("source item after fork", await get("item?item=parent-later"), 403, "unavailable");
+  const earlier = await fetch(
+    base +
+      "/api/guest/attachment?id=parent-00000000-1111-4111-8111-000000000000-txt&share=" +
+      share,
+    { headers: { cookie } },
+  );
+  assert.equal(earlier.status, 200);
+  assert.equal(await earlier.text(), "cut");
+  fail(
+    "source file after fork",
+    await get("attachment?id=parent-00000000-1111-4111-8111-000000000001-txt"),
+    403,
+    "unavailable",
+  );
+  fail("other tool output", await get("render?item=render-1"), 403, "unavailable");
+  const rendered = await fetch(base + "/api/guest/render?item=render-0&share=" + share, {
+    headers: { cookie, range: "bytes=0-1" },
+  });
+  assert.equal(rendered.status, 200);
+  assert.equal(await rendered.text(), "<b>fixture</b>");
+  note(
+    "HTML render",
+    [
+      "content-type",
+      "content-security-policy",
+      "x-content-type-options",
+      "accept-ranges",
+      "cache-control",
+    ].map((k) => rendered.headers.get(k)),
+  );
+  const detail = await get("item?item=changed-file");
+  assert.equal(detail.code, 200);
+  assert.ok(!JSON.stringify(detail.body).includes("hidden-"));
+  note("file detail", detail);
+  const cursor = Buffer.from(
+    JSON.stringify({ v: 1, st: "shared", si: "reply", p: 1, seq: 1, inclusive: true }),
+  ).toString("base64url");
+  const page = await get("history?cursor=" + cursor);
+  assert.equal(page.code, 200);
+  assert.ok(page.body.items.some((row) => row.item.id === "changed-file"));
+  assert.ok(!JSON.stringify(page.body).includes("hidden-"));
+  note("guest history", page);
   const rows = () => {
     const t = JSON.parse(
       db
@@ -94,6 +162,28 @@ async function checkProposals({ db, c, base, request, cookie, share, note, fail,
   assert.equal((await post(form(files, "line 1\nline 2"))).code, 204);
   const attachmentDir = join(dir, "userdata", "attachments");
   const withFiles = rows().at(-1);
+  for (const [i, f] of withFiles.attachments.entries()) {
+    const res = await fetch(base + "/api/guest/attachment?share=" + share + "&id=" + f.id, {
+      headers: { cookie },
+    });
+    assert.equal(res.status, 200);
+    const bytes = Buffer.from(await res.arrayBuffer());
+    assert.deepEqual(bytes, i ? png : Buffer.from("{}"));
+    const headers = {};
+    for (const k of [
+      "cache-control",
+      "content-type",
+      "content-disposition",
+      "x-content-type-options",
+      "content-security-policy",
+      "accept-ranges",
+      "content-length",
+    ]) {
+      headers[k] = res.headers.get(k);
+    }
+    headers.etag = res.headers.get("etag")?.replace(/-[a-f0-9.]+"/i, '-<mtime>"');
+    note("guest attachment " + i, headers);
+  }
   const paths = withFiles.attachments.map((f, i) =>
     join(attachmentDir, f.id + (i ? ".png" : ".json")),
   );
@@ -126,7 +216,9 @@ async function checkProposals({ db, c, base, request, cookie, share, note, fail,
   );
   assert.equal(rows().filter((m) => m.status === "pending").length, 3);
   fail("full queue with uploads", await post(form(files)), 409, "busy");
-  const count = () => readdirSync(attachmentDir).filter((x) => x.startsWith("shared-")).length;
+  const count = () =>
+    readdirSync(attachmentDir).filter((x) => x.startsWith("shared-") && !x.endsWith(".html"))
+      .length;
   assert.equal(count(), 2);
   const shell = JSON.parse(
     db
@@ -142,6 +234,12 @@ async function checkProposals({ db, c, base, request, cookie, share, note, fail,
   ]);
   for (const msg of rows().filter((m) => m.status === "pending")) await dismiss(msg);
   await until(() => count() === 0, "dismissed files removed");
+  fail(
+    "dismissed proposal attachment",
+    await get("attachment?id=" + withFiles.attachments[0].id),
+    403,
+    "unavailable",
+  );
 }
 
 async function run(binary) {
@@ -235,8 +333,66 @@ writeFileSync(${JSON.stringify(announced)},"ready");
           fail("invalid token", await redeem(auth.base, "unused", "ok"), 403, "invalid");
           fail("oversize JSON", await redeem(auth.base, "x".repeat(65536), "ok"), 400, "invalid");
           fail("no cookie", await session(auth.base, "missing"), 403, "invalid");
-          thread(db, "shared");
+          thread(db, "parent");
+          runRow(db, "parent", "cut", 1, "completed", at, at);
+          runRow(db, "parent", "later", 2, "completed", at, at);
+          const mediaDir = join(dir, "userdata", "attachments");
+          await mkdir(mediaDir, { recursive: true });
+          for (const [i, run] of ["cut", "later"].entries()) {
+            const id = "parent-00000000-1111-4111-8111-00000000000" + i + "-txt";
+            const attachment = {
+              id,
+              name: run + ".txt",
+              mimeType: "text/plain",
+              sizeBytes: run.length,
+              type: "file",
+            };
+            await writeFile(join(mediaDir, id + ".txt"), run);
+            item(
+              db,
+              "parent",
+              "parent-" + run,
+              i + 1,
+              "user_message",
+              {
+                messageId: "m-" + run,
+                text: run,
+                attachments: [attachment],
+                createdBy: "user",
+                creationSource: "web",
+                inputIntent: "turn_start",
+              },
+              run,
+            );
+          }
+          forkThread(db, "parent", "shared", false, "cut");
+          const htmlID = "shared-00000000-1111-4111-8111-000000000000-html";
+          await writeFile(join(mediaDir, htmlID + ".html"), "<b>fixture</b>");
+          for (const [i, name] of ["html_render", "other_tool"].entries())
+            item(db, "shared", "render-" + i, 3 + i, "dynamic_tool", {
+              toolName: name,
+              input: {},
+              output: { htmlRender: { attachmentId: htmlID, title: "fixture", height: 180 } },
+            });
+
           thread(db, "archived");
+          item(db, "shared", "changed-file", 1, "file_change", {
+            fileName: "local.txt",
+            diffStr: "hidden-diff",
+            oldStr: "hidden-old",
+            newStr: "hidden-new",
+          });
+          item(db, "shared", "reply", 2, "assistant_message", {
+            messageId: "answer",
+            text: "shared text",
+            streaming: false,
+          });
+          item(db, "archived", "unshared-item", 1, "assistant_message", {
+            messageId: "private",
+            text: "unshared",
+            streaming: false,
+          });
+
           set(db, "threads", "thread_id", "archived", { archivedAt: at });
         } finally {
           c.close();

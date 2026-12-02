@@ -177,6 +177,9 @@ func (s *Server) routes() (http.Handler, error) {
 		fmt.Fprint(w, desktopMAC(*s.Desktop.DesktopReadinessSecret, "t3-desktop-readiness:"+challenge))
 	})
 	mux.HandleFunc("GET /.well-known/t3/environment", func(w http.ResponseWriter, r *http.Request) { response(w, 200, s.descriptor()) })
+	for _, path := range []string{"/api/guest/item", "/api/guest/render", "/api/guest/history", "/api/guest/attachment"} {
+		mux.HandleFunc("GET "+path, s.guestRead)
+	}
 	mux.HandleFunc("POST /api/guest/redeem", s.guestRedeem)
 	mux.HandleFunc("POST /api/guest/messages", s.guestSubmit)
 	mux.HandleFunc("GET /api/guest/session", s.guestSession)
