@@ -18,6 +18,8 @@ import { issueFixture, issueListCases } from "./github-issue-list-cases.mjs";
 
 import { issueWriteResponse } from "./github-issue-write-cases.mjs";
 
+import { issueMcpCases } from "./github-issue-mcp-cases.mjs";
+
 const issues = issueFixture();
 const [official, go] = process.argv.slice(2).map((p) => resolve(p));
 const root = await realpath(await mkdtemp("/tmp/t3-wf-pr-"));
@@ -534,7 +536,18 @@ async function grace(binary, dir) {
   );
 }
 try {
-  if (process.argv.includes("--issues")) {
+  if (process.argv.includes("--issue-mcp")) {
+    const reference = await issueMcpCases(
+      official,
+      join(root, "official"),
+      repo,
+      env,
+      issues.calls,
+    );
+    const native = await issueMcpCases(go, join(root, "go"), repo, env, issues.calls);
+    for (const key of Object.keys(reference)) assert.deepEqual(native[key], reference[key], key);
+    console.log(Object.keys(reference).length + " GitHub Issue MCP comparisons passed");
+  } else if (process.argv.includes("--issues")) {
     async function list(binary, dir) {
       await mkdir(dir);
       return withServer(

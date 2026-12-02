@@ -186,6 +186,9 @@ func mcpResultJSON(shape int, v any) string {
 	n := storageContracts.Nodes[shape]
 	switch n.Type {
 	case "Objects":
+		if n.Index != nil && len(n.Fields) == 0 {
+			return jsJSON(v)
+		}
 		row := asObject(v)
 		parts := make([]string, 0, len(row))
 		for _, key := range n.Order {

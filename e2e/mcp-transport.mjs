@@ -64,6 +64,8 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
         "t3_queue",
         "t3_workflow",
         ...linkToolNames,
+        "list_issues", "read_issue", "create_issue", "comment_on_issue", "set_issue_state",
+        "link_issue", "unlink_issue", "list_thread_issues",
         "list_thread_pull_requests",
         "pull_request_read",
         "pull_request_list",

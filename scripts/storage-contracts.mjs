@@ -528,6 +528,13 @@ roots.GitHubIssueForm = describe(S.Struct({
   labels: S.optional(formNames), assignees: S.optional(formNames), body: S.Array(formField),
 }).ast);
 roots.GitHubIssueTemplateConfig = describe(S.Struct({ blank_issues_enabled: S.optional(S.Boolean) }).ast);
+const { IssuesToolkit } = await import(path.join(source, "apps/server/src/mcp/toolkits/issues/tools.ts"));
+for (const [name, tool] of Object.entries(IssuesToolkit.tools)) {
+  roots["mcp-input:" + name] = describe(tool.parametersSchema.ast);
+  roots["peer-result:" + name] = describe(tool.successSchema.ast);
+}
+roots.GitHubIssueLinkMetadata = describe(issueQueries.IssueLinkMetadata.result.ast);
+graphDocuments.IssueLinkMetadata = issueQueries.IssueLinkMetadata.document;
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

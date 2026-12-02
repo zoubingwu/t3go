@@ -61,7 +61,8 @@ export function issueWriteResponse(req, res, json, calls) {
     );
     return true;
   }
-  if (!req.url.replace(/^\/api\/v3/, "").startsWith("/repos/Org/Repo/issues")) return false;
+  const repository = req.url.match(/^(?:\/api\/v3)?\/repos\/((?:Org|Fork)\/Repo)\/issues(?:\/|$)/)?.[1];
+  if (!repository) return false;
   calls.push([req.method, req.url, json]);
   res.setHeader("content-type", "application/json");
   let body;
@@ -73,7 +74,7 @@ export function issueWriteResponse(req, res, json, calls) {
     res.end("{");
     return true;
   } else if (req.method === "POST")
-    body = { number: 42, html_url: "https://github.com/Org/Repo/issues/42" };
+    body = { number: 42, html_url: "https://github.com/" + repository + "/issues/42" };
   else
     body = {
       labels: (json.labels ?? [])

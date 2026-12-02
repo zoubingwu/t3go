@@ -26,6 +26,23 @@ const pr = {
 };
 
 export function issueDetailResponse(op, v) {
+  if (op === "IssueLinkMetadata") {
+    const number = v.number;
+    return {
+      data: {
+        repository: {
+          issue:
+            number === 404
+              ? null
+              : {
+                  number,
+                  title: "Link " + number,
+                  url: "https://github.com/Org/Repo/issues/" + number,
+                },
+        },
+      },
+    };
+  }
   if (!["IssueDetail", "IssueDetailWithStatus", "IssueCollections"].includes(op)) return;
   const n = v.number;
   if (n === 94 && op === "IssueDetailWithStatus")

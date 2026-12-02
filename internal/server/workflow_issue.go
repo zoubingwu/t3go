@@ -56,8 +56,17 @@ func (s *Server) resolveWorkflowIssue(ctx context.Context, address object) (obje
 		return nil, err
 	}
 	raw := rawString(address, "url")
-	prefix := "Could not find the issue at " + raw + ": "
-	fail := func(detail string) error { return errors.New(prefix + "Issue operation resolveUrl failed: " + detail) }
+	target, err := s.resolveIssueURL(ctx, raw, preferred)
+	if err != nil {
+		return nil, workflowIssueError("Could not find the issue at "+raw+": ", err)
+	}
+	return target, nil
+}
+
+func (s *Server) resolveIssueURL(ctx context.Context, raw, preferred string) (object, error) {
+	fail := func(detail string) error {
+		return &rpcFailure{object{"_tag": "IssueOperationError", "operation": "resolveUrl", "detail": detail}}
+	}
 	u, parseErr := weburl.Parse(raw)
 	if parseErr != nil || u.Scheme() != "https" && u.Scheme() != "http" {
 		return nil, fail("This is not a recognised issue URL.")
@@ -72,7 +81,7 @@ func (s *Server) resolveWorkflowIssue(ctx context.Context, address object) (obje
 	}
 	groups, err := s.issueProjectRoutes(ctx, object{})
 	if err != nil {
-		return nil, workflowIssueError(prefix, err)
+		return nil, err
 	}
 	// Exact host:port, ownership and project preference are successive choices.
 	host, authority := strings.ToLower(u.Hostname()), strings.ToLower(u.Host())

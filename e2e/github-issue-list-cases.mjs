@@ -112,6 +112,8 @@ export function issueFixture() {
       res.statusCode = 401;
       reply = { message: "rejected" };
       setTimeout(() => res.end(JSON.stringify(reply)), q.includes("repo:Fork/Repo") ? 10 : 140);
+    } else if (q.includes('"cursor-order"')) {
+      setTimeout(() => res.end(JSON.stringify(reply)), q.includes("repo:Org/Repo") ? 10 : 150);
     } else res.end(JSON.stringify(reply));
     return true;
   }

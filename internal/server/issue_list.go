@@ -89,9 +89,14 @@ func (s *Server) issueProjectRoutes(ctx context.Context, in object) ([][]githubP
 }
 
 func (s *Server) listIssues(ctx context.Context, in object) (object, error) {
+	page, _, err := s.listIssuesWithCursorOrder(ctx, in)
+	return page, err
+}
+
+func (s *Server) listIssuesWithCursorOrder(ctx context.Context, in object) (object, []string, error) {
 	routes, err := s.issueProjectRoutes(ctx, in)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	host := strings.ToLower(str(in, "host"))
 	trackers := []any{}
@@ -134,6 +139,7 @@ func (s *Server) listIssues(ctx context.Context, in object) (object, error) {
 	entries := []any{}
 	failures := []any{}
 	next := object{}
+	var cursorOrder []string
 	usable := map[string]bool{}
 	unusable := map[string]string{}
 	for _, page := range pages {
@@ -150,6 +156,7 @@ func (s *Server) listIssues(ctx context.Context, in object) (object, error) {
 			failures = append(failures, object{"projectId": r.project["id"], "projectTitle": title, "message": f.detail})
 			if v := cursors[key]; v != nil {
 				next[key] = v
+				cursorOrder = append(cursorOrder, key)
 			}
 			if f.reason == "missing-tool" || f.reason == "unauthenticated" {
 				unusable[r.host] = f.detail
@@ -164,6 +171,7 @@ func (s *Server) listIssues(ctx context.Context, in object) (object, error) {
 		}
 		if page.next != nil {
 			next[key] = page.next
+			cursorOrder = append(cursorOrder, key)
 		}
 	}
 	for host, msg := range unusable {
@@ -173,10 +181,10 @@ func (s *Server) listIssues(ctx context.Context, in object) (object, error) {
 	}
 	sortIssueEntries(entries, rawString(in, "sort"))
 	if ctx.Err() != nil {
-		return nil, ctx.Err()
+		return nil, nil, ctx.Err()
 	}
 	result := object{"viewers": viewers, "trackers": trackers, "scopes": scopes, "entries": entries, "errors": failures, "nextCursors": next}
-	return result, nil
+	return result, cursorOrder, nil
 }
 
 func (s *Server) issueListRPC(ctx context.Context, in object) (object, error) {

@@ -36,6 +36,13 @@ func decodeMcpProjectArguments(shape int, args object, body []byte) string {
 
 func mcpProjectObject(n storageShape, obj object, path string, issues *[]string) object {
 	out := object{}
+	if n.Index != nil {
+		for _, key := range slices.Sorted(maps.Keys(obj)) {
+			if _, declared := n.Fields[key]; !declared {
+				out[key] = decodeMcpProjectField(*n.Index, obj[key], key, settingPath(path, key), issues)
+			}
+		}
+	}
 	for _, key := range n.Order {
 		value, ok := obj[key]
 		fieldPath := settingPath(path, key)
@@ -128,7 +135,9 @@ func decodeMcpProjectField(id int, v any, key, path string, issues *[]string) an
 			if decoded, ok := decodeStoredShape(child, v, key); ok {
 				return decoded
 			}
-			if _, ok := v.(string); ok && n.Type == "String" {
+			_, isNumber := v.(float64)
+			_, isString := v.(string)
+			if isNumber && n.Type == "Number" || isString && n.Type == "String" {
 				*issues = append(*issues, format.failure(child, v, path).Error())
 				return nil
 			}
