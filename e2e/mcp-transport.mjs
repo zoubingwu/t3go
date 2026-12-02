@@ -51,31 +51,30 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
       h.session = "<new>";
     }
     if (data?.result?.tools) {
-      data.result.tools = data.result.tools.filter((t) =>
-        [
-          "t3_project_read",
-          "t3_project_list",
-          "t3_project_clone",
-          "t3_project_create",
-          "t3_project_update",
-          "t3_project_delete",
-          "t3_thread_list",
-          "t3_thread_read",
-          "t3_thread_send",
-          "t3_queue",
-          "t3_workflow",
-          ...linkToolNames,
-          "list_thread_pull_requests",
-          "pull_request_read",
-          "pull_request_list",
-          "pull_request_create",
-          "pull_request_update",
-          "pull_request_respond",
-          "pull_request_review",
-          "pull_request_merge",
-        ].includes(t.name),
-      );
-      assert.equal(data.result.tools.length, 22);
+      const included = [
+        "t3_project_read",
+        "t3_project_list",
+        "t3_project_clone",
+        "t3_project_create",
+        "t3_project_update",
+        "t3_project_delete",
+        "t3_thread_list",
+        "t3_thread_read",
+        "t3_thread_send",
+        "t3_queue",
+        "t3_workflow",
+        ...linkToolNames,
+        "list_thread_pull_requests",
+        "pull_request_read",
+        "pull_request_list",
+        "pull_request_create",
+        "pull_request_update",
+        "pull_request_respond",
+        "pull_request_review",
+        "pull_request_merge",
+      ];
+      data.result.tools = data.result.tools.filter((t) => included.includes(t.name));
+      assert.equal(data.result.tools.length, included.length);
     }
     for (const info of [data?.result?.serverInfo, data?.result?._meta?.[ns + "serverInfo"]]) {
       if (info) {
