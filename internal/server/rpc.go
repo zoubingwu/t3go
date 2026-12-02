@@ -93,6 +93,7 @@ func rawObjectField(data json.RawMessage, field string) json.RawMessage {
 }
 
 type socket struct {
+	activity      map[string]clientActivityLease // Guarded by Server.mu.
 	connectionCtx context.Context
 	*Server
 	conn             *websocket.Conn
@@ -103,6 +104,15 @@ type socket struct {
 }
 
 var rpcPayloadShapes = map[string]string{
+	"server.reportClientActivity":     "ClientActivityReportInput",
+	"preview.open":                    "PreviewOpenInput",
+	"preview.list":                    "PreviewListInput",
+	"preview.close":                   "PreviewCloseInput",
+	"preview.resize":                  "PreviewResizeInput",
+	"preview.adjust":                  "PreviewAdjustInput",
+	"preview.reportStatus":            "PreviewReportStatusInput",
+	"subscribeDiscoveredLocalServers": "PreviewDiscoveryInput",
+
 	"scheduledTasks.runNow":                "ScheduledTaskRunNowInput",
 	"scheduledTasks.upsert":                "ScheduledTaskUpsertInput",
 	"scheduledTasks.setEnabled":            "ScheduledTaskSetEnabledInput",
@@ -609,7 +619,11 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					topic = "provider-install"
 				case "provider.auth.subscribe":
 					topic = "provider-auth"
-				case "agentSessions.scan", "agentSessions.import", "shell.openInEditor", "provider.install.remove", "provider.install.start", "provider.install.cancel", "provider.auth.start", "provider.auth.cancel", "provider.auth.complete", "provider.auth.respond", "provider.consumeResetCredit", "worktreeSetup.cancel", "server.refreshProviders", "server.listTextGeneratorModels", "server.checkSecretSource":
+				case "subscribePreviewEvents":
+					topic = "preview-events"
+				case "subscribeDiscoveredLocalServers":
+					topic = "preview-discovery"
+				case "preview.open", "preview.list", "preview.close", "preview.resize", "preview.adjust", "preview.reportStatus", "agentSessions.scan", "agentSessions.import", "shell.openInEditor", "provider.install.remove", "provider.install.start", "provider.install.cancel", "provider.auth.start", "provider.auth.cancel", "provider.auth.complete", "provider.auth.respond", "provider.consumeResetCredit", "worktreeSetup.cancel", "server.refreshProviders", "server.listTextGeneratorModels", "server.checkSecretSource":
 					topic = "unary"
 				case "git.runStackedAction":
 					topic = "git-action"
@@ -647,7 +661,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 				if topic != "" {
 					sub, stop := context.WithCancelCause(ctx)
 					entry := &liveSubscription{stop: stop}
-					if topic == "scheduledTasks" || topic == "workflows.counts" || topic == "workflows.subscribe" || topic == "access" || topic == "pull-refreshes" || topic == "linked-thread-refreshes" {
+					if topic == "preview-events" || topic == "preview-discovery" || topic == "scheduledTasks" || topic == "workflows.counts" || topic == "workflows.subscribe" || topic == "access" || topic == "pull-refreshes" || topic == "linked-thread-refreshes" {
 						entry.acks = make(chan struct{}, 1)
 					} else if topic == "command-output" || topic == "worktree-setup" || topic == "peer-thread" || topic == "project-clones" || topic == "thread-find" || topic == "database-storage" || topic == "terminal" || topic == "git-branch" || topic == "git-status" || topic == "config" || topic == "shell" || strings.HasPrefix(topic, "thread/") {
 						entry.acks = make(chan struct{}, 8)
@@ -667,6 +681,10 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 							c.streamWorkflows(sub, f, entry.acks)
 						} else if topic == "scheduledTasks" {
 							c.streamScheduledTasks(sub, f, entry.acks)
+						} else if topic == "preview-events" {
+							c.streamPreviewEvents(sub, f, entry.acks)
+						} else if topic == "preview-discovery" {
+							c.streamLocalServers(sub, f, entry.acks)
 						} else if topic == "command-output" {
 							c.streamCommandOutput(sub, f, entry.acks)
 						} else if topic == "provider-install" {
@@ -771,6 +789,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		scope = "terminal:operate"
 	case "issues.react", "issues.setState", "issues.create", "issues.comment", "issues.update", "pullRequests.setFilesViewed", "pullRequests.requestReviewers", "pullRequests.setLabels", "pullRequests.runAction", "pullRequests.submitReview", "pullRequests.update", "pullRequests.comment", "pullRequests.updateComment", "pullRequests.replyToThread", "pullRequests.setThreadResolution", "pullRequests.setReaction", "sourceControl.star", "projectClone.start", "projectClone.cancel", "projectClone.retry", "sourceControl.publishRepository", "sourceControl.cloneRepository", "git.preparePullRequestThread", "workspace.addTaskFolderRepository", "vcs.createWorktree", "vcs.removeWorktree", "vcs.pull", "vcs.createRef", "vcs.switchRef", "vcs.init":
 		scope = "source-control:write"
+	case "preview.open", "preview.close", "preview.adjust", "preview.resize", "preview.reportStatus":
+		scope = "preview:operate"
 	case "agentSessions.import", "shell.openInEditor", "pullRequests.generateReviewGuide":
 		scope = "orchestration:operate"
 	case "assets.createUrl":
@@ -877,6 +897,12 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		v, e = c.projectEntries(f.Tag, f.Payload)
 	case "server.reclaimDatabaseSpace":
 		e = c.requestReclaim(ctx)
+	case "preview.open", "preview.list", "preview.close", "preview.resize", "preview.adjust", "preview.reportStatus":
+		v, e = c.previews.request(f.Tag, f.Payload)
+		if e == nil && v == nil {
+			c.writeExit(f.ID, object{"_tag": "Success"})
+			return
+		}
 	case "agentSessions.scan":
 		v, e = c.scanAgentSessions(ctx)
 	case "agentSessions.import":
@@ -885,8 +911,10 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		if e = c.launchEditor(ctx, f.Payload); e != nil {
 			break
 		}
-		fallthrough
+		c.writeExit(f.ID, object{"_tag": "Success"})
+		return
 	case "server.reportClientActivity":
+		c.reportClientActivity(f.Payload)
 		c.writeExit(f.ID, object{"_tag": "Success"})
 		return
 	case "server.getTraceDiagnostics":

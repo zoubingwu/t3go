@@ -717,6 +717,13 @@ for (const name of ["ProviderSetupInput", "ProviderAuthStartInput", "ProviderAut
   roots[name] = describe(contracts[name].ast);
   addNullableRpcFields(name, contracts[name].ast);
 }
+for (const name of ["PreviewOpenInput", "PreviewCloseInput", "PreviewListInput", "PreviewAdjustInput", "PreviewResizeInput", "PreviewReportStatusInput", "ClientActivityReportInput"]) {
+  roots[name] = describe(contracts[name].ast);
+  addNullableRpcFields(name, contracts[name].ast);
+}
+const discoveryInput = S.Struct({ configuredUrls: S.optional(contracts.ConfiguredLocalServerUrls) });
+roots.PreviewDiscoveryInput = describe(discoveryInput.ast);
+addNullableRpcFields("PreviewDiscoveryInput", discoveryInput.ast);
 writeFileSync(
   new URL("../internal/server/editor_catalog.json", import.meta.url),
   JSON.stringify(contracts.EDITORS.map(({id,label,commands,baseArgs,launchStyle}) =>
