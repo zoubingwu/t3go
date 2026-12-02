@@ -1,10 +1,18 @@
 // Exercise MCP upload ownership, HTTP upload URLs and attachment claims through both servers.
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { withServer, firstFrame, until } from "./server-fixture.mjs";
+import { set } from "./queue-fixture.mjs";
 import { outsideCall } from "./mcp-transport.mjs";
 import { mcpClient } from "./peer-mcp-checks.mjs";
 
@@ -34,8 +42,10 @@ async function exercise(binary, restart, home) {
     CODEX_HOME: join(home, "codex"),
     T3GO_FIXTURE_LOG: join(home, "provider.log"),
     T3GO_FIXTURE_GATE: join(home, "finish"),
+    T3GO_FIXTURE_THREAD_GATE: join(home, "open-thread"),
     T3GO_FIXTURE_PARAMS: "1",
   };
+  await writeFile(env.T3GO_FIXTURE_THREAD_GATE, "");
   const records = {};
   let owner, pending;
   await withServer(
@@ -198,7 +208,7 @@ async function exercise(binary, restart, home) {
         title: "p",
         workspaceRoot: project,
       });
-      for (const id of ["here", "other", "archived"]) {
+      for (const id of ["here", "other", "archived", "race", "broken"]) {
         await rpc("orchestration.launchThread", {
           commandId: "init-" + id,
           projectId: "p",
@@ -257,6 +267,32 @@ async function exercise(binary, restart, home) {
         ];
         return message.attachments[0];
       };
+      const broken = join(home, "worktrees", "p", "broken");
+      set(db, "threads", "thread_id", "broken", {
+        worktreePath: broken,
+        branch: "missing",
+      });
+      const disk = () =>
+        readdir(join(home, "userdata/attachments")).then((files) =>
+          files.sort(),
+        );
+      const before = await disk();
+      await reject(
+        "claim before restore",
+        send,
+        to("broken", [
+          { ...text, id: "pending-00000000-0000-4000-8000-000000000001-txt" },
+        ]),
+      );
+      await reject("restore after claim", send, to("broken", [attachment]));
+      records["restore after claim"] = records[
+        "restore after claim"
+      ].replaceAll(broken, "<worktree>");
+      assert.equal(
+        JSON.parse(records["restore after claim"]).code,
+        "thread_not_sendable",
+      );
+      assert.deepEqual(await disk(), before);
       const stored = await sent("send", {
         ...to("here", [attachment]),
         message: "  read this  ",
@@ -332,6 +368,39 @@ async function exercise(binary, restart, home) {
           await readFile(join(home, "userdata/attachments", stored.id + ".txt"))
         ).toString(),
         "hello",
+      );
+      const racers = await issue(text);
+      assert.equal(
+        (await fetch(racers.uploadUrl, { method: "POST", body: "races" }))
+          .status,
+        204,
+      );
+      const file = { ...text, id: racers.attachmentId };
+      await rm(env.T3GO_FIXTURE_THREAD_GATE);
+      await sent("race starts", { ...to("race", [file]), message: "first" });
+      const others = await Promise.all(
+        ["second", "third"].map((message) =>
+          sent("race " + message, { ...to("race", [file]), message }),
+        ),
+      );
+      assert.notEqual(others[0].id, others[1].id);
+      assert.equal(
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM orchestration_v2_projection_runs WHERE thread_id='race' AND status='queued'",
+          )
+          .get().n,
+        2,
+      );
+      await writeFile(env.T3GO_FIXTURE_THREAD_GATE, "");
+      await until(
+        () =>
+          db
+            .prepare(
+              "SELECT count(*) AS n FROM orchestration_v2_projection_runs WHERE thread_id='race' AND status='completed'",
+            )
+            .get().n === 3,
+        "drained attachment queue",
       );
       pending = await issue(text);
     },
