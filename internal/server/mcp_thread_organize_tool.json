@@ -1,0 +1,76 @@
+{
+  "name": "t3_thread_organize",
+  "title": "Organize a thread",
+  "description": "Pin, snooze, settle, archive, or mark a thread unread. Omit `threadId` for this thread. `snooze` needs `snoozedUntil`. Settling this thread applies at turn end. A failed turn or queued message leaves it active.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "environmentId": {
+        "type": "string"
+      },
+      "threadId": {
+        "type": "string"
+      },
+      "action": {
+        "type": "string",
+        "enum": [
+          "pin",
+          "unpin",
+          "snooze",
+          "unsnooze",
+          "settle",
+          "unsettle",
+          "archive",
+          "unarchive",
+          "mark_unread"
+        ]
+      },
+      "snoozedUntil": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "action"
+    ]
+  },
+  "outputSchema": {
+    "anyOf": [
+      {
+        "type": "object",
+        "properties": {
+          "sequence": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "sequence"
+        ],
+        "additionalProperties": true
+      },
+      {
+        "type": "object",
+        "properties": {
+          "settlesWhenTurnEnds": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          }
+        },
+        "required": [
+          "settlesWhenTurnEnds"
+        ],
+        "additionalProperties": true
+      }
+    ]
+  },
+  "annotations": {
+    "title": "Organize a thread",
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": true
+  }
+}

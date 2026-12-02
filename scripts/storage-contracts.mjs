@@ -786,6 +786,10 @@ for (const phase of ["initial", "regenerate"]) {
 }
 writeFileSync(new URL("../internal/server/thread_title_prompts.json", import.meta.url), JSON.stringify(titleTemplates, null, 2) + "\n");
 
+const organizeThread = ThreadToolkit.tools.t3_thread_organize;
+roots["mcp-input:t3_thread_organize"] = describe(organizeThread.parametersSchema.ast);
+roots["peer-result:t3_thread_organize"] = describe(organizeThread.successSchema.ast);
+
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

@@ -219,7 +219,7 @@ func (s *Server) mcpToolAvailable(ctx context.Context, name, threadID string) bo
 		return true
 	case "create_threads", "delegate_task", "task_status", "task_cancel", "t3_worktree_handoff", "t3_worktree_status":
 		return threadID != ""
-	case "t3_pending_request", "t3_thread_update", "t3_thread_configure", "t3_thread_transfer", "t3_thread_interrupt", "t3_thread_search", "t3_attachment_prepare_upload", "t3_attachment_discard", "t3_thread_send_attachments", "schedule_task", "run_scheduled_task_now", "list_scheduled_tasks", "delete_scheduled_task", "t3_theme_read", "t3_theme_set", "t3_environment_read", "t3_environment_preferences_update", "t3_worktree_list", "t3_thread_launch", "t3_thread_wait", "t3_thread_send", "t3_thread_read", "t3_thread_list", "t3_queue", "t3_project_list", "t3_project_read", "t3_project_clone", "t3_project_create", "t3_project_update", "t3_project_delete", "list_thread_pull_requests":
+	case "t3_pending_request", "t3_thread_organize", "t3_thread_update", "t3_thread_configure", "t3_thread_transfer", "t3_thread_interrupt", "t3_thread_search", "t3_attachment_prepare_upload", "t3_attachment_discard", "t3_thread_send_attachments", "schedule_task", "run_scheduled_task_now", "list_scheduled_tasks", "delete_scheduled_task", "t3_theme_read", "t3_theme_set", "t3_environment_read", "t3_environment_preferences_update", "t3_worktree_list", "t3_thread_launch", "t3_thread_wait", "t3_thread_send", "t3_thread_read", "t3_thread_list", "t3_queue", "t3_project_list", "t3_project_read", "t3_project_clone", "t3_project_create", "t3_project_update", "t3_project_delete", "list_thread_pull_requests":
 		return true
 	default:
 		return threadID != "" && isPreviewTool(name) || mcpIssueTool(name) || isMcpPullLinkWrite(name) || mcpForgeTool(name) && s.mcpForgeVisible(ctx, threadID)
@@ -348,6 +348,8 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 				result = s.mcpThreadLaunch(r.Context(), caller, args)
 			} else if name == "t3_pending_request" {
 				result = s.mcpPendingRequest(r.Context(), caller, args)
+			} else if name == "t3_thread_organize" {
+				result = s.mcpThreadOrganize(r.Context(), caller, args)
 			} else if name == "t3_thread_update" {
 				result = s.mcpThreadUpdate(r.Context(), caller, args)
 			} else if name == "t3_thread_configure" {

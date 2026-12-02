@@ -52,8 +52,8 @@ func (c sidebarCommand) liveSideChats(tx *sql.Tx) ([]object, error) {
 	return chats, nil
 }
 
-func (s *Server) dispatchThreadCascade(input object) (object, error) {
-	c := s.prepareSidebarCommand(input, nil)
+func (s *Server) dispatchThreadCascade(input object, caller *queueCaller) (object, error) {
+	c := s.prepareSidebarCommand(input, caller)
 	lock := s.lockQueue(c.thread)
 	defer lock.Unlock()
 	if err := s.ensureLegacyTranscript(c.thread); err != nil {
@@ -88,6 +88,11 @@ func (s *Server) dispatchThreadCascade(input object) (object, error) {
 		detail := "No orchestration projection exists for thread " + c.thread + "."
 		cause := threadProjectionCause(c.thread, namedCause("ProjectionStoreThreadNotFoundError", detail, nil))
 		return c.reject(tx, stamp, seq, cause, detail)
+	}
+	if caller != nil {
+		if err := caller.permit(root, true); err != nil {
+			return nil, err
+		}
 	}
 	var plans []threadLifecyclePlan
 	switch c.op {

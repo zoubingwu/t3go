@@ -323,7 +323,7 @@ func (s *Server) dispatch(cmd object) (object, error) {
 		return s.requestDelegation(s.ctx, cmd, nil)
 	}
 	if op == "thread.delete" || op == "thread.archive" || op == "thread.unarchive" {
-		return s.dispatchThreadCascade(cmd)
+		return s.dispatchThreadCascade(cmd, nil)
 	}
 	if isProjectedThreadCommand(op) {
 		if op == "thread.metadata.update" {
