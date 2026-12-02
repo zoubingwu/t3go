@@ -306,6 +306,18 @@ func (s *Server) checkLaunchModel(model, parent object, ceiling string) object {
 	models, _ := provider["models"].([]object)
 	slug := rawString(model, "model")
 	if len(models) > 0 && !slices.ContainsFunc(models, func(m object) bool { return m["slug"] == slug }) {
+		for _, required := range providerRows(provider["updateRequiredModels"]) {
+			if required["slug"] != slug {
+				continue
+			}
+			detected := "an unknown version"
+			if version := cmp.Or(rawString(provider, "installedVersion"), rawString(provider, "version")); version != "" {
+				detected = "v" + strings.TrimPrefix(version, "v")
+			}
+			minimum := strings.TrimPrefix(rawString(required, "minVersion"), "v")
+			message := fmt.Sprintf("Model %s needs provider %s at v%s or newer, but the detected CLI is %s. Ask the user to update it or point the provider's binary path at a newer install.", slug, instance, minimum, detected)
+			return mcpToolFailure("model_unavailable", message)
+		}
 		var close, names []string
 		segment := func(k string) string { return k[strings.LastIndex(k, "/")+1:] }
 		for _, m := range models {

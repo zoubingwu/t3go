@@ -4,7 +4,9 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { connect, until, withServer } from "./server-fixture.mjs";
-import { peerProvider } from "./peer-mcp-checks.mjs";
+import { mcpClient, peerProvider } from "./peer-mcp-checks.mjs";
+
+import { outsideCall } from "./mcp-transport.mjs";
 
 const root = await realpath(await mkdtemp(join(tmpdir(), "t3-refresh-")));
 async function observe(binary, dir) {
@@ -199,6 +201,24 @@ async function observe(binary, dir) {
           workspaceRoot: cwd,
         });
         assert.equal(created._tag, "Success");
+        const token = await mcpClient(auth, "full-access");
+        for (const [key, model] of [
+          ["needsUpgrade", "gpt-6-astra"],
+          ["unadvertised", "another-model"],
+        ]) {
+          const denied = await outsideCall(auth.base, token, "t3_thread_launch", {
+            projectId: "p",
+            title: "Model selection",
+            modelSelection: { instanceId: "oldestUnsupported", model },
+          });
+          assert.equal(denied.isError, true);
+          out[key] = denied.content;
+        }
+        assert.match(out.needsUpgrade[0].text, /v0\.153\.0 or newer/);
+        assert.equal(
+          db.prepare("SELECT COUNT(*) AS n FROM orchestration_v2_projection_threads").get().n,
+          0,
+        );
         const launch = (threadId) =>
           c.call("orchestration.launchThread", {
             commandId: "launch-" + threadId,
