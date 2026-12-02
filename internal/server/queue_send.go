@@ -532,3 +532,24 @@ func holdRunAwaitingCapture(tx *sql.Tx, runs []object) error {
 	}
 	return nil
 }
+
+// Commit the owning command's projection and its notification together.
+func (s *Server) recordServerNotice(tx *sql.Tx, c sidebarCommand, input object, ts string, seq int64) (*turn, int64, error) {
+	q := queuedSubmission{sidebarCommand: c, input: input, serverNotice: true}
+	active, err := q.load(tx)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !active {
+		return s.recordTurn(tx, input, nil)
+	}
+	changes, err := q.plan(s, tx, ts)
+	if err != nil {
+		return nil, 0, err
+	}
+	if err = c.checkPlannedModes(tx, s.policy, changes); err != nil {
+		return nil, 0, err
+	}
+	seq, err = c.applyChangeBatch(tx, changes, ts, seq)
+	return nil, seq, err
+}

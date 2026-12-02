@@ -285,7 +285,12 @@ func (s *Server) applySidebarCommand(c sidebarCommand, input object) (object, er
 		}
 	}
 	switch c.op {
-	case "thread.pull-request.watch", "thread.pull-request.link", "thread.pull-request.unlink", "thread.pull-request.sync":
+	case "thread.pull-request.watch":
+		if input["watching"] == true {
+			s.pullReports.request(storedPullKey(input))
+		}
+		s.settlement.wakeThread(c.thread)
+	case "thread.pull-request.link", "thread.pull-request.unlink", "thread.pull-request.sync":
 		s.requestThreadPulls(c.thread, false)
 		fallthrough
 	case "thread.pull-request-link.sync":

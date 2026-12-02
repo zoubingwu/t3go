@@ -39,6 +39,28 @@ async function exercise(binary) {
     let body = "";
     for await (const chunk of req) body += chunk;
     const graph = body && JSON.parse(body);
+    if (graph?.operationName === "PullRequestHeads") {
+      res.setHeader("content-type", "application/json");
+      return res.end(
+        JSON.stringify({
+          data: {
+            repository: {
+              pullRequests: {
+                nodes: [
+                  {
+                    number: 18,
+                    headRefOid: "abcdef1234567890abcdef1234567890abcdef12",
+                    isCrossRepository: false,
+                    headRepositoryOwner: { __typename: "Organization", login: "Org" },
+                  },
+                ],
+                pageInfo: { hasNextPage: false, endCursor: null },
+              },
+            },
+          },
+        }),
+      );
+    }
     if (
       graph?.operationName === "PullRequestSummary" &&
       actions.respond(res, graph, req.url, req.headers)
@@ -46,17 +68,22 @@ async function exercise(binary) {
       return;
     if (
       review.respond(req, res, graph, ({ pullRequest }) => {
+        pullRequest.state = "OPEN";
+        pullRequest.headRepositoryOwner = { __typename: "Organization", login: "Org" };
         pullRequest.commits.nodes = [
           {
             commit: {
               statusCheckRollup: {
                 contexts: {
                   pageInfo: { hasNextPage: false, endCursor: null },
-                  nodes: [
-                    check("build", 101, "FAILURE"),
-                    check("lint", 102, "CANCELLED"),
-                    check("unit", 103, "SUCCESS"),
-                  ],
+                  nodes:
+                    pullRequest.number === 18
+                      ? [check("unit", 103, "SUCCESS")]
+                      : [
+                          check("build", 101, "FAILURE"),
+                          check("lint", 102, "CANCELLED"),
+                          check("unit", 103, "SUCCESS"),
+                        ],
                 },
               },
             },
@@ -265,7 +292,45 @@ async function exercise(binary) {
             ["POST", "/repos/org/repo/actions/jobs/101/rerun", "Bearer fixture"],
           ],
         );
-        console.log("GitHub CI logs and reruns matched:", binary);
+        actions.setState({
+          summaryFields: {
+            commits: { nodes: [{ commit: { statusCheckRollup: { state: "PENDING" } } }] },
+          },
+        });
+        const watched = await call("watch_pull_request", {
+          url: "https://github.com/Org/Repo/pull/18",
+        });
+        assert.equal(watched.checksState, "pending");
+        await writeFile(env.T3GO_FIXTURE_GATE, "done");
+        const message = await until(
+          () =>
+            db
+              .prepare(
+                `SELECT payload_json FROM orchestration_v2_projection_messages
+          WHERE thread_id='agent' AND json_extract(payload_json,'$.notification.summary')='#18: checks passed'`,
+              )
+              .get(),
+          "passing CI woke the parent",
+        );
+        const notice = JSON.parse(message.payload_json);
+        assert.equal(notice.notification.outcome, "completed");
+        assert.equal(notice.notification.source.pullRequest.number, 18);
+        assert.match(notice.text, /All 1 check passed/);
+
+        await until(
+          () =>
+            readFileSync(env.T3GO_FIXTURE_LOG, "utf8")
+              .trim()
+              .split("\n")
+              .map(JSON.parse)
+              .some(
+                ([m, p]) =>
+                  m === "turn/start" &&
+                  p.input?.some((i) => i.text?.includes("All 1 check passed")),
+              ),
+          "parent provider received CI result",
+        );
+        console.log("GitHub CI logs, reruns and watch notification matched:", binary);
       },
       env,
     );

@@ -41,7 +41,7 @@ func (c *pullSyncClock) due(entries []pullSyncEntry, now time.Time) bool {
 		if c.missing {
 			continue
 		}
-		if c.retryStack || pr == nil {
+		if entry.link["watch"] != nil || c.retryStack || pr == nil {
 			return true
 		}
 		switch pr["state"] {
@@ -268,6 +268,9 @@ func (w *pullSyncSweep) read(g pullSyncGroup, requested, retry bool) error {
 	})
 	if invalidated {
 		invalidate()
+	}
+	if err := w.observeWatchedPulls(r, g, entries); err != nil && s.ctx.Err() == nil {
+		fmt.Fprintln(os.Stderr, "observe watched pull request:", err)
 	}
 	pr, err := r.summary(s.ctx, ref, false)
 	w.markMissing(g, err)

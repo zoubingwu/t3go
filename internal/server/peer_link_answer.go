@@ -180,28 +180,9 @@ func (s *Server) recordLinkOutcome(tx *sql.Tx, card, outcome object, retry bool)
 		var notice object
 		message, notice = linkAnswerNotice(card)
 		input := object{"type": "message.dispatch", "commandId": command.id, "threadId": thread, "messageId": "message:link-request:" + rawString(card, "id"), "text": message, "notification": notice, "attachments": []any{}, "createdBy": "agent", "creationSource": "server", "dispatchMode": object{"type": "queue_after_active"}}
-		queue := queuedSubmission{sidebarCommand: command, input: input, serverNotice: true}
-		active, err := queue.load(tx)
+		start, seq, err = s.recordServerNotice(tx, command, input, ts, seq)
 		if err != nil {
 			return err
-		}
-		if active {
-			changes, err := queue.plan(s, tx, ts)
-			if err != nil {
-				return err
-			}
-			if err := command.checkPlannedModes(tx, s.policy, changes); err != nil {
-				return err
-			}
-			seq, err = command.applyChangeBatch(tx, changes, ts, seq)
-			if err != nil {
-				return err
-			}
-		} else {
-			start, seq, err = s.recordTurn(tx, input, nil)
-			if err != nil {
-				return err
-			}
 		}
 	}
 	if _, err := command.receipt(tx, ts, seq, nil); err != nil {
