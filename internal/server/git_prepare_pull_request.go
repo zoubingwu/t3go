@@ -253,23 +253,32 @@ func ensurePullRemote(ctx context.Context, cwd, owner, clone string) string {
 	if host == "" || (scheme != "" && scheme != "http" && scheme != "https" && scheme != "ssh") {
 		return ""
 	}
+	name, _ := ensureRepositoryRemote(ctx, cwd, owner, clone)
+	return name
+}
+
+func ensureRepositoryRemote(ctx context.Context, cwd, owner, clone string) (string, *rpcFailure) {
 	target := pullRemoteKey(clone)
 	names := map[string]bool{}
-	match := func() string {
-		for line := range strings.SplitSeq(gitRead(ctx, cwd, "remote", "-v"), "\n") {
+	match := func() (string, *rpcFailure) {
+		out := gitRun(ctx, cwd, 0, "remote", "-v")
+		if out.code != 0 {
+			return "", out.failure("GitVcsDriver.ensureRemote.listRemoteUrls", cwd, "Git command exited with a non-zero status.", 2)
+		}
+		for line := range strings.SplitSeq(out.stdout, "\n") {
 			m := fetchRemoteLine.FindStringSubmatch(line)
 			if m == nil {
 				continue
 			}
 			names[m[1]] = true
 			if pullRemoteKey(m[2]) == target {
-				return m[1]
+				return m[1], nil
 			}
 		}
-		return ""
+		return "", nil
 	}
-	if existing := match(); existing != "" {
-		return existing
+	if existing, err := match(); existing != "" || err != nil {
+		return existing, err
 	}
 	base := strings.Trim(remoteNameChars.ReplaceAllString(strings.TrimSpace(owner), "-"), "-")
 	if base == "" {
@@ -279,8 +288,12 @@ func ensurePullRemote(ctx context.Context, cwd, owner, clone string) string {
 	for n := 1; names[name]; n++ {
 		name = base + "-" + strconv.Itoa(n)
 	}
-	if o := branchConfigWrite(ctx, cwd, "remote", "add", "--", name, clone); o.code == 0 {
-		return name
+	out := branchConfigWrite(ctx, cwd, "remote", "add", "--", name, clone)
+	if out.code == 0 {
+		return name, nil
 	}
-	return match()
+	if existing, _ := match(); existing != "" {
+		return existing, nil
+	}
+	return "", out.failure("GitVcsDriver.ensureRemote.add", cwd, "Git command exited with a non-zero status.", 5)
 }

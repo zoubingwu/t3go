@@ -165,14 +165,21 @@ func (c *createPullCheckout) pushBranch(ctx context.Context, p pullPublication, 
 		return out.failure("GitVcsDriver.pushCurrentBranch.pushWithUpstream", c.cwd, fmt.Sprintf("Could not push %s: %s", c.branch, pushFailure(out)), len(push))
 	}
 	if p.track {
-		record := func(k, v string) bool { return gitRun(ctx, c.cwd, 0, "config", configKey+k, v).code == 0 }
-		ok := record("merge", "refs/heads/"+p.head.branch) && record("remote", p.head.remote)
-		if rebase := gitRead(ctx, c.cwd, "config", "--get", "branch.autoSetupRebase"); ok && (rebase == "remote" || rebase == "always") {
-			ok = record("rebase", "true")
-		}
-		if !ok {
-			return &rpcFailure{object{"_tag": "GitCommandError", "operation": "GitVcsDriver.pushCurrentBranch", "command": "git", "cwd": c.cwd, "detail": "Pushed " + c.branch + " to " + p.head.remote + "/" + p.head.branch + ", but could not record it as the branch's upstream. Set the upstream, then try again."}}
-		}
+		return recordPushedUpstream(ctx, c.cwd, c.branch, p.head.remote, p.head.branch)
+	}
+	return nil
+}
+
+func recordPushedUpstream(ctx context.Context, cwd, branch, remote, target string) *rpcFailure {
+	record := func(key, value string) bool {
+		return branchConfigWrite(ctx, cwd, "config", "branch."+branch+"."+key, value).code == 0
+	}
+	ok := record("merge", "refs/heads/"+target) && record("remote", remote)
+	if rebase := gitRead(ctx, cwd, "config", "--get", "branch.autoSetupRebase"); ok && (rebase == "remote" || rebase == "always") {
+		ok = record("rebase", "true")
+	}
+	if !ok {
+		return &rpcFailure{object{"_tag": "GitCommandError", "operation": "GitVcsDriver.pushCurrentBranch", "command": "git", "cwd": cwd, "detail": "Pushed " + branch + " to " + remote + "/" + target + ", but could not record it as the branch's upstream. Set the upstream, then try again."}}
 	}
 	return nil
 }

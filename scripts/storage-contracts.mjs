@@ -711,6 +711,8 @@ for (const [name, template] of Object.entries({
 writeFileSync(new URL("../internal/server/git_writer_prompts.json",import.meta.url),JSON.stringify(gitWriterTemplates,null,2)+"\n");
 roots.GitRunStackedActionInput = describe(contracts.GitRunStackedActionInput.ast);
 addNullableRpcFields("GitRunStackedActionInput", contracts.GitRunStackedActionInput.ast);
+roots.SourceControlPublishRepositoryInput = describe(contracts.SourceControlPublishRepositoryInput.ast);
+addNullableRpcFields("SourceControlPublishRepositoryInput", contracts.SourceControlPublishRepositoryInput.ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

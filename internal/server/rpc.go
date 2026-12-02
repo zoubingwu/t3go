@@ -127,6 +127,7 @@ var rpcPayloadShapes = map[string]string{
 	"projectClone.retry":                  "ProjectCloneActionInput",
 	"subscribeProjectClones":              "ProjectCloneSubscribeInput",
 	"sourceControl.cloneRepository":       "SourceControlCloneRepositoryInput",
+	"sourceControl.publishRepository":     "SourceControlPublishRepositoryInput",
 	"sourceControl.lookupRepository":      "SourceControlRepositoryLookupInput",
 	"git.preparePullRequestThread":        "GitPreparePullRequestThreadInput",
 	"git.resolvePullRequest":              "GitPullRequestRefInput",
@@ -586,7 +587,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					topic = "thread-find"
 				case "issues.templates", "issues.detail", "issues.react", "issues.setState", "issues.create", "issues.comment", "issues.update", "issues.list", "issues.comments", "issues.candidates", "pullRequests.list", "pullRequests.filterOptions", "pullRequests.listStats", "pullRequests.detail", "pullRequests.reviewGuide", "pullRequests.generateReviewGuide", "pullRequests.diffFileContents", "pullRequests.activity", "pullRequests.checks", "pullRequests.preview", "pullRequests.threadComments", "pullRequests.filesViewed", "pullRequests.setFilesViewed", "pullRequests.changeBreakdown", "pullRequests.reviewerCandidates", "pullRequests.labelCandidates", "pullRequests.summary", "pullRequests.stack", "pullRequests.reportState", "pullRequests.invalidate", "sourceControl.appAccess", "sourceControl.starred", "sourceControl.star", "sourceControl.signInStart", "sourceControl.signInWait", "sourceControl.signInCancel", "server.discoverSourceControl", "orchestration.getTurnDiff", "orchestration.getFullThreadDiff", "orchestration.getThreadFamily", "orchestration.getWorktreeThreadIds", "orchestration.getWorkflowScript", "orchestration.getNativeChildWork", "orchestration.searchThread", "orchestration.getOlderSettledThreads", "orchestration.searchThreads", "review.getBranchCommits", "review.getDiffPreview", "review.getDiffFileContents":
 					topic = "unary"
-				case "pullRequests.requestReviewers", "pullRequests.setLabels", "pullRequests.runAction", "pullRequests.submitReview", "pullRequests.update", "pullRequests.comment", "pullRequests.updateComment", "pullRequests.replyToThread", "pullRequests.setThreadResolution", "pullRequests.setReaction", "pullRequests.routing", "pullRequests.routingIdentity", "projectClone.start", "projectClone.cancel", "projectClone.retry", "sourceControl.cloneRepository", "sourceControl.lookupRepository", "git.preparePullRequestThread", "vcs.switchRef", "vcs.createRef", "git.resolvePullRequest", "projects.createNew", "projects.createFromThread", "workspace.addTaskFolderRepository", "vcs.createWorktree", "vcs.removeWorktree", "vcs.refreshStatus", "vcs.pull":
+				case "pullRequests.requestReviewers", "pullRequests.setLabels", "pullRequests.runAction", "pullRequests.submitReview", "pullRequests.update", "pullRequests.comment", "pullRequests.updateComment", "pullRequests.replyToThread", "pullRequests.setThreadResolution", "pullRequests.setReaction", "pullRequests.routing", "pullRequests.routingIdentity", "projectClone.start", "projectClone.cancel", "projectClone.retry", "sourceControl.publishRepository", "sourceControl.cloneRepository", "sourceControl.lookupRepository", "git.preparePullRequestThread", "vcs.switchRef", "vcs.createRef", "git.resolvePullRequest", "projects.createNew", "projects.createFromThread", "workspace.addTaskFolderRepository", "vcs.createWorktree", "vcs.removeWorktree", "vcs.refreshStatus", "vcs.pull":
 					topic = "unary"
 				case "pullRequests.subscribeRefreshes":
 					topic = "pull-refreshes"
@@ -748,7 +749,7 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		scope = "access:write"
 	case "workflows.saveDefinition", "workflows.deleteDefinition", "workspace.approveLayoutCommands", "terminal.open", "terminal.write", "terminal.resize", "terminal.clear", "terminal.close":
 		scope = "terminal:operate"
-	case "issues.react", "issues.setState", "issues.create", "issues.comment", "issues.update", "pullRequests.setFilesViewed", "pullRequests.requestReviewers", "pullRequests.setLabels", "pullRequests.runAction", "pullRequests.submitReview", "pullRequests.update", "pullRequests.comment", "pullRequests.updateComment", "pullRequests.replyToThread", "pullRequests.setThreadResolution", "pullRequests.setReaction", "sourceControl.star", "projectClone.start", "projectClone.cancel", "projectClone.retry", "sourceControl.cloneRepository", "git.preparePullRequestThread", "workspace.addTaskFolderRepository", "vcs.createWorktree", "vcs.removeWorktree", "vcs.pull", "vcs.createRef", "vcs.switchRef", "vcs.init":
+	case "issues.react", "issues.setState", "issues.create", "issues.comment", "issues.update", "pullRequests.setFilesViewed", "pullRequests.requestReviewers", "pullRequests.setLabels", "pullRequests.runAction", "pullRequests.submitReview", "pullRequests.update", "pullRequests.comment", "pullRequests.updateComment", "pullRequests.replyToThread", "pullRequests.setThreadResolution", "pullRequests.setReaction", "sourceControl.star", "projectClone.start", "projectClone.cancel", "projectClone.retry", "sourceControl.publishRepository", "sourceControl.cloneRepository", "git.preparePullRequestThread", "workspace.addTaskFolderRepository", "vcs.createWorktree", "vcs.removeWorktree", "vcs.pull", "vcs.createRef", "vcs.switchRef", "vcs.init":
 		scope = "source-control:write"
 	case "pullRequests.generateReviewGuide":
 		scope = "orchestration:operate"
@@ -814,6 +815,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		v, e = c.signInCall(ctx, f.Tag, f.Payload)
 	case "server.discoverSourceControl":
 		v = c.discoverSourceControl(ctx)
+	case "sourceControl.publishRepository":
+		v, e = c.publishRepository(ctx, f.Payload)
 	case "sourceControl.cloneRepository":
 		v, e = c.cloneRepository(ctx, f.Payload, 2*time.Minute)
 	case "sourceControl.lookupRepository":

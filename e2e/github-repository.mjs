@@ -33,12 +33,18 @@ async function exercise(binary) {
     html_url: "https://github.com/Canonical/Repo",
     ssh_url: "git@github.com:Canonical/Repo.git",
   };
+  const created = [];
   let data = repo,
     viewer = { login: "Who" },
     status = 200,
     vstatus = 200,
     gate;
   const api = http.createServer(async (req, res) => {
+    if (req.method === "POST" && req.url.endsWith("/repos")) {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      created.push([req.url, JSON.parse(Buffer.concat(chunks))]);
+    }
     const isViewer = req.url.endsWith("/user");
     calls.push([
       req.method,
@@ -56,6 +62,7 @@ async function exercise(binary) {
     execFileSync("git", ["-C", cwd, ...args], {
       env: { ...process.env, ...env },
       stdio: "pipe",
+      encoding: "utf8",
     });
   try {
     for (const p of [base, cwd]) await mkdir(p);
@@ -160,6 +167,19 @@ async function exercise(binary) {
           '["orchestration:read"]',
         );
         await lookup(auth, "read-only credentials", "Org/Repo");
+        const denied = await firstFrame(
+          auth,
+          "sourceControl.publishRepository",
+          {
+            provider: "github",
+            repository: "Repo",
+            visibility: "private",
+            cwd,
+          },
+        );
+        assert.equal(denied._tag, "Failure");
+        assert.equal(created.length, 0);
+        records.push(["publish requires source control write access", denied]);
         db.prepare("UPDATE auth_sessions SET scopes=?").run(
           '["source-control:write"]',
         );
@@ -199,6 +219,57 @@ async function exercise(binary) {
       base,
       async (db, url, auth) => {
         await lookup(auth, "restart and GH_REPO selects enterprise", "Repo");
+        const publish = (repository, visibility, fields) =>
+          firstFrame(auth, "sourceControl.publishRepository", {
+            cwd,
+            provider: "github",
+            repository,
+            visibility,
+            ...fields,
+          });
+        const bare = root + "/published.git";
+        git("init", "--bare", "-q", bare);
+        git("symbolic-ref", "HEAD", "refs/heads/topic");
+        const empty = await publish("Repo", "private", {});
+        assert.equal(empty._tag, "Success", JSON.stringify(empty));
+        assert.equal(empty.value.status, "remote_added");
+        assert.equal(empty.value.branch, "topic");
+        assert.equal(empty.value.remoteName, "origin-1");
+        assert.equal(git("config", "remote.origin-1.url").trim(), repo.ssh_url);
+        assert.ok(created.at(-1)[0].endsWith("/user/repos"));
+        assert.deepEqual(created.at(-1)[1], { name: "Repo", private: true });
+        records.push(["publish empty repository", empty]);
+        git("remote", "remove", "origin-1");
+        git(
+          "-c",
+          "user.name=Fixture",
+          "-c",
+          "user.email=git@example.invalid",
+          "commit",
+          "--allow-empty",
+          "-qm",
+          "First commit",
+        );
+        git("config", "url.file://" + bare + ".pushInsteadOf", repo.html_url);
+        const pushed = await publish("Canonical/Repo", "public", {
+          remoteName: "published",
+          protocol: "https",
+        });
+        assert.equal(pushed._tag, "Success", JSON.stringify(pushed));
+        assert.equal(pushed.value.status, "pushed");
+        assert.equal(pushed.value.remoteUrl, repo.html_url);
+        assert.equal(
+          git("--git-dir=" + bare, "rev-parse", "refs/heads/topic").trim(),
+          git("rev-parse", "HEAD").trim(),
+        );
+        assert.equal(git("config", "branch.topic.remote").trim(), "published");
+        assert.equal(
+          git("config", "branch.topic.merge").trim(),
+          "refs/heads/topic",
+        );
+        assert.ok(created.at(-1)[0].endsWith("/orgs/Canonical/repos"));
+        assert.deepEqual(created.at(-1)[1], { name: "Repo", private: false });
+        records.push(["publish committed repository", pushed, created]);
       },
       { ...env, GH_REPO: "github.enterprise.invalid/Other/Base" },
     );
@@ -249,5 +320,5 @@ for (let i = 0; i < actual.length; i++)
   assert.deepEqual(actual[i], expected[i], expected[i][0]);
 console.log(
   expected.length +
-    " GitHub repository lookup scenarios matched RPC exits and API requests",
+    " GitHub repository lookup and publication scenarios matched",
 );

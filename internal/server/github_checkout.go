@@ -24,6 +24,10 @@ func (s *Server) githubCheckoutRepository(ctx context.Context, r githubRepositor
 		}
 		return nil, err
 	}
+	return decodeGithubRepository(v)
+}
+
+func decodeGithubRepository(v any) (object, *githubFailure) {
 	shape := storageContracts.Roots["GitHubRepository"]
 	decoded, ok := decodeStoredShape(shape, v, "")
 	if !ok {
