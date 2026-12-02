@@ -68,6 +68,18 @@ func readInstalledService(base, unit string) (installedService, error) {
 // Service environment files use literal values, including quoted multiline strings.
 var serviceEnvEntry = regexp.MustCompile("(?m)^[ \\t]*(?:export[ \\t]+)?([A-Za-z_][A-Za-z_0-9]*)[ \\t]*=[ \\t]*(?:'([^']*)'|\"([^\"]*)\"|`([^`]*)`|([^#\\r\\n]*))[^\\n]*")
 
+func readServiceEnvironment(base string) ([]byte, map[string]string, error) {
+	raw, err := os.ReadFile(filepath.Join(base, "service.env"))
+	if err != nil && !os.IsNotExist(err) {
+		return nil, nil, err
+	}
+	entries := map[string]string{}
+	for _, m := range serviceEnvEntry.FindAllStringSubmatch(string(raw), -1) {
+		entries[m[1]] = m[2] + strings.ReplaceAll(m[3], `\n`, "\n") + m[4] + strings.TrimSpace(m[5])
+	}
+	return raw, entries, nil
+}
+
 func readMachineSetup(base, dir, unit string) (machineSetup, error) {
 	var setup machineSetup
 	var err error
@@ -75,13 +87,9 @@ func readMachineSetup(base, dir, unit string) (machineSetup, error) {
 	if err != nil {
 		return setup, err
 	}
-	raw, err := os.ReadFile(filepath.Join(base, "service.env"))
-	if err != nil && !os.IsNotExist(err) {
+	_, entries, err := readServiceEnvironment(base)
+	if err != nil {
 		return setup, err
-	}
-	entries := map[string]string{}
-	for _, m := range serviceEnvEntry.FindAllStringSubmatch(string(raw), -1) {
-		entries[m[1]] = m[2] + strings.ReplaceAll(m[3], `\n`, "\n") + m[4] + strings.TrimSpace(m[5])
 	}
 	if host, ok := entries["T3CODE_HOST"]; ok {
 		setup.LAN.HostOverride = &host

@@ -52,6 +52,9 @@ func dispatchArgs(args []string) []string {
 }
 
 func run(ctx context.Context, args []string) error {
+	if len(args) > 0 && args[0] == "__service-launcher" {
+		return server.ServiceLauncher(ctx, args[1:])
+	}
 	if len(args) > 0 && args[0] == "__managed-chatgpt-token" {
 		return server.ManagedChatTokenCLI(ctx, args[1:], os.Stdout)
 	}
