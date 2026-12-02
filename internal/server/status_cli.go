@@ -134,23 +134,22 @@ func quoteServiceHome(value string) string {
 }
 
 func statusHint(command string, cmd *cliArgs, extra ...string) string {
-	args := []string{"t3go", command}
+	args := []string{strings.TrimSpace("t3go " + command)}
 	if dir := cmd.values["--base-dir"]; len(dir) > 0 {
 		args = append(args, "--base-dir", dir[0])
 	}
 	args = append(args, extra...)
-	for i, word := range args[2:] {
+	for i, word := range args[1:] {
 		if runtime.GOOS == "windows" {
-			args[i+2] = `"` + strings.NewReplacer("`", "``", "$", "`$", `"`, `""`, "“", "““", "”", "””", "„", "„„").Replace(word) + `"`
+			args[i+1] = `"` + strings.NewReplacer("`", "``", "$", "`$", `"`, `""`, "“", "““", "”", "””", "„", "„„").Replace(word) + `"`
 		} else if !simpleShellWord.MatchString(word) {
-			args[i+2] = quoteServiceHome(word)
+			args[i+1] = quoteServiceHome(word)
 		}
 	}
 	return strings.Join(args, " ")
 }
 
-func (s machineSetup) print(cmd *cliArgs, version string) {
-	fmt.Println("This machine")
+func (s machineSetup) printRows(cmd *cliArgs, version string) {
 	row := func(label, value string) { fmt.Printf("  %-15s%s\n", label, value) }
 	if other := s.Service.OtherBaseDir; other != nil {
 		row("Service", "installed for another T3 home · "+*other)
@@ -190,7 +189,6 @@ func (s machineSetup) print(cmd *cliArgs, version string) {
 	if s.LAN.InheritedDefault {
 		fmt.Printf("Older installs keep LAN access on. Turn it off: `%s`.\n", statusHint("up", cmd, "--no-lan"))
 	}
-	fmt.Printf("\nChange access: `%s`.\n", statusHint("up", cmd))
 }
 
 func StatusCLI(ctx context.Context, args []string, version string) error {
@@ -216,6 +214,10 @@ func StatusCLI(ctx context.Context, args []string, version string) error {
 		out.SetEscapeHTML(false)
 		return out.Encode(setup)
 	}
-	setup.print(cmd, version)
+	fmt.Println("This machine")
+	setup.printRows(cmd, version)
+	if setup.Service.OtherBaseDir == nil {
+		fmt.Printf("\nChange access: `%s`.\n", statusHint("up", cmd))
+	}
 	return nil
 }

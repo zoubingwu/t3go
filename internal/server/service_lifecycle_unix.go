@@ -187,6 +187,9 @@ func (s userBootService) install(ctx context.Context, cmd *cliArgs, old installe
 		return err
 	}
 	if old.Installed && len(serviceProblems(ctx, s.base)) == 0 && !s.restartPending() && old.current(s.home, s.base, s.log, s.version) {
+		if cmd.sub == "up" {
+			return nil
+		}
 		description := "installed with"
 		if cmd.sub == "update" {
 			description = "using"
@@ -203,7 +206,7 @@ func (s userBootService) install(ctx context.Context, cmd *cliArgs, old installe
 		}
 		for _, problem := range serviceProblems(ctx, s.base) {
 			if strings.HasPrefix(problem, "user-manager") || strings.HasPrefix(problem, "linger-") {
-				return authCLIError("BootServicePrerequisiteError", "["+problem+"] "+serviceProblemText(problem, "", ""))
+				return &bootPrerequisiteError{"[" + problem + "] " + serviceProblemText(problem, "", "")}
 			}
 		}
 	}
@@ -250,7 +253,7 @@ func (s userBootService) install(ctx context.Context, cmd *cliArgs, old installe
 		action = "updated"
 	}
 	fmt.Printf("Service %s · t3@%s\nLog: %s\n", action, s.version, s.log)
-	if !old.Installed && cmd.sub != "update" {
+	if !old.Installed && cmd.sub == "install" {
 		fmt.Printf("Run `%s` to choose how your other devices reach it.\n", statusHint("up", cmd))
 	}
 	return nil
@@ -267,6 +270,21 @@ func (s userBootService) clearPending() error {
 	}
 	return err
 }
+
+type bootPrerequisiteError struct{ reason string }
+
+func (e *bootPrerequisiteError) Error() string { return e.reason }
+
+func (s userBootService) restart(ctx context.Context) error {
+	if err := s.stopForRestart(ctx); err != nil {
+		return err
+	}
+	if err := s.activate(ctx); err != nil {
+		return err
+	}
+	return s.clearPending()
+}
+
 func (s userBootService) stopForRestart(ctx context.Context) error {
 	file := filepath.Join(s.base, "runtime", "desktop-update-restart")
 	if err := writeConfigFileAtomically(file, nil); err == nil {
@@ -290,7 +308,7 @@ func (s userBootService) change(ctx context.Context, cmd *cliArgs) error {
 		case "uninstall":
 			fmt.Printf("The T3 Code service serves %s, so it was not removed. Pass `--base-dir %s` to remove it.\n", *other, quoteServiceHome(*other))
 		default:
-			return authCLIError("BootServiceOtherBaseDirError", fmt.Sprintf("The T3 Code service on this machine serves %s, not %s. Pass --base-dir %s to manage it, or run `t3go service uninstall --base-dir %s` first to move it; both data directories are kept.", *other, s.base, quoteServiceHome(*other), quoteServiceHome(*other)))
+			return otherServiceHomeError(s.base, *other)
 		}
 		return nil
 	}
@@ -316,13 +334,7 @@ func (s userBootService) change(ctx context.Context, cmd *cliArgs) error {
 		fmt.Println("Removed the T3 Code service.")
 		return nil
 	}
-	if err := s.stopForRestart(ctx); err != nil {
-		return err
-	}
-	if err := s.activate(ctx); err != nil {
-		return err
-	}
-	if err := s.clearPending(); err != nil {
+	if err := s.restart(ctx); err != nil {
 		return err
 	}
 	onVersion := ""
@@ -338,8 +350,17 @@ func manageBootService(ctx context.Context, cmd *cliArgs, version, home, data, u
 		return errors.New("T3 Code background service is unavailable on this machine")
 	}
 	s := userBootService{home: home, base: filepath.Dir(data), unit: unit, log: filepath.Join(data, "logs", "boot-service.log"), version: version}
+	err := s.withLock(ctx, func() error { return s.change(ctx, cmd) })
+	var prerequisite *bootPrerequisiteError
+	if errors.As(err, &prerequisite) {
+		return authCLIError("BootServicePrerequisiteError", prerequisite.reason)
+	}
+	return err
+}
+
+func (s userBootService) withLock(ctx context.Context, operation func() error) error {
 	// The unit belongs to the user, including when competing callers specify different homes.
-	parent := filepath.Dir(unit)
+	parent := filepath.Dir(s.unit)
 	if err := os.MkdirAll(parent, 0700); err != nil {
 		return err
 	}
@@ -360,5 +381,5 @@ func manageBootService(ctx context.Context, cmd *cliArgs, version, home, data, u
 			return ctx.Err()
 		}
 	}
-	return s.change(ctx, cmd)
+	return operation()
 }

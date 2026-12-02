@@ -42,7 +42,7 @@ func dispatchArgs(args []string) []string {
 		case rest[0] == "--log-level" && len(rest) > 1 && !strings.HasPrefix(rest[1], "-"):
 			rest = rest[2:]
 		default:
-			if len(rest) < len(args) && slices.Contains([]string{"auth", "doctor", "environment", "help", "pair", "policy", "project", "service", "status", "theme", "thread", "trace", "workflow"}, rest[0]) {
+			if len(rest) < len(args) && slices.Contains([]string{"auth", "doctor", "environment", "help", "pair", "policy", "project", "service", "status", "theme", "thread", "trace", "up", "workflow"}, rest[0]) {
 				return slices.Concat(rest[:1], args[:len(args)-len(rest)], rest[1:])
 			}
 			return args
@@ -69,6 +69,9 @@ func run(ctx context.Context, args []string) error {
 	}
 	if len(args) > 0 && args[0] == "service" {
 		return server.ServiceCLI(ctx, args[1:], strings.TrimSpace(version))
+	}
+	if len(args) > 0 && args[0] == "up" {
+		return server.UpCLI(ctx, args, strings.TrimSpace(version))
 	}
 	if len(args) > 0 && args[0] == "status" {
 		return server.StatusCLI(ctx, args, strings.TrimSpace(version))
@@ -127,6 +130,7 @@ func run(ctx context.Context, args []string) error {
 	noBrowser := cli.Bool("no-browser", truth("T3CODE_NO_BROWSER"), "disable browser opening")
 	bootstrap := cli.Bool("auto-bootstrap-project-from-cwd", truth("T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD"), "add current project on startup")
 	lan := cli.Bool("lan", truth("T3CODE_LAN"), "listen on the local network")
+	cli.BoolFunc("no-lan", "disable local network access", func(_ string) error { return cli.Set("lan", "false") })
 	// A root option placed before "project" belongs to the parent. Preserve
 	// its token as an unrecognized group option instead of applying a mutation
 	// using a data directory the released CLI would reject.

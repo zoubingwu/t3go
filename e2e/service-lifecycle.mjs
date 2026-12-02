@@ -96,6 +96,118 @@ async function launchctl([verb, target, file]) {
   }
 }
 
+async function waitForAccess(url, base, lan) {
+  for (let i = 0; i < 250; i++) {
+    const response = await fetch(url + "/.well-known/t3/environment", {
+      signal: AbortSignal.timeout(1000),
+    }).catch(() => null);
+    if (response?.ok) {
+      const state = await readFile(
+        join(base, "userdata/server-runtime.json"),
+        "utf8",
+      )
+        .then(JSON.parse)
+        .catch(() => null);
+      if (state?.pid && Boolean(state.privateNetworkOnly) === lan)
+        return state.pid;
+    }
+    await delay(100);
+  }
+  assert.fail("service did not become ready");
+}
+
+async function checkLAN({ cli, base, url, version, threadId, localCookie }) {
+  const transcript = [];
+  const up = async (...flags) => {
+    const output = await cli("up", ...flags);
+    transcript.push(
+      output
+        .replaceAll(base, "<home>")
+        .replaceAll("t3go ", "t3 ")
+        .replaceAll("t3@" + version, "t3@<version>"),
+    );
+    return output;
+  };
+  await up("--no-lan", "--no-connect");
+  assert.match(await up("--lan"), /Service installed/);
+  const active = await waitForAccess(url, base, true);
+  const pid = async () =>
+    JSON.parse(
+      await readFile(join(base, "userdata/server-runtime.json"), "utf8"),
+    ).pid;
+  assert.match(await up("--lan"), /on · pairing code only/);
+  assert.equal(
+    await pid(),
+    active,
+    "unchanged LAN settings keep the running service",
+  );
+  const text = await cli("pair");
+  const link = new URL(text.match(/^Pairing URL: (.+)$/m)[1]);
+  const credential = new URLSearchParams(link.hash.slice(1)).get("token");
+  assert.ok(credential);
+  assert.ok(
+    !["localhost", "127.0.0.1", "0.0.0.0", "[::1]"].includes(link.hostname),
+    "advertised LAN address",
+  );
+  // A curl-compatible wrapper can issue these requests from another network namespace.
+  const curl = process.env.T3GO_TEST_LAN_CURL || "curl";
+  const args = [
+    "-q",
+    "--noproxy",
+    "*",
+    "--max-time",
+    "4",
+    "--silent",
+    "--show-error",
+  ];
+  const login = exec(curl, [
+    ...args,
+    "--dump-header",
+    "-",
+    "--header",
+    "content-type: application/json",
+    "--data-binary",
+    "@-",
+    link.origin + "/api/auth/browser-session",
+  ]);
+  login.child.stdin.end(JSON.stringify({ credential }));
+  const { stdout } = await login;
+  assert.match(
+    stdout.split("\r\n", 1)[0],
+    / 200 /,
+    "LAN client exchanged a pairing code",
+  );
+  const cookie = stdout.match(/^set-cookie:\s*([^;\r\n]+)/im)?.[1];
+  assert.ok(cookie, "LAN client received a session");
+  const session = exec(curl, [
+    ...args,
+    "--header",
+    "@-",
+    link.origin + "/api/auth/session",
+  ]);
+  session.child.stdin.end("Cookie: " + cookie + "\n");
+  assert.equal(JSON.parse((await session).stdout).authenticated, true);
+  const disabled = await up("--no-lan", "--yes");
+  assert.match(disabled, /Restarting T3 Code/);
+  assert.notEqual(await waitForAccess(url, base, false), active);
+  await assert.rejects(
+    exec(curl, [...args, link.origin + "/.well-known/t3/environment"]),
+    (err) => [7, 28].includes(err.code),
+  );
+  const history = await firstFrame(
+    { base: url, cookie: localCookie },
+    "orchestration.getThreadProjection",
+    { threadId },
+  );
+  assert.ok(
+    JSON.stringify(history).includes("Review complete."),
+    "original local session reads the conversation after LAN is disabled",
+  );
+  assert.equal(JSON.parse(await cli("status", "--json")).lan.enabled, false);
+  await cli("service", "uninstall");
+  return transcript;
+}
+
 async function exercise(binary, official) {
   const home = await mkdtemp(join(tmpdir(), "t3-boot-"));
   const base = join(home, "data");
@@ -174,11 +286,15 @@ async function exercise(binary, official) {
       if (!ready) await delay(100);
     }
     assert.ok(ready, "installed service started");
-    const pair = await exec(binary, ["--log-level", "error", "pair", "--base-dir", base], {
-      env,
-      cwd: home,
-      timeout: 15000,
-    });
+    const pair = await exec(
+      binary,
+      ["--log-level", "error", "pair", "--base-dir", base],
+      {
+        env,
+        cwd: home,
+        timeout: 15000,
+      },
+    );
     const credential = pair.stdout.match(/^Token: (.+)$/m)?.[1];
     assert.ok(credential, "pairing CLI issued a credential");
     const login = await fetch(url + "/api/auth/browser-session", {
@@ -272,9 +388,18 @@ async function exercise(binary, official) {
       await cli("service", "uninstall"),
       "T3 Code service is not installed.",
     );
+    const transcript = await checkLAN({
+      cli,
+      base,
+      url,
+      version,
+      threadId: started.threadId,
+      localCookie: cookie,
+    });
     console.log(
       `t3@${version} installed, paired, completed two turns across restart and uninstalled.`,
     );
+    return transcript;
   } catch (error) {
     if (existsSync(log))
       console.error(
@@ -301,8 +426,11 @@ if (process.argv[2] === "--launchctl") {
     throw Error("service lifecycle timed out");
   }, 180000);
   try {
-    await exercise(official, true);
-    await exercise(go, false);
+    const reference = await exercise(official, true);
+    assert.deepEqual(await exercise(go, false), reference);
+    console.log(
+      "LAN setup, pairing, unchanged process, local-only access and CLI output matched.",
+    );
   } finally {
     clearTimeout(deadline);
   }
