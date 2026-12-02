@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -118,27 +120,24 @@ func openCLIAuth(ctx context.Context, dir string, config Config, quiet bool) (_ 
 	return s, nil
 }
 
-func (s *Server) localCLIAccess(change func() (bool, error)) (bool, error) {
+func localCLIChange[T any](s *Server, change func() (T, error)) (T, error) {
+	var zero T
 	var owner store
 	defer owner.close()
 	if err := owner.holdOwnershipLock(s.dir); err != nil {
-		return false, err
+		return zero, err
 	}
 	if legacyServerOwns(s.dir) {
-		return false, fmt.Errorf("%w: %s", ErrOwned, s.dir)
+		return zero, fmt.Errorf("%w: %s", ErrOwned, s.dir)
 	}
 	changed, err := change()
 	if err != nil {
-		return false, err
+		return zero, err
 	}
 	if err = os.Remove(filepath.Join(s.dir, "server-runtime.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return false, err
+		return zero, err
 	}
 	return changed, nil
-}
-
-func (s *Server) temporaryAccessSession() (claims, error) {
-	return s.issueBearer("cli", "t3 cli", []string{"access:write"}, 120000)
 }
 
 // The bearer credential belongs to the local environment. Check the address
@@ -164,53 +163,82 @@ func localControlDial(_ context.Context, network, address string, _ syscall.RawC
 	return errors.New("runtime address is not local")
 }
 
-func (s *Server) changeCLIAccess(ctx context.Context, path, field string, payload object, change func() (bool, error)) (bool, error) {
+type cliControlClient struct {
+	client        *http.Client
+	origin, token string
+}
+
+func (c cliControlClient) request(ctx context.Context, method, path string, payload object) (*http.Response, error) {
+	var body io.Reader
+	if payload != nil {
+		body = bytes.NewBufferString(jsonValue(payload))
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.origin+path, body)
+	if err != nil {
+		return nil, err
+	}
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	return c.client.Do(req)
+}
+
+func changeCLIState[T any](ctx context.Context, s *Server, scopes []string, local func() (T, error), remote func(context.Context, cliControlClient) (T, error)) (T, error) {
+	var zero T
 	state := liveRuntimeRecord(s.dir, nil)
 	if state == nil {
-		ok, err := s.localCLIAccess(change)
+		result, err := localCLIChange(s, local)
 		if errors.Is(err, ErrOwned) {
-			return false, errors.Join(ErrOwned, authCLIError("ServerAlreadyRunningError", fmt.Sprintf("A T3 Code server already owns %s. Stop that server, or use a separate T3 home and pair with it, then retry. No server was stopped. server-owner.sqlite is the ownership lock; do not delete it while a server is running.", s.dir)))
+			return zero, errors.Join(ErrOwned, authCLIError("ServerAlreadyRunningError", fmt.Sprintf("A T3 Code server already owns %s. Stop that server, or use a separate T3 home and pair with it, then retry. No server was stopped. server-owner.sqlite is the ownership lock; do not delete it while a server is running.", s.dir)))
 		}
-		return ok, err
+		return result, err
 	}
 	origin := str(state, "origin")
-	c, err := s.temporaryAccessSession()
+	c, err := s.issueBearer("cli", "t3 cli", scopes, 120000)
 	if err != nil {
-		return false, err
+		return zero, err
 	}
 	defer func() { _, _ = s.db.Exec("UPDATE auth_sessions SET revoked_at=? WHERE session_id=?", now(), c.ID) }()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, origin+path, bytes.NewBufferString(jsonValue(payload)))
-	if err != nil {
-		return false, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Authorization", "Bearer "+signed(s.key, c))
 	dialer := net.Dialer{ControlContext: localControlDial}
-	client := http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{DialContext: dialer.DialContext}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := http.Client{Transport: &http.Transport{DialContext: dialer.DialContext}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	defer client.CloseIdleConnections()
-	res, err := client.Do(req)
-	if err != nil {
-		var dns *net.DNSError
-		var op *net.OpError
-		if errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EHOSTUNREACH) || errors.Is(err, syscall.EADDRNOTAVAIL) || errors.As(err, &dns) && dns.IsNotFound || errors.As(err, &op) && op.Op == "dial" && op.Timeout() {
-			ok, err := s.localCLIAccess(change)
-			if errors.Is(err, ErrOwned) {
-				return false, authCLIError("RunningServerUnreachableError", fmt.Sprintf("The T3 Code server at %s is running but refused the connection, so nothing was changed. Retry, or restart the server and retry.", origin))
-			}
-			return ok, err
+	deadline, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	result, err := remote(deadline, cliControlClient{&client, origin, signed(s.key, c)})
+	var transport *url.Error
+	if !errors.As(err, &transport) && !errors.Is(err, context.DeadlineExceeded) {
+		return result, err
+	}
+	var dns *net.DNSError
+	var op *net.OpError
+	if errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENETUNREACH) || errors.Is(err, syscall.EHOSTUNREACH) || errors.Is(err, syscall.EADDRNOTAVAIL) || errors.As(err, &dns) && dns.IsNotFound || errors.As(err, &op) && op.Op == "dial" && op.Timeout() {
+		result, err := localCLIChange(s, local)
+		if errors.Is(err, ErrOwned) {
+			return zero, authCLIError("RunningServerUnreachableError", fmt.Sprintf("The T3 Code server at %s is running but refused the connection, so nothing was changed. Retry, or restart the server and retry.", origin))
 		}
-		return false, authCLIError("RunningServerNoReplyError", fmt.Sprintf("The T3 Code server at %s did not reply, so the change may or may not have been made. Check the current state before you retry.", origin))
+		return result, err
 	}
-	defer res.Body.Close()
-	if res.StatusCode != 200 {
-		return false, fmt.Errorf("server returned %s", res.Status)
-	}
-	var out map[string]*bool
-	if err = json.NewDecoder(res.Body).Decode(&out); err != nil {
-		return false, err
-	}
-	if out[field] == nil {
-		return false, fmt.Errorf("server response did not contain %s", field)
-	}
-	return *out[field], nil
+	return zero, authCLIError("RunningServerNoReplyError", fmt.Sprintf("The T3 Code server at %s did not reply, so the change may or may not have been made. Check the current state before you retry.", origin))
+}
+
+func (s *Server) changeCLIAccess(ctx context.Context, path, field string, payload object, change func() (bool, error)) (bool, error) {
+	return changeCLIState(ctx, s, []string{"access:write"}, change, func(ctx context.Context, client cliControlClient) (bool, error) {
+		res, err := client.request(ctx, http.MethodPost, path, payload)
+		if err != nil {
+			return false, err
+		}
+		defer res.Body.Close()
+		if res.StatusCode != 200 {
+			return false, fmt.Errorf("server returned %s", res.Status)
+		}
+		var out map[string]*bool
+		if err = json.NewDecoder(res.Body).Decode(&out); err != nil {
+			return false, err
+		}
+		if out[field] == nil {
+			return false, fmt.Errorf("server response did not contain %s", field)
+		}
+		return *out[field], nil
+	})
 }
