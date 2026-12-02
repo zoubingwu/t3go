@@ -90,9 +90,12 @@ func (s *Server) dispatchThreadCascade(input object) (object, error) {
 		return c.reject(tx, stamp, seq, cause, detail)
 	}
 	var plans []threadLifecyclePlan
-	if c.op == "thread.unarchive" {
+	switch c.op {
+	case "thread.unarchive":
 		plans, err = c.planUnarchive(root, chats, stamp)
-	} else {
+	case "thread.archive":
+		plans, err = c.planArchive(tx, root, chats, stamp)
+	default:
 		plans, err = s.planPublicDeletion(tx, c, root, chats, input["onlyIfUnused"] == true, stamp)
 	}
 	if err != nil {
@@ -110,6 +113,9 @@ func (s *Server) dispatchThreadCascade(input object) (object, error) {
 		return nil, err
 	}
 	if len(plans) > 0 {
+		if c.op == "thread.archive" {
+			s.settlement.wakeFull()
+		}
 		s.wakeEffects()
 		s.signalStream("shell", false)
 		for _, p := range plans {
@@ -168,10 +174,13 @@ func (c sidebarCommand) writeLifecyclePlans(tx *sql.Tx, plans []threadLifecycleP
 		return nil, err
 	}
 	for _, p := range plans {
-		if p.command.op != "thread.delete" {
-			continue
+		switch p.command.op {
+		case "thread.delete":
+			err = p.enqueueDeletion(tx, stamp)
+		case "thread.archive":
+			err = p.enqueueArchive(tx, stamp)
 		}
-		if err = p.enqueueDeletion(tx, stamp); err != nil {
+		if err != nil {
 			return nil, c.writeFailure("outbox", kind, err, count)
 		}
 	}

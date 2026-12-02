@@ -20,7 +20,7 @@ type providerEffect struct {
 }
 
 func enqueueSessionDetach(tx *sql.Tx, c sidebarCommand, p object) error {
-	request := providerEffect{Type: "provider-session.detach", Session: rawString(p, "providerSessionId"), Detail: p["reason"], RevokeMcpCredential: c.op == "thread.delete"}
+	request := providerEffect{Type: "provider-session.detach", Session: rawString(p, "providerSessionId"), Detail: p["reason"], RevokeMcpCredential: c.op == "thread.delete" || c.op == "thread.archive"}
 	return enqueueProviderEffect(tx, c, &request, ":"+request.Session, now())
 }
 
@@ -28,7 +28,10 @@ func enqueueProviderEffect(tx *sql.Tx, c sidebarCommand, request *providerEffect
 	return enqueueLocalEffect(tx, c, request.Type, request, suffix, ts)
 }
 func enqueueLocalEffect(tx *sql.Tx, c sidebarCommand, kind string, request any, suffix, ts string) error {
-	id := "effect:" + c.id + ":" + kind + suffix
+	return insertLocalEffect(tx, c, kind, request, "effect:"+c.id+":"+kind+suffix, ts)
+}
+
+func insertLocalEffect(tx *sql.Tx, c sidebarCommand, kind string, request any, id, ts string) error {
 	_, err := tx.Exec(`INSERT INTO orchestration_v2_effect_outbox(effect_id,command_id,thread_id,effect_type,payload_json,status,attempt_count,available_at,created_at,updated_at)
 	VALUES(?,?,?,?,?,'pending',0,?,?,?) ON CONFLICT(effect_id) DO NOTHING`, id, c.id, c.thread, kind, jsonValue(request), ts, ts, ts)
 	return err

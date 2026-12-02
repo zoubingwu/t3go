@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-const sidebarEventList = "('thread.unarchived','thread.visit-recorded','thread.marked-unread','thread.tags-updated','thread.issue-synced','thread.pinned','thread.unpinned','thread.pin-reordered','thread.active-reordered','thread.snoozed','thread.unsnoozed','thread.settled','thread.unsettled','thread.auto-settle-set','thread.interaction-mode-updated','thread.runtime-mode-updated','thread.model-selection-updated','thread.provider-switched')"
+const sidebarEventList = "('thread.archived','thread.unarchived','thread.visit-recorded','thread.marked-unread','thread.tags-updated','thread.issue-synced','thread.pinned','thread.unpinned','thread.pin-reordered','thread.active-reordered','thread.snoozed','thread.unsnoozed','thread.settled','thread.unsettled','thread.auto-settle-set','thread.interaction-mode-updated','thread.runtime-mode-updated','thread.model-selection-updated','thread.provider-switched')"
 
 // Settlement and process recovery can update several records under one command receipt.
 // A queued send has a run.created event but no provider start in its command batch.
@@ -24,7 +24,7 @@ const rewindBatch = `(command_id IS NULL AND (
  (event_type IN ('provider-thread.updated','thread.metadata-updated') AND EXISTS (SELECT 1 FROM orchestration_events r
  WHERE r.stream_id=events.stream_id AND r.occurred_at=events.occurred_at AND r.command_id IS NULL AND r.event_type='run.updated' AND json_extract(r.payload_json,'$.status')='rolled_back'))))`
 
-const sidebarReplayable = `(event_type IN ` + sidebarEventList + ` OR ` + rewindBatch + ` OR (` + queuedSendEvents + `) OR (event_type IN ('thread.deleted','checkpoint.rollback-requested','thread.pull-request-synced','thread.pull-request-link-updated','provider-thread.updated','thread.metadata-updated','run.updated','turn-item.updated','node.updated','runtime-request.updated','run-attempt.updated','subagent.updated','thread.guest-share-updated','provider-session.detached','provider-session.updated','run.background-work-cancelled','message.updated','provider-turn.updated') AND EXISTS (SELECT 1 FROM orchestration_command_receipts receipt WHERE receipt.command_id=events.command_id AND receipt.command_type IN ('thread.delete','delegated_task.completion-delivery.acknowledge','delegated_task.completion-delivery.dispose','notification.delivery.accept','checkpoint.rollback','checkpoint.rollback.fail','thread.pull-request.link','thread.pull-request.unlink','thread.pull-request-link.sync','thread.pull-request.sync','thread.settle','thread.auto-settle','provider-runtime.reconcile','queued-message.promote-to-steer','queued-run.reorder','queued-run.edit','queued-run.cancel','queued-run.start','queue.resume','prepared-run.retry','prepared-run.progress','prepared-run.fail','prepared-run.release','thread.stop','subagent.stop','thread.runtime-mode.set','thread.model-selection.set','provider.switch','provider-session.detach','run.interrupt','thread.interrupt.unresponsive','thread.background-work.settle'))))`
+const sidebarReplayable = `(event_type IN ` + sidebarEventList + ` OR ` + rewindBatch + ` OR (` + queuedSendEvents + `) OR (event_type IN ('thread.deleted','checkpoint.rollback-requested','thread.pull-request-synced','thread.pull-request-link-updated','provider-thread.updated','thread.metadata-updated','run.updated','turn-item.updated','node.updated','runtime-request.updated','run-attempt.updated','subagent.updated','thread.guest-share-updated','provider-session.detached','provider-session.updated','run.background-work-cancelled','message.updated','provider-turn.updated') AND EXISTS (SELECT 1 FROM orchestration_command_receipts receipt WHERE receipt.command_id=events.command_id AND receipt.command_type IN ('thread.delete','thread.archive','delegated_task.completion-delivery.acknowledge','delegated_task.completion-delivery.dispose','notification.delivery.accept','checkpoint.rollback','checkpoint.rollback.fail','thread.pull-request.link','thread.pull-request.unlink','thread.pull-request-link.sync','thread.pull-request.sync','thread.settle','thread.auto-settle','provider-runtime.reconcile','queued-message.promote-to-steer','queued-run.reorder','queued-run.edit','queued-run.cancel','queued-run.start','queue.resume','prepared-run.retry','prepared-run.progress','prepared-run.fail','prepared-run.release','thread.stop','subagent.stop','thread.runtime-mode.set','thread.model-selection.set','provider.switch','provider-session.detach','run.interrupt','thread.interrupt.unresponsive','thread.background-work.settle'))))`
 
 // Read the log and shell rows from one snapshot so a concurrent visit is
 // included here or picked up by the next notification.
@@ -51,7 +51,11 @@ func (s *Server) threadDelta(id string, cursor int64, resume bool) ([]object, in
 	if err != nil || count > 128 || others != 0 || size > 1<<20 {
 		return nil, cursor, false, err
 	}
-	rows, err := tx.Query("SELECT sequence,stream_id,event_id,event_type,occurred_at,metadata_json,"+restoredEventPayload+" FROM orchestration_events WHERE "+filter+" AND sequence>? ORDER BY sequence", args...)
+	const eventColumns = `sequence,stream_id,event_id,event_type,occurred_at,metadata_json,
+ CASE WHEN event_type='turn-item.updated' AND json_extract(payload_json,'$.title')='Workspace preparation cancelled'
+ THEN EXISTS(SELECT 1 FROM orchestration_command_receipts r WHERE r.command_id=orchestration_events.command_id AND r.command_type='thread.archive')
+ ELSE 0 END,`
+	rows, err := tx.Query("SELECT "+eventColumns+restoredEventPayload+" FROM orchestration_events WHERE "+filter+" AND sequence>? ORDER BY sequence", args...)
 	if err != nil {
 		return nil, cursor, false, err
 	}
@@ -60,7 +64,8 @@ func (s *Server) threadDelta(id string, cursor int64, resume bool) ([]object, in
 		var id, thread, kind, ts string
 		var seq int64
 		var meta, raw []byte
-		if err = rows.Scan(&seq, &thread, &id, &kind, &ts, &meta, &raw); err != nil {
+		var archivedPreparation bool
+		if err = rows.Scan(&seq, &thread, &id, &kind, &ts, &meta, &archivedPreparation, &raw); err != nil {
 			break
 		}
 		var info, payload object
@@ -79,6 +84,14 @@ func (s *Server) threadDelta(id string, cursor int64, resume bool) ([]object, in
 					payload[field] = nil
 				}
 			}
+		}
+		// The live Effect encoder includes explicit undefined fields as null.
+		// The persisted event omits them when clients replay the same sequence.
+		if !resume && kind == "thread.archived" && payload["pullRequests"] == nil {
+			payload["pullRequests"] = nil
+		}
+		if !resume && archivedPreparation && payload["type"] == "command_execution" && payload["nodeId"] == nil {
+			info["nodeId"] = nil
 		}
 		event := object{"id": id, "type": kind, "threadId": thread, "occurredAt": ts, "payload": payload}
 		for k, v := range info {

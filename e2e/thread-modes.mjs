@@ -12,6 +12,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import capabilities from "./fixtures/codex-capabilities-0113.json" with { type: "json" };
+import { bindSession } from "./provider-session-fixture.mjs";
 import { connect, firstFrame, until, withServer } from "./server-fixture.mjs";
 import { at, thread } from "./thread-fixture.mjs";
 import { seedActive, set } from "./queue-fixture.mjs";
@@ -25,34 +26,6 @@ const interaction = "thread.interaction-mode.set",
   selection = "thread.model-selection.set",
   switchTo = "provider.switch",
   detach = "provider-session.detach";
-
-function bind(db, threadId, id, status, canSwitch) {
-  const caps = {
-    ...capabilities,
-    sessions: {
-      ...capabilities.sessions,
-      supportsRuntimeModeSwitchInSession: canSwitch,
-    },
-  };
-  const session = {
-    id,
-    driver: "codex",
-    providerInstanceId: "codex",
-    status,
-    cwd: "/fixture",
-    model: null,
-    capabilities: caps,
-    createdAt: at,
-    updatedAt: at,
-    lastError: null,
-  };
-  db.prepare(
-    "INSERT INTO orchestration_v2_projection_provider_sessions(provider_session_id,thread_id,provider,driver,provider_instance_id,status,updated_at,payload_json) VALUES(?,?,'codex','codex','codex',?,?,?)",
-  ).run(id, threadId, status, at, JSON.stringify(session));
-  db.prepare(
-    "INSERT INTO orchestration_v2_projection_provider_session_bindings VALUES(?,?)",
-  ).run(id, threadId);
-}
 
 async function persisted(binary, dir) {
   const seen = {};
@@ -107,7 +80,7 @@ async function persisted(binary, dir) {
         ["c", "stopped", false],
         ["d", "error", false],
       ])
-        bind(db, "owner", id, status, canSwitch);
+        bindSession(db, "owner", id, status, canSwitch);
       db.prepare(
         "INSERT INTO orchestration_v2_projection_provider_session_bindings VALUES('a','sibling')",
       ).run();
@@ -118,9 +91,9 @@ async function persisted(binary, dir) {
         "fault",
         "corrupt",
       ]) {
-        bind(db, owner, owner + "1", "ready", false);
+        bindSession(db, owner, owner + "1", "ready", false);
         if (owner === "same" || owner === "different")
-          bind(db, owner, owner + "2", "ready", false);
+          bindSession(db, owner, owner + "2", "ready", false);
       }
       db.exec(
         "UPDATE orchestration_v2_projection_provider_sessions SET payload_json=json_remove(payload_json,'$.id') WHERE thread_id='corrupt'",

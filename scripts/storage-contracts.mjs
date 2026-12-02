@@ -456,7 +456,7 @@ for (const name of ["t3_project_create", "t3_project_update", "t3_project_delete
   roots["mcp-input:" + name] = describe(tool.parametersSchema.ast);
   roots["peer-result:" + name] = describe(tool.successSchema.ast);
 }
-for (const name of ["thread.delete", "thread.unarchive"]) {
+for (const name of ["thread.delete", "thread.unarchive", "thread.archive"]) {
   const command = commandShape(name);
   roots[name] = describe(command);
   addNullableRpcFields(name, command);

@@ -97,15 +97,8 @@ func (c sidebarCommand) settle(tx *sql.Tx, t, input object) ([]threadChange, str
 	ts := now()
 	settledThread(t, input["settledAt"], ts)
 	s.changes = append(s.changes, threadChange{"thread.settled", ts, t, changeMeta(nil, nil, t["providerInstanceId"], nil), t})
-	links, err := s.read("OrchestrationV2TurnItemJson", "SELECT payload_json FROM orchestration_v2_projection_turn_items WHERE thread_id=? AND type='link_request' AND status='waiting' ORDER BY ordinal,turn_item_id")
-	if err != nil {
+	if err = s.closePendingLinks(ts); err != nil {
 		return nil, "", err
-	}
-	for _, link := range links {
-		if link["linkStatus"] == "pending" {
-			link["linkStatus"] = "cancelled"
-			s.cancelItem(link, ts)
-		}
 	}
 	for _, session := range sessions {
 		if session["status"] == "stopped" || session["status"] == "error" {
@@ -115,6 +108,20 @@ func (c sidebarCommand) settle(tx *sql.Tx, t, input object) ([]threadChange, str
 		s.add("provider-session.detached", ts, p, changeMeta(nil, nil, session["providerInstanceId"], session["driver"]))
 	}
 	return s.changes, "", nil
+}
+
+func (s *threadSettlement) closePendingLinks(ts string) error {
+	links, err := s.read("OrchestrationV2TurnItemJson", "SELECT payload_json FROM orchestration_v2_projection_turn_items WHERE thread_id=? AND type='link_request' AND status='waiting' ORDER BY ordinal,turn_item_id")
+	if err != nil {
+		return err
+	}
+	for _, link := range links {
+		if link["linkStatus"] == "pending" {
+			link["linkStatus"] = "cancelled"
+			s.cancelItem(link, ts)
+		}
+	}
+	return nil
 }
 
 func settledThread(t object, at any, ts string) {
@@ -135,6 +142,10 @@ func settledThread(t object, at any, ts string) {
 	if r := asObject(t["limitRecovery"]); r != nil {
 		r["autoResume"], r["snooze"] = false, false
 	}
+	endPullRequestWatches(t)
+}
+
+func endPullRequestWatches(t object) {
 	for _, v := range arrayField(t, "pullRequests") {
 		pr := asObject(v)
 		if watch := pr["watch"]; watch != nil {

@@ -100,15 +100,44 @@ func threadDeletionChanges(t, p object, ts string) []threadChange {
 	}
 	plan := threadSettlement{thread: t, changes: []threadChange{{"thread.deleted", ts, t, changeMeta(nil, nil, t["providerInstanceId"], nil), t}}}
 	runs := p["runs"].([]object)
+	active := plan.cancelLifecycleRuns(runs, ts, false)
+	plan.cancelLifecycleExecution(p, active, ts)
+	for _, req := range p["runtimeRequests"].([]object) {
+		if req["status"] == "pending" {
+			req["status"], req["resolvedAt"] = "cancelled", ts
+			req["responseCapability"] = object{"type": "not_resumable", "reason": "The thread was deleted."}
+			plan.add("runtime-request.updated", ts, req, changeMeta(nil, req["nodeId"], nil, nil))
+		}
+	}
+	plan.disposeAllCompletions(runs, p["subagents"].([]object), ts)
+	for _, session := range p["providerSessions"].([]object) {
+		if session["status"] != "stopped" {
+			plan.add("provider-session.detached", ts, object{"providerSessionId": session["id"], "detachedAt": ts, "reason": "Thread deleted."}, changeMeta(nil, nil, session["providerInstanceId"], session["driver"]))
+		}
+	}
+	return plan.changes
+}
+
+func (plan *threadSettlement) cancelLifecycleRuns(runs []object, ts string, archive bool) map[string]object {
 	active := map[string]object{}
 	for _, run := range runs {
 		switch run["status"] {
-		case "preparing", "queued", "starting", "running", "waiting":
-			active[rawString(run, "id")] = run
-			run["status"], run["queuePosition"], run["completedAt"] = "cancelled", nil, ts
-			plan.add("run.updated", ts, run, changeMeta(run["id"], nil, run["providerInstanceId"], nil))
+		case "starting", "running", "waiting":
+			if archive {
+				continue
+			}
+		case "preparing", "queued":
+		default:
+			continue
 		}
+		active[rawString(run, "id")] = run
+		run["status"], run["queuePosition"], run["completedAt"] = "cancelled", nil, ts
+		plan.add("run.updated", ts, run, changeMeta(run["id"], nil, run["providerInstanceId"], nil))
 	}
+	return active
+}
+
+func (plan *threadSettlement) cancelLifecycleExecution(p object, active map[string]object, ts string) {
 	for _, a := range p["attempts"].([]object) {
 		if run := active[rawString(a, "runId")]; run != nil && (a["status"] == "pending" || a["status"] == "running") {
 			a["status"], a["completedAt"] = "cancelled", ts
@@ -121,14 +150,9 @@ func threadDeletionChanges(t, p object, ts string) []threadChange {
 			plan.add("node.updated", ts, n, changeMeta(run["id"], n["id"], run["providerInstanceId"], nil))
 		}
 	}
-	for _, req := range p["runtimeRequests"].([]object) {
-		if req["status"] == "pending" {
-			req["status"], req["resolvedAt"] = "cancelled", ts
-			req["responseCapability"] = object{"type": "not_resumable", "reason": "The thread was deleted."}
-			plan.add("runtime-request.updated", ts, req, changeMeta(nil, req["nodeId"], nil, nil))
-		}
-	}
-	tasks := p["subagents"].([]object)
+}
+
+func (plan *threadSettlement) disposeAllCompletions(runs, tasks []object, ts string) {
 	seen := map[string]bool{}
 	byID := indexRecords(runs, "id")
 	dispose := func(id string) {
@@ -147,12 +171,6 @@ func threadDeletionChanges(t, p object, ts string) []threadChange {
 			dispose(rawString(task, "runId"))
 		}
 	}
-	for _, session := range p["providerSessions"].([]object) {
-		if session["status"] != "stopped" {
-			plan.add("provider-session.detached", ts, object{"providerSessionId": session["id"], "detachedAt": ts, "reason": "Thread deleted."}, changeMeta(nil, nil, session["providerInstanceId"], session["driver"]))
-		}
-	}
-	return plan.changes
 }
 
 func (s *Server) cleanDeletedThread(thread, kind string) error {
