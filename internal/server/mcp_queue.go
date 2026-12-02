@@ -36,6 +36,11 @@ var mcpThreadTools = sync.OnceValue(func() []object {
 		panic(err)
 	}
 	catalogue = append(catalogue, environmentSettings...)
+	var themeTools []object
+	if err := json.Unmarshal(mcpThemeSchemas, &themeTools); err != nil {
+		panic(err)
+	}
+	catalogue = append(catalogue, themeTools...)
 	var worktrees object
 	if err := json.Unmarshal(mcpWorktreeListSchema, &worktrees); err != nil {
 		panic(err)

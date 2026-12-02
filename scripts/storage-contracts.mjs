@@ -552,6 +552,15 @@ for (const name of ["t3_environment_read", "t3_environment_preferences_update"])
   roots["mcp-input:"+name] = describe(tool.parametersSchema.ast);
   roots["peer-result:"+name] = describe(tool.successSchema.ast);
 }
+const { ThemeToolkit } = await import(path.join(source, "apps/server/src/mcp/toolkits/theme/tools.ts"));
+for (const name of ["t3_theme_read", "t3_theme_set"]) {
+  const tool = ThemeToolkit.tools[name];
+  roots["mcp-input:"+name] = describe(tool.parametersSchema.ast);
+  roots["peer-result:"+name] = describe(tool.successSchema.ast);
+}
+roots.EnvironmentThemeFile = describe(contracts.EnvironmentThemeFile.ast);
+const { THEME_GUIDE } = await import(path.join(source, "packages/shared/src/themeCss.ts"));
+writeFileSync(new URL("../internal/server/mcp_theme_guide.txt", import.meta.url), THEME_GUIDE);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

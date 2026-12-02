@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -224,6 +225,13 @@ func mcpToolArguments(name string, args object, body []byte) string {
 	}
 	if name == "t3_workflow" {
 		return validateWorkflowArgs(args)
+	}
+	if name == "t3_theme_set" {
+		theme := asObject(args["theme"])
+		variants := asObject(theme["variants"])
+		for _, roles := range []any{theme["colors"], variants["light"], variants["dark"]} {
+			maps.DeleteFunc(asObject(roles), func(k string, _ any) bool { return !themeRole.MatchString(k) })
+		}
 	}
 	if projectMutation {
 		return decodeMcpProjectArguments(shape, args, body)

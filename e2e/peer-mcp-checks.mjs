@@ -567,6 +567,11 @@ export async function peerMcpChecks(
       .find(([k]) => k.toLowerCase() === "authorization")[1]
       .slice(7);
     await checkWorktreeStatus(auth, db, sourceId, bearer, account, observations);
+    const themeRead=await outsideCall(auth.base,bearer,"t3_theme_read",{});
+    assert.equal(themeRead.isError,false,themeRead.content[0].text);
+    const themeSet=await outsideCall(auth.base,bearer,"t3_theme_set",{appearance:"dark"});
+    assert.equal(themeSet.isError,true,themeSet.content[0].text);
+    observations["live provider theme access"] = themeSet.content[0].text;
     const implicitRefs = await outsideCall(auth.base, bearer, "t3_worktree_list", {});
     const explicitRefs = await outsideCall(auth.base, account, "t3_worktree_list", { threadId: sourceId });
     assert.equal(implicitRefs.isError, false, implicitRefs.content[0].text);

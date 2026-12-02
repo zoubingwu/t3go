@@ -215,7 +215,7 @@ func (s *Server) mcpToolAvailable(ctx context.Context, name, threadID string) bo
 		return s.linksEnabled()
 	case "t3_worktree_status":
 		return threadID != ""
-	case "t3_environment_read", "t3_environment_preferences_update", "t3_worktree_list", "t3_thread_launch", "t3_thread_wait", "t3_thread_send", "t3_thread_read", "t3_thread_list", "t3_queue", "t3_project_list", "t3_project_read", "t3_project_clone", "t3_project_create", "t3_project_update", "t3_project_delete", "list_thread_pull_requests":
+	case "t3_theme_read", "t3_theme_set", "t3_environment_read", "t3_environment_preferences_update", "t3_worktree_list", "t3_thread_launch", "t3_thread_wait", "t3_thread_send", "t3_thread_read", "t3_thread_list", "t3_queue", "t3_project_list", "t3_project_read", "t3_project_clone", "t3_project_create", "t3_project_update", "t3_project_delete", "list_thread_pull_requests":
 		return true
 	default:
 		return mcpIssueTool(name) || isMcpPullLinkWrite(name) || mcpForgeTool(name) && s.mcpForgeVisible(ctx, threadID)
@@ -302,6 +302,10 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 				result = s.mcpProjectClone(r.Context(), caller, args)
 			} else if isMcpProjectMutation(name) {
 				result = s.mcpProjectMutation(r.Context(), caller, name, args)
+			} else if name == "t3_theme_read" {
+				result = s.mcpReadTheme(args)
+			} else if name == "t3_theme_set" {
+				result = s.mcpSetTheme(r.Context(), caller, args, rawObjectField(rawObjectField(rawObjectField(body, "params"), "arguments"), "theme"))
 			} else if name == "t3_environment_read" || name == "t3_environment_preferences_update" {
 				result = s.mcpEnvironmentSettings(r.Context(), caller, name, args)
 			} else if name == "t3_worktree_status" {

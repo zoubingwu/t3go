@@ -66,6 +66,8 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
         "t3_worktree_list",
         "t3_environment_read",
         "t3_environment_preferences_update",
+        "t3_theme_read",
+        "t3_theme_set",
         "t3_queue",
         "t3_workflow",
         ...linkToolNames,

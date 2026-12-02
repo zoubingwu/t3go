@@ -251,6 +251,11 @@ func publishThemeInput(dir, source string, id *string) (string, themePublish, er
 	if !publishableThemeID(name) {
 		return "", p, themeFailure("ThemeFileIdInvalidError", "\"%s\" %s. Pass one with --id.", name, invalidThemeReason)
 	}
+	return installThemeFile(dir, name, raw)
+}
+
+func installThemeFile(dir, name string, raw []byte) (string, themePublish, error) {
+	var p themePublish
 	publishErr := themeFailure("ThemePublishError", "Could not publish the theme into %s.", dir)
 	if os.MkdirAll(dir, 0777) != nil {
 		return "", p, publishErr
