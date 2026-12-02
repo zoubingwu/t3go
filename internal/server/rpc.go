@@ -474,7 +474,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 				}
 				topic := ""
 				switch f.Tag {
-				case "peerLinks.list", "peerLinks.link", "peerLinks.unlink", "peerLinks.answerRequest", "peerLinks.pairClient", "peerLinks.pairLink", "peerLinks.threadHistoryPage", "peerLinks.threadItem":
+				case "cloud.getRelayClientStatus", "peerLinks.list", "peerLinks.link", "peerLinks.unlink", "peerLinks.answerRequest", "peerLinks.pairClient", "peerLinks.pairLink", "peerLinks.threadHistoryPage", "peerLinks.threadItem":
 					topic = "unary"
 				case "orchestration.searchThreadStream":
 					topic = "thread-find"
@@ -603,6 +603,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 	var e error
 	scope := "orchestration:read"
 	switch f.Tag {
+	case "cloud.getRelayClientStatus":
+		scope = "relay:read"
 	case "peerLinks.list":
 		scope = "access:read"
 	case "peerLinks.link", "peerLinks.unlink", "peerLinks.answerRequest", "peerLinks.pairClient", "peerLinks.pairLink":
@@ -727,6 +729,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		e = c.answerLinkRequest(ctx, f.Payload)
 	case "peerLinks.unlink":
 		v, e = c.unlinkPeer(ctx, rawString(f.Payload, "environmentId"))
+	case "cloud.getRelayClientStatus":
+		v = c.relayClientStatus(ctx)
 	case "server.probe":
 		v = object{"serverTime": now()}
 	case "server.getProviderRuntimeModeLimits":

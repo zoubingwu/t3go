@@ -33,6 +33,7 @@ type Config struct {
 	AutoPort, Browser, Bootstrap, PrivateNetworkOnly, ExplicitBase, Headless bool
 }
 type Server struct {
+	relayProbes       pullReadMemoryCache[relayProbeKey, relayVersion]
 	discoveryEnv      discoveryEnv
 	githubAppClientID string
 	appLogin          githubAppLogin
