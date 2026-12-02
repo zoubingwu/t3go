@@ -553,6 +553,7 @@ export async function peerMcpChecks(
     const bearer = Object.entries(config.http_headers)
       .find(([k]) => k.toLowerCase() === "authorization")[1]
       .slice(7);
+    await checkWorktreeStatus(auth, db, sourceId, bearer, account, observations);
     const implicitRefs = await outsideCall(auth.base, bearer, "t3_worktree_list", {});
     const explicitRefs = await outsideCall(auth.base, account, "t3_worktree_list", { threadId: sourceId });
     assert.equal(implicitRefs.isError, false, implicitRefs.content[0].text);
@@ -652,5 +653,97 @@ export async function peerMcpChecks(
     setUrls.run(original, id);
     proxy.closeAllConnections();
     await new Promise((done) => proxy.close(done));
+  }
+}
+
+async function checkWorktreeStatus(auth, db, id, bearer, account, observations) {
+  const name = "t3_worktree_status";
+  const path = (await outsideCall(auth.base, account, "t3_project_read", { projectId: "target" }))
+    .structuredContent.workspaceRoot;
+  const call = async (label, args = {}, token = bearer) => {
+    const result = await outsideCall(auth.base, token, name, args);
+    observations["worktree status " + label] = result
+      ? { error: result.isError, text: result.content[0].text.replaceAll(path, "<root>") }
+      : null;
+    return result;
+  };
+  const version = "2026-07-28";
+  const list = async (token) => {
+    const response = await fetch(auth.base + "/mcp", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer " + token,
+        accept: "application/json, text/event-stream",
+        "content-type": "application/json",
+        "mcp-method": "tools/list",
+        "mcp-protocol-version": version,
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/list",
+        params: {
+          _meta: {
+            "io.modelcontextprotocol/protocolVersion": version,
+            "io.modelcontextprotocol/clientCapabilities": {},
+          },
+        },
+      }),
+    });
+    return (await response.json()).result.tools;
+  };
+  const catalog = await list(bearer);
+  const index = catalog.findIndex((t) => t.name === name);
+  assert(index >= 0);
+  assert.equal(catalog[index + 1].name, "t3_worktree_list");
+  assert.equal(
+    (await list(account)).some((t) => t.name === name),
+    false,
+  );
+  observations["worktree status discovery"] = catalog[index];
+  const initial = await call("root");
+  assert.equal(initial.isError, false, initial.content[0].text);
+  assert.equal(initial.structuredContent.projectWorkspaceRoot, path);
+  assert.equal(initial.structuredContent.attached, false);
+  await call("outside", {}, account);
+  await call("unknown argument", { environmentId: "there" });
+  const settings = await firstFrame(auth, "server.updateSettings", {
+    patch: {
+      newWorktreesStartFromOrigin: true,
+      projectSettingsOverrides: { target: { newWorktreesStartFromOrigin: false } },
+    },
+  });
+  assert.equal(settings._tag, "Success");
+  const read = db.prepare(
+    "SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id=?",
+  );
+  const original = JSON.parse(read.get(id).payload_json);
+  const update = db.prepare(
+    "UPDATE orchestration_v2_projection_threads SET payload_json=json_set(payload_json,'$.worktreePath',?,'$.branch',?) WHERE thread_id=?",
+  );
+  try {
+    update.run(path + "/retired", "retired", id);
+    const attached = await call("cleaned but attached");
+    assert.equal(attached.structuredContent.attached, true);
+    assert.equal(attached.structuredContent.defaultStartFromOrigin, false);
+  } finally {
+    update.run(original.worktreePath, original.branch, id);
+  }
+  const project = db.prepare("UPDATE projection_projects SET deleted_at=? WHERE project_id=?");
+  try {
+    project.run(new Date().toISOString(), original.projectId);
+    assert.equal((await call("removed project")).isError, true);
+  } finally {
+    project.run(null, original.projectId);
+  }
+  const deleted = db.prepare(
+    "UPDATE orchestration_v2_projection_threads SET payload_json=json_set(payload_json,'$.deletedAt',?),deleted_at=? WHERE thread_id=?",
+  );
+  try {
+    const at = new Date().toISOString();
+    deleted.run(at, at, id);
+    assert.equal((await call("removed thread")).isError, true);
+  } finally {
+    deleted.run(null, null, id);
   }
 }

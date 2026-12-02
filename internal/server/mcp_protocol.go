@@ -213,6 +213,8 @@ func (s *Server) mcpToolAvailable(ctx context.Context, name, threadID string) bo
 		return threadID == ""
 	case "t3_environment_links", "t3_environment_link", "t3_environment_unlink":
 		return s.linksEnabled()
+	case "t3_worktree_status":
+		return threadID != ""
 	case "t3_worktree_list", "t3_thread_launch", "t3_thread_wait", "t3_thread_send", "t3_thread_read", "t3_thread_list", "t3_queue", "t3_project_list", "t3_project_read", "t3_project_clone", "t3_project_create", "t3_project_update", "t3_project_delete", "list_thread_pull_requests":
 		return true
 	default:
@@ -264,6 +266,9 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 		if caller.thread == "" {
 			at := slices.IndexFunc(tools, func(t object) bool { return t["name"] == "t3_queue" })
 			tools = slices.Insert(slices.Clone(tools), at+1, workflowToolSchema())
+		} else {
+			at := slices.IndexFunc(tools, func(t object) bool { return t["name"] == "t3_worktree_list" })
+			tools = slices.Insert(slices.Clone(tools), at, worktreeStatusToolSchema())
 		}
 		result["tools"] = mcpCatalogue(append(slices.Clone(tools), mcpIssueTools()...), stateless)
 	case method == "tools/call":
@@ -297,6 +302,8 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 				result = s.mcpProjectClone(r.Context(), caller, args)
 			} else if isMcpProjectMutation(name) {
 				result = s.mcpProjectMutation(r.Context(), caller, name, args)
+			} else if name == "t3_worktree_status" {
+				result = s.mcpWorktreeStatus(r.Context(), caller)
 			} else if name == "t3_worktree_list" {
 				result = s.mcpWorktreeList(r.Context(), caller, args)
 			} else if name == "t3_thread_launch" {

@@ -1,0 +1,59 @@
+{
+  "name": "t3_worktree_status",
+  "title": "Get thread worktree status",
+  "description": "Report this thread's worktree: attached or not, path, branch, project root, and the `startFromOrigin` default. Check before `t3_worktree_handoff`.",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "attached": {
+        "type": "boolean"
+      },
+      "worktreePath": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "branch": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "projectWorkspaceRoot": {
+        "type": "string"
+      },
+      "defaultStartFromOrigin": {
+        "type": "boolean",
+        "description": "`startFromOrigin` default for `t3_worktree_handoff`."
+      }
+    },
+    "required": [
+      "attached",
+      "worktreePath",
+      "branch",
+      "projectWorkspaceRoot",
+      "defaultStartFromOrigin"
+    ],
+    "additionalProperties": true
+  },
+  "annotations": {
+    "title": "Get thread worktree status",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": false
+  }
+}

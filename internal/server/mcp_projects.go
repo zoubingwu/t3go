@@ -129,7 +129,7 @@ func mcpToolArguments(name string, args object, body []byte) string {
 	switch name {
 	case "t3_workflow":
 		keys = workflowFields
-	case "t3_environment_links":
+	case "t3_environment_links", "t3_worktree_status":
 		keys = nil
 	case "t3_environment_link":
 		keys = strings.Fields("environmentId url hint reason requestedAccess clientRequestId")
