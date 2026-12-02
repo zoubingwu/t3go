@@ -26,7 +26,7 @@ var unitInstallBin = regexp.MustCompile(`(?m)^Environment=T3CODE_INSTALL_BIN_DIR
 var xmlServiceText = strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
 var xmlServiceUnescape = strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&")
 
-func expectedServiceUnit(raw, home, base, entry, log string) string {
+func renderServiceUnit(raw, home, base, entry, log, searchPath string) string {
 	template, _ := serviceUnits.ReadFile("service_units/" + runtime.GOOS + ".unit")
 	unit := string(template)
 	bin := os.Getenv("T3CODE_INSTALL_BIN_DIR")
@@ -60,7 +60,7 @@ func expectedServiceUnit(raw, home, base, entry, log string) string {
 	}
 	return strings.NewReplacer(
 		"@ENTRY@", argument(entry), "@BASE@", argument(base), "@LOG@", argument(log),
-		"@BIN@", xmlServiceText.Replace(bin), "@HOME@", xmlServiceText.Replace(home), "@PATH@", "",
+		"@BIN@", xmlServiceText.Replace(bin), "@HOME@", xmlServiceText.Replace(home), "@PATH@", xmlServiceText.Replace(searchPath),
 		"@USER@", xmlServiceText.Replace(os.Getenv("USERDOMAIN")+`\`+os.Getenv("USERNAME")),
 		"@CONHOST@", xmlServiceText.Replace(filepath.Join(serviceSystemRoot(), "System32", "conhost.exe")),
 	).Replace(unit)
@@ -107,7 +107,7 @@ func (s installedService) current(home, base, log, version string) bool {
 		if _, err := os.Stat(entry); err != nil || runtime.GOOS == "linux" && systemdUnsafe.MatchString(entry) {
 			continue
 		}
-		if unit == expectedServiceUnit(unit, home, base, entry, log) {
+		if unit == renderServiceUnit(unit, home, base, entry, log, "") {
 			return true
 		}
 	}
@@ -143,11 +143,17 @@ func serviceProblemText(problem, install, restart string) string {
 
 func ServiceCLI(ctx context.Context, args []string, version string) error {
 	help := cliGroupHelp("service")
-	cmd, err := parseCLIGroup(args, version, "t3go service", help, map[string]cliSubcommand{"status": {flags: []string{"--base-dir"}}})
+	cmd, err := parseCLIGroup(args, version, "t3go service", help, map[string]cliSubcommand{
+		"status":    {flags: []string{"--base-dir"}},
+		"install":   {flags: []string{"--base-dir", "--allow-downgrade"}, boolean: []string{"--allow-downgrade"}},
+		"update":    {flags: []string{"--base-dir", "--allow-downgrade"}, boolean: []string{"--allow-downgrade"}},
+		"restart":   {flags: []string{"--base-dir"}},
+		"uninstall": {flags: []string{"--base-dir"}},
+	})
 	if err != nil || cmd == nil {
 		return err
 	}
-	if cmd.sub != "status" {
+	if cmd.sub == "protect" {
 		return fmt.Errorf("service %s is unavailable", cmd.sub)
 	}
 	opts, err := authOptions(cmd, help, "")
@@ -160,6 +166,9 @@ func ServiceCLI(ctx context.Context, args []string, version string) error {
 	}
 	base := filepath.Dir(opts.dir)
 	unit := serviceUnitPath(ctx, home)
+	if cmd.sub != "status" {
+		return manageBootService(ctx, cmd, version, home, opts.dir, unit)
+	}
 	service, err := readInstalledService(base, unit)
 	if err != nil {
 		return err
