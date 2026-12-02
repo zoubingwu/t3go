@@ -23,7 +23,7 @@ const root = await mkdtemp(path.join(os.tmpdir(), "t3-auth-pairing-"));
 const alphabet = /^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{12}$/;
 const iso = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/;
 const compareName = (s) => s.replaceAll("t3go auth", "t3 auth");
-async function cli(bin, dir, args, extras = {}) {
+async function cli(bin, dir, args, extras = {}, prefix = ["auth", "pairing"]) {
   const env = {
     ...process.env,
     HOME: dir,
@@ -34,7 +34,7 @@ async function cli(bin, dir, args, extras = {}) {
     ...extras,
   };
   try {
-    const { stdout, stderr } = await exec(bin, ["auth", "pairing", ...args], {
+    const { stdout, stderr } = await exec(bin, [...prefix, ...args], {
       env,
       cwd: dir,
       timeout: 30000,
@@ -58,6 +58,23 @@ function issued(v) {
 }
 async function offline(dir) {
   await mkdir(dir);
+  for (const args of [
+    ["nonesuch"],
+    ["pairing", ""],
+    ["--", "session", "--help"],
+    ["--help", "pairing"],
+    ["--log-level", "info", "session", "list", "--help"],
+    ["connect-device", "--version", "list", "--help"],
+    ["session list"],
+  ]) {
+    const run = (bin) => cli(bin, dir, args, {}, ["auth"]);
+    const before = await run(official), after = await run(native);
+    assert.deepEqual(
+      [after.code, compareName(after.out), compareName(after.err)],
+      [before.code, before.out, before.err],
+      String(args),
+    );
+  }
   for (const args of [
     ["--help"],
     ["create", "--help"],

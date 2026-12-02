@@ -37,7 +37,14 @@ type cliSubcommand struct {
 }
 
 func parseCLIGroup(args []string, version, group string, helpText map[string]string, commands map[string]cliSubcommand) (*cliArgs, error) {
-	var sub, unknown string
+	var sub string
+	var unknown bool
+	groups := map[string]bool{"": true}
+	for key := range helpText {
+		if i := strings.LastIndexByte(key, ' '); i >= 0 {
+			groups[key[:i]] = true
+		}
+	}
 	flags, help, showVersion := true, false, false
 	var positional, problems []string
 	values := map[string][]string{}
@@ -48,19 +55,16 @@ func parseCLIGroup(args []string, version, group string, helpText map[string]str
 			continue
 		}
 		if !flags || !strings.HasPrefix(word, "-") || word == "-" && commands[sub].secondArgument == "message" {
-			if sub == "" && unknown == "" {
-				if _, ok := helpText[word]; ok && word != "" {
-					sub = word
-				} else {
-					unknown = word
-					problems = append(problems, fmt.Sprintf("Unknown subcommand %q for %q", word, group))
+			if flags && groups[sub] && !unknown {
+				child := word
+				if sub != "" {
+					child = sub + " " + word
 				}
-			} else if _, leaf := commands[sub]; !leaf && sub != "" && unknown == "" {
-				if _, nested := helpText[sub+" "+word]; nested {
-					sub += " " + word
+				if _, ok := helpText[child]; ok && word != "" && !strings.Contains(word, " ") {
+					sub = child
 				} else {
-					unknown = word
-					problems = append(problems, fmt.Sprintf("Unknown subcommand %q for %q", word, group+" "+sub))
+					unknown = true
+					problems = append(problems, fmt.Sprintf("Unknown subcommand %s for %s", jsJSON(word), jsJSON(strings.TrimSpace(group+" "+sub))))
 				}
 			} else {
 				positional = append(positional, word)
@@ -110,12 +114,12 @@ func parseCLIGroup(args []string, version, group string, helpText map[string]str
 		}
 		values[name] = append(values[name], value)
 	}
-	if showVersion {
-		fmt.Println("t3go v" + version)
-		return nil, nil
-	}
 	if help {
 		fmt.Print(helpText[sub])
+		return nil, nil
+	}
+	if showVersion {
+		fmt.Println("t3go v" + version)
 		return nil, nil
 	}
 	for _, name := range append(slices.Clone(commands[sub].flags), "--log-level") {
@@ -137,7 +141,7 @@ func parseCLIGroup(args []string, version, group string, helpText map[string]str
 	if commands[sub].secondArgument != "" {
 		count++
 	}
-	if unknown == "" && len(positional) > count {
+	if !unknown && len(positional) > count {
 		extra := positional[count:]
 		words := make([]string, len(extra))
 		for i, a := range extra {

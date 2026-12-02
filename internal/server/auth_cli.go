@@ -19,10 +19,19 @@ import (
 //go:embed auth_pairing_help.json
 var pairingHelpJSON []byte
 var pairingHelp = cliHelpText(pairingHelpJSON)
-var authRootHelp = func() string {
-	root := pairingHelp["auth"]
-	delete(pairingHelp, "auth")
-	return root
+var authGroupHelp = map[string]map[string]string{
+	"pairing": pairingHelp, "session": sessionHelp, "connect-device": deviceHelp,
+}
+var authHelp = func() map[string]string {
+	help := map[string]string{"": pairingHelp["auth"]}
+	for group, entries := range authGroupHelp {
+		for action, text := range entries {
+			if action != "auth" {
+				help[strings.TrimSpace(group+" "+action)] = text
+			}
+		}
+	}
+	return help
 }()
 var grantScopes = strings.Fields("orchestration:read orchestration:operate settings:write providers:manage environment:maintain preview:operate diagnostics:read terminal:read terminal:operate filesystem:read filesystem:write source-control:write access:read access:write relay:read relay:write relay:configure")
 
@@ -209,45 +218,33 @@ func (s *Server) listCLIPairing(asJSON bool) error {
 }
 
 func AuthCLI(ctx context.Context, args []string, version string) error {
-	if len(args) == 0 || !slices.Contains([]string{"pairing", "session", "connect-device"}, args[0]) {
-		if len(args) == 1 && (args[0] == "--version" || args[0] == "-v") {
-			fmt.Println("t3go v" + version)
-			return nil
-		}
-		if len(args) == 0 || args[0] == "--help" || args[0] == "-h" {
-			fmt.Print(authRootHelp)
-			return nil
-		}
-		return fmt.Errorf("unsupported auth command %q", args[0])
-	}
 	location := []string{"--base-dir", "--dev-url"}
-	group := args[0]
-	help := pairingHelp
-	action, argument := "create", "id"
-	flags := []string{"--scope", "--ttl", "--label", "--base-url", "--json"}
-	bools := []string{"--json"}
-	if group == "session" {
-		help = sessionHelp
-		action, argument = "issue", "session-id"
-		flags = []string{"--scope", "--ttl", "--label", "--subject", "--token-only", "--json"}
-		bools = append(bools, "--token-only")
+	list := cliSubcommand{flags: append(slices.Clone(location), "--json"), boolean: []string{"--json"}}
+	create := func(flags, booleans string) cliSubcommand {
+		return cliSubcommand{
+			flags: append(slices.Clone(location), strings.Fields(flags)...), boolean: strings.Fields(booleans),
+			repeated: []string{"--scope"}, expected: map[string]string{"--scope": strings.Join(grantScopes, " | ")},
+		}
 	}
-	commands := map[string]cliSubcommand{
-		action:   {flags: append(slices.Clone(location), flags...), boolean: bools, repeated: []string{"--scope"}, expected: map[string]string{"--scope": strings.Join(grantScopes, " | ")}},
-		"list":   {flags: append(slices.Clone(location), "--json"), boolean: []string{"--json"}},
-		"revoke": {argument: argument, flags: location},
-	}
-	if group == "connect-device" {
-		help, argument = deviceHelp, "code"
-		delete(commands, action)
-		commands["approve"] = cliSubcommand{argument: argument, flags: location}
-		commands["revoke"] = commands["approve"]
-	}
-	c, err := parseCLIGroup(args[1:], version, "t3go auth "+group, help, commands)
+	device := cliSubcommand{argument: "code", flags: location}
+	c, err := parseCLIGroup(args, version, "t3go auth", authHelp, map[string]cliSubcommand{
+		"pairing create": create("--scope --ttl --label --base-url --json", "--json"),
+		"session issue":  create("--scope --ttl --label --subject --token-only --json", "--json --token-only"),
+		"pairing list":   list, "session list": list, "connect-device list": list,
+		"pairing revoke": {argument: "id", flags: location}, "session revoke": {argument: "session-id", flags: location},
+		"connect-device approve": device, "connect-device revoke": device,
+	})
 	if err != nil || c == nil {
 		return err
 	}
-	o, err := authOptions(c, help, argument)
+	group, action, leaf := strings.Cut(c.sub, " ")
+	if !leaf {
+		fmt.Print(authHelp[group])
+		return nil
+	}
+	c.sub = action
+	argument := map[string]string{"pairing": "id", "session": "session-id", "connect-device": "code"}[group]
+	o, err := authOptions(c, authGroupHelp[group], argument)
 	if err != nil {
 		return err
 	}
