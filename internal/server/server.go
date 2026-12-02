@@ -79,6 +79,7 @@ type Server struct {
 	runs              map[string]*turn
 	jobs              sync.WaitGroup
 	closing           bool
+	manifest          modelManifestCache
 	providers         providerRegistry
 	Config
 	*store
@@ -363,6 +364,7 @@ func Serve(ctx context.Context, c Config) error {
 		return e
 	}
 	s := &Server{providers: providerRegistry{changed: make(chan struct{}, 1)}, githubAppClientID: githubClientFlag(), clones: projectClones{actions: make(chan struct{}, 1)}, settlement: settlementWorker{full: make(chan struct{}, 1), targeted: make(chan struct{}, 1), pending: map[string]bool{}, running: map[string]bool{}}, effectWake: make(chan struct{}, 1), captureSlots: make(chan struct{}, 4), terminals: newTerminalManager(dir, c.Version), browseStats: make(chan struct{}, 2), exportSlots: make(chan struct{}, 2), ctx: ctx, runs: map[string]*turn{}, approvals: map[string]*approval{}, Config: c, store: db, dir: dir, started: now(), label: hostLabel(c.Cwd), subs: make(map[*streamSubscription]struct{})}
+	s.manifest.load(dir)
 	s.taskWake = make(chan struct{}, 1)
 	s.linkedRefreshes.wake = make(chan struct{}, 1)
 	s.linkedRefreshes.changed = make(chan struct{})

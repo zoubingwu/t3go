@@ -18,7 +18,7 @@ func (s *Server) openCodex(ctx context.Context, id string) (*codex.Client, error
 		return nil, err
 	}
 	return codex.Open(cmd, s.UpstreamVersion, func(version string) error {
-		advisory := providerCompatibility("codex", version, s.UpstreamVersion)
+		advisory := s.manifest.current.Load().advisory("codex", version, s.UpstreamVersion)
 		if advisory["status"] != "broken" {
 			return nil
 		}

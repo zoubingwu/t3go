@@ -49,7 +49,7 @@ try {
             "supportedRuntimeModes",
             "supportsConversationRollback",
             "supportsTextGeneration",
-            "models",
+            ...(provider.driver === "claudeAgent" ? [] : ["models"]),
             "slashCommands",
             "auth",
             "setup",

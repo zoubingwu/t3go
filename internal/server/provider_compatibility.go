@@ -19,14 +19,20 @@ type compatibilityPolicy struct {
 	Ranges                               []struct{ Range, Status string }
 }
 
+type manifestModel struct {
+	Slug, Name, ShortName, SubProvider, Status, ReleasedAt, Profile string
+	Aliases                                                         []string
+	Adapter                                                         any
+}
+
 type manifestCatalog struct {
-	Models []struct {
-		Slug, Name, Status, ReleasedAt string
-		Adapter                        struct{ Codex struct{ MinVersion string } }
-	}
+	Defaults struct{ Chat string }
+	Models   []manifestModel
+	Profiles map[string]object
 }
 
 type providerManifest struct {
+	UpdatedAt     string
 	Compatibility []compatibilityPolicy
 	Providers     map[string]manifestCatalog
 }
@@ -102,14 +108,24 @@ func policyRange(raw, ranges string) bool {
 	return false
 }
 
-func providerCompatibility(driver, version, release string) object {
-	for _, p := range bundledManifest.Compatibility {
+func (m *providerManifest) advisory(driver, version, release string) object {
+	if a := resolveCompatibility(m.Compatibility, driver, version, release); a != nil || m == &bundledManifest {
+		return a
+	}
+	return resolveCompatibility(bundledManifest.Compatibility, driver, version, release)
+}
+
+func resolveCompatibility(policies []compatibilityPolicy, driver, version, release string) object {
+	for _, p := range policies {
 		if p.Driver != driver || !policyRange(release, p.T3CodeRange) {
 			continue
 		}
 		version = strings.TrimPrefix(version, "v")
 		if p.VersionPattern != "" {
-			pattern := regexp.MustCompile(p.VersionPattern)
+			pattern, err := regexp.Compile(p.VersionPattern)
+			if err != nil {
+				continue
+			}
 			if m := pattern.FindStringSubmatch(version); len(m) > 1 {
 				version = m[1]
 			}
@@ -183,7 +199,7 @@ func applyCodexCatalog(provider object, catalog manifestCatalog) {
 	}
 	var required []object
 	for _, entry := range catalog.Models {
-		minimum := entry.Adapter.Codex.MinVersion
+		minimum := rawString(asObject(asObject(entry.Adapter)["codex"]), "minVersion")
 		target, ok := policyVersion(minimum)
 		if !ok || entry.Status != "current" || seen[codexFamily(entry.Slug)] {
 			continue
@@ -191,7 +207,11 @@ func applyCodexCatalog(provider object, catalog manifestCatalog) {
 		if c := slices.Compare(version[:], target[:]); c > 0 || c == 0 && pre == "" {
 			continue
 		}
-		required = append(required, object{"slug": entry.Slug, "name": entry.Name, "minVersion": minimum})
+		row := object{"slug": entry.Slug, "name": entry.Name, "minVersion": minimum}
+		if entry.isNew() {
+			row["badge"] = "new"
+		}
+		required = append(required, row)
 	}
 	if len(required) != 0 {
 		provider["updateRequiredModels"] = required

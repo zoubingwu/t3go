@@ -1,8 +1,9 @@
 // Extract historical import and persisted projection wire shapes from the pinned checkout. Runtime decoding is native Go.
 import path from "node:path";
-import { createRequire } from "node:module";
+import { createRequire, registerHooks } from "node:module";
+import { pathToFileURL } from "node:url";
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 
 const source = path.resolve(process.argv[2]);
 const revision = execFileSync("git", ["-C", source, "rev-parse", "HEAD"], {
@@ -629,6 +630,28 @@ const refreshInput = WsServerRefreshProvidersRpc.payloadSchema.ast;
 roots.ProviderRefreshInput = describe(refreshInput);
 addNullableRpcFields("ProviderRefreshInput", refreshInput);
 
+// Expose the pinned private manifest schema only in this generator's module instance.
+const manifestModule = pathToFileURL(realpathSync(path.join(source, "apps/server/src/provider/ModelManifest.ts")));
+manifestModule.search = "?contract";
+const manifestHook = registerHooks({
+  load(url, context, next) {
+    const module = next(url, context);
+    return url === manifestModule.href
+      ? { ...module, source: module.source.toString() + "\nexport { ModelManifestSchema };\n" }
+      : module;
+  },
+});
+try {
+  const { ModelManifestSchema } = await import(manifestModule.href);
+  roots.ProviderModelManifest = describe(ModelManifestSchema.ast);
+} finally {
+  manifestHook.deregister();
+}
+roots.ServerProvider = describe(contracts.ServerProvider.ast);
+const claudeManifest = await import(path.join(source, "apps/server/src/provider/ClaudeModelManifest.ts"));
+for (const key of ["ClaudeModelAdapterSchema", "ClaudeProfileAdapterSchema"]) {
+  roots[key] = describe(claudeManifest[key].ast);
+}
 writeFileSync(new URL("../internal/server/model_manifest.json", import.meta.url), readFileSync(path.join(source, "apps/server/src/provider/model-manifest.json")));
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(

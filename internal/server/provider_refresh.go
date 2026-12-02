@@ -190,7 +190,12 @@ func providerReply(rows []object, input object, stream bool) []object {
 
 func (s *Server) refreshProviders(ctx context.Context, input object) (object, error) {
 	if input["modelCatalogOnly"] == true {
-		return object{"providers": []object{}}, nil
+		s.refreshManifest(ctx, 5*time.Minute, false)
+		_, err := s.refreshProviderRegistry(ctx, nil, false)
+		return object{"providers": []object{}}, err
+	}
+	if input["refreshModels"] == true {
+		s.refreshManifest(ctx, 0, true)
 	}
 	rows, err := s.refreshProviderRegistry(ctx, input, true)
 	if err != nil {

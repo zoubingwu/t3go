@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
@@ -70,6 +71,9 @@ func (s *Server) watchProviders(ctx context.Context) {
 	defer s.jobs.Done()
 	for {
 		_, _ = s.refreshProviderRegistry(ctx, nil, false)
+		if s.refreshManifest(ctx, time.Hour, false) {
+			_, _ = s.refreshProviderRegistry(ctx, nil, false)
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -104,6 +108,7 @@ func (s *Server) refreshProviderRegistry(ctx context.Context, input object, expl
 	}
 	id, cwd := rawString(input, "instanceId"), rawString(input, "cwd")
 	cwdRequest := id != "" && cwd != ""
+	manifest := s.manifest.current.Load()
 	entries := providerEntries(settings)
 	next := make(map[string]object, len(entries))
 	sigs := make(map[string][32]byte, len(entries))
@@ -112,11 +117,12 @@ func (s *Server) refreshProviderRegistry(ctx context.Context, input object, expl
 		row object
 	}
 	results := make(chan result, len(entries))
+	var probed []string
 	pending := 0
 	for key, v := range entries {
 		entry := asObject(v)
 		selected := configuredProvider(settings, key)
-		signature := sha256.Sum256([]byte(jsonValue([]any{entry, selected.enabled, selected.key, settings["enableProviderUpdateChecks"]})))
+		signature := sha256.Sum256([]byte(jsonValue([]any{manifest.UpdatedAt, entry, selected.enabled, selected.key, settings["enableProviderUpdateChecks"]})))
 		sigs[key] = signature
 		old := reg.byID[key]
 		if old != nil && reg.signatures[key] == signature && !(explicit && !cwdRequest && (id == "" || id == key)) {
@@ -125,7 +131,14 @@ func (s *Server) refreshProviderRegistry(ctx context.Context, input object, expl
 		}
 		pending++
 		go func() {
-			row := s.probeInstance(ctx, key, entry, selected)
+			row := s.probeInstance(ctx, key, entry, selected, manifest)
+			previous := old
+			if previous == nil && reg.byID == nil && selected.enabled {
+				previous = s.readProviderStatus(key, rawString(row, "driver"))
+			}
+			if previous != nil && previous["driver"] == row["driver"] && previous["enabled"] == row["enabled"] {
+				row["models"] = mergeObservedModels(previous, row)
+			}
 			if old != nil && reg.signatures[key] == signature && old["workspaceSnapshots"] != nil {
 				row["workspaceSnapshots"] = old["workspaceSnapshots"]
 			}
@@ -135,6 +148,7 @@ func (s *Server) refreshProviderRegistry(ctx context.Context, input object, expl
 	for range pending {
 		out := <-results
 		next[out.id] = out.row
+		probed = append(probed, out.id)
 	}
 	if cwdRequest && next[id] != nil {
 		s.scanProviderWorkspace(ctx, settings, next, id, cwd, input["fresh"] == true)
@@ -148,6 +162,11 @@ func (s *Server) refreshProviderRegistry(ctx context.Context, input object, expl
 	}
 	sortProviderRows(rows)
 	changed := !sameProviderStatuses(reg.ordered, rows)
+	if changed {
+		for _, key := range probed {
+			s.saveProviderStatus(key, next[key])
+		}
+	}
 	s.mu.Lock()
 	reg.byID, reg.ordered, reg.signatures = next, rows, sigs
 	s.mu.Unlock()
@@ -157,7 +176,7 @@ func (s *Server) refreshProviderRegistry(ctx context.Context, input object, expl
 	return rows, nil
 }
 
-func (s *Server) probeInstance(ctx context.Context, id string, entry object, sel selectionProvider) object {
+func (s *Server) probeInstance(ctx context.Context, id string, entry object, sel selectionProvider, manifest *providerManifest) object {
 	driver := rawString(entry, "driver")
 	base := maps.Clone(providerCatalog[driver])
 	if base == nil {
@@ -211,13 +230,16 @@ func (s *Server) probeInstance(ctx context.Context, id string, entry object, sel
 		probeOtherInstance(ctx, base, cfg)
 	}
 	if base["installed"] == true && sel.enabled {
-		if advisory := providerCompatibility(driver, rawString(base, "version"), s.UpstreamVersion); advisory != nil {
+		if advisory := manifest.advisory(driver, rawString(base, "version"), s.UpstreamVersion); advisory != nil {
 			base["compatibilityAdvisory"] = advisory
 		}
 	}
+	if driver == "claudeAgent" {
+		base["models"] = manifest.claudeModels()
+	}
 	base["models"] = configuredCatalogModels(providerRows(base["models"]), arrayField(cfg, "customModels"))
 	if driver == "codex" {
-		applyCodexCatalog(base, bundledManifest.Providers["codex"])
+		applyCodexCatalog(base, manifest.Providers["codex"])
 	}
 	return base
 }
