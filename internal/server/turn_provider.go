@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"time"
 )
 
@@ -36,11 +37,16 @@ func (t *turn) acceptProviderTurn(native object) error {
 	if seconds, ok := native["startedAt"].(float64); ok {
 		started = iso(time.UnixMilli(int64(seconds * 1000)))
 	}
+	canonical := id
+	if t.driver == "kiro" {
+		id += ":turn:" + strconv.Itoa(ordinal)
+		canonical = "provider-instance:" + rawString(t.selection, "instanceId") + ":" + id
+	}
 	strength := "strong"
-	if t.driver == "claudeAgent" {
+	if t.driver == "claudeAgent" || t.driver == "kiro" {
 		strength = "weak"
 	}
-	p := object{"id": "provider-turn:provider:" + t.driver + ":native-turn:" + launchIDPart(id), "providerThreadId": t.run["providerThreadId"], "nodeId": t.run["rootNodeId"], "runAttemptId": t.run["activeAttemptId"], "nativeTurnRef": object{"driver": t.driver, "nativeId": id, "strength": strength}, "ordinal": ordinal, "status": "running", "startedAt": started, "completedAt": nil}
+	p := object{"id": "provider-turn:provider:" + t.driver + ":native-turn:" + launchIDPart(canonical), "providerThreadId": t.run["providerThreadId"], "nodeId": t.run["rootNodeId"], "runAttemptId": t.run["activeAttemptId"], "nativeTurnRef": object{"driver": t.driver, "nativeId": id, "strength": strength}, "ordinal": ordinal, "status": "running", "startedAt": started, "completedAt": nil}
 	if err = t.writeProviderTurn(tx, p, ts); err != nil {
 		return err
 	}

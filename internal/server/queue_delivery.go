@@ -95,7 +95,7 @@ func (s *Server) deliverQueuedTurn(id string, start queueStart) error {
 		}
 		return err
 	}
-	if driver := configuredProvider(settings, instance).driver; driver != "codex" && driver != "claudeAgent" {
+	if driver := configuredProvider(settings, instance).driver; !supportsConversation(driver) {
 		return nil
 	}
 	execution, provider, err := queuedExecution(tx, id, next)
@@ -161,7 +161,7 @@ func (s *Server) prepareQueueDelivery(tx *sql.Tx, thread, run, msg, model object
 	if provider["providerInstanceId"] != model["instanceId"] {
 		return fmt.Errorf("queued run %s requires a provider handoff", rid)
 	}
-	if provider["driver"] != "codex" && provider["driver"] != "claudeAgent" {
+	if !supportsConversation(rawString(provider, "driver")) {
 		return fmt.Errorf("queued run %s requires driver %s", rid, provider["driver"])
 	}
 	if err = advanceQueuedOrdinal(tx, id, run); err != nil {

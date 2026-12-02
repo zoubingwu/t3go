@@ -412,7 +412,7 @@ func (s *Server) recordTurn(tx *sql.Tx, cmd object, prep *launchWorkspace) (*tur
 		return nil, 0, e
 	}
 	driver := configuredProvider(raw, instance).driver
-	if !projectProviderEnabled(raw, rawString(thread, "projectId"), instance) || (driver != "codex" && driver != "claudeAgent") {
+	if !projectProviderEnabled(raw, rawString(thread, "projectId"), instance) || !supportsConversation(driver) {
 		return nil, 0, errors.New("unsupported provider instance")
 	}
 	var active, ordinal int
@@ -717,6 +717,9 @@ func (t *turn) bindNative(native string, recoverHistory bool) error {
 		p["contextUsage"], p["nativeConversationHeadRef"] = nil, nil
 	}
 	codexThreadEventFields(p)
+	if t.driver == "kiro" {
+		p["nativeMetadata"] = object{"itemIdentityVersion": 2}
+	}
 	p["nativeThreadRef"] = object{"driver": t.driver, "nativeId": native, "strength": "strong"}
 	p["status"], p["updatedAt"], p["lastRunOrdinal"] = "active", ts, t.run["ordinal"]
 	if _, ok := p["contextUsage"]; !ok {
@@ -785,7 +788,14 @@ func (t *turn) startInWorkspace(ctx context.Context, input string) error {
 	return t.execute(ctx, input, started)
 }
 
+func supportsConversation(driver string) bool {
+	return driver == "codex" || driver == "claudeAgent" || driver == "kiro"
+}
+
 func (t *turn) execute(ctx context.Context, input string, started func()) error {
+	if t.driver == "kiro" {
+		return t.executeKiro(ctx, input, started)
+	}
 	if t.driver == "claudeAgent" {
 		return t.executeClaude(ctx, input, started)
 	}

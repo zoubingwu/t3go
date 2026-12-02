@@ -17,7 +17,7 @@ func codexSessionID(instance string) string {
 }
 
 func newProviderSessionID(driver, instance, thread string) string {
-	if driver == "claudeAgent" {
+	if driver == "claudeAgent" || driver == "kiro" {
 		return "provider-session:provider-instance:" + launchIDPart(instance) + ":thread:" + launchIDPart(thread) + ":" + uuid.NewString()
 	}
 	return codexSessionID(instance)

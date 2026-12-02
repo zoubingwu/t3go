@@ -25,12 +25,7 @@ func (t *turn) codexReplyNotification(f codex.Frame) error {
 	if id == "" {
 		return nil
 	}
-	i := slices.IndexFunc(t.replies, func(v *assistantReply) bool { return v.native == id })
-	if i < 0 {
-		i = len(t.replies)
-		t.replies = append(t.replies, &assistantReply{native: id})
-	}
-	r := t.replies[i]
+	r := t.providerReply(id)
 	if phase := rawString(item, "phase"); phase == "commentary" || phase == "final_answer" {
 		r.phase = phase
 	}
@@ -41,10 +36,7 @@ func (t *turn) codexReplyNotification(f codex.Frame) error {
 	case "item/started":
 		return nil
 	case "item/agentMessage/delta":
-		r.text += rawString(f.Params, "delta")
-		if time.Since(r.lastFlush) < 200*time.Millisecond {
-			return nil
-		}
+		return t.appendReplyText(r, rawString(f.Params, "delta"))
 	case "item/completed":
 		if final, ok := item["text"].(string); ok {
 			r.text = final
@@ -52,6 +44,23 @@ func (t *turn) codexReplyNotification(f codex.Frame) error {
 	}
 
 	return t.flushReply(r, f.Method == "item/completed")
+}
+
+func (t *turn) providerReply(id string) *assistantReply {
+	i := slices.IndexFunc(t.replies, func(v *assistantReply) bool { return v.native == id })
+	if i < 0 {
+		i = len(t.replies)
+		t.replies = append(t.replies, &assistantReply{native: id})
+	}
+	return t.replies[i]
+}
+
+func (t *turn) appendReplyText(r *assistantReply, delta string) error {
+	r.text += delta
+	if time.Since(r.lastFlush) < 200*time.Millisecond {
+		return nil
+	}
+	return t.flushReply(r, false)
 }
 
 func (t *turn) flushReply(r *assistantReply, completed bool) error {
@@ -80,10 +89,16 @@ func (t *turn) writeProviderReply(tx *sql.Tx, r *assistantReply, completed bool)
 	if r.started == "" {
 		r.started = ts
 	}
-	suffix := ":provider:" + t.driver + ":native-item:" + launchIDPart(r.native)
+	key := r.native
+	strength := "strong"
+	if t.driver == "kiro" {
+		key = "provider-instance:" + rawString(t.selection, "instanceId") + ":" + key
+		strength = "weak"
+	}
+	suffix := ":provider:" + t.driver + ":native-item:" + launchIDPart(key)
 	nodeID, messageID := "node"+suffix, "message"+suffix
 	root, providerThread, run := t.run["rootNodeId"], t.run["providerThreadId"], t.run["id"]
-	ref := object{"driver": t.driver, "nativeId": r.native, "strength": "strong"}
+	ref := object{"driver": t.driver, "nativeId": r.native, "strength": strength}
 	status := "running"
 	var ended any
 	if completed {

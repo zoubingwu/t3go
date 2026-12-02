@@ -32,6 +32,7 @@ type Client struct {
 	cmd             *exec.Cmd
 	in              io.WriteCloser
 	out             *bufio.Scanner
+	jsonRPC         bool
 	next            int
 	mu              sync.Mutex
 	Event           func(Frame) error
@@ -43,6 +44,26 @@ type Client struct {
 }
 
 func Open(cmd *exec.Cmd, version string, checkVersion func(string) error) (*Client, error) {
+	c, e := StartStdio(cmd, false)
+	if e != nil {
+		return nil, e
+	}
+	c.Initialization, e = c.Call("initialize", Object{"clientInfo": Object{"name": "T3 Code", "title": "T3 Code", "version": version}, "capabilities": Object{"experimentalApi": true}})
+	if e == nil && checkVersion != nil {
+		e = checkVersion(c.Version())
+	}
+	if e == nil {
+		e = c.send(Object{"method": "initialized"})
+	}
+	if e != nil {
+		c.Close()
+		return nil, e
+	}
+	return c, nil
+}
+
+// StartStdio starts the transport without a provider-specific handshake.
+func StartStdio(cmd *exec.Cmd, jsonRPC bool) (*Client, error) {
 	stdout, e := cmd.StdoutPipe()
 	if e != nil {
 		return nil, e
@@ -56,19 +77,15 @@ func Open(cmd *exec.Cmd, version string, checkVersion func(string) error) (*Clie
 	}
 	reader := bufio.NewScanner(stdout)
 	reader.Buffer(make([]byte, 65536), 32<<20)
-	c := &Client{cmd: cmd, in: stdin, out: reader, controls: make(map[string]chan error), closed: make(chan struct{})}
-	c.Initialization, e = c.Call("initialize", Object{"clientInfo": Object{"name": "T3 Code", "title": "T3 Code", "version": version}, "capabilities": Object{"experimentalApi": true}})
-	if e == nil && checkVersion != nil {
-		e = checkVersion(c.Version())
-	}
-	if e == nil {
-		e = c.send(Object{"method": "initialized"})
-	}
-	if e != nil {
-		c.Close()
-		return nil, e
-	}
-	return c, nil
+	return &Client{jsonRPC: jsonRPC, cmd: cmd, in: stdin, out: reader, controls: make(map[string]chan error), closed: make(chan struct{})}, nil
+}
+
+func (c *Client) Notify(method string, params Object) error {
+	return c.send(Object{"method": method, "params": params})
+}
+
+func (c *Client) Reject(f Frame) error {
+	return c.send(Object{"id": f.ID, "error": Object{"code": -32601, "message": "Method not found"}})
 }
 func (c *Client) Version() string {
 	userAgent := stringField(c.Initialization, "userAgent")
@@ -83,6 +100,9 @@ func (c *Client) Close() { close(c.closed); c.in.Close(); _ = c.cmd.Process.Kill
 func (c *Client) send(v Object) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.jsonRPC {
+		v["jsonrpc"] = "2.0"
+	}
 	return json.NewEncoder(c.in).Encode(v)
 }
 func (c *Client) nextFrame() (Frame, error) {
