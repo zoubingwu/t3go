@@ -51,6 +51,7 @@ func (t *turn) acceptProviderTurn(native object) error {
 		return err
 	}
 	t.providerTurn = p
+	t.changed()
 	if asObject(t.thread["lineage"])["relationshipToParent"] == "subagent" {
 		t.s.requestTaskWakes()
 	}
