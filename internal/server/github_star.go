@@ -40,7 +40,7 @@ func (s *Server) githubStar(ctx context.Context, host, repository string, write 
 	opts := githubHTTPOptions{method: method, status: &status, statusOnly: true, quota: githubQuotaOrdinary}
 	_, failure = s.githubSend(ctx, host, token, path, nil, opts)
 	if app && failure != nil && (status == 404 || status == 403 && failure.cause["name"] == "GitHubApiResponseError" && strings.Contains(strings.ToLower(failure.detail), "not accessible by integration")) {
-		personal, account, err := s.githubSettingsCredential(host)
+		personal, account, err := s.githubSettingsCredential(ctx, host)
 		if err == nil && personal == "" {
 			personal, err = s.githubPersonalToken(ctx, host, account)
 		}

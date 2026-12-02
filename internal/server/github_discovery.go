@@ -158,7 +158,7 @@ func (s *Server) discoverGitHub(ctx context.Context, item object) {
 		item["appSignIn"] = true
 	}
 	const host = "github.com"
-	token, _, failure := s.githubSettingsCredential(host)
+	token, _, failure := s.githubSettingsCredential(ctx, host)
 	if failure != nil {
 		if failure.cause["name"] == "SettingsSecretUnresolvedError" {
 			item["status"] = "available"

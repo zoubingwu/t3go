@@ -118,7 +118,7 @@ func (r githubDiscussionRequest) listRepositoryPage(ctx context.Context, q pullL
 	hint := ""
 	if !app {
 		r.pinned = token
-		saved, _, _ := r.server.githubSettingsCredential(r.route.host)
+		saved, _, _ := r.server.githubSettingsCredential(ctx, r.route.host)
 		switch {
 		case saved != "":
 			hint = "Your saved GitHub token can't see it. Give it access, or change it in Settings → Source control & issues."

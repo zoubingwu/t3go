@@ -60,23 +60,25 @@ func (s *Server) githubStoredToken(host, value string) string {
 	return strings.TrimSpace(value)
 }
 
-func (s *Server) githubSettingsCredential(host string) (string, string, *githubFailure) {
+func (s *Server) githubSettingsCredential(ctx context.Context, host string) (string, string, *githubFailure) {
 	s.hostFiles.RLock()
-	defer s.hostFiles.RUnlock()
 	raw, _ := readSettingsData(s.settingsPath())
 	settings := githubHostSettings(raw)
 	choice := asObject(githubHostValue(asObject(settings["hosts"]), host))
 	if choice["enabled"] == false {
+		s.hostFiles.RUnlock()
 		return "", "", githubError("GitHubHostDisabledError", "GitHub host "+host+" is turned off in Settings → Source control & issues.")
 	}
 	saved := githubHostValue(asObject(settings["tokens"]), host)
 	if ref := asObject(saved); ref != nil {
-		name := str(ref, "provider")
-		if label := str(asObject(asObject(raw["secretProviders"])[name]), "label"); label != "" {
-			name = label
+		s.hostFiles.RUnlock()
+		providers := asObject(raw["secretProviders"])
+		if token := strings.TrimSpace(s.secrets.read(ctx, providers, ref, false)); token != "" {
+			return token, "", nil
 		}
-		return "", "", githubError("SettingsSecretUnresolvedError", `Could not read the credential from the secret provider "`+name+`". Unlock or fix it in Settings, then try again.`)
+		return "", "", githubError("SettingsSecretUnresolvedError", `Could not read the credential from the secret provider "`+secretLabel(providers, ref)+`". Unlock or fix it in Settings, then try again.`)
 	}
+	defer s.hostFiles.RUnlock()
 	if t, ok := saved.(string); ok {
 		if token := s.githubStoredToken(host, t); token != "" {
 			return token, "", nil
@@ -94,7 +96,7 @@ func (s *Server) githubSelectedToken(ctx context.Context, host string) (string, 
 	if !githubHostname.MatchString(host) {
 		return "", false, githubMissingLogin(host)
 	}
-	token, account, failure := s.githubSettingsCredential(host)
+	token, account, failure := s.githubSettingsCredential(ctx, host)
 	if failure != nil || token != "" {
 		return token, false, failure
 	}

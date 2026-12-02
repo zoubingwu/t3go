@@ -200,6 +200,13 @@ async function exercise(binary, official) {
             },
           });
           await probe("unresolved");
+          const savedProvider = await c.call("server.updateSettings",{patch:{secretProviders:{vault:{kind:"one_password",label:"Discovery fixture",config:{account:"github-team"}}}}});
+          assert.equal(savedProvider._tag,"Success");
+          await script("op", 'if [ "$*" = "--cache=false read --account=github-team --no-newline op://github/item/token" ]; then printf fixture-from-op; else exit 9; fi');
+          await patch({tokens:{"github.com":{provider:"vault",reference:"op://github/item/token"}}});
+          body=JSON.stringify({login:"secret-account"});
+          assert.equal((await probe("resolved token")).auth.account.value,"secret-account");
+          assert.deepEqual(requests.at(-1),["/user","Bearer fixture-from-op"]);
           assert(requests.length >= 6);
           seen.requests = requests.splice(0);
           await patch({ tokens: { "github.com": "" } });

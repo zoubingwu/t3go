@@ -24,7 +24,7 @@ func (s *Server) repositoryToken(ctx context.Context, r githubProjectRoute) (str
 	if !coverage.unknown && coverage.reach(r.repository) == "covered" {
 		return s.githubToken(ctx, r.host)
 	}
-	saved, account, f := s.githubSettingsCredential(r.host)
+	saved, account, f := s.githubSettingsCredential(ctx, r.host)
 	if f == nil && saved != "" {
 		return saved, nil
 	}
@@ -203,7 +203,7 @@ func (r githubDiscussionRequest) apiValue(ctx context.Context, path string, body
 	result, f := send(token)
 	withheld := slices.ContainsFunc(arrayField(asObject(result), "errors"), func(v any) bool { kind := str(asObject(v), "type"); return kind == "NOT_FOUND" || kind == "FORBIDDEN" })
 	if app && f != nil && (withheld || f.cause["name"] == "GitHubApiNotFoundError" || *opts.status == 403 && strings.Contains(strings.ToLower(f.detail), "not accessible by integration")) {
-		personal, account, err := r.server.githubSettingsCredential(r.route.host)
+		personal, account, err := r.server.githubSettingsCredential(ctx, r.route.host)
 		if personal == "" && err == nil {
 			personal, err = r.server.githubPersonalToken(ctx, r.route.host, account)
 		}
