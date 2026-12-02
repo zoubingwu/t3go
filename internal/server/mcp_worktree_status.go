@@ -12,12 +12,16 @@ import (
 //go:embed mcp_worktree_status_tool.json
 var mcpWorktreeStatusSchema []byte
 
-var worktreeStatusToolSchema = sync.OnceValue(func() object {
-	var tool object
-	if err := json.Unmarshal(mcpWorktreeStatusSchema, &tool); err != nil {
-		panic(err)
+var worktreeThreadTools = sync.OnceValue(func() []object {
+	var tools []object
+	for _, schema := range [][]byte{mcpWorktreeHandoffSchema, mcpWorktreeStatusSchema} {
+		var tool object
+		if err := json.Unmarshal(schema, &tool); err != nil {
+			panic(err)
+		}
+		tools = append(tools, tool)
 	}
-	return tool
+	return tools
 })
 
 func worktreeStatusFailure(code, msg string) object {

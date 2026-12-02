@@ -1,0 +1,206 @@
+{
+  "name": "t3_worktree_handoff",
+  "title": "Hand off thread to a git worktree",
+  "description": "Move THIS thread into a new git worktree on a new branch. Runs the setup script by default. A separate agent in a worktree: `t3_thread_launch` with `workspaceStrategy`. Call last in your turn. The move ends the live session. `continuationPrompt` resumes work there next turn. Without it, the thread waits. The worktree stays after the thread is deleted. Fails if this thread has a worktree.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "branch": {
+        "type": "string"
+      },
+      "baseRef": {
+        "type": "string"
+      },
+      "startFromOrigin": {
+        "type": "boolean",
+        "description": "True: fetch, start from the remote ref; check `startedFromOrigin`. Default: server setting."
+      },
+      "runSetupScript": {
+        "type": "boolean",
+        "description": "Default true."
+      },
+      "continuationPrompt": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "branch"
+    ]
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "worktreePath": {
+        "type": "string"
+      },
+      "branch": {
+        "type": "string"
+      },
+      "baseRef": {
+        "type": "string"
+      },
+      "startedFromOrigin": {
+        "type": "boolean"
+      },
+      "setupScript": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "started"
+                ]
+              },
+              "scriptName": {
+                "type": "string"
+              },
+              "terminalId": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "scriptName",
+              "terminalId"
+            ],
+            "additionalProperties": true
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "no-script"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ],
+            "additionalProperties": true
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "skipped"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ],
+            "additionalProperties": true
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "failed"
+                ]
+              },
+              "detail": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "detail"
+            ],
+            "additionalProperties": true
+          }
+        ]
+      },
+      "continuation": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "scheduled"
+                ]
+              },
+              "delivery": {
+                "type": "string",
+                "enum": [
+                  "started",
+                  "queued",
+                  "steered",
+                  "restarted"
+                ]
+              }
+            },
+            "required": [
+              "status",
+              "delivery"
+            ],
+            "additionalProperties": true
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "skipped"
+                ]
+              }
+            },
+            "required": [
+              "status"
+            ],
+            "additionalProperties": true
+          },
+          {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "failed"
+                ]
+              },
+              "detail": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "status",
+              "detail"
+            ],
+            "additionalProperties": true
+          }
+        ]
+      },
+      "note": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "worktreePath",
+      "branch",
+      "baseRef",
+      "startedFromOrigin",
+      "setupScript",
+      "continuation",
+      "note"
+    ],
+    "additionalProperties": true
+  },
+  "annotations": {
+    "title": "Hand off thread to a git worktree",
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": true
+  }
+}

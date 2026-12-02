@@ -1,6 +1,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -24,7 +25,7 @@ func (s *Server) createTaskWorktree(ctx context.Context, r gitInput, allow bool)
 	if err != nil {
 		return nil, taskActionError(r.cwd, "create", err)
 	}
-	return s.createPlannedWorktree(ctx, p, r, allow, settings, taskStartsFromOrigin(settings, p.ProjectID), r.baseRef)
+	return s.createPlannedWorktree(ctx, p, r, allow, settings, taskStartsFromOrigin(settings, p.ProjectID), cmp.Or(r.baseRef, r.name))
 }
 
 func (s *Server) createPlannedWorktree(ctx context.Context, p *taskPlan, r gitInput, allow bool, settings object, origin bool, requestedBase string) (object, error) {
@@ -47,9 +48,6 @@ func (s *Server) createPlannedWorktree(ctx context.Context, p *taskPlan, r gitIn
 		return nil, taskActionError(r.cwd, "create", err)
 	}
 	base := requestedBase
-	if base == "" {
-		base = r.name
-	}
 	made := map[string]bool{}
 	layoutStarted := false
 	text, err := s.layoutText(p.taskCheckout, "create", allow)
@@ -76,6 +74,7 @@ func (s *Server) createPlannedWorktree(ctx context.Context, p *taskPlan, r gitIn
 		return nil, taskActionError(r.cwd, "create", err)
 	}
 	p.createdBranches = made
+	p.laidOutByProject = layoutStarted
 	return object{"worktree": object{"path": p.ProjectPath, "refName": branch}}, nil
 }
 
@@ -107,10 +106,10 @@ func (s *Server) createTaskCheckouts(ctx context.Context, p *taskPlan, r gitInpu
 		levels[depth] = append(levels[depth], repo)
 	}
 	type checkoutResult struct {
-		index            int
-		repo             taskRepository
-		created, skipped bool
-		err              error
+		index                        int
+		repo                         taskRepository
+		created, skipped, fromOrigin bool
+		err                          error
 	}
 	finished := 0
 	var skipped []string
@@ -132,7 +131,13 @@ func (s *Server) createTaskCheckouts(ctx context.Context, p *taskPlan, r gitInpu
 				} else {
 					result.err = os.MkdirAll(filepath.Dir(repo.Checkout), 0755)
 					if result.err == nil {
-						start, baseRef := taskBranchStart(ctx, repo.Path, base, origin)
+						start, baseRef, err := taskBranchStart(ctx, repo.Path, base, origin)
+						if err != nil {
+							result.err = err
+							results <- result
+							return
+						}
+						result.fromOrigin = strings.HasPrefix(baseRef, "refs/remotes/") && start != baseRef
 						input := gitInput{cwd: repo.Path, name: start, baseRef: baseRef, newRef: branch}
 						result.err = createGitWorktree(ctx, input, repo.Checkout, submoduleSetting(settings, ""))
 						result.created = result.err == nil || taskOwnsFailedCheckout(context.WithoutCancel(ctx), repo.Path, repo.Checkout, branch, result.err)
@@ -149,6 +154,7 @@ func (s *Server) createTaskCheckouts(ctx context.Context, p *taskPlan, r gitInpu
 				r.setup.checkoutDetail(fmt.Sprintf("%s (%d of %d)", result.repo.Name, finished, len(p.selected)))
 			}
 			if result.created {
+				p.repositoriesStartedFromOrigin = p.repositoriesStartedFromOrigin || result.fromOrigin
 				made[result.repo.Path] = true
 				p.Repositories = append(p.Repositories, result.repo)
 			}

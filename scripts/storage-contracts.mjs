@@ -608,6 +608,9 @@ roots["peer-result:t3_thread_interrupt"] = describe(interruptTool.successSchema.
 const metadataUpdate = commandShape("thread.metadata.update");
 roots["thread.metadata.update"] = describe(metadataUpdate);
 addNullableRpcFields("thread.metadata.update", metadataUpdate);
+const handoffTool = WorktreeToolkit.tools.t3_worktree_handoff;
+roots["mcp-input:t3_worktree_handoff"] = describe(handoffTool.parametersSchema.ast);
+roots["peer-result:t3_worktree_handoff"] = describe(handoffTool.successSchema.ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

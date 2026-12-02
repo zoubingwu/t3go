@@ -119,9 +119,12 @@ func (s *Server) addTaskRepository(ctx context.Context, id, input string) (*task
 	r := gitInput{cwd: repo.Path, name: name}
 	if !taskHasCommit(ctx, r.cwd, "refs/heads/"+name) {
 		r.newRef = name
-		r.name, r.baseRef = taskBranchStart(ctx, r.cwd, "", taskStartsFromOrigin(settings, project))
+		r.name, r.baseRef, err = taskBranchStart(ctx, r.cwd, "", taskStartsFromOrigin(settings, project))
 	}
-	if err = os.MkdirAll(filepath.Dir(repo.Checkout), 0755); err == nil {
+	if err == nil {
+		err = os.MkdirAll(filepath.Dir(repo.Checkout), 0755)
+	}
+	if err == nil {
 		err = createGitWorktree(ctx, r, repo.Checkout, submoduleSetting(settings, ""))
 	}
 	if err != nil {

@@ -9,8 +9,8 @@ import (
 
 var pullRefLock = regexp.MustCompile(`(?im)^(?:(?:error|fatal): cannot lock ref\b|fatal: Unable to create ['"].+\.lock['"]:|error: fetching ref \S+ failed: (?:incorrect old value provided|reference already exists)$)`)
 
-func pullFailure(o gitOutput, cwd string, args []string) error {
-	e := o.failure("GitVcsDriver.pullCurrentBranch.pull", cwd, "git pull failed", len(args))
+func gitTransferFailure(o gitOutput, cwd string, args []string, op, fallback string) *rpcFailure {
+	e := o.failure(op, cwd, fallback, len(args))
 	msg := strings.ToLower(o.stderr)
 	switch {
 	case strings.Contains(msg, "authentication failed") || strings.Contains(msg, "could not read username") || strings.Contains(msg, "permission denied (publickey"):
@@ -62,7 +62,7 @@ func pullGit(ctx context.Context, cwd string) (object, error) {
 		o = gitRun(ctx, cwd, 0, args...)
 	}
 	if o.code != 0 {
-		return nil, pullFailure(o, cwd, args)
+		return nil, gitTransferFailure(o, cwd, args, "GitVcsDriver.pullCurrentBranch.pull", "git pull failed")
 	}
 	status := "pulled"
 	if before != "" && gitRead(ctx, cwd, "rev-parse", "HEAD") == before {

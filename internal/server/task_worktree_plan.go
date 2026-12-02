@@ -11,7 +11,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"time"
 )
 
 type taskRepository struct {
@@ -31,8 +30,9 @@ type taskCheckout struct {
 }
 type taskPlan struct {
 	taskCheckout
-	selected, tracked []taskRepository
-	createdBranches   map[string]bool
+	selected, tracked                               []taskRepository
+	createdBranches                                 map[string]bool
+	laidOutByProject, repositoriesStartedFromOrigin bool
 }
 
 func (s *Server) taskPlan(ctx context.Context, cwd string) (*taskPlan, error) {
@@ -120,7 +120,7 @@ func taskSubmodule(path string) bool {
 func taskHasCommit(ctx context.Context, cwd, ref string) bool {
 	return gitRead(ctx, cwd, "rev-parse", "--verify", "--quiet", "--end-of-options", ref+"^{commit}") != ""
 }
-func taskBranchStart(ctx context.Context, cwd, wanted string, origin bool) (ref, base string) {
+func taskBranchStart(ctx context.Context, cwd, wanted string, origin bool) (ref, base string, err error) {
 	name := strings.TrimPrefix(strings.TrimPrefix(wanted, "refs/heads/"), "origin/")
 	if name == "" || name == "HEAD" || (!taskHasCommit(ctx, cwd, "refs/heads/"+name) && !taskHasCommit(ctx, cwd, "refs/remotes/origin/"+name)) {
 		name = strings.TrimPrefix(gitRead(ctx, cwd, "rev-parse", "--verify", "--quiet", "--symbolic-full-name", "refs/remotes/origin/HEAD"), "refs/remotes/origin/")
@@ -137,22 +137,12 @@ func taskBranchStart(ctx context.Context, cwd, wanted string, origin bool) (ref,
 		}
 	}
 	if origin && ref != "HEAD" {
-		remote := gitRead(ctx, cwd, "config", "--get", "branch."+ref+".remote")
-		merge := strings.TrimPrefix(gitRead(ctx, cwd, "config", "--get", "branch."+ref+".merge"), "refs/heads/")
-		if remote == "" || remote == "." || merge == "" {
-			remote = "origin"
-			merge = name
-		}
-		if slices.Contains(strings.Split(gitRead(ctx, cwd, "remote"), "\n"), remote) && gitRun(ctx, cwd, 5*time.Second, "check-ref-format", "refs/heads/"+merge).code == 0 {
-			target := "refs/remotes/" + remote + "/" + merge
-			if gitRun(ctx, cwd, time.Minute, "fetch", "--no-tags", "--", remote, "+refs/heads/"+merge+":"+target).code == 0 {
-				if sha := gitRead(ctx, cwd, "rev-parse", "--verify", target+"^{commit}"); sha != "" {
-					return sha, target
-				}
-			}
+		sha, remote, err := fetchWorkspaceBase(ctx, cwd, ref)
+		if err != nil || sha != "" {
+			return sha, remote, err
 		}
 	}
-	return ref, ref
+	return ref, ref, nil
 }
 
 var temporaryTaskBranch = regexp.MustCompile(`^(?:t3(?:code)?[-/][0-9a-f]{8}|t3code/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$`)

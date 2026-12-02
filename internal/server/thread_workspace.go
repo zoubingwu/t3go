@@ -61,7 +61,8 @@ func (w launchWorkspace) check(ctx context.Context) error {
 			}
 		}
 		if !found && w.strategy["startFromOrigin"] == true {
-			_, _, found = w.remoteBase(ctx, base)
+			sha, _, _ := fetchWorkspaceBase(ctx, w.root, base)
+			found = sha != ""
 		}
 		if !found {
 			return w.refuse("ThreadLaunchBaseRefError", fmt.Sprintf("Base ref %q does not resolve to a commit in project %q (%s).", base, w.title, w.root))
@@ -84,35 +85,50 @@ func (w launchWorkspace) check(ctx context.Context) error {
 	return nil
 }
 
-func (w launchWorkspace) remoteBase(ctx context.Context, base string) (string, string, bool) {
-	remote := primaryWorktreeRemote(ctx, w.root)
-	short := strings.TrimPrefix(base, "refs/heads/")
-	for _, r := range strings.Split(gitRead(ctx, w.root, "remote"), "\n") {
-		if r == "" {
+func fetchWorkspaceBase(ctx context.Context, cwd, base string) (string, string, error) {
+	remotes := strings.Split(gitRead(ctx, cwd, "remote"), "\n")
+	remote, branch := "origin", base
+	local := "refs/heads/" + base
+	list := gitRead(ctx, cwd, "for-each-ref", "--format=%(refname)%09%(upstream:remotename)%09%(upstream:remoteref)", local)
+	found := false
+	for line := range strings.SplitSeq(list, "\n") {
+		parts := strings.Split(line, "\t")
+		if len(parts) != 3 || parts[0] != local {
 			continue
 		}
-		input := strings.TrimPrefix(base, "refs/remotes/")
-		if n, ok := strings.CutPrefix(input, r+"/"); ok {
-			remote = r
-			short = n
-			break
+		found = true
+		if tracked, ok := strings.CutPrefix(parts[2], "refs/heads/"); ok && slices.Contains(remotes, parts[1]) {
+			remote, branch = parts[1], tracked
+		}
+		break
+	}
+	if !found {
+		if name := remoteOf(base, remotes); name != "" {
+			remote, branch = name, strings.TrimPrefix(base, name+"/")
 		}
 	}
-	if tracking := gitRead(ctx, w.root, "config", "--get", "branch."+short+".remote"); tracking != "" && tracking != "." {
-		if merge := gitRead(ctx, w.root, "config", "--get", "branch."+short+".merge"); strings.HasPrefix(merge, "refs/heads/") {
-			remote = tracking
-			short = strings.TrimPrefix(merge, "refs/heads/")
+	if !slices.Contains(remotes, remote) || branch == "HEAD" || strings.HasPrefix(branch, "-") || gitRun(ctx, cwd, 5*time.Second, "check-ref-format", "refs/heads/"+branch).code != 0 {
+		return "", "", nil
+	}
+	target := "refs/remotes/" + remote + "/" + branch
+	args := []string{"fetch", "--quiet", "--no-tags", "--", remote, "+refs/heads/" + branch + ":" + target}
+	fetch := func() gitOutput {
+		return gitExec(ctx, cwd, 5*time.Minute, gitOptions{env: gitFetchEnvironment, limit: 1_000_000}, args...)
+	}
+	o := fetch()
+	if o.code != 0 && pullRefLock.MatchString(o.stderr) {
+		o = fetch()
+	}
+	if o.code != 0 {
+		if slices.Contains(strings.Split(strings.ReplaceAll(o.stderr, "\r\n", "\n"), "\n"), "fatal: couldn't find remote ref refs/heads/"+branch) {
+			return "", "", nil
 		}
+		failure := gitTransferFailure(o, cwd, args, "GitVcsDriver.fetchRemote", "git fetch "+remote+" failed")
+		delete(failure.value, "reason")
+		return "", "", failure
 	}
-	if remote == "" || gitRun(ctx, w.root, time.Second*5, "check-ref-format", "refs/heads/"+short).code != 0 {
-		return "", "", false
-	}
-	target := "refs/remotes/" + remote + "/" + short
-	if gitRun(ctx, w.root, time.Minute, "fetch", "--no-tags", "--", remote, "+refs/heads/"+short+":"+target).code != 0 {
-		return "", "", false
-	}
-	sha := gitRead(ctx, w.root, "rev-parse", "--verify", "--end-of-options", target+"^{commit}")
-	return sha, target, sha != ""
+	sha := gitRead(ctx, cwd, "rev-parse", "--verify", "--quiet", target+"^{commit}")
+	return sha, target, nil
 }
 
 var invalidLaunchPrefix = regexp.MustCompile(`[^A-Za-z0-9_]+`)
@@ -181,7 +197,7 @@ func (w *launchWorkspace) provision(ctx context.Context) (string, error) {
 	}
 	if p == nil || p.ProjectIsWorktree {
 		if fetch {
-			if sha, ref, ok := w.remoteBase(ctx, base); ok {
+			if sha, ref, _ := fetchWorkspaceBase(ctx, w.root, base); sha != "" {
 				r.name, r.baseRef = sha, ref
 			}
 			w.setup.stage("fetch", "done", nil)
@@ -336,29 +352,37 @@ func scriptStageResult(track *worktreeSetup, err error) error {
 }
 
 func (w launchWorkspace) projectCommandRefusal() string {
+	reason, _ := w.projectCommandPermission()
+	return reason
+}
+
+func (w launchWorkspace) projectCommandPermission() (reason string, belowFullAccess bool) {
 	thread, err := threadRow(w.s.exportReaders, w.thread)
 	if err != nil || thread["deletedAt"] != nil {
-		return "which this request is not permitted to run."
+		return "which this request is not permitted to run.", w.asker != ""
 	}
 	if origin := asObject(thread["linkOrigin"]); origin != nil && origin["access"] != "full-access" {
-		return "which this request is not permitted to run."
+		return "which this request is not permitted to run.", false
 	}
 	if w.asker == "" {
-		return ""
+		return "", false
 	}
 	const agentOnly = "which an agent can only have run from a thread in Full access. "
 	if w.s.policy != nil {
 		mode := rawString(asObject(w.s.policy.data["limits"]), "maxRuntimeMode")
 		if mode != "" && mode != "full-access" {
 			label := map[string]string{"approval-required": "Supervised", "auto-accept-edits": "Auto-accept edits", "auto": "Auto"}[mode]
-			return fmt.Sprintf("%s%s limits threads to %s. Start the worktree thread yourself.", agentOnly, w.s.policy.data["organization"], label)
+			return fmt.Sprintf("%s%s limits threads to %s. Start the worktree thread yourself.", agentOnly, w.s.policy.data["organization"], label), true
 		}
 	}
-	asker, err := threadRow(w.s.exportReaders, w.asker)
-	if err != nil || asker["deletedAt"] != nil || asker["runtimeMode"] != "full-access" || asker["interactionMode"] != "default" {
-		return agentOnly + "Switch the calling thread to Full access, or start the worktree thread yourself."
+	asker := thread
+	if w.asker != w.thread {
+		asker, err = threadRow(w.s.exportReaders, w.asker)
 	}
-	return ""
+	if err != nil || asker["deletedAt"] != nil || asker["runtimeMode"] != "full-access" || asker["interactionMode"] != "default" {
+		return agentOnly + "Switch the calling thread to Full access, or start the worktree thread yourself.", true
+	}
+	return "", false
 }
 
 func (w *launchWorkspace) setupScript(ctx context.Context, path string) (<-chan error, error) {

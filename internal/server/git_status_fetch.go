@@ -11,6 +11,8 @@ import (
 	"time"
 )
 
+var gitFetchEnvironment = []string{"GCM_INTERACTIVE=never", "GIT_ASKPASS=", "GIT_TERMINAL_PROMPT=0", "SSH_ASKPASS=", "SSH_ASKPASS_REQUIRE=never"}
+
 var looseObjects = regexp.MustCompile("^[0-9a-f]{2}$")
 
 type gitFetchState struct {
@@ -142,7 +144,7 @@ func (s *Server) fetchStatusObjects(ctx context.Context, cwd, common, remote str
 		}
 	}
 	fetch := func(obj, mode string, config ...string) gitOutput {
-		opt := gitOptions{limit: 1_000_000, env: []string{"GCM_INTERACTIVE=never", "GIT_ASKPASS=", "GIT_TERMINAL_PROMPT=0", "SSH_ASKPASS=", "SSH_ASKPASS_REQUIRE=never", "GIT_OBJECT_DIRECTORY=" + obj, "GIT_ALTERNATE_OBJECT_DIRECTORIES=" + strings.Join(alternates, string(os.PathListSeparator))}}
+		opt := gitOptions{limit: 1_000_000, env: append(slices.Clone(gitFetchEnvironment), "GIT_OBJECT_DIRECTORY="+obj, "GIT_ALTERNATE_OBJECT_DIRECTORIES="+strings.Join(alternates, string(os.PathListSeparator)))}
 		args := append(config, "--git-dir", common, "fetch", mode, "--no-tags", "--no-write-fetch-head", "--", remote)
 		return gitExec(ctx, cwd, 5*time.Minute, opt, args...)
 	}
