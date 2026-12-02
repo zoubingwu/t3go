@@ -6,7 +6,7 @@ import os
 import re
 import subprocess
 import tempfile
-from collections import defaultdict
+from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from functools import cache
 from pathlib import Path
@@ -192,7 +192,11 @@ for verb, route, path, pos, detail in sorted(routes):
         status, detail = DESIGN, "保留本地追踪，移除远程导出"
     add("HTTP 与升级路由", verb + " " + route, status, link(path, pos), detail)
 
-mcp_tools = {tool["name"] for tool in json.loads((ROOT / "internal/server/mcp_project_tools.json").read_text())}
+mcp_tools = {
+    tool["name"]
+    for schema in (ROOT / "internal/server").glob("mcp_*_tools.json")
+    for tool in json.loads(schema.read_text())
+}
 for schema in (ROOT / "internal/server").glob("mcp_*_tool.json"):
     mcp_tools.add(json.loads(schema.read_text())["name"])
 tool_count = 0
@@ -419,7 +423,7 @@ for path in sorted((up / "docs/user").glob("*.md")):
         continue
     title = next(s[2:].strip() for s in path.read_text().splitlines() if s.startswith("# "))
     add("官方用户功能指南", path.stem, "场景依据", link(path.relative_to(up)), title)
-# Preserve the hand-written acceptance notes when refreshing the upstream inventory.
+# Preserve reviewed status and evidence across scans of the fixed upstream release.
 out = ROOT / "docs/feature-inventory.md"
 progress = {}
 section = ""
@@ -430,7 +434,7 @@ if out.exists():
         elif line.startswith("| `") and line.endswith(" |"):
             cells = line[2:-2].split(" | ")
             if len(cells) == 5 and cells[2] != "—":
-                progress[section, cells[0].strip("`")] = cells[2]
+                progress[section, cells[0].strip("`")] = (cells[1], cells[2])
             elif len(cells) not in (4, 5):
                 raise ValueError(f"Invalid inventory row in {section}: {cells[0]}")
 
@@ -443,6 +447,8 @@ lines = [
     "|---|---:|",
 ]
 lines.extend(f"| {name} | {len(rows)} |" for name, rows in sections.items())
+public_sections = {"WebSocket RPC", "HTTP 与升级路由", "MCP 工具", "公开线程命令", "项目命令", "发布版 CLI"}
+counts = Counter()
 for section, rows in sections.items():
     lines.extend(
         ["", "## " + section, "", "| 功能或入口 | 扫描状态 | 实现进度与验收 | 说明 | 官方定义 |", "|---|---|---|---|---|"]
@@ -451,10 +457,22 @@ for section, rows in sections.items():
     for key, status, src, note in rows:
         assert key not in seen, (section, key)
         seen.add(key)
-        observation = progress.pop((section, key), "—")
+        status, observation = progress.pop((section, key), (status, "—"))
+        if section in public_sections:
+            counts[status] += 1
         lines.append(f"| `{key}` | {status} | {observation} | {note.replace('|', '&#124;') or '按源码契约验收'} | {src} |")
 if progress:
     raise ValueError(f"Upstream scan lost rows with local progress: {list(progress)}")
+total = sum(counts.values())
+done = counts["已实现"] + counts[DESIGN]
+revision = checked("git", "-C", ROOT, "rev-parse", "--short", "HEAD")
+lines[4:4] = [
+    f"截至 `{revision}`，按 WebSocket RPC、HTTP 与升级路由、MCP 工具、公开线程命令、项目命令和发布版 CLI 合计 {total} 个入口。"
+    f"已实现 {counts['已实现']} 项，隐私例外 {counts[DESIGN]} 项，部分实现 {counts[PARTIAL]} 项，待实现 {counts[PENDING]} 项。"
+    f"按完整与例外各计 1、部分计 0.5 折算为 {(done + counts[PARTIAL] / 2) / total:.1%}，严格完成率为 {done / total:.1%}。"
+    "按功能项等权统计，用例数和内部事件不另计。",
+    "",
+]
 with tempfile.NamedTemporaryFile("w", dir=out.parent, delete=False) as tmp:
     tmp.write("\n".join(lines) + "\n")
 os.replace(tmp.name, out)
