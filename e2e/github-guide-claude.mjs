@@ -24,7 +24,15 @@ export async function guideClaudeFixture(root, base, repo) {
   await writeFile(
     join(base, "userdata/settings.json"),
     JSON.stringify({
+      textGenerators: {
+        writing: { kind: "openaiCompatible", enabled: true, baseUrl: "http://127.0.0.1:1" },
+      },
       providerInstances: {
+        missingClaude: {
+          driver: "claudeAgent",
+          enabled: true,
+          config: { binaryPath: join(root, "absent-claude") },
+        },
         claudeAgent: {
           driver: "claudeAgent",
           enabled: true,
@@ -116,6 +124,53 @@ export async function guideClaudeCases(root, auth, generate, settled, seen) {
   assert.deepEqual(viaWriter.guide.modelSelection, sourceModel);
   const { args, settings } = JSON.parse(await readFile(calls, "utf8"));
   seen["Claude via source control writer"] = { args, settings };
+  const generatorModel = { instanceId: "writing", model: "writer" };
+  const missing = { instanceId: "missingClaude", model: "opus" };
+  const patchSettings = async (patch) => {
+    const result = await firstFrame(auth, "server.updateSettings", { patch });
+    assert.equal(result._tag, "Success", JSON.stringify(result));
+  };
+  for (const [label, review, writer, preferred, runner] of [
+    ["generator rejected for guide", generatorModel, sourceModel, sourceModel, "claude"],
+    ["generator writer fallback", null, generatorModel, generatorModel, "codex"],
+    ["missing executable fallback", missing, null, missing, "codex"],
+  ]) {
+    await patchSettings({
+      reviewGuideModelSelection: review,
+      sourceControlWriterModelSelection: writer,
+    });
+    await writeFile(join(root, "guide-calls"), "");
+    await writeFile(calls, "");
+    await writeFile(join(root, "answer"), JSON.stringify({ stops: [] }));
+    await generate();
+    const result = await settled();
+    assert.equal(result.run, null, JSON.stringify(result));
+    assert.deepEqual(result.guide.modelSelection, preferred);
+    const file = runner === "codex" ? join(root, "guide-calls") : calls;
+    const { args } = JSON.parse(await readFile(file, "utf8"));
+    seen[label] = {
+      preferred: result.guide.modelSelection,
+      model: args[args.indexOf("--model") + 1],
+    };
+  }
+  const disabled = { enabled: false };
+  await patchSettings({
+    reviewGuideModelSelection: null,
+    sourceControlWriterModelSelection: generatorModel,
+    projectSettingsOverrides: {
+      local: {
+        providerInstances: { codex: disabled, claudeAgent: disabled, missingClaude: disabled },
+      },
+    },
+  });
+  await generate();
+  const unavailable = (await settled()).run;
+  assert.match(unavailable.detail, /None is ready/);
+  seen["no project investigator"] = unavailable.detail;
+  await patchSettings({
+    sourceControlWriterModelSelection: sourceModel,
+    projectSettingsOverrides: { local: null },
+  });
   await writeFile(join(root, "repo", "guide-settings.json"), "broken");
   await writeFile(calls, "");
   await generate();

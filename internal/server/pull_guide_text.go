@@ -86,20 +86,6 @@ func buildGuidePrompt(detail, activity object, base string, layers []object, ins
 	return prompt
 }
 
-func (s *Server) guideModel(settings object, project string) object {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, field := range []string{"reviewGuideModelSelection", "sourceControlWriterModelSelection"} {
-		model := asObject(settings[field])
-		id := str(model, "instanceId")
-		row := s.providers.byID[id]
-		if id != "" && projectProviderEnabled(settings, project, id) && row["enabled"] == true && row["availability"] != "unavailable" && row["supportsTextGeneration"] != false {
-			return model
-		}
-	}
-	return asObject(settings["textGenerationModelSelection"])
-}
-
 func (s *Server) guideCodexModel(id, requested string, settings object) (string, bool) {
 	s.mu.Lock()
 	models := providerRows(s.providers.byID[id]["models"])
@@ -213,7 +199,7 @@ func (s *Server) generateGuideText(ctx context.Context, cwd, projectRoot, prompt
 		return s.generateClaudeGuide(ctx, cwd, projectRoot, prompt, model)
 	}
 	if driver != "codex" {
-		return nil, fmt.Errorf("Review guide generation is unavailable for %s.", driver)
+		return nil, unsupportedGuideDriver(driver, id)
 	}
 	temp, err := os.MkdirTemp("", "t3go-guide-output-")
 	if err != nil {

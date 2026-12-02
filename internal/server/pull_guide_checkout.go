@@ -210,9 +210,12 @@ func (s *Server) writePullGuide(ctx context.Context, ref, project, locator, deta
 			settings[key] = v
 		}
 	}
-	model := s.guideModel(settings, projectID)
+	model, runner, err := s.guideModels(settings, projectID)
+	if err != nil {
+		return nil, err
+	}
 	prompt := buildGuidePrompt(detail, activity, baseSHA, layers, str(settings, "reviewGuideInstructions"))
-	generated, err := s.generateGuideText(ctx, checkout, root, prompt, model, settings)
+	generated, err := s.generateGuideText(ctx, checkout, root, prompt, runner, settings)
 	if err != nil {
 		return nil, err
 	}
