@@ -18,12 +18,12 @@ type workflowOpenedState struct {
 	watches  map[string]workflowWatchClock
 }
 
-type workflowPullTrigger struct {
+type workflowOpenedTrigger struct {
 	workflow, id, since string
 	trigger             workflows.Trigger
 }
 
-func (s *Server) fireWorkflowPulls(ctx context.Context, t workflowPullTrigger, at time.Time, seen *workflowOpenedState, defs map[string]workflows.Definition) error {
+func (s *Server) fireWorkflowOpened(ctx context.Context, t workflowOpenedTrigger, at time.Time, seen *workflowOpenedState, defs map[string]workflows.Definition) error {
 	if t.since == "" {
 		_, err := s.db.ExecContext(ctx, "INSERT INTO workflow_triggers(trigger_id,next_at) VALUES(?,?) ON CONFLICT DO NOTHING", t.id, iso(at))
 		return err
@@ -36,15 +36,20 @@ func (s *Server) fireWorkflowPulls(ctx context.Context, t workflowPullTrigger, a
 	if t.trigger.Query != nil {
 		query["query"] = *t.trigger.Query
 	}
-	entries, err := s.listWorkflowPulls(ctx, query)
+	issues := t.trigger.Kind == "issues"
+	if issues {
+		query["sort"] = "created"
+		query["labels"] = t.trigger.Labels
+	}
+	entries, err := s.listWorkflowItems(ctx, issues, query)
 	if err != nil {
 		return err
 	}
-	type openedPull struct {
+	type openedItem struct {
 		entry   object
 		created int64
 	}
-	var fresh []openedPull
+	var fresh []openedItem
 	since, ok := legacyTime(t.since)
 	if !ok {
 		since = at.UnixMilli()
@@ -52,20 +57,20 @@ func (s *Server) fireWorkflowPulls(ctx context.Context, t workflowPullTrigger, a
 	for _, v := range entries {
 		entry := asObject(v)
 		if stamp, ok := legacyTime(rawString(entry, "createdAt")); ok && stamp >= since {
-			fresh = append(fresh, openedPull{entry, stamp})
+			fresh = append(fresh, openedItem{entry, stamp})
 		}
 	}
-	slices.SortStableFunc(fresh, func(a, b openedPull) int { return cmp.Compare(a.created, b.created) })
-	for _, pr := range fresh {
-		key := "trigger:" + t.id + ":" + rawString(pr.entry, "url")
+	slices.SortStableFunc(fresh, func(a, b openedItem) int { return cmp.Compare(a.created, b.created) })
+	for _, item := range fresh {
+		key := "trigger:" + t.id + ":" + rawString(item.entry, "url")
 		if !seen.declined[key] {
 			var exists bool
 			if err = s.exportReaders.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM workflow_runs WHERE workflow=? AND idempotency_key=?)", t.workflow, key).Scan(&exists); err != nil {
 				return err
 			}
 			if !exists {
-				ref := workflowPullReference(pr.entry)
-				_, err = s.startWorkflowID(ctx, object{"workflow": t.workflow, "input": pr.entry, "idempotencyKey": key}, defs, workflowStartOptions{triggerReference: ref})
+				ref := workflowOpenedReference(item.entry)
+				_, err = s.startWorkflowID(ctx, object{"workflow": t.workflow, "input": item.entry, "idempotencyKey": key}, defs, workflowStartOptions{triggerReference: ref})
 				var invalid *rpcFailure
 				if errors.As(err, &invalid) && strings.HasPrefix(invalid.Error(), "The payload does not fit workflow ") {
 					seen.declined[key] = true
@@ -74,7 +79,7 @@ func (s *Server) fireWorkflowPulls(ctx context.Context, t workflowPullTrigger, a
 				}
 			}
 		}
-		if _, err = s.db.ExecContext(ctx, "UPDATE workflow_triggers SET next_at=? WHERE trigger_id=?", iso(time.UnixMilli(pr.created)), t.id); err != nil {
+		if _, err = s.db.ExecContext(ctx, "UPDATE workflow_triggers SET next_at=? WHERE trigger_id=?", iso(time.UnixMilli(item.created)), t.id); err != nil {
 			return err
 		}
 	}
@@ -86,4 +91,14 @@ func workflowPullReference(entry object) object {
 	return object{"kind": "pullRequest", "key": jsJSON([]any{key.host, key.repository, key.number}),
 		"address": object{"projectId": entry["projectId"], "host": key.host, "repository": key.repository, "number": key.number},
 		"title":   entry["title"], "url": entry["url"], "state": entry["state"]}
+}
+
+func workflowOpenedReference(entry object) object {
+	if entry["tracker"] == nil {
+		return workflowPullReference(entry)
+	}
+	keys := []any{entry["tracker"], entry["host"], strings.ToLower(rawString(entry, "scope")), entry["key"]}
+	return object{"kind": "issue", "key": jsJSON(keys),
+		"address": object{"projectId": entry["projectId"], "tracker": entry["tracker"], "host": entry["host"], "scope": entry["scope"], "key": entry["key"]},
+		"title":   entry["title"], "url": entry["url"], "state": asObject(entry["state"])["category"]}
 }

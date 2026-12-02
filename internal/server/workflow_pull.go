@@ -30,24 +30,36 @@ func (s *Server) workflowProjectID(ctx context.Context, project string) (string,
 	return id, nil
 }
 
-func (s *Server) listWorkflowPulls(ctx context.Context, query object) ([]any, error) {
+func (s *Server) listWorkflowItems(ctx context.Context, issues bool, query object) ([]any, error) {
 	project, err := s.workflowProjectID(ctx, rawString(query, "project"))
 	if err != nil {
 		return nil, err
 	}
 	input := object{"projectId": project, "state": "open"}
-	for _, key := range []string{"state", "query", "limit"} {
+	fields := []string{"state", "query", "limit"}
+	list := s.pullList
+	what := "Could not list pull requests: "
+	if issues {
+		list = s.listIssues
+		fields = append(fields, "labels", "assignee", "sort")
+		what = "Could not list issues: "
+	}
+	for _, key := range fields {
 		if v, ok := query[key]; ok {
 			input[key] = v
 		}
 	}
-	result, err := s.pullList(ctx, input)
+	result, err := list(ctx, input)
 	if err != nil {
-		return nil, errors.New("Could not list pull requests: " + workflowPullErrorText(err))
+		var failure *rpcFailure
+		if issues && errors.As(err, &failure) {
+			return nil, errors.New(what + "Issue operation " + str(failure.value, "operation") + " failed: " + str(failure.value, "detail"))
+		}
+		return nil, errors.New(what + workflowPullErrorText(err))
 	}
 	entries, failures := arrayField(result, "entries"), arrayField(result, "errors")
 	if len(entries) == 0 && len(failures) > 0 {
-		return nil, errors.New("Could not list pull requests: " + rawString(asObject(failures[0]), "message"))
+		return nil, errors.New(what + rawString(asObject(failures[0]), "message"))
 	}
 	return entries, nil
 }
@@ -98,9 +110,7 @@ func (s *Server) workflowPullAddress(ctx context.Context, address object) (objec
 }
 
 func (s *Server) workflowPullStep(ctx context.Context, id, step, method string, args object) (any, error) {
-	if method == "pulls.list" {
-		return s.listWorkflowPulls(ctx, args)
-	}
+
 	address := asObject(args["address"])
 	ref, err := s.workflowPullAddress(ctx, address)
 	if err != nil {
@@ -139,12 +149,18 @@ func (s *Server) workflowPullStep(ctx context.Context, id, step, method string, 
 	return result, nil
 }
 
-func (s *Server) workflowPullOperation(ctx context.Context, id string, op workflows.Operation) (any, error) {
+func (s *Server) workflowForgeOperation(ctx context.Context, id string, op workflows.Operation) (any, error) {
 	var args object
 	if err := json.Unmarshal(op.Value, &args); err != nil {
 		return nil, err
 	}
-	result, err := s.workflowPullStep(ctx, id, op.Name, op.Method, args)
+	var result any
+	var err error
+	if op.Method == "issues.list" || op.Method == "pulls.list" {
+		result, err = s.listWorkflowItems(ctx, op.Method == "issues.list", args)
+	} else {
+		result, err = s.workflowPullStep(ctx, id, op.Name, op.Method, args)
+	}
 	if err != nil {
 		return object{"failure": err.Error()}, nil
 	}

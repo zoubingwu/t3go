@@ -167,6 +167,9 @@ T3.workflow("pr-steps",{version:1,payload:Schema.String},mode=>Effect.gen(functi
  const acted=yield* step("close",T3.pullRequests.act({...ref,title:"Reviewed"},"close").pipe(Effect.map(v=>v===undefined)));
  return {info,posted,acted};
 }));
+T3.workflow("issue-list",{version:1,payload:Schema.Json},q=>T3.step("issues",{returns:Schema.Json},
+ T3.issues.list(q).pipe(Effect.catchTag("WorkflowForgeError",e=>Effect.succeed({error:e.reason})))));
+T3.workflow("new-issue",{version:1,payload:Schema.Struct({key:Schema.String,state:Schema.Json}),triggers:[T3.issues.opened({project:"local",labels:["z","a"],query:"trigger-filter"})]},issue=>Effect.succeed(issue));
 T3.workflow("pr-watch",{version:1,payload:Schema.Json},({number,until})=>Effect.map(T3.pullRequests.wait("review",{...ref,number},{until}),Option.getOrThrow));
 T3.workflow("new-pr",{version:1,payload:Schema.Struct({number:Schema.Literals([901,903,904,905]),url:Schema.String}),triggers:[T3.pullRequests.opened({project:"local"})]},pr=>Effect.succeed(pr.number));
 T3.workflow("pr-list",{version:1,payload:Schema.Json},q=>T3.step("list",{returns:Schema.Json},
@@ -222,6 +225,29 @@ async function exercise(binary, restart, dir) {
       }
       assert.equal(seen.byID.length, 2, JSON.stringify(seen));
       assert.deepEqual(seen.byID, seen.byPath);
+      for (const [label, input] of Object.entries({
+        default: { project: "local" },
+        path: { project: repo + "/", state: "all", sort: "created", labels: ["bug"] },
+        denied: { project: "local", query: "denied" },
+        missing: { project: "unknown" },
+      })) {
+        const { run } = await tool({
+          action: "start",
+          workflow: "issue-list",
+          idempotencyKey: label,
+          input,
+        });
+        await until(
+          () =>
+            db
+              .prepare("SELECT 1 FROM workflow_runs WHERE run_id=? AND ended_at IS NOT NULL")
+              .get(run.runId),
+          "issue list " + label,
+        );
+        seen["issue list " + label] = (await tool({ action: "read", runId: run.runId })).run.result;
+      }
+      assert.equal(seen["issue list default"].length, 2);
+      assert.ok(seen["issue list denied"].error);
       for (const mode of ["bad url", "missing folder", "success", "denied"]) {
         actions.setState({
           permission: mode === "denied" ? "READ" : "WRITE",
@@ -288,6 +314,21 @@ async function exercise(binary, restart, dir) {
           "register watch " + number,
         );
       }
+      seen.issueTrigger = (
+        await until(
+          () =>
+            db
+              .prepare(
+                "SELECT trigger_id FROM workflow_triggers WHERE trigger_id LIKE 'new-issue/%'",
+              )
+              .get(),
+          "issue trigger",
+        )
+      ).trigger_id;
+      assert.equal(
+        db.prepare("SELECT count(*) n FROM workflow_runs WHERE workflow='new-issue'").get().n,
+        0,
+      );
       seen.initial = mark.trigger_id;
       return seen;
     },
@@ -298,6 +339,10 @@ async function exercise(binary, restart, dir) {
   db.prepare("UPDATE workflow_triggers SET next_at=? WHERE trigger_id=?").run(
     "2025-01-03T12:00:00.000Z",
     seen.initial,
+  );
+  db.prepare("UPDATE workflow_triggers SET next_at=? WHERE trigger_id=?").run(
+    "2025-01-03T01:00:00.000Z",
+    seen.issueTrigger,
   );
   db.close();
   for (const [server, n, label] of [
@@ -365,6 +410,32 @@ async function exercise(binary, restart, dir) {
             detail.references,
           ];
         }
+        await until(
+          () =>
+            db
+              .prepare(
+                "SELECT count(*) n FROM workflow_runs WHERE workflow='new-issue' AND status='completed'",
+              )
+              .get().n === 1,
+          "opened issue",
+        );
+        const issue = db
+          .prepare("SELECT run_id,idempotency_key FROM workflow_runs WHERE workflow='new-issue'")
+          .get();
+        const detail = (await firstFrame(auth, "workflows.get", { runId: issue.run_id })).value;
+        assert.equal(detail.references[0].kind, "issue");
+        assert.equal(detail.run.result.key, "14");
+        const triggerQuery = issues.calls.findLast(
+          ([op, vars]) => op === "IssueSearchWithStatus" && vars.q.includes("trigger-filter"),
+        )?.[1];
+        assert.ok(triggerQuery?.q.includes('label:"z" label:"a"'), JSON.stringify(triggerQuery));
+        seen[label + " opened issue"] = [
+          detail.run.result,
+          detail.references,
+          issue.idempotency_key,
+          issue.run_id,
+          triggerQuery,
+        ];
         seen[label + " cursor"] = db
           .prepare("SELECT next_at FROM workflow_triggers WHERE trigger_id=?")
           .get(seen.initial).next_at;
@@ -447,7 +518,7 @@ try {
     const reference = await exercise(official, official, join(root, "reference"));
     assert.deepEqual(await exercise(go, go, join(root, "go")), reference);
     assert.deepEqual(await exercise(official, go, join(root, "takeover")), reference);
-    console.log(Object.keys(reference).length + " workflow GitHub PR comparisons passed");
+    console.log(Object.keys(reference).length + " GitHub workflow comparisons passed");
   }
 } finally {
   api.close();

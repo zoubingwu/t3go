@@ -10,8 +10,8 @@ import (
 )
 
 func (s *Server) workflowOperation(ctx context.Context, id, tag string, op workflows.Operation) (any, error) {
-	if strings.HasPrefix(op.Method, "pulls.") {
-		return s.workflowPullOperation(ctx, id, op)
+	if strings.HasPrefix(op.Method, "pulls.") || op.Method == "issues.list" {
+		return s.workflowForgeOperation(ctx, id, op)
 	}
 	if strings.HasPrefix(op.Method, "signal.") {
 		return s.workflowStepSignal(ctx, op)

@@ -102,7 +102,7 @@ async function read() {
       hasCleanup: item.onEnd !== undefined,
       triggers: item.triggers
         .filter((t) => t.kind !== "webhook")
-        .map(({ kind, id, schedule, project, query }) => ({ kind, id, schedule, project, query })),
+        .map(({ kind, id, schedule, project, query, labels }) => ({ kind, id, schedule, project, query, labels })),
       summary: {
         name: item.name,
         version: item.version,

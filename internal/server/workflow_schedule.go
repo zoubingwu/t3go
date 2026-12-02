@@ -80,7 +80,7 @@ func (s *Server) sweepWorkflowTriggers(ctx context.Context, good definitionSet, 
 	}
 	defs := good.byTag()
 	var schedules []workflowSchedule
-	var pulls []workflowPullTrigger
+	var openings []workflowOpenedTrigger
 	keep := map[string]bool{}
 	for _, summary := range good.summaries() {
 		prefix := summary.Name + "/"
@@ -98,8 +98,8 @@ func (s *Server) sweepWorkflowTriggers(ctx context.Context, good definitionSet, 
 			keep[id] = true
 			if t.Schedule != nil {
 				schedules = append(schedules, workflowSchedule{summary.Name, id, dues[id], t.Schedule})
-			} else if t.Kind == "pullRequests" {
-				pulls = append(pulls, workflowPullTrigger{workflow: summary.Name, id: id, since: dues[id], trigger: t})
+			} else if t.Kind == "pullRequests" || t.Kind == "issues" {
+				openings = append(openings, workflowOpenedTrigger{workflow: summary.Name, id: id, since: dues[id], trigger: t})
 			}
 		}
 	}
@@ -119,8 +119,8 @@ func (s *Server) sweepWorkflowTriggers(ctx context.Context, good definitionSet, 
 			fmt.Fprintln(os.Stderr, "workflow trigger", trigger.id, err)
 		}
 	}
-	for _, trigger := range pulls {
-		if err := s.fireWorkflowPulls(ctx, trigger, at, opened, defs); err != nil && ctx.Err() == nil {
+	for _, trigger := range openings {
+		if err := s.fireWorkflowOpened(ctx, trigger, at, opened, defs); err != nil && ctx.Err() == nil {
 			fmt.Fprintln(os.Stderr, "workflow trigger", trigger.id, err)
 		}
 	}
