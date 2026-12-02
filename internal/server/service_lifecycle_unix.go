@@ -44,10 +44,26 @@ func (s userBootService) command(ctx context.Context, step string, args ...strin
 
 func (s userBootService) stop(ctx context.Context, remove bool) error {
 	if runtime.GOOS == "darwin" {
+		job := "gui/" + strconv.Itoa(os.Getuid()) + "/com.t3tools.t3code.service"
 		bounded, cancel := context.WithTimeout(ctx, 120*time.Second)
 		defer cancel()
-		_ = exec.CommandContext(bounded, "launchctl", "bootout", "--wait", "gui/"+strconv.Itoa(os.Getuid())+"/com.t3tools.t3code.service").Run()
-		return bounded.Err()
+		if _, loaded := serviceProbe(bounded, "launchctl", "print", job); !loaded {
+			return bounded.Err()
+		}
+		// Older launchctl releases lack bootout --wait. The job stays visible until teardown finishes.
+		if err := exec.CommandContext(bounded, "launchctl", "bootout", job).Run(); err != nil {
+			if _, loaded := serviceProbe(bounded, "launchctl", "print", job); loaded {
+				return fmt.Errorf("stopping the installed launch agent: %w", err)
+			}
+		}
+		for {
+			if _, loaded := serviceProbe(bounded, "launchctl", "print", job); !loaded {
+				return bounded.Err()
+			}
+			if !waitStorage(bounded, 50*time.Millisecond) {
+				return bounded.Err()
+			}
+		}
 	}
 	if remove {
 		return s.command(ctx, "stopping the service", "disable", "--now", "t3code.service")

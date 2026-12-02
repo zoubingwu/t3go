@@ -1,12 +1,12 @@
-// Run each CLI against an isolated launchd substitute which starts the actual pinned executable.
+// Give each service a private launchd job name and home while exercising the installed binary.
 import assert from "node:assert/strict";
-import { execFile, execFileSync, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { closeSync, openSync, existsSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { once } from "node:events";
 import net from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -16,57 +16,79 @@ const exec = promisify(execFile);
 const label = "com.t3tools.t3code.service";
 
 async function launchctl([verb, target, file]) {
-  const state = join(process.env.HOME, "launch.pid");
-  const pid = existsSync(state) ? Number(await readFile(state, "utf8")) : 0;
-  const alive = () => {
-    if (!pid) return false;
-    try {
-      return !execFileSync("/bin/ps", ["-p", String(pid), "-o", "stat="], {
-        encoding: "utf8",
-      })
-        .trim()
-        .startsWith("Z");
-    } catch {
-      return false;
-    }
-  };
+  const home = process.env.HOME;
+  assert.match(basename(home), /^t3-boot-[A-Za-z0-9]+$/);
+  const domain = "gui/" + process.getuid();
+  const privateLabel = "t3go.integration." + basename(home);
+  const job = domain + "/" + privateLabel;
+  const run = (...args) => exec("/bin/launchctl", args, { timeout: 30000 });
   switch (verb) {
-    case "print":
-      return alive() ? 0 : 1;
-    case "enable":
+    case "enable": // Fresh private jobs start enabled. Avoid writing a persistent enable override.
     case "print-disabled":
       return 0;
-    case "bootout":
-      if (!alive()) return 1;
-      process.kill(pid, "SIGTERM");
-      for (let i = 0; i < 300 && alive(); i++) await delay(50);
-      assert.equal(alive(), false, "launcher stopped");
-      await rm(state, { force: true });
-      return 0;
-    case "bootstrap": {
-      assert.ok(!alive(), "only one active launcher");
-      const unit = JSON.parse(
-        execFileSync("/usr/bin/plutil", ["-convert", "json", "-o", "-", file]),
-      );
-      assert.equal(unit.Label, label);
-      const output = openSync(unit.StandardOutPath, "a");
+    case "print":
+      assert.equal(target, domain + "/" + label);
       try {
-        const child = spawn(
-          unit.ProgramArguments[0],
-          unit.ProgramArguments.slice(1),
-          {
-            detached: true,
-            cwd: unit.WorkingDirectory,
-            stdio: ["ignore", output, output],
-            env: { ...process.env, ...unit.EnvironmentVariables },
-          },
-        );
-        await once(child, "spawn");
-        await writeFile(state, String(child.pid));
-        child.unref();
-      } finally {
-        closeSync(output);
+        await run("print", job);
+        return 0;
+      } catch {
+        return 1;
       }
+    case "bootout": {
+      const wait = target === "--wait";
+      assert.equal(wait ? file : target, domain + "/" + label);
+      try {
+        // The reference uses an undocumented --wait switch absent on macOS 15.
+        // Translate it to the same stop-and-wait operation on the private job.
+        await run("bootout", job);
+        if (wait) {
+          for (let i = 0; i < 300; i++) {
+            try {
+              await run("print", job);
+            } catch {
+              return 0;
+            }
+            await delay(50);
+          }
+          throw Error("private launchd job still present");
+        }
+        return 0;
+      } catch {
+        return 1;
+      }
+    }
+    case "bootstrap": {
+      assert.equal(target, domain);
+      assert.equal(file, join(home, "Library/LaunchAgents", label + ".plist"));
+      const { stdout } = await exec("/usr/bin/plutil", [
+        "-convert",
+        "json",
+        "-o",
+        "-",
+        file,
+      ]);
+      const unit = JSON.parse(stdout);
+      assert.equal(unit.Label, label);
+      assert.equal(unit.EnvironmentVariables.T3CODE_HOME, join(home, "data"));
+      assert.equal(unit.WorkingDirectory, home);
+      unit.Label = privateLabel;
+      for (const [key, value] of Object.entries(process.env)) {
+        if (
+          key.startsWith("T3GO_FIXTURE_") ||
+          [
+            "HOME",
+            "TMPDIR",
+            "DO_NOT_TRACK",
+            "T3CODE_TELEMETRY_ENABLED",
+            "T3CODE_OTEL_SDK_DISABLED",
+          ].includes(key)
+        )
+          unit.EnvironmentVariables[key] = value;
+      }
+      const plist = join(home, "private.plist");
+      await writeFile(plist, JSON.stringify(unit));
+      await exec("/usr/bin/plutil", ["-convert", "xml1", plist]);
+      await run("bootstrap", domain, plist);
       return 0;
     }
     default:
@@ -97,6 +119,7 @@ async function exercise(binary, official) {
     T3GO_FIXTURE_MANAGER: fileURLToPath(import.meta.url),
     DO_NOT_TRACK: "1",
     T3CODE_TELEMETRY_ENABLED: "false",
+    T3CODE_OTEL_SDK_DISABLED: "true",
   };
   const server = net.createServer().listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -193,14 +216,15 @@ async function exercise(binary, official) {
       ),
     );
     assert.equal(started.status, "completed");
-    const previousPid = await readFile(join(home, "launch.pid"), "utf8");
+    const serverPid = async () =>
+      JSON.parse(
+        await readFile(join(base, "userdata/server-runtime.json"), "utf8"),
+      ).pid;
+    const previousPid = await serverPid();
+    assert.ok(previousPid > 0);
     assert.equal(
       await cli("service", "restart"),
       "Restarted the T3 Code service on t3@" + version + ".",
-    );
-    assert.notEqual(
-      await readFile(join(home, "launch.pid"), "utf8"),
-      previousPid,
     );
     let restarted = false;
     for (let i = 0; i < 300 && !restarted; i++) {
@@ -210,6 +234,7 @@ async function exercise(binary, official) {
       if (!restarted) await delay(100);
     }
     assert.ok(restarted, "server ready after restart");
+    assert.notEqual(await serverPid(), previousPid);
     const history = await firstFrame(
       auth,
       "orchestration.getThreadProjection",
@@ -259,9 +284,11 @@ async function exercise(binary, official) {
       );
     throw error;
   } finally {
-    await exec(manager, ["bootout", "--wait", "fixture"], { env }).catch(
-      () => {},
-    );
+    await exec(
+      manager,
+      ["bootout", "--wait", "gui/" + process.getuid() + "/" + label],
+      { env },
+    ).catch(() => {});
     await rm(home, { recursive: true, force: true });
   }
 }
