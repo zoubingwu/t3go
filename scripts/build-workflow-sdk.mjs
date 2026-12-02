@@ -17,7 +17,7 @@ const bundle = await rolldown({
       name: "workflow-result-codecs",
       transform(code, id) {
         if (id === join(source, "apps/server/src/workflows/workflow.ts")) {
-          return code + "\nexport { ANY_JSON, untypedResult, encodeFailure };";
+          return code + "\nexport { ANY_JSON, untypedResult, encodeFailure, stepAs, END_RETRY };";
         }
       },
     },

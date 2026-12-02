@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-
 	"io"
 	"os"
 	"os/exec"
@@ -21,14 +20,31 @@ type Module struct {
 	stop    context.CancelFunc
 	done    chan struct{}
 	next    uint64
-	pending map[uint64]chan moduleReply
+	pending map[uint64]*moduleCall
 	refs    int
 }
 
+type moduleCall struct {
+	replies chan moduleReply
+	done    <-chan struct{}
+}
+
+// Operation is a scripting API request within one execution.
+type Operation struct {
+	Method  string          `json:"method"`
+	Name    string          `json:"name"`
+	Attempt int             `json:"attempt"`
+	Value   json.RawMessage `json:"value"`
+}
+
+type Handler func(context.Context, Operation) (any, error)
+
 type moduleReply struct {
-	ID     uint64          `json:"id"`
-	Result json.RawMessage `json:"result"`
-	Error  *string         `json:"error"`
+	Callback  uint64          `json:"callback"`
+	Operation Operation       `json:"operation"`
+	ID        uint64          `json:"id"`
+	Result    json.RawMessage `json:"result"`
+	Error     *string         `json:"error"`
 }
 
 func Load(ctx context.Context, path, name string, generation int) (Result, *Module) {
@@ -62,7 +78,7 @@ func Load(ctx context.Context, path, name string, generation int) (Result, *Modu
 		return failure(err)
 	}
 	ready := make(chan moduleReply, 1)
-	m := &Module{input: in, stop: stop, done: make(chan struct{}), pending: map[uint64]chan moduleReply{0: ready}, refs: 1}
+	m := &Module{input: in, stop: stop, done: make(chan struct{}), pending: map[uint64]*moduleCall{0: {replies: ready, done: life.Done()}}, refs: 1}
 	if err = cmd.Start(); err != nil {
 		stop()
 		in.Close()
@@ -78,10 +94,14 @@ func Load(ctx context.Context, path, name string, generation int) (Result, *Modu
 				break
 			}
 			m.mu.Lock()
-			ch := m.pending[r.ID]
+			call := m.pending[r.ID]
 			m.mu.Unlock()
-			if ch != nil {
-				ch <- r
+			if call != nil {
+				select {
+				case call.replies <- r:
+				case <-call.done:
+				case <-life.Done():
+				}
 			}
 		}
 		stop()
@@ -139,27 +159,44 @@ func (m *Module) send(v any) error {
 	return json.NewEncoder(m.input).Encode(v)
 }
 
-func (m *Module) Call(ctx context.Context, request any, result any) error {
+func (m *Module) Call(ctx context.Context, request any, result any, handle Handler) error {
 	m.mu.Lock()
 	m.next++
 	id := m.next
 	ch := make(chan moduleReply, 1)
-	m.pending[id] = ch
+	done := make(chan struct{})
+	m.pending[id] = &moduleCall{ch, done}
 	m.mu.Unlock()
-	defer func() { m.mu.Lock(); delete(m.pending, id); m.mu.Unlock() }()
+	defer func() { close(done); m.mu.Lock(); delete(m.pending, id); m.mu.Unlock() }()
 	if err := m.send(map[string]any{"id": id, "request": request}); err != nil {
 		return err
 	}
-	select {
-	case r := <-ch:
-		if r.Error != nil {
-			return errors.New(*r.Error)
+	for {
+		select {
+		case r := <-ch:
+			if r.Callback != 0 {
+				reply := map[string]any{"callback": r.Callback}
+				if handle == nil {
+					reply["error"] = "Unexpected operation outside a workflow run."
+				} else if value, err := handle(ctx, r.Operation); err != nil {
+					reply["error"] = err.Error()
+				} else {
+					reply["result"] = value
+				}
+				if err := m.send(reply); err != nil {
+					return err
+				}
+				continue
+			}
+			if r.Error != nil {
+				return errors.New(*r.Error)
+			}
+			return json.Unmarshal(r.Result, result)
+		case <-m.done:
+			return errors.New("The workflow module exited during execution.")
+		case <-ctx.Done():
+			_ = m.send(map[string]any{"id": id, "cancel": true})
+			return ctx.Err()
 		}
-		return json.Unmarshal(r.Result, result)
-	case <-m.done:
-		return errors.New("The workflow module exited during execution.")
-	case <-ctx.Done():
-		_ = m.send(map[string]any{"id": id, "cancel": true})
-		return ctx.Err()
 	}
 }

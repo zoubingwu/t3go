@@ -1,0 +1,108 @@
+package server
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"t3go/internal/workflows"
+)
+
+func (s *Server) workflowOperation(ctx context.Context, id, tag string, op workflows.Operation) (any, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	var status string
+	if err = tx.QueryRowContext(ctx, "SELECT status FROM workflow_runs WHERE run_id=? AND ended_at IS NULL", id).Scan(&status); err != nil {
+		return nil, err
+	}
+	if op.Method == "run" {
+		return object{"status": status}, nil
+	}
+	if op.Method == "load" {
+		return activityMessage(id, tag, op.Name, op.Attempt).saved(ctx, tx)
+	}
+	var value any
+	at := now()
+	switch op.Method {
+	case "start":
+		var kind string
+		if err = json.Unmarshal(op.Value, &kind); err != nil {
+			return nil, err
+		}
+		var attempts int
+		err = tx.QueryRowContext(ctx, `INSERT INTO workflow_steps(run_id,name,kind,status,attempts,started_at)
+			VALUES(?,?,?,'running',1,?) ON CONFLICT(run_id,name) DO UPDATE SET
+			status='running',attempts=attempts+1,detail=NULL,ended_at=NULL,started_at=excluded.started_at RETURNING attempts`, id, op.Name, kind, at).Scan(&attempts)
+		value = attempts
+	case "save":
+		err = saveWorkflowActivity(ctx, tx, id, tag, op, at)
+	case "fail":
+		var detail string
+		if err = json.Unmarshal(op.Value, &detail); err == nil {
+			_, err = tx.ExecContext(ctx, "UPDATE workflow_steps SET status='failed',detail=?,ended_at=? WHERE run_id=? AND name=?", utf16Prefix(detail, 2000), at, id, op.Name)
+		}
+	case "pause":
+		var failure struct {
+			Reason string
+			Held   *bool
+		}
+		if err = json.Unmarshal(op.Value, &failure); err == nil {
+			_, err = tx.ExecContext(ctx, `UPDATE workflow_runs SET status='paused',pauses=pauses+1,detail=?,held=coalesce(?,held),updated_at=? WHERE run_id=? AND status!='paused'`, utf16Prefix(failure.Reason, 2000), failure.Held, at, id)
+			if err == nil {
+				err = journalWorkflowOutcome(ctx, tx, id, "paused", &failure.Reason, nil)
+			}
+		}
+	case "title":
+		var title string
+		if err = json.Unmarshal(op.Value, &title); err == nil {
+			_, err = tx.ExecContext(ctx, "UPDATE workflow_runs SET title=? WHERE run_id=?", utf16Prefix(title, 200), id)
+		}
+	case "tags":
+		_, err = tx.ExecContext(ctx, "UPDATE workflow_runs SET tags_json=? WHERE run_id=?", string(op.Value), id)
+	default:
+		return nil, fmt.Errorf("unknown workflow operation %q", op.Method)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	s.workflows.runUpdated()
+	return value, nil
+}
+
+func saveWorkflowActivity(ctx context.Context, tx *sql.Tx, id, tag string, op workflows.Operation, at string) error {
+	full := string(op.Value)
+	if full == "" {
+		full = "null"
+	}
+	m := activityMessage(id, tag, op.Name, op.Attempt)
+	req, err := m.request(ctx, tx, jsonValue(object{"name": op.Name, "attempt": op.Attempt, "withTransaction": false}))
+	if err != nil {
+		return err
+	}
+	if err = finishWorkflowMessage(ctx, tx, req, workflowComplete(json.RawMessage(full))); err != nil {
+		return err
+	}
+	// The client projection can truncate a step result. Its journal always has the full value.
+	name, step := strings.CutPrefix(op.Name, "step/")
+	if !step {
+		return nil
+	}
+	preview := full
+	if prefix := utf16Prefix(full, 8000); len(prefix) != len(full) {
+		preview = jsJSON(prefix + "…")
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE workflow_steps SET status='completed',detail=NULL,ended_at=?,result_json=?
+	WHERE run_id=? AND name=?`, at, preview, id, name); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE workflow_runs SET pauses=0 WHERE run_id=? AND status!='paused'", id)
+	return err
+}

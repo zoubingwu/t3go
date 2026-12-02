@@ -44,18 +44,12 @@ func (s *Server) recoverWorkflowRuns(defs map[string]workflows.Definition) {
 				continue
 			}
 			// Only the pause observed by this sweep can be automatically resumed.
-			r, e := s.db.ExecContext(s.ctx, `UPDATE workflow_runs SET status='running',detail=NULL,updated_at=?
-				WHERE run_id=? AND status='paused' AND pauses=? AND updated_at=? AND held=0 AND ended_at IS NULL`, now(), run.id, pauses, updated)
+			resumed, e := s.unpauseWorkflow(s.ctx, run.id, pauses, updated)
 			if e != nil {
 				err = e
 				break
 			}
-			n, e := r.RowsAffected()
-			if e != nil {
-				err = e
-				break
-			}
-			if n == 0 {
+			if !resumed {
 				continue
 			}
 			s.workflows.runUpdated()
@@ -98,8 +92,7 @@ func (s *Server) changeWorkflowRun(ctx context.Context, action string, args obje
 				return ctx.Err()
 			}
 		}
-		_, err = s.db.ExecContext(ctx, `UPDATE workflow_runs SET status='running',detail=NULL,held=0,updated_at=?
-			WHERE run_id=? AND status='paused' AND ended_at IS NULL`, now(), run.id)
+		_, err = s.unpauseWorkflow(ctx, run.id, 0, "")
 		if err != nil {
 			return err
 		}
@@ -111,6 +104,9 @@ func (s *Server) changeWorkflowRun(ctx context.Context, action string, args obje
 }
 
 func (s *Server) cancelWorkflow(ctx context.Context, id string, reason any) error {
+	if err := s.ensureWorkflowJournal(ctx); err != nil {
+		return err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -130,6 +126,13 @@ func (s *Server) cancelWorkflow(ctx context.Context, id string, reason any) erro
 		}
 		if _, err = tx.ExecContext(ctx, `UPDATE workflow_steps SET status='failed',detail='cancelled',ended_at=?
 			WHERE run_id=? AND status='running' AND name!='onEnd'`, at, id); err != nil {
+			return err
+		}
+		req, e := workflowRootMessage(ctx, tx, id)
+		if e != nil {
+			return e
+		}
+		if err = finishWorkflowMessage(ctx, tx, req, object{"_tag": "Complete", "exit": object{"_tag": "Failure", "cause": []object{{"_tag": "Interrupt"}}}}); err != nil {
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, "DELETE FROM workflow_waits WHERE run_id=?", id); err != nil {

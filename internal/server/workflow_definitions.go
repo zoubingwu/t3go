@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -26,6 +27,7 @@ type definitionProblem = workflows.Problem
 type definitionSet map[string][]workflows.Definition
 
 type workflowCatalog struct {
+	journalReady      atomic.Bool
 	runs              sync.Map // run ID to the current execution
 	mu                sync.Mutex
 	target, directory string

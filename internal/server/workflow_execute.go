@@ -46,9 +46,12 @@ func (s *Server) startWorkflow(ctx context.Context, args object, defs map[string
 		ID    string          `json:"id"`
 		Input json.RawMessage `json:"input"`
 	}
-	err = latest.Module.Call(ctx, object{"op": "prepare", "tag": latest.Tag, "key": key, "input": args["input"]}, &prepared)
+	err = latest.Module.Call(ctx, object{"op": "prepare", "tag": latest.Tag, "key": key, "input": args["input"]}, &prepared, nil)
 	if err != nil {
 		return nil, workflowError("The payload does not fit workflow " + name + ": " + err.Error())
+	}
+	if err = s.ensureWorkflowJournal(ctx); err != nil {
+		return nil, err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -64,6 +67,11 @@ func (s *Server) startWorkflow(ctx context.Context, args object, defs map[string
 	err = tx.QueryRowContext(ctx, byKey, name, key).Scan(&run.id, &run.tag, &run.status, &run.ended, &run.input)
 	if err != nil {
 		return nil, err
+	}
+	if !run.ended {
+		if _, err = workflowRootMessage(ctx, tx, run.id); err != nil {
+			return nil, err
+		}
 	}
 	if err = tx.Commit(); err != nil {
 		return nil, err
@@ -103,23 +111,46 @@ func (s *Server) executeWorkflow(ctx context.Context, run workflowExecution, d w
 	if err := s.exportReaders.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM workflow_runs WHERE run_id=? AND status='running' AND ended_at IS NULL)", run.id).Scan(&live); err != nil || !live {
 		return err
 	}
+	if err := s.ensureWorkflowJournal(ctx); err != nil {
+		return err
+	}
 	var result struct {
 		Status string          `json:"status"`
 		Reason *string         `json:"reason"`
 		Value  json.RawMessage `json:"value"`
 	}
-	err := d.Module.Call(ctx, object{"op": "execute", "tag": d.Tag, "runId": run.id, "input": json.RawMessage(run.input)}, &result)
+	err := d.Module.Call(ctx, object{"op": "execute", "tag": d.Tag, "runId": run.id, "input": json.RawMessage(run.input)}, &result, func(ctx context.Context, op workflows.Operation) (any, error) {
+		return s.workflowOperation(ctx, run.id, run.tag, op)
+	})
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	at := now()
-	if err != nil {
-		_, err = s.db.ExecContext(ctx, "UPDATE workflow_runs SET status='paused',detail=?,pauses=pauses+1,updated_at=? WHERE run_id=? AND status!='paused' AND ended_at IS NULL", err.Error(), at, run.id)
-	} else {
-		_, err = s.db.ExecContext(ctx, `UPDATE workflow_runs SET status=?,detail=?,result_json=?,pauses=0,updated_at=?,ended_at=?,
-		input_json=CASE WHEN ?='skipped' AND parent_run_id IS NULL THEN NULL ELSE input_json END WHERE run_id=? AND ended_at IS NULL`, result.Status, result.Reason, string(result.Value), at, at, result.Status, run.id)
+	tx, txErr := s.db.BeginTx(ctx, nil)
+	if txErr != nil {
+		return txErr
 	}
-	if err == nil {
+	defer tx.Rollback()
+	at := now()
+	var changed sql.Result
+	if err != nil {
+		detail := err.Error()
+		result.Reason = &detail
+		result.Status = "paused"
+		changed, err = tx.ExecContext(ctx, "UPDATE workflow_runs SET status='paused',detail=?,pauses=pauses+1,updated_at=? WHERE run_id=? AND status!='paused' AND ended_at IS NULL", detail, at, run.id)
+	} else {
+		changed, err = tx.ExecContext(ctx, `UPDATE workflow_runs SET status=?,detail=?,result_json=?,pauses=0,updated_at=?,ended_at=?,
+		input_json=CASE WHEN ?='skipped' AND parent_run_id IS NULL THEN NULL ELSE input_json END WHERE run_id=? AND ended_at IS NULL AND status!='paused'`, result.Status, result.Reason, string(result.Value), at, at, result.Status, run.id)
+	}
+	if err != nil {
+		return err
+	}
+	if n, _ := changed.RowsAffected(); n == 0 {
+		return nil
+	}
+	if err = journalWorkflowOutcome(ctx, tx, run.id, result.Status, result.Reason, result.Value); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err == nil {
 		s.workflows.runUpdated()
 	}
 	return err

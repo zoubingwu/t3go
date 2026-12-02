@@ -4,6 +4,7 @@ import { basename } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createInterface } from "node:readline";
 import { ANY_JSON, engineWorkflow, encodeFailure, text, untypedResult } from "t3-workflow-error";
+import { executionContext, cleanup } from "./run-context.mjs";
 import * as sdk from "t3-workflow-api";
 
 const [filename, name, resultFile, generation] = process.argv.slice(2);
@@ -122,7 +123,7 @@ const definitions = new Map(Array.from(registered, (d) => [d.name + "@" + d.vers
 const calls = new Map();
 const runEffect = (effect, signal) => Effect.runPromise(effect, { signal });
 
-async function perform({ op, tag, input, key, runId }, signal) {
+async function perform({ op, tag, input, key, runId }, signal, invoke) {
   const d = definitions.get(tag);
   if (!d) throw new Error("No workflow named " + tag + " is registered.");
   const codec = Schema.toCodecJson(d.payload);
@@ -161,14 +162,41 @@ async function perform({ op, tag, input, key, runId }, signal) {
             value: null,
           }),
       ),
+      Effect.tap((end) => cleanup(d, payload, runId, end)),
+      executionContext(d, runId, invoke),
     ),
     signal,
   );
 }
 
+let nextCallback = 0;
+const callbacks = new Map();
+function operation(id, signal, data) {
+  return new Promise((resolve, reject) => {
+    if (signal.aborted) return reject(signal.reason);
+    const callback = ++nextCallback;
+    const abort = () => {
+      callbacks.delete(callback);
+      reject(signal.reason);
+    };
+    callbacks.set(callback, (reply) => {
+      signal.removeEventListener("abort", abort);
+      if (reply.error !== undefined) reject(new Error(reply.error));
+      else resolve(reply.result);
+    });
+    signal.addEventListener("abort", abort, { once: true });
+    respond({ id, callback, operation: data });
+  });
+}
 const lines = createInterface({ input: process.stdin });
 lines.on("line", async (line) => {
-  const { id, request, cancel } = JSON.parse(line);
+  const message = JSON.parse(line);
+  if (message.callback !== undefined) {
+    callbacks.get(message.callback)?.(message);
+    callbacks.delete(message.callback);
+    return;
+  }
+  const { id, request, cancel } = message;
   if (cancel) {
     calls.get(id)?.abort();
     return;
@@ -176,7 +204,12 @@ lines.on("line", async (line) => {
   const controller = new AbortController();
   calls.set(id, controller);
   try {
-    respond({ id, result: await perform(request, controller.signal) });
+    respond({
+      id,
+      result: await perform(request, controller.signal, (data) =>
+        operation(id, controller.signal, data),
+      ),
+    });
   } catch (error) {
     respond({ id, error: text(error) });
   } finally {
