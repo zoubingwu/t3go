@@ -203,11 +203,14 @@ func (s *Server) guideCodexServers(ctx context.Context, id, cwd string) []string
 	return names
 }
 
-func (s *Server) generateGuideText(ctx context.Context, cwd, prompt string, model, settings object) (object, error) {
+func (s *Server) generateGuideText(ctx context.Context, cwd, projectRoot, prompt string, model, settings object) (object, error) {
 	id := str(model, "instanceId")
 	driver := instanceDriver(asObject(settings["providerInstances"]), id)
 	if !s.policy.driverAllowed(driver) {
 		return nil, errors.New("The selected provider is disabled by machine policy.")
+	}
+	if driver == "claudeAgent" {
+		return s.generateClaudeGuide(ctx, cwd, projectRoot, prompt, model)
 	}
 	if driver != "codex" {
 		return nil, fmt.Errorf("Review guide generation is unavailable for %s.", driver)

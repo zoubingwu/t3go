@@ -1,5 +1,6 @@
 // Exercise the same persisted PR guide through the WebSocket and MCP read paths.
 import { guideGenerationFixture, guideGenerationCases } from "./github-guide-generation.mjs";
+import { guideClaudeFixture } from "./github-guide-claude.mjs";
 import { activityResponse } from "./github-activity-cases.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -60,6 +61,7 @@ async function exercise(binary) {
       { mode: 0o755 },
     );
     const fixture = await guideGenerationFixture(root, repo);
+    await guideClaudeFixture(root, base, repo);
     head = fixture.head;
     api.listen(socket);
     await once(api, "listening");
@@ -67,6 +69,7 @@ async function exercise(binary) {
       ...fixture.env,
       GH_CONFIG_DIR: root,
       GH_TOKEN: "fixture",
+      CLAUDE_CODE_SESSION_ID: "outer-fixture",
       GITHUB_TOKEN: "",
       GIT_CONFIG_GLOBAL: "/dev/null",
       GIT_CONFIG_NOSYSTEM: "1",
@@ -82,6 +85,7 @@ async function exercise(binary) {
             if (v.value.run) {
               assert.match(v.value.run.failedAt, /^\d{4}-.*Z$/);
               v.value.run.failedAt = "<failedAt>";
+              v.value.run.detail = v.value.run.detail.replaceAll(root, "<root>");
             }
           }
           return (observations[name] = v);

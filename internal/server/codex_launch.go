@@ -52,29 +52,10 @@ func (s *Server) codexProcess(ctx context.Context, id string, arguments func([]s
 	if strings.TrimSpace(rawString(config, "shadowHomePath")) != "" {
 		return nil, errors.New("Codex shadow home is unavailable")
 	}
-	env := map[string]string{"CODEX_INTERNAL_ORIGINATOR_OVERRIDE": "T3 Code"}
-	for _, entry := range os.Environ() {
-		key, value, _ := strings.Cut(entry, "=")
-		if runtime.GOOS == "windows" {
-			key = strings.ToUpper(key)
-		}
-		env[key] = value
+	env := hostProviderEnvironment(map[string]string{"CODEX_INTERNAL_ORIGINATOR_OVERRIDE": "T3 Code"})
+	if err := setInstanceEnvironment(env, instance); err != nil {
+		return nil, err
 	}
-	stripTerminalAppImage(env)
-	vars := map[string]string{}
-	for _, entry := range arrayField(instance, "environment") {
-		v := asObject(entry)
-		value, ok := v["value"].(string)
-		if !ok || v["secret"] != nil {
-			return nil, fmt.Errorf("Could not read %s from its secret provider. Unlock it, then refresh.", rawString(v, "name"))
-		}
-		name := rawString(v, "name")
-		if runtime.GOOS == "windows" {
-			name = strings.ToUpper(name)
-		}
-		vars[name] = value
-	}
-	applyProviderVariables(env, vars)
 	if home := rawString(config, "homePath"); strings.TrimSpace(home) != "" {
 		env["CODEX_HOME"] = absDir(expandHome(home))
 	}
@@ -97,4 +78,35 @@ func (s *Server) codexProcess(ctx context.Context, id string, arguments func([]s
 	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Dir, cmd.Env = s.Cwd, processEntries(env)
 	return cmd, cmd.Err
+}
+
+func hostProviderEnvironment(env map[string]string) map[string]string {
+
+	for _, entry := range os.Environ() {
+		key, value, _ := strings.Cut(entry, "=")
+		if runtime.GOOS == "windows" {
+			key = strings.ToUpper(key)
+		}
+		env[key] = value
+	}
+	stripTerminalAppImage(env)
+	return env
+}
+
+func setInstanceEnvironment(env map[string]string, instance object) error {
+	vars := map[string]string{}
+	for _, entry := range arrayField(instance, "environment") {
+		v := asObject(entry)
+		value, ok := v["value"].(string)
+		if !ok || v["secret"] != nil {
+			return fmt.Errorf("Could not read %s from its secret provider. Unlock it, then refresh.", rawString(v, "name"))
+		}
+		name := rawString(v, "name")
+		if runtime.GOOS == "windows" {
+			name = strings.ToUpper(name)
+		}
+		vars[name] = value
+	}
+	applyProviderVariables(env, vars)
+	return nil
 }

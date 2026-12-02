@@ -171,7 +171,7 @@ func (s *Server) updateSettings(patch, mutation object) (object, error) {
 				delete(raw, k)
 				continue
 			}
-			if k == "worktreeSubmodules" || k == "defaultProjectScripts" || k == "sidebarAutoSettleAfterDays" {
+			if slices.Contains([]string{"worktreeSubmodules", "defaultProjectScripts", "sidebarAutoSettleAfterDays", "reviewGuideModelSelection", "sourceControlWriterModelSelection"}, k) {
 				var err error
 				v, err = projectSettingValue(k, v, settingPath(`["patch"]`, k))
 				if err != nil {

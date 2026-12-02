@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { firstFrame } from "./server-fixture.mjs";
 import { mcpClient, peerProvider } from "./peer-mcp-checks.mjs";
+import { guideClaudeCases } from "./github-guide-claude.mjs";
 import { outsideCall } from "./mcp-transport.mjs";
 
 export async function guideGenerationFixture(root, repo) {
@@ -222,4 +223,5 @@ export async function guideGenerationCases(
   assert.equal(failed.run._tag, "Failed");
   assert.deepEqual(failed.guide, written.guide);
   seen["failed generation"] = { ...failed.run, failedAt: "<time>" };
+  await guideClaudeCases(root, auth, generate, settled, seen);
 }
