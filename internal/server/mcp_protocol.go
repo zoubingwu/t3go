@@ -215,7 +215,7 @@ func (s *Server) mcpToolAvailable(ctx context.Context, name, threadID string) bo
 		return s.linksEnabled()
 	case "t3_worktree_status":
 		return threadID != ""
-	case "run_scheduled_task_now", "list_scheduled_tasks", "delete_scheduled_task", "t3_theme_read", "t3_theme_set", "t3_environment_read", "t3_environment_preferences_update", "t3_worktree_list", "t3_thread_launch", "t3_thread_wait", "t3_thread_send", "t3_thread_read", "t3_thread_list", "t3_queue", "t3_project_list", "t3_project_read", "t3_project_clone", "t3_project_create", "t3_project_update", "t3_project_delete", "list_thread_pull_requests":
+	case "schedule_task", "run_scheduled_task_now", "list_scheduled_tasks", "delete_scheduled_task", "t3_theme_read", "t3_theme_set", "t3_environment_read", "t3_environment_preferences_update", "t3_worktree_list", "t3_thread_launch", "t3_thread_wait", "t3_thread_send", "t3_thread_read", "t3_thread_list", "t3_queue", "t3_project_list", "t3_project_read", "t3_project_clone", "t3_project_create", "t3_project_update", "t3_project_delete", "list_thread_pull_requests":
 		return true
 	default:
 		return mcpIssueTool(name) || isMcpPullLinkWrite(name) || mcpForgeTool(name) && s.mcpForgeVisible(ctx, threadID)
@@ -298,6 +298,8 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 				result = s.forwardMcpTool(r.Context(), caller, name, target, args)
 			} else if name == "run_scheduled_task_now" {
 				result = s.mcpRunScheduled(r.Context(), caller, args)
+			} else if name == "schedule_task" {
+				result = s.mcpSaveSchedule(r.Context(), caller, args)
 			} else if name == "list_scheduled_tasks" || name == "delete_scheduled_task" {
 				result = s.mcpSchedule(r.Context(), caller, name, args)
 			} else if name == "t3_environment_links" {

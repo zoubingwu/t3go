@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
@@ -336,7 +337,7 @@ async function checkSaves(db, frame, home, result) {
   await frame(remove, { id });
 }
 
-async function checkMcp(db, client, result) {
+async function checkMcp(db, client, result, home) {
   const read = await mcpClient(client, "read-only"),
     full = await mcpClient(client, "full-access");
   const list = "list_scheduled_tasks",
@@ -378,7 +379,7 @@ async function checkMcp(db, client, result) {
   });
   const catalog = (await tools.json()).result.tools;
   result["MCP catalog"] = catalog.filter((t) =>
-    [list, del, "run_scheduled_task_now"].includes(t.name),
+    [list, del, "schedule_task", "run_scheduled_task_now"].includes(t.name),
   );
   const page = await call("list", list, {}, read);
   assert.equal(page.structuredContent.tasks.length, 3);
@@ -414,6 +415,144 @@ async function checkMcp(db, client, result) {
   await call("run missing", now, { taskId: "absent" });
   await call("run webhook", now, { taskId: hook });
   await call("run bad args", now, { id: hook });
+  const tool = "schedule_task";
+  const projectId = "mcp-project";
+  const repo = join(home, "git-checkout");
+  const git = (...args) => execFileSync("git", ["-C", repo, ...args]);
+  execFileSync("git", ["init", "-q", "-b", "master", repo]);
+  git(
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=test@localhost",
+    "commit",
+    "-q",
+    "--allow-empty",
+    "-m",
+    "initial",
+  );
+  db.prepare(
+    `INSERT INTO projection_projects(project_id,title,workspace_root,default_model_selection_json,scripts_json,created_at,updated_at)
+    VALUES(?, 'Test', ?, '{"instanceId":"codex","model":"example"}','[]',?,?)`,
+  ).run(projectId, repo, clock, clock);
+  const create = {
+    projectId,
+    prompt: "日".repeat(79) + "🌎 follow up\nMore",
+    enabled: false,
+    clientRequestId: "key/事件!",
+    schedule: { type: "once", runAt: "2038-11-04T12:03:02Z" },
+  };
+  for (const [label, args, token] of [
+    ["create needs access", {}, read],
+    ["empty create", {}],
+    ["create needs prompt", { schedule: create.schedule }],
+    ["create needs project", { ...create, projectId: null }],
+    ["project absent", { ...create, projectId: "absent" }],
+    ["bind needs caller", { ...create, bindToCurrentThread: true }],
+    [
+      "invalid once",
+      { ...create, schedule: { type: "once", runAt: "2038-02-30T12:00Z" } },
+    ],
+    ["invalid schedule JSON", { ...create, schedule: "{" }],
+    ["unknown trigger", { ...create, schedule: { type: "absent" } }],
+    ["wrong schedule type", { ...create, schedule: false }],
+    ["wrong encoded type", { ...create, schedule: "[]" }],
+    [
+      "interval too short",
+      { ...create, schedule: { type: "interval", everyMs: 10 } },
+    ],
+    ["edit missing", { scheduledTaskId: "absent" }],
+    ["edit forbidden", { scheduledTaskId: hook }, read],
+  ])
+    await call(label, tool, args, token);
+
+  const row = await call("created schedule", tool, create);
+  const task = row.structuredContent;
+  assert.ok(task, JSON.stringify(row));
+  const id = task.scheduledTaskId;
+  assert.match(
+    id,
+    /^scheduled-task:command:mcp:client%3A.+:schedule-task:key%2F%E4%BA%8B%E4%BB%B6!$/,
+  );
+  assert.equal(task.title, "日".repeat(79));
+  const workspace = () =>
+    JSON.parse(
+      db
+        .prepare(
+          "SELECT workspace_strategy_json FROM scheduled_tasks WHERE task_id=?",
+        )
+        .get(id).workspace_strategy_json,
+    );
+  assert.deepEqual(workspace(), {
+    type: "worktree",
+    baseRef: "master",
+    startFromOrigin: true,
+  });
+  git("remote", "add", "upstream", repo);
+  git("update-ref", "refs/remotes/upstream/trunk", "HEAD");
+  git(
+    "symbolic-ref",
+    "refs/remotes/upstream/HEAD",
+    "refs/remotes/upstream/trunk",
+  );
+  const edit = { scheduledTaskId: id };
+  const changed = await call("edit schedule", tool, {
+    ...edit,
+    title: "Changed",
+    freshSession: true,
+    projectId: "ignored",
+    clientRequestId: "ignored",
+  });
+  assert.equal(changed.structuredContent.freshSession, true);
+  const replay = await call("replayed schedule", tool, {
+    ...create,
+    title: "Replayed",
+    schedule: JSON.stringify(create.schedule),
+  });
+  assert.equal(
+    replay.structuredContent?.scheduledTaskId,
+    id,
+    JSON.stringify(replay),
+  );
+  assert.deepEqual(workspace(), {
+    type: "worktree",
+    baseRef: "upstream/trunk",
+    startFromOrigin: true,
+  });
+  git("update-ref", "-d", "refs/remotes/upstream/trunk");
+  git("update-ref", "refs/remotes/upstream/main", "HEAD");
+  await call("stale remote default", tool, create);
+  assert.equal(workspace().baseRef, "upstream/main");
+  await call("cannot replay above ceiling", tool, create, full, {
+    "T3-Mode-Limit": "auto/plan",
+  });
+  await call("cannot edit above ceiling", tool, edit, full, {
+    "T3-Mode-Limit": "auto/default",
+  });
+  const hooked = await call("created webhook", tool, {
+    ...create,
+    schedule: { type: "webhook" },
+  });
+  const url = hooked.structuredContent?.webhookUrl;
+  assert.ok(url, JSON.stringify(hooked));
+  const edited = await call("edited webhook", tool, {
+    ...edit,
+    title: "New title",
+  });
+  assert.equal(edited.structuredContent.webhookUrl, undefined);
+  const persisted = db
+    .prepare(
+      "SELECT project_id,thread_mode,runtime_mode,interaction_mode,created_by,creation_source FROM scheduled_tasks WHERE task_id=?",
+    )
+    .get(id);
+  result["MCP persisted schedule"] = persisted;
+  for (const key of Object.keys(result).filter((k) => k.startsWith("MCP "))) {
+    const normalized = JSON.stringify(result[key])
+      .replaceAll(url, "webhook-url")
+      .replaceAll(id, "task-id");
+    result[key] = JSON.parse(normalized);
+  }
+  await firstFrame(client, "scheduledTasks.delete", { id });
   const saved = await firstFrame(client, "scheduledTasks.upsert", {
     id: "disposable",
     title: "T",
@@ -480,7 +619,7 @@ async function run(binary) {
         result.badBase = (await frame(list)).tasks.at(-1).webhook;
         await config("tunnel-0123456789abcdef");
         result.relay = (await frame(list)).tasks.at(-1).webhook;
-        await checkMcp(db, client, result);
+        await checkMcp(db, client, result, home);
         for (const method of [remove, rotate]) {
           for (const [i, input] of [
             { id: "" },

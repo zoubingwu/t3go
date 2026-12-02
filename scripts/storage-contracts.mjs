@@ -586,7 +586,7 @@ roots.ScheduledTaskSetEnabledInput = describe(contracts.ScheduledTaskSetEnabledI
 roots.ScheduledTaskUpsertInput = describe(contracts.ScheduledTaskUpsertInput.ast);
 addNullableRpcFields("ScheduledTaskUpsertInput", contracts.ScheduledTaskUpsertInput.ast);
 roots.ScheduledTaskRunNowInput = describe(contracts.ScheduledTaskRunNowInput.ast);
-for (const name of ["list_scheduled_tasks", "delete_scheduled_task"]) {
+for (const name of ["schedule_task", "list_scheduled_tasks", "delete_scheduled_task"]) {
   const tool = OrchestratorToolkit.tools[name];
   roots["mcp-input:"+name] = describe(tool.parametersSchema.ast);
   roots["peer-result:"+name] = describe(tool.successSchema.ast);

@@ -31,6 +31,9 @@ func decodeMcpProjectArguments(shape int, args object, body []byte) string {
 	}
 	var issues []string
 	decoded := mcpProjectObject(storageContracts.Nodes[shape], args, "", &issues)
+	if key, ok := args["clientRequestId"].(string); ok && strings.ContainsRune(key, '\ufffd') && mcpUnpairedKey(rawObjectField(rawObjectField(rawObjectField(body, "params"), "arguments"), "clientRequestId")) {
+		issues = append(issues, "clientRequestId must contain valid paired Unicode surrogates.\n  at [\"clientRequestId\"]")
+	}
 	if len(issues) == 0 {
 		clear(args)
 		maps.Copy(args, decoded)
@@ -72,7 +75,11 @@ func mcpProjectObject(n storageShape, obj object, path string, issues *[]string)
 				continue
 			}
 		}
-		out[key] = decodeMcpProjectField(field, value, key, fieldPath, issues)
+		if key == "schedule" && field == storageContracts.Nodes[storageContracts.Roots["mcp-input:schedule_task"]].Fields["schedule"] {
+			out[key] = decodeMcpTaskSchedule(value, fieldPath, issues)
+		} else {
+			out[key] = decodeMcpProjectField(field, value, key, fieldPath, issues)
+		}
 	}
 	return out
 }

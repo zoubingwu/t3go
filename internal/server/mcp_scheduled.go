@@ -68,6 +68,16 @@ func (s *Server) mcpSchedule(ctx context.Context, caller mcpCaller, name string,
 	if selected == nil {
 		return mcpToolFailure("task_not_found", "Scheduled task "+id+" was not found.")
 	}
+	if failure := s.checkScheduledTaskModes(ctx, limits, selected); failure != nil {
+		return failure
+	}
+	if _, err := s.deleteScheduledTask(ctx, id); err != nil {
+		return mcpToolFailure("orchestration_error", "Could not delete scheduled task: "+err.Error())
+	}
+	return mcpToolResult(mcpResultJSON(shape, object{"scheduledTaskId": id, "deleted": true}))
+}
+
+func (s *Server) checkScheduledTaskModes(ctx context.Context, limits queueCaller, selected object) object {
 	if _, _, failure := launchMcpModes(limits, selected); failure != nil {
 		return failure
 	}
@@ -82,10 +92,7 @@ func (s *Server) mcpSchedule(ctx context.Context, caller mcpCaller, name string,
 			}
 		}
 	}
-	if _, err := s.deleteScheduledTask(ctx, id); err != nil {
-		return mcpToolFailure("orchestration_error", "Could not delete scheduled task: "+err.Error())
-	}
-	return mcpToolResult(mcpResultJSON(shape, object{"scheduledTaskId": id, "deleted": true}))
+	return nil
 }
 
 //go:embed mcp_scheduled_run_tool.json
