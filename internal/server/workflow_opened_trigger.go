@@ -97,8 +97,5 @@ func workflowOpenedReference(entry object) object {
 	if entry["tracker"] == nil {
 		return workflowPullReference(entry)
 	}
-	keys := []any{entry["tracker"], entry["host"], strings.ToLower(rawString(entry, "scope")), entry["key"]}
-	return object{"kind": "issue", "key": jsJSON(keys),
-		"address": object{"projectId": entry["projectId"], "tracker": entry["tracker"], "host": entry["host"], "scope": entry["scope"], "key": entry["key"]},
-		"title":   entry["title"], "url": entry["url"], "state": asObject(entry["state"])["category"]}
+	return workflowIssueReference(entry, entry)
 }

@@ -51,9 +51,8 @@ func (s *Server) listWorkflowItems(ctx context.Context, issues bool, query objec
 	}
 	result, err := list(ctx, input)
 	if err != nil {
-		var failure *rpcFailure
-		if issues && errors.As(err, &failure) {
-			return nil, errors.New(what + "Issue operation " + str(failure.value, "operation") + " failed: " + str(failure.value, "detail"))
+		if issues {
+			return nil, workflowIssueError(what, err)
 		}
 		return nil, errors.New(what + workflowPullErrorText(err))
 	}
@@ -158,6 +157,8 @@ func (s *Server) workflowForgeOperation(ctx context.Context, id string, op workf
 	var err error
 	if op.Method == "issues.list" || op.Method == "pulls.list" {
 		result, err = s.listWorkflowItems(ctx, op.Method == "issues.list", args)
+	} else if strings.HasPrefix(op.Method, "issues.") {
+		result, err = s.workflowIssueStep(ctx, id, op.Name, strings.TrimPrefix(op.Method, "issues."), args)
 	} else {
 		result, err = s.workflowPullStep(ctx, id, op.Name, op.Method, args)
 	}

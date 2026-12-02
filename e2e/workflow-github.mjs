@@ -172,6 +172,20 @@ T3.workflow("pr-steps",{version:1,payload:Schema.String},mode=>Effect.gen(functi
  const acted=yield* step("close",T3.pullRequests.act({...ref,title:"Reviewed"},"close").pipe(Effect.map(v=>v===undefined)));
  return {info,posted,acted};
 }));
+T3.workflow("issue-steps",{version:1,payload:Schema.String},mode=>Effect.gen(function*(){
+ const direct={projectId:"local",tracker:"github",scope:"Org/Repo",key:"70"};
+ const url={project:"local",url:"https://github.com/oRg/REPO/issues/070#fragment"};
+ const step=(id,fx)=>T3.step(id,{returns:Schema.Json},fx.pipe(Effect.catchTag("WorkflowForgeError",e=>Effect.succeed({error:e.reason}))));
+ if(mode==="wrong link")return yield* step("bad link",T3.issues.read({...url,url:"https://github.com/Org/Repo/pull/3"}));
+ if(mode==="missing host")return yield* step("missing",T3.issues.read({...url,url:"https://github.elsewhere.invalid/Org/Repo/issues/3"}));
+ if(mode==="foreign")return yield* step("foreign",T3.issues.comment({...url,url:"https://github.com/Other/Org/issues/2"},"test"));
+ if(mode==="missing project")return yield* step("create",T3.issues.create({project:"missing",title:"Bug"}));
+ const created=yield* step("file",T3.issues.create({project:"local",title:"New issue"}));
+ const read=yield* step("inspect",T3.issues.read(url));
+ const comment=yield* step("discuss",T3.issues.comment(direct,"from workflow").pipe(Effect.map(v=>v===undefined)));
+ const changed=yield* step("close",T3.issues.setState({...direct,host:"github.com",title:"Closed by workflow"},"Completed").pipe(Effect.map(v=>v===undefined)));
+ return {created,read,comment,changed};
+}));
 T3.workflow("issue-list",{version:1,payload:Schema.Json},q=>T3.step("issues",{returns:Schema.Json},
  T3.issues.list(q).pipe(Effect.catchTag("WorkflowForgeError",e=>Effect.succeed({error:e.reason})))));
 T3.workflow("new-issue",{version:1,payload:Schema.Struct({key:Schema.String,state:Schema.Json}),triggers:[T3.issues.opened({project:"local",labels:["z","a"],query:"trigger-filter"})]},issue=>Effect.succeed(issue));
@@ -253,6 +267,29 @@ async function exercise(binary, restart, dir) {
       }
       assert.equal(seen["issue list default"].length, 2);
       assert.ok(seen["issue list denied"].error);
+      for (const mode of ["all", "wrong link", "missing host", "foreign", "missing project"]) {
+        const { run } = await tool({
+          action: "start",
+          workflow: "issue-steps",
+          idempotencyKey: mode,
+          input: mode,
+        });
+        await until(() => {
+          const row = db
+            .prepare("SELECT status,detail FROM workflow_runs WHERE run_id=?")
+            .get(run.runId);
+          assert.notEqual(row.status, "paused", row.detail);
+          return row.status === "completed";
+        }, "issue steps " + mode);
+        const detail = (await firstFrame(auth, "workflows.get", { runId: run.runId })).value;
+        if (mode === "all") {
+          assert.equal(detail.run.result.created.key, "42", JSON.stringify(detail.run.result));
+          assert.equal(detail.run.result.read.title, "Detail 70");
+          assert.equal(detail.run.result.comment, true);
+          assert.equal(detail.run.result.changed, true);
+        } else assert.ok(detail.run.result.error);
+        seen["issue steps " + mode] = [detail.run.result, detail.references];
+      }
       for (const mode of ["bad url", "missing folder", "success", "denied"]) {
         actions.setState({
           permission: mode === "denied" ? "READ" : "WRITE",

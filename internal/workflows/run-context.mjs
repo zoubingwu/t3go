@@ -9,7 +9,7 @@ import {
   WorkflowNotRegisteredError,
   WorkflowRunNotFoundError,
 } from "t3-workflow-services";
-import { WorkflowForge, WorkflowForgeError, unavailable } from "t3-workflow-forge";
+import { WorkflowForge, WorkflowForgeError } from "t3-workflow-forge";
 import { serialize } from "node:v8";
 import { forStep, Runs, Signals, KeyValues } from "t3-step-services";
 import { checkOutput } from "t3-workflow-output";
@@ -120,8 +120,13 @@ export function stepContext(invoke, runId, stepName) {
           : Effect.succeed(result),
     );
   const forge = {
-    ...unavailable,
-    issues: { ...unavailable.issues, list: (query) => request("issues.list", query) },
+    issues: {
+      list: (query) => request("issues.list", query),
+      read: (address) => request("issues.read", { address }),
+      comment: (address, body) => Effect.asVoid(request("issues.comment", { address, body })),
+      setState: (address, state) => Effect.asVoid(request("issues.setState", { address, state })),
+      create: (input) => request("issues.create", input),
+    },
     pullRequests: {
       list: (query) => request("pulls.list", query),
       read: (address) => request("pulls.read", { address }),
