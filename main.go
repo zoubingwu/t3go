@@ -257,6 +257,9 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if len(os.Args) > 1 && os.Args[1] == "acp-mcp-bridge" {
+		os.Exit(server.ACPBridgeCLI(ctx))
+	}
 	if e := run(ctx, os.Args[1:]); e != nil {
 		if server.ReportClientPolicyError(e) {
 			os.Exit(1)
