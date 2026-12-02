@@ -10,6 +10,9 @@ import (
 )
 
 func (s *Server) workflowOperation(ctx context.Context, id, tag string, op workflows.Operation) (any, error) {
+	if op.Method == "clock" {
+		return nil, s.workflowClock(ctx, id, tag, op)
+	}
 	if op.Method == "await" {
 		return s.awaitWorkflowWake(ctx, id, tag, op.Name)
 	}

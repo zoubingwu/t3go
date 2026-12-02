@@ -1,4 +1,5 @@
 // The pinned SDK runs the author's Effects. Go commits the activity results and step projections.
+import * as Duration from "effect/Duration";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -49,26 +50,26 @@ export function stepContext(invoke) {
 export function executionContext(definition, runId, invoke) {
   const call = (method, name, value, attempt) =>
     Effect.promise(() => invoke({ method, name, value, attempt }));
-  const closing = new Set();
+  const journaledSteps = new Set();
   const store = {
     run: () => call("run"),
-    stepStarted: (_, name, kind) => call("start", name, kind),
+    stepStarted: (_, name, kind) => {
+      if (kind === "step") journaledSteps.add(name);
+      return call("start", name, kind);
+    },
     // A successful step and its display value are committed together with its journal entry.
     stepEnded: (_, name, status, detail) =>
       status !== "completed"
         ? call("fail", name, detail)
-        : closing.has(name)
+        : !journaledSteps.has(name)
           ? call("wait.end", name, detail)
           : Effect.void,
     stepResult: (_, name, value) =>
-      closing.has(name) ? call("wait.result", name, value) : Effect.void,
+      !journaledSteps.has(name) ? call("wait.result", name, value) : Effect.void,
     stepDetail: (_, name, detail) => call("wait.detail", name, detail),
     waitOpened: (wait) => call("wait.open", wait.name, wait),
     waitReopened: (_, name, token) => call("wait.reopen", name, token),
-    waitClosed: (_, name) => {
-      closing.add(name);
-      return call("wait.close", name);
-    },
+    waitClosed: (_, name) => call("wait.close", name),
     runResumed: () => call("wait.resume"),
     runStatus: (_, status, detail) => call("wait.status", status, detail),
     mailNext: (addresses, passed) =>
@@ -92,6 +93,8 @@ export function executionContext(definition, runId, invoke) {
     placesFreed: Effect.void,
   };
   const engine = {
+    scheduleClock: (_, { clock }) =>
+      call("clock", clock.name, Math.ceil(Date.now() + Duration.toMillis(clock.duration))),
     deferredResult: (deferred) =>
       Effect.map(call("await", deferred.name), (value) => Option.some(Exit.succeed(value))),
     // Delivery commits the durable deferred and its receipt together.

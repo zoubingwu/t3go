@@ -16,6 +16,10 @@ const env = { PATH: bin + ":" + process.env.PATH };
 const source = `
 T3.workflow("waits",{version:1,payload:Schema.Struct({mode:Schema.String})},({mode})=>
  Effect.gen(function*(){
+   if(mode==="clock" || mode==="zero"){
+     yield* T3.sleep("nap",mode==="zero"?"0 millis":"1800 millis");
+     return "awake";
+   }
    const waiting = ["early","direct","restart","timeout"].includes(mode)
     ? T3.wait("gate",{returns:Schema.String,channel:"gate",...(mode==="timeout"?{timeout:"1 second"}:{})})
     : T3.ask("gate",{title:"Ship?",choices:["yes",{value:"no",requireReason:true}]});
@@ -28,6 +32,7 @@ async function exercise(first, second, dir, reference, switched) {
   await writeFile(join(dir, "workflows/waits.mjs"), source);
   await writeFile(join(dir, "userdata/settings.json"), '{"workflowsEnabled":true}');
   const ids = {};
+  let clockDeadline;
   function record(key, value) {
     if (reference) outcomes.set(key, value);
     else assert.deepEqual(value, outcomes.get(key), key);
@@ -87,12 +92,12 @@ async function exercise(first, second, dir, reference, switched) {
             r.steps.map((s) => [s.kind, s.attempts, s.detail, s.status, clean(s.result)]),
           ]);
         }
-        await visit({ tool, start, status, result, auth });
+        await visit({ tool, start, status, result, auth, db });
       },
       env,
     );
   }
-  await serve(first, async ({ tool, start, status, result, auth }) => {
+  await serve(first, async ({ tool, start, status, result, auth, db }) => {
     if (!switched) {
       const keyed = { action: "signal", workflow: "waits", channel: "gate" };
       for (const [signalId, value] of [
@@ -166,10 +171,24 @@ async function exercise(first, second, dir, reference, switched) {
       await start("timeout");
       await result("timeout");
     }
+    if (!switched) {
+      await start("zero");
+      await result("zero");
+    }
+    await start("clock");
+    clockDeadline = await until(
+      () =>
+        db
+          .prepare(
+            "SELECT deliver_at FROM cluster_messages WHERE entity_id=? AND entity_type='Workflow/-/DurableClock'",
+          )
+          .get(ids.clock)?.deliver_at,
+      "durable clock",
+    );
     await start("restart");
     await status("restart", "waiting");
   });
-  await serve(second, async ({ tool, result }) => {
+  await serve(second, async ({ tool, result, db }) => {
     record(
       "after restart",
       await tool({
@@ -181,6 +200,28 @@ async function exercise(first, second, dir, reference, switched) {
       }),
     );
     await result("restart");
+    await result("clock");
+    const row = db
+      .prepare(
+        "SELECT deliver_at,processed,payload FROM cluster_messages WHERE entity_id=? AND entity_type='Workflow/-/DurableClock'",
+      )
+      .get(ids.clock);
+    assert.equal(row.deliver_at, clockDeadline);
+    assert.ok(Date.now() >= clockDeadline);
+    assert.equal(JSON.parse(row.payload).wakeUp, clockDeadline);
+    const journal = db
+      .prepare(
+        "SELECT m.entity_type,m.tag,m.payload,r.payload AS reply FROM cluster_messages m LEFT JOIN cluster_replies r ON r.id=m.last_reply_id WHERE m.entity_id=? AND (m.entity_type='Workflow/-/DurableClock' OR m.tag='deferred') ORDER BY m.entity_type",
+      )
+      .all(ids.clock);
+    record(
+      "clock journal",
+      journal.map((m) => {
+        const p = JSON.parse(m.payload);
+        delete p.wakeUp;
+        return [m.entity_type, m.tag, p, JSON.parse(m.reply)];
+      }),
+    );
   });
 }
 try {
