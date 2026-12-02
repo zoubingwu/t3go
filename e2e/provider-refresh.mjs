@@ -1,6 +1,6 @@
 // Exercise provider refresh, per-workspace catalogs, named instances, and the config stream.
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { connect, until, withServer } from "./server-fixture.mjs";
@@ -275,9 +275,74 @@ async function observe(binary, dir) {
     env,
   );
 }
+async function startup(binary, dir) {
+  await mkdir(join(dir, "userdata"), { recursive: true });
+  const env = await peerProvider(dir);
+  env.PATH = join(dir, "bin");
+  const gate = join(dir, "health-gate");
+  env.T3GO_FIXTURE_HEALTH_GATE = gate;
+  await writeFile(
+    join(dir, "userdata/settings.json"),
+    JSON.stringify({ enableProviderUpdateChecks: false }),
+  );
+  const cachePath = join(dir, "caches/codex.json");
+  const observations = {};
+  for (const label of ["cold", "warm", "wrongDriver", "wrongInstance", "corrupt"]) {
+    if (label !== "cold" && label !== "warm") {
+      const cache = JSON.parse(await readFile(cachePath, "utf8"));
+      if (label === "wrongDriver") cache.driver = "other";
+      if (label === "wrongInstance") cache.instanceId = "other";
+      await writeFile(cachePath, label === "corrupt" ? "{" : JSON.stringify(cache));
+    }
+    await writeFile(gate, "1");
+    await withServer(
+      binary,
+      dir,
+      async (_, __, auth) => {
+        const c = await connect(auth);
+        try {
+          const reply = await c.call("server.getConfig", {});
+          assert.equal(reply._tag, "Success");
+          const row = reply.value.providers.find((p) => p.instanceId === "codex");
+          assert.ok(row, label);
+          assert.equal(row.status, label === "warm" ? "ready" : "warning", label);
+          const picker = await c.call("server.refreshProviders", { modelCatalogOnly: true }, 2000);
+          assert.deepEqual(picker.value.providers, []);
+          const fields = [
+            "instanceId",
+            "driver",
+            "displayName",
+            "installed",
+            "enabled",
+            "version",
+            "status",
+            "message",
+            "auth",
+            "models",
+            "skills",
+            "slashCommands",
+            "compatibilityAdvisory",
+          ];
+          observations[label] = Object.fromEntries(
+            fields.filter((k) => k in row).map((k) => [k, row[k]]),
+          );
+          await rm(gate);
+          const r = await c.call("server.refreshProviders", { instanceId: "codex" });
+          assert.equal(r.value.providers.find((p) => p.instanceId === "codex").status, "ready");
+        } finally {
+          c.close();
+        }
+      },
+      env,
+    );
+  }
+  return observations;
+}
 try {
   const expected = await observe(process.argv[2], join(root, "official"));
   const got = await observe(process.argv[3], join(root, "go"));
+  Object.assign(expected, await startup(process.argv[2], join(root, "official-startup")));
+  Object.assign(got, await startup(process.argv[3], join(root, "go-startup")));
   for (const key of Object.keys(expected)) assert.deepEqual(got[key], expected[key], key);
   console.log(
     Object.keys(expected).length + " matching provider refresh replies and subscription changes",

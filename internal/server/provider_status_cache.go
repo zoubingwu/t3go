@@ -31,6 +31,61 @@ func (s *Server) readProviderStatus(id, driver string) object {
 	return asObject(found)
 }
 
+// Publish the boot snapshot before the first health check can wait on a provider process.
+func (s *Server) seedProviderSnapshots() {
+	settings, err := s.runtimeSettings()
+	if err != nil {
+		return
+	}
+	manifest := s.manifest.current.Load()
+	byID := map[string]object{}
+	for id, v := range providerEntries(settings) {
+		entry := asObject(v)
+		selected := configuredProvider(settings, id)
+		row := providerIdentity(id, entry, selected)
+		driver := rawString(row, "driver")
+		s.applyProviderCatalog(row, asObject(entry["config"]), manifest)
+		if selected.enabled {
+			if cached := s.readProviderStatus(id, driver); cached != nil {
+				row["models"] = hydrateModels(providerRows(row["models"]), providerRows(cached["models"]))
+				delete(row, "message")
+				for _, key := range []string{"installed", "version", "status", "auth", "checkedAt", "slashCommands", "skills", "message"} {
+					if value, ok := cached[key]; ok {
+						row[key] = value
+					}
+				}
+				if row["installed"] == true {
+					if a := manifest.advisory(driver, rawString(row, "version"), s.UpstreamVersion); a != nil {
+						row["compatibilityAdvisory"] = a
+					}
+				}
+			} else if driver != "codex" && driver != "claudeAgent" && driver != "opencode" {
+				continue
+			}
+		}
+		byID[id] = row
+	}
+	ordered := slices.Collect(maps.Values(byID))
+	sortProviderRows(ordered)
+	s.mu.Lock()
+	s.providers.byID, s.providers.ordered, s.providers.manifestDate = byID, ordered, manifest.UpdatedAt
+	s.mu.Unlock()
+}
+
+func hydrateModels(fallback, cached []object) []object {
+	seen := make(map[string]bool, len(fallback))
+	for _, m := range fallback {
+		seen[rawString(m, "slug")] = true
+	}
+	out := slices.Clone(fallback)
+	for _, m := range cached {
+		if !seen[rawString(m, "slug")] && m["isCustom"] != true {
+			out = append(out, m)
+		}
+	}
+	return out
+}
+
 func (s *Server) saveProviderStatus(id string, row object) {
 	path := s.providerCachePath(id)
 	if path == "" {
@@ -49,7 +104,17 @@ func retainMissingModels(row object) bool {
 	driver, status := rawString(row, "driver"), rawString(row, "status")
 	installed := row["installed"] == true
 	auth := rawString(asObject(row["auth"]), "status")
-	if driver != "codex" && driver != "antigravity" && driver != "opencode" {
+	switch driver {
+	case "kiro":
+		return true
+	case "claudeAgent":
+		return status != "ready" || row["modelsIncomplete"] == true
+	case "acpRegistry":
+		return !(installed && status == "ready" && row["nativeSessions"] != nil)
+	case "pi":
+		return !(installed && (status == "ready" || status == "warning") && auth != "unknown")
+	case "codex", "antigravity", "opencode":
+	default:
 		return !installed || status != "ready"
 	}
 	if driver != "opencode" && (row["enabled"] != true || auth == "unauthenticated") {

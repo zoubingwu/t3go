@@ -8,7 +8,7 @@ import { createServer as httpsServer } from "node:https";
 import { connect as tunnel } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { connect, withServer } from "./server-fixture.mjs";
+import { connect, until, withServer } from "./server-fixture.mjs";
 import { peerProvider } from "./peer-mcp-checks.mjs";
 
 const root = await mkdtemp(join(tmpdir(), "t3-manifest-"));
@@ -226,8 +226,19 @@ async function observe(binary, dir, proxy) {
     JSON.stringify({ manifest: manifest("disk"), fetchedAtMs: fetched - 10 * 60000 }),
   );
   state.doc = manifest("download", day);
+  state.doc.compatibility.push({
+    driver: "codex",
+    t3CodeRange: ">=0.1.13",
+    recommendedRange: ">=0.180.0",
+    ranges: [
+      { range: "<0.180.0", status: "graceful" },
+      { range: ">=0.180.0", status: "supported" },
+    ],
+  });
   state.status = 200;
-  await serve(async (refresh, catalog) => {
+  await serve(async (refresh, catalog, c) => {
+    const subscription = c.stream("subscribeServerConfig", { providerStatusDeltas: true });
+    await until(() => subscription.list.some((e) => e.type === "snapshot"), "config subscription");
     const first = state.hits;
     const responses = await Promise.all([
       refresh({ modelCatalogOnly: true }),
@@ -238,6 +249,24 @@ async function observe(binary, dir, proxy) {
     const disk = JSON.parse(await readFile(cache(dir), "utf8"));
     assert.equal(disk.manifest.providers.claudeAgent.models[0].slug, "download");
     assert.ok(disk.fetchedAtMs >= fetched);
+    const change = await until(
+      () =>
+        subscription.list.find(
+          (e) =>
+            e.type === "providerStatusDeltas" &&
+            e.payload.providers.some(
+              (p) => p.instanceId === "claudeAgent" && p.models?.[0]?.slug === "download",
+            ),
+        ),
+      "downloaded catalog published",
+    );
+    const delivered = change.payload.providers.find((p) => p.instanceId === "claudeAgent");
+    out.published = delivered.models.map((m) => m.slug);
+    subscription.stop();
+    const active = (await refresh({ instanceId: "codex" })).find((p) => p.instanceId === "codex");
+    out.policy = active.compatibilityAdvisory;
+    assert.equal(out.policy.status, "graceful");
+    assert.equal(out.policy.recommendedRange, ">=0.180.0");
     out.download = await catalog();
     assert.equal(out.download[0].slug, "download");
     const after = state.hits;

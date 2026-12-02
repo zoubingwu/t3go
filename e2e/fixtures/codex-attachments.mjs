@@ -158,9 +158,11 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
       continue;
     }
     interrupted.add(params.turnId);
-  } else if (method === "account/read")
+  } else if (method === "account/read") {
+    const gate = process.env.T3GO_FIXTURE_HEALTH_GATE;
+    while (gate && existsSync(gate)) await delay(15);
     result = { account: { type: "apiKey" }, requiresOpenaiAuth: false };
-  else if (method === "model/list") result = { data: JSON.parse(process.env.T3GO_FIXTURE_MODELS ?? "[]"), nextCursor: null };
+  } else if (method === "model/list") result = { data: JSON.parse(process.env.T3GO_FIXTURE_MODELS ?? "[]"), nextCursor: null };
   emit({ id, result });
   if (method === "turn/start") {
     const threadId = params.threadId;

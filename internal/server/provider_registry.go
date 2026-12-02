@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"golang.org/x/text/collate"
@@ -31,11 +30,12 @@ var providerCatalog = func() map[string]object {
 }()
 
 type providerRegistry struct {
-	refresh    sync.Mutex
-	changed    chan struct{}
-	signatures map[string][32]byte
-	byID       map[string]object
-	ordered    []object
+	refresh      chan struct{}
+	manifestDate string
+	changed      chan struct{}
+	signatures   map[string][32]byte
+	byID         map[string]object
+	ordered      []object
 }
 
 func providerRows(v any) []object {
@@ -97,8 +97,12 @@ func providerEntries(settings object) object {
 
 func (s *Server) refreshProviderRegistry(ctx context.Context, input object, explicit bool) ([]object, error) {
 	reg := &s.providers
-	reg.refresh.Lock()
-	defer reg.refresh.Unlock()
+	select {
+	case reg.refresh <- struct{}{}:
+		defer func() { <-reg.refresh }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -132,12 +136,8 @@ func (s *Server) refreshProviderRegistry(ctx context.Context, input object, expl
 		pending++
 		go func() {
 			row := s.probeInstance(ctx, key, entry, selected, manifest)
-			previous := old
-			if previous == nil && reg.byID == nil && selected.enabled {
-				previous = s.readProviderStatus(key, rawString(row, "driver"))
-			}
-			if previous != nil && previous["driver"] == row["driver"] && previous["enabled"] == row["enabled"] {
-				row["models"] = mergeObservedModels(previous, row)
+			if old != nil && old["driver"] == row["driver"] && old["enabled"] == row["enabled"] {
+				row["models"] = mergeObservedModels(old, row)
 			}
 			if old != nil && reg.signatures[key] == signature && old["workspaceSnapshots"] != nil {
 				row["workspaceSnapshots"] = old["workspaceSnapshots"]
@@ -168,7 +168,7 @@ func (s *Server) refreshProviderRegistry(ctx context.Context, input object, expl
 		}
 	}
 	s.mu.Lock()
-	reg.byID, reg.ordered, reg.signatures = next, rows, sigs
+	reg.byID, reg.ordered, reg.signatures, reg.manifestDate = next, rows, sigs, manifest.UpdatedAt
 	s.mu.Unlock()
 	if changed {
 		s.publishConfig(object{"version": 1, "type": "providerStatuses", "payload": object{"providers": rows}})
@@ -176,7 +176,7 @@ func (s *Server) refreshProviderRegistry(ctx context.Context, input object, expl
 	return rows, nil
 }
 
-func (s *Server) probeInstance(ctx context.Context, id string, entry object, sel selectionProvider, manifest *providerManifest) object {
+func providerIdentity(id string, entry object, sel selectionProvider) object {
 	driver := rawString(entry, "driver")
 	base := maps.Clone(providerCatalog[driver])
 	if base == nil {
@@ -207,11 +207,25 @@ func (s *Server) probeInstance(ctx context.Context, id string, entry object, sel
 	if driver == "opencode" {
 		base["usageLimits"] = unsupportedUsage(base)
 	}
-	cfg := asObject(entry["config"])
+	label := policyContract.Drivers[driver].Label
 	if !sel.enabled {
-		label := policyContract.Drivers[driver].Label
 		base["status"], base["message"] = "disabled", label+" is disabled in T3 Code settings."
-	} else if driver == "codex" {
+	} else {
+		base["status"], base["message"] = "warning", label+" provider status has not been checked in this session yet."
+	}
+	return base
+}
+
+func (s *Server) probeInstance(ctx context.Context, id string, entry object, sel selectionProvider, manifest *providerManifest) object {
+	base := providerIdentity(id, entry, sel)
+	cfg := asObject(entry["config"])
+	driver := rawString(base, "driver")
+	if !sel.enabled {
+		s.applyProviderCatalog(base, cfg, manifest)
+		return base
+	}
+	delete(base, "message")
+	if driver == "codex" {
 		maps.Copy(base, codex.Discover(ctx, s.UpstreamVersion, func(ctx context.Context) (*exec.Cmd, error) { return s.codexCommand(ctx, id) }))
 		if base["installed"] == false {
 			binary := cmp.Or(rawString(cfg, "binaryPath"), "codex")
@@ -229,7 +243,16 @@ func (s *Server) probeInstance(ctx context.Context, id string, entry object, sel
 	} else {
 		probeOtherInstance(ctx, base, cfg)
 	}
-	if base["installed"] == true && sel.enabled {
+	s.applyProviderCatalog(base, cfg, manifest)
+	return base
+}
+
+func (s *Server) applyProviderCatalog(base, cfg object, manifest *providerManifest) {
+	driver := rawString(base, "driver")
+	if providerCatalog[driver] == nil {
+		return
+	}
+	if base["installed"] == true && base["enabled"] == true {
 		if advisory := manifest.advisory(driver, rawString(base, "version"), s.UpstreamVersion); advisory != nil {
 			base["compatibilityAdvisory"] = advisory
 		}
@@ -241,7 +264,6 @@ func (s *Server) probeInstance(ctx context.Context, id string, entry object, sel
 	if driver == "codex" {
 		applyCodexCatalog(base, manifest.Providers["codex"])
 	}
-	return base
 }
 
 func unknownVersion(row object) object {
