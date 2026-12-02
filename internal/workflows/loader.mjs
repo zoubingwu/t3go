@@ -4,7 +4,7 @@ import { basename } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createInterface } from "node:readline";
 import { ANY_JSON, engineWorkflow, encodeFailure, text, untypedResult } from "t3-workflow-error";
-import { executionContext, cleanup } from "./run-context.mjs";
+import { executionContext, cleanup, stepContext } from "./run-context.mjs";
 import * as sdk from "t3-workflow-api";
 
 const [filename, name, resultFile, generation] = process.argv.slice(2);
@@ -86,6 +86,7 @@ async function read() {
       );
     definitions.push({
       tag: item.name + "@" + item.version,
+      hasCleanup: item.onEnd !== undefined,
       summary: {
         name: item.name,
         version: item.version,
@@ -123,7 +124,7 @@ const definitions = new Map(Array.from(registered, (d) => [d.name + "@" + d.vers
 const calls = new Map();
 const runEffect = (effect, signal) => Effect.runPromise(effect, { signal });
 
-async function perform({ op, tag, input, key, runId }, signal, invoke) {
+async function perform({ op, tag, input, key, runId, reason }, signal, invoke) {
   const d = definitions.get(tag);
   if (!d) throw new Error("No workflow named " + tag + " is registered.");
   const codec = Schema.toCodecJson(d.payload);
@@ -136,6 +137,15 @@ async function perform({ op, tag, input, key, runId }, signal, invoke) {
     return { id, input: encoded };
   }
   const payload = await runEffect(Schema.decodeEffect(codec)(input), signal);
+  if (op === "cleanup") {
+    await runEffect(
+      Effect.suspend(() =>
+        d.onEnd(payload, { id: runId, outcome: "cancelled", reason: reason ?? undefined }),
+      ).pipe(Effect.provideContext(stepContext(invoke))),
+      signal,
+    );
+    return null;
+  }
   const body = Effect.suspend(() => d.body(payload, { id: runId }));
   return runEffect(
     body.pipe(
@@ -197,22 +207,30 @@ lines.on("line", async (line) => {
     return;
   }
   const { id, request, cancel } = message;
+  if (message.interrupt) {
+    calls.get(id)?.execution.abort();
+    return;
+  }
   if (cancel) {
-    calls.get(id)?.abort();
+    const running = calls.get(id);
+    running?.execution.abort();
+    running?.transport.abort();
     return;
   }
   const controller = new AbortController();
-  calls.set(id, controller);
+  const transport = new AbortController();
+  calls.set(id, { execution: controller, transport });
   try {
     respond({
       id,
       result: await perform(request, controller.signal, (data) =>
-        operation(id, controller.signal, data),
+        operation(id, transport.signal, data),
       ),
     });
   } catch (error) {
     respond({ id, error: text(error) });
   } finally {
+    transport.abort();
     calls.delete(id);
   }
 });

@@ -17,7 +17,9 @@ func (s *Server) workflowOperation(ctx context.Context, id, tag string, op workf
 	}
 	defer tx.Rollback()
 	var status string
-	if err = tx.QueryRowContext(ctx, "SELECT status FROM workflow_runs WHERE run_id=? AND ended_at IS NULL", id).Scan(&status); err != nil {
+	// Cancellation stops admitting new work. A step already in flight may still finish.
+	finishing := op.Method == "fail" || (op.Method == "save" && strings.HasPrefix(op.Name, "step/"))
+	if err = tx.QueryRowContext(ctx, "SELECT status FROM workflow_runs WHERE run_id=? AND (ended_at IS NULL OR (status='cancelled' AND ?))", id, finishing).Scan(&status); err != nil {
 		return nil, err
 	}
 	if op.Method == "run" {
@@ -103,6 +105,6 @@ func saveWorkflowActivity(ctx context.Context, tx *sql.Tx, id, tag string, op wo
 	WHERE run_id=? AND name=?`, at, preview, id, name); err != nil {
 		return err
 	}
-	_, err = tx.ExecContext(ctx, "UPDATE workflow_runs SET pauses=0 WHERE run_id=? AND status!='paused'", id)
+	_, err = tx.ExecContext(ctx, "UPDATE workflow_runs SET pauses=0 WHERE run_id=? AND status!='paused' AND ended_at IS NULL", id)
 	return err
 }

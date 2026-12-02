@@ -12,11 +12,13 @@ import (
 )
 
 type workflowJob struct {
-	cancel context.CancelFunc
-	done   chan struct{}
+	interrupt func()
+	cancel    context.CancelFunc
+	done      chan struct{}
 }
 
 func (s *Server) recoverWorkflowRuns(defs map[string]workflows.Definition) {
+	defer s.recoverCancelledCleanups(defs)
 	rows, err := s.exportReaders.QueryContext(s.ctx, `SELECT run_id,engine_tag,status,input_json,pauses,held,updated_at
 	FROM workflow_runs WHERE ended_at IS NULL AND input_json IS NOT NULL AND status IN ('running','paused')`)
 	if err != nil {
@@ -82,7 +84,7 @@ func (s *Server) changeWorkflowRun(ctx context.Context, action string, args obje
 		return nil
 	}
 	if action == "cancel" {
-		return s.cancelWorkflow(ctx, run.id, args["reason"])
+		return s.cancelWorkflow(ctx, run.id, args["reason"], defs)
 	}
 	if run.status == "paused" {
 		if value, ok := s.workflows.runs.Load(run.id); ok {
@@ -103,7 +105,7 @@ func (s *Server) changeWorkflowRun(ctx context.Context, action string, args obje
 	return nil
 }
 
-func (s *Server) cancelWorkflow(ctx context.Context, id string, reason any) error {
+func (s *Server) cancelWorkflow(ctx context.Context, id string, reason any, defs map[string]workflows.Definition) error {
 	if err := s.ensureWorkflowJournal(ctx); err != nil {
 		return err
 	}
@@ -150,7 +152,21 @@ func (s *Server) cancelWorkflow(ctx context.Context, id string, reason any) erro
 	}
 	for _, id := range ids {
 		if value, ok := s.workflows.runs.Load(id); ok {
-			value.(*workflowJob).cancel()
+			value.(*workflowJob).interrupt()
+		}
+	}
+	wait, stop := context.WithTimeout(ctx, 30*time.Second)
+	defer stop()
+	for _, id := range ids {
+		var tag string
+		if err = s.exportReaders.QueryRowContext(ctx, "SELECT engine_tag FROM workflow_runs WHERE run_id=?", id).Scan(&tag); err != nil {
+			return err
+		}
+		if done := s.launchCancelledCleanup(id, defs[tag]); done != nil {
+			select {
+			case <-done:
+			case <-wait.Done():
+			}
 		}
 	}
 	return nil

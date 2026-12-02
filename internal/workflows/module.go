@@ -160,7 +160,7 @@ func (m *Module) send(v any) error {
 	return json.NewEncoder(m.input).Encode(v)
 }
 
-func (m *Module) Call(ctx context.Context, request any, result any, handle Handler) error {
+func (m *Module) Call(ctx context.Context, request any, result any, handle Handler, interrupt <-chan struct{}) error {
 	m.mu.Lock()
 	m.next++
 	id := m.next
@@ -203,6 +203,11 @@ func (m *Module) Call(ctx context.Context, request any, result any, handle Handl
 				return errors.New(*r.Error)
 			}
 			return json.Unmarshal(r.Result, result)
+		case <-interrupt:
+			interrupt = nil
+			if err := m.send(map[string]any{"id": id, "interrupt": true}); err != nil {
+				return err
+			}
 		case err := <-fault:
 			return err
 		case <-m.done:

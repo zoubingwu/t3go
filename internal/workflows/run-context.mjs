@@ -65,7 +65,7 @@ export function executionContext(definition, runId, invoke) {
     store,
     names: new Set(),
     forStep: () => stepContext(invoke),
-    inFlight: { track: (_, effect) => effect },
+    inFlight: { track: (_, effect) => Effect.uninterruptible(effect) },
     placesFreed: Effect.void,
   };
   const engine = {
@@ -79,7 +79,10 @@ export function executionContext(definition, runId, invoke) {
         yield* call("save", activity.name, encoded, attempt);
         return value;
       });
-      return Effect.map(Effect.exit(execute), (exit) => new Workflow.Complete({ exit }));
+      const activityWork = activity.name.startsWith("step/")
+        ? Effect.uninterruptible(execute)
+        : execute;
+      return Effect.map(Effect.exit(activityWork), (exit) => new Workflow.Complete({ exit }));
     },
   };
   return (effect) =>

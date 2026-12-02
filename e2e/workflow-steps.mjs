@@ -20,11 +20,26 @@ const done = (name, value) => T3.step(name, options, Effect.succeed(value));
 const number = Schema.NumberFromString;
 T3.workflow("steps",{
   version:1,payload:Schema.Struct({mode:Schema.String}),resumeAfter:[],
-  onEnd(input,{outcome}) {return Effect.sync(()=>appendFileSync(new URL("./cleanups",import.meta.url),input.mode+"="+outcome+"\\n"))}
+  onEnd(input,{outcome,reason}) {return Effect.gen(function*(){
+    yield* Effect.sync(()=>appendFileSync(new URL("./cleanups",import.meta.url),input.mode+"="+outcome+"\\n"));
+    if(input.mode==="cancel") {
+      const marker=T3.store.entry("cleanup",Schema.String);
+      yield* marker.set(outcome+" "+reason+" "+existsSync(new URL("./finished",import.meta.url)));
+    }
+    if(input.mode==="cleanupFails" && !existsSync(new URL("./retry-cleanup",import.meta.url))) return yield* Effect.fail("cleanup failed");
+  })}
 },({mode})=>Effect.gen(function*(){
   yield* T3.title("First");
   yield* T3.tags(["pr","go","pr"]);
   yield* T3.title("Work "+mode);
+  if(mode==="cleanupFails") return yield* Effect.never;
+  if(mode==="cancel") {
+    return yield* T3.step("already running",options,Effect.promise(async()=>{
+      while(!existsSync(new URL("./release",import.meta.url))) await new Promise(resolve=>setTimeout(resolve,10));
+      appendFileSync(new URL("./finished",import.meta.url),"done");
+      return "finished";
+    }));
+  }
   if(mode==="store") {
     const counter=T3.store.entry("prefix_%count",Schema.Number);
     const discarded=T3.store.entry("prefix_%discarded",Schema.String);
@@ -157,11 +172,71 @@ async function exercise(binary, dir, isReference, resumer = binary) {
         record("store read from MCP", entries);
       }
     }
+    if (!switched) {
+      for (const mode of ["cancel", "cleanupFails"]) {
+        const started = await call({
+          action: "start",
+          workflow: "steps",
+          input: { mode },
+          idempotencyKey: mode,
+        });
+        const target = started.run.runId;
+        if (mode === "cancel")
+          await until(
+            () =>
+              db
+                .prepare("SELECT 1 FROM workflow_steps WHERE run_id=? AND status='running'")
+                .get(target),
+            "step in flight",
+          );
+        const cancelling = call({ action: "cancel", runId: target, reason: "requested" });
+        await until(
+          () =>
+            db
+              .prepare("SELECT 1 FROM workflow_runs WHERE run_id=? AND status='cancelled'")
+              .get(target),
+          "cancellation committed",
+        );
+        if (mode === "cancel") await writeFile(join(dir, "workflows/release"), "ready");
+        const { run, steps } = await cancelling;
+        const cleanup = steps.find((s) => s.name === "onEnd");
+        record("cancelled " + mode, [
+          run.status,
+          run.detail,
+          cleanup.status,
+          cleanup.detail,
+          cleanup.attempts,
+          steps.map((s) => [s.name, s.status, s.detail, s.result]),
+        ]);
+        if (mode === "cancel") {
+          const { entries } = await call({ action: "store", key: "cleanup" });
+          assert.deepEqual(entries, [{ key: "cleanup", value: "cancelled requested true" }]);
+          record("finished step before cleanup", entries);
+        }
+      }
+      // Fire the next cancellation recovery sweep without waiting five minutes.
+      db.exec(
+        "UPDATE workflow_steps SET ended_at='2020-01-01T00:00:00.000Z' WHERE name='onEnd' AND status='failed'",
+      );
+    }
     assert.equal(await readFile(join(dir, "workflows/writes"), "utf8"), "write\n");
     process.kill(auth.pid, "SIGKILL");
   });
   await writeFile(join(dir, "workflows/ready"), "ready");
-  await serve(async (call, inspect) => {
+  await writeFile(join(dir, "workflows/retry-cleanup"), "ready");
+  await serve(async (call, inspect, auth, db) => {
+    if (!switched) {
+      const retry = await until(
+        () =>
+          db
+            .prepare(
+              "SELECT s.status,s.attempts FROM workflow_steps s JOIN workflow_runs r USING(run_id) WHERE r.idempotency_key='cleanupFails' AND s.name='onEnd' AND s.status='completed'",
+            )
+            .get(),
+        "cancelled cleanup retry",
+      );
+      record("cancelled cleanup after restart", retry);
+    }
     await call({ action: "resume", runId: id });
     await inspect("replayed", id, "completed");
     assert.equal(await readFile(join(dir, "workflows/writes"), "utf8"), "write\n");

@@ -27,6 +27,7 @@ type definitionProblem = workflows.Problem
 type definitionSet map[string][]workflows.Definition
 
 type workflowCatalog struct {
+	cleanups          sync.Map // run ID to cleanup completion
 	journalReady      atomic.Bool
 	runs              sync.Map // run ID to the current execution
 	mu                sync.Mutex

@@ -33,6 +33,7 @@ type Summary struct {
 }
 
 type Definition struct {
+	HasCleanup  bool       `json:"hasCleanup"`
 	Module      *Module    `json:"-"`
 	Summary     Summary    `json:"summary"`
 	Tag         string     `json:"tag"`

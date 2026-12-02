@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync"
 
 	"t3go/internal/workflows"
 )
@@ -46,7 +47,7 @@ func (s *Server) startWorkflow(ctx context.Context, args object, defs map[string
 		ID    string          `json:"id"`
 		Input json.RawMessage `json:"input"`
 	}
-	err = latest.Module.Call(ctx, object{"op": "prepare", "tag": latest.Tag, "key": key, "input": args["input"]}, &prepared, nil)
+	err = latest.Module.Call(ctx, object{"op": "prepare", "tag": latest.Tag, "key": key, "input": args["input"]}, &prepared, nil, nil)
 	if err != nil {
 		return nil, workflowError("The payload does not fit workflow " + name + ": " + err.Error())
 	}
@@ -88,7 +89,8 @@ func (s *Server) launchWorkflow(run workflowExecution, d workflows.Definition) {
 		return
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
-	job := &workflowJob{cancel: cancel, done: make(chan struct{})}
+	interrupted := make(chan struct{})
+	job := &workflowJob{cancel: cancel, done: make(chan struct{}), interrupt: sync.OnceFunc(func() { close(interrupted) })}
 	if _, already := s.workflows.runs.LoadOrStore(run.id, job); already {
 		cancel()
 		d.Module.Release()
@@ -99,13 +101,13 @@ func (s *Server) launchWorkflow(run workflowExecution, d workflows.Definition) {
 		defer close(job.done)
 		defer s.workflows.runs.Delete(run.id)
 		defer cancel()
-		if err := s.executeWorkflow(ctx, run, d); err != nil && ctx.Err() == nil {
+		if err := s.executeWorkflow(ctx, run, d, interrupted); err != nil && ctx.Err() == nil {
 			fmt.Fprintln(os.Stderr, "execute workflow:", err)
 		}
 	})
 }
 
-func (s *Server) executeWorkflow(ctx context.Context, run workflowExecution, d workflows.Definition) error {
+func (s *Server) executeWorkflow(ctx context.Context, run workflowExecution, d workflows.Definition, interrupt <-chan struct{}) error {
 	// A duplicate start may finish preparing after the first execution already ended.
 	var live bool
 	if err := s.exportReaders.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM workflow_runs WHERE run_id=? AND status='running' AND ended_at IS NULL)", run.id).Scan(&live); err != nil || !live {
@@ -119,7 +121,7 @@ func (s *Server) executeWorkflow(ctx context.Context, run workflowExecution, d w
 		Reason *string         `json:"reason"`
 		Value  json.RawMessage `json:"value"`
 	}
-	err := d.Module.Call(ctx, object{"op": "execute", "tag": d.Tag, "runId": run.id, "input": json.RawMessage(run.input)}, &result, s.workflowHandler(run.id, run.tag))
+	err := d.Module.Call(ctx, object{"op": "execute", "tag": d.Tag, "runId": run.id, "input": json.RawMessage(run.input)}, &result, s.workflowHandler(run.id, run.tag), interrupt)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
