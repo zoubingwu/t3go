@@ -1,7 +1,9 @@
 // A local Kiro process speaking ACP over stdin/stdout.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { appendFileSync, existsSync } from "node:fs";
+import { appendFileSync, existsSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 
@@ -60,13 +62,90 @@ async function readThread(server) {
     bridge.stdin.end();
   }
 }
+const incoming = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+const autopilot = {
+  type: "select",
+  id: "autopilot",
+  name: "Autopilot",
+  currentValue: "on",
+  options: [
+    { name: "Autopilot", value: "on" },
+    { name: "Supervised", value: "off" },
+  ],
+};
+
+async function editFile(sessionId) {
+  const path = join(process.cwd(), "message.txt"),
+    text = "Approved edit\n",
+    toolCallId = "write-message";
+  const options = [
+    { optionId: "yes", name: "Allow", kind: "allow_once" },
+    { optionId: "always", name: "Always allow", kind: "allow_always" },
+    { optionId: "no", name: "Deny", kind: "reject_once" },
+  ];
+  function update(fields) {
+    send({ method: "session/update", params: { sessionId, update: { toolCallId, ...fields } } });
+  }
+  async function ask(id, toolCall, _meta, choices) {
+    send({
+      id,
+      method: "session/request_permission",
+      params: { sessionId, toolCall, options: choices, _meta },
+    });
+    const response = JSON.parse((await incoming.next()).value);
+    assert.equal(response.id, id);
+    assert.deepEqual(response.result.outcome, { outcome: "selected", optionId: "yes" });
+  }
+  const change = {
+    kind: "edit",
+    title: "Write File",
+    rawInput: { path, text },
+    locations: [{ path }],
+  };
+  update({ sessionUpdate: "tool_call", status: "in_progress", ...change });
+  await ask(
+    301,
+    { toolCallId, status: "pending", title: change.title },
+    {
+      kiro: {
+        toolId: "fs_write",
+        consent: {
+          capability: "fs_write",
+          resource: "message.txt",
+          askType: "implicit",
+          workspaceRoot: process.cwd(),
+        },
+      },
+    },
+    options,
+  );
+  const content = [
+    { type: "diff", path: pathToFileURL(path).href, oldText: "Original\n", newText: text },
+  ];
+  update({ sessionUpdate: "tool_call_update", status: "pending", content });
+  if (autopilot.currentValue === "off")
+    await ask(
+      302,
+      { toolCallId: "turn-review", status: "pending", title: "Review changes" },
+      { kiro: { type: "turn_approval", files: [{ path, toolCallId }] } },
+      options.filter((o) => o.kind !== "allow_always"),
+    );
+  writeFileSync(path, text);
+  update({
+    sessionUpdate: "tool_call_update",
+    status: "completed",
+    ...change,
+    content,
+    rawOutput: { message: "Updated message.txt" },
+  });
+}
 let threadServer;
-for await (const line of createInterface({ input: process.stdin })) {
+for await (const line of incoming) {
   const { id, method, params: p } = JSON.parse(line);
   if (!method) continue;
   const reply = (result) => send({ id, result });
   const sessionId = p.sessionId ?? "kiro-local-session";
-  log({ method, sessionId: p.sessionId, cwd: p.cwd });
+  log({ method, sessionId: p.sessionId, cwd: p.cwd, configId: p.configId, value: p.value });
   switch (method) {
     case "initialize":
       reply({
@@ -77,19 +156,21 @@ for await (const line of createInterface({ input: process.stdin })) {
       break;
     case "session/new":
       threadServer = p.mcpServers[0];
-      reply({ sessionId });
+      reply({ sessionId, configOptions: [autopilot] });
       break;
     case "session/load":
     case "session/resume":
       threadServer = p.mcpServers[0];
-      reply({ configOptions: [] });
+      reply({ configOptions: [autopilot] });
       break;
     case "session/set_config_option":
-      reply({ configOptions: [] });
+      if (p.configId === "autopilot") autopilot.currentValue = p.value;
+      reply({ configOptions: [autopilot] });
       break;
     case "session/prompt": {
       await readThread(threadServer);
       const second = p.prompt.some((x) => x.text?.includes("Second question"));
+      if (second) await editFile(sessionId);
       const answer = second ? "Second reply" : "First reply";
       const chunk = (text) =>
         send({

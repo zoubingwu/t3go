@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-
-	"github.com/google/uuid"
 )
 
 type claudeTextStream struct {
@@ -156,19 +154,9 @@ func (t *turn) claudeControl(ctx context.Context, sendFrame func(object) error, 
 		prompt = tool + ": " + cmp.Or(str(input, "file_path"), str(input, "notebook_path"), str(input, "path"))
 	}
 	native := cmp.Or(rawString(request, "tool_use_id"), id)
-	ref := object{"driver": t.driver, "nativeId": native, "strength": "strong"}
-	stamp := now()
-	requestID := "runtime-request:provider:" + t.driver + ":provider-turn:" + launchIDPart(rawString(t.providerTurn, "id")) + ":native-request:" + launchIDPart(native) + ":" + uuid.NewString()
-	node := "node:runtime-request:" + launchIDPart(requestID)
-	req := object{"id": requestID, "nodeId": node, "providerTurnId": t.providerTurn["id"], "nativeRequestRef": ref, "kind": kind, "status": "pending", "createdAt": stamp, "resolvedAt": nil, "responseCapability": object{"type": "live", "providerSessionId": t.providerSessionID, "supportsFeedback": true}}
-	item := object{"id": "turn-item:runtime-request:" + launchIDPart(requestID), "threadId": t.thread["id"], "runId": t.run["id"], "nodeId": node, "providerThreadId": t.run["providerThreadId"], "providerTurnId": t.providerTurn["id"], "nativeItemRef": ref, "parentItemId": nil, "status": "waiting", "type": "approval_request", "title": nil, "startedAt": stamp, "completedAt": nil, "updatedAt": stamp, "requestId": requestID, "requestKind": kind, "prompt": prompt}
-	approvalNode := object{
-		"id": node, "threadId": t.thread["id"], "runId": t.run["id"], "rootNodeId": t.run["rootNodeId"],
-		"parentNodeId": "node:provider:" + t.driver + ":native-item:" + launchIDPart(native),
-		"kind":         "approval_request", "countsForRun": false, "providerThreadId": t.run["providerThreadId"],
-		"providerTurnId": t.providerTurn["id"], "nativeItemRef": ref, "runtimeRequestId": requestID,
-		"checkpointScopeId": nil, "startedAt": stamp,
-	}
+	parent := "node:provider:" + t.driver + ":native-item:" + launchIDPart(native)
+	req, item, approvalNode := t.providerApprovalRecords(native, "strong", kind, prompt, parent)
+	asObject(req["responseCapability"])["supportsFeedback"] = true
 	return t.awaitApproval(ctx, req, item, approvalNode, func(decision, feedback string) error {
 		if decision == "accept" || decision == "acceptForSession" {
 			result := object{"behavior": "allow", "updatedInput": input, "toolUseID": native, "decisionClassification": "user_temporary"}

@@ -1,12 +1,12 @@
 // Start and resume one Kiro conversation via the released servers' client interfaces.
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, realpath, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { connect, until, withServer } from "./server-fixture.mjs";
 
-async function exercise(binary) {
+async function exercise(binary, runtimeMode) {
   const dir = await mkdtemp(join(tmpdir(), "t3-kiro-"));
   const repo = join(dir, "repo"),
     cli = join(dir, "kiro-cli"),
@@ -17,6 +17,8 @@ async function exercise(binary) {
     projectId = "kiro-project";
   try {
     await mkdir(repo);
+    const file = join(repo, "message.txt");
+    await writeFile(file, "Original\n");
     await writeFile(cli, `#!/bin/sh\nexec "${process.execPath}" "${fixture}" "$@"\n`, {
       mode: 0o755,
     });
@@ -60,7 +62,7 @@ async function exercise(binary) {
                 threadId,
                 projectId,
                 title: "Kiro conversation",
-                runtimeMode: "approval-required",
+                runtimeMode,
                 interactionMode: "default",
                 modelSelection: { instanceId: "kiro", model: "default" },
                 workspaceStrategy: { type: "root" },
@@ -88,6 +90,50 @@ async function exercise(binary) {
               threadId,
               requestCompletionMarker: true,
             });
+            if (i && runtimeMode === "approval-required") {
+              for (const [k, label] of ["Write File", "Review changes"].entries()) {
+                const nativeId = k ? "turn-review" : "write-message";
+                const req = await until(
+                  () =>
+                    timeline.list
+                      .flatMap((v) =>
+                        v.event?.type === "runtime-request.updated"
+                          ? [v.event.payload]
+                          : (v.projection?.runtimeRequests ?? []),
+                      )
+                      .find(
+                        (r) => r.nativeRequestRef?.nativeId === nativeId && r.status === "pending",
+                      ),
+                  "Kiro approval " + label,
+                );
+                const state = await call("orchestration.getThreadProjection", { threadId });
+                const card = state.turnItems.find((a) => a.requestId === req.id);
+                assert.equal(card.prompt, label);
+                assert.equal(card.requestKind, "command");
+                assert.deepEqual(card.options, [
+                  { decision: "accept", label: "Allow once" },
+                  { decision: "decline", label: "Deny" },
+                  { decision: "cancel", label: "Cancel" },
+                ]);
+                const node = state.nodes.find((n) => n.id === req.nodeId);
+                assert.equal(node.parentNodeId, node.rootNodeId);
+                assert.equal(node.status, "waiting");
+                const edit = state.turnItems.find((a) => a.type === "file_change");
+                assert.equal(edit.status, k ? "pending" : "running");
+                assert.equal(
+                  edit.fileName,
+                  k ? pathToFileURL(await realpath(file)).href : await realpath(file),
+                );
+                assert.equal(await readFile(file, "utf8"), "Original\n");
+                await call("orchestration.dispatchCommand", {
+                  type: "runtime-request.respond",
+                  threadId,
+                  commandId: "approve-" + k,
+                  requestId: req.id,
+                  decision: "accept",
+                });
+              }
+            }
             const text = i ? "Second reply" : "First reply";
             await until(() => {
               const terminal = timeline.list.find(
@@ -116,6 +162,18 @@ async function exercise(binary) {
               "Kiro completed",
             );
             const state = await call("orchestration.getThreadProjection", { threadId });
+            if (i) {
+              assert.equal(await readFile(file, "utf8"), "Approved edit\n");
+              const edit = state.turnItems.find((a) => a.type === "file_change");
+              assert.equal(edit.title, "Changed files");
+              assert.equal(edit.status, "completed");
+              assert.equal(edit.fileName, await realpath(file));
+              assert.equal(edit.nativeItemRef.nativeId, "write-message");
+              assert.deepEqual(
+                state.runtimeRequests.map((r) => r.status),
+                runtimeMode === "full-access" ? [] : ["resolved", "resolved"],
+              );
+            }
             assert.equal(state.messages.at(-1).text, text + " complete.");
             assert.equal(
               state.providerThreads.at(-1).nativeThreadRef.nativeId,
@@ -141,6 +199,9 @@ async function exercise(binary) {
     }
     const calls = (await readFile(log, "utf8")).trim().split("\n").map(JSON.parse);
     assert.equal(calls.filter((c) => c.threadRead).length, 2);
+    const writes = calls.filter((c) => c.configId === "autopilot");
+    if (runtimeMode === "full-access") assert.equal(writes.length, 0);
+    else assert.ok(writes.length > 0 && writes.every((c) => c.value === "off"));
     assert.ok(calls.some((c) => c.method === "session/new" && c.cwd === repo));
     assert.ok(
       calls.some(
@@ -149,9 +210,11 @@ async function exercise(binary) {
           c.sessionId === "kiro-local-session",
       ),
     );
-    console.log("Kiro conversation and restart passed:", binary);
+    console.log("Kiro stream, restart, MCP and file edit passed:", runtimeMode, binary);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 }
-for (const binary of process.argv.slice(2)) await exercise(resolve(binary));
+for (const binary of process.argv.slice(2)) {
+  for (const mode of ["approval-required", "full-access"]) await exercise(resolve(binary), mode);
+}

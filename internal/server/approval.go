@@ -97,6 +97,23 @@ func (t *turn) approval(ctx context.Context, client *codex.Client, f codex.Frame
 	return t.awaitApproval(ctx, req, item, nil, reply)
 }
 
+func (t *turn) providerApprovalRecords(native, strength, kind, prompt string, parent any) (object, object, object) {
+	ref := object{"driver": t.driver, "nativeId": native, "strength": strength}
+	stamp := now()
+	requestID := "runtime-request:provider:" + t.driver + ":provider-turn:" + launchIDPart(rawString(t.providerTurn, "id")) + ":native-request:" + launchIDPart(native) + ":" + uuid.NewString()
+	node := "node:runtime-request:" + launchIDPart(requestID)
+	req := object{"id": requestID, "nodeId": node, "providerTurnId": t.providerTurn["id"], "nativeRequestRef": ref, "kind": kind, "status": "pending", "createdAt": stamp, "resolvedAt": nil, "responseCapability": object{"type": "live", "providerSessionId": t.providerSessionID}}
+	item := object{"id": "turn-item:runtime-request:" + launchIDPart(requestID), "threadId": t.thread["id"], "runId": t.run["id"], "nodeId": node, "providerThreadId": t.run["providerThreadId"], "providerTurnId": t.providerTurn["id"], "nativeItemRef": ref, "parentItemId": nil, "status": "waiting", "type": "approval_request", "title": nil, "startedAt": stamp, "completedAt": nil, "updatedAt": stamp, "requestId": requestID, "requestKind": kind, "prompt": prompt}
+	approvalNode := object{
+		"id": node, "threadId": t.thread["id"], "runId": t.run["id"], "rootNodeId": t.run["rootNodeId"],
+		"parentNodeId": parent,
+		"kind":         "approval_request", "countsForRun": false, "providerThreadId": t.run["providerThreadId"],
+		"providerTurnId": t.providerTurn["id"], "nativeItemRef": ref, "runtimeRequestId": requestID,
+		"checkpointScopeId": nil, "startedAt": stamp,
+	}
+	return req, item, approvalNode
+}
+
 func (t *turn) awaitApproval(ctx context.Context, req, item, approvalNode object, reply func(string, string) error) error {
 	thread, id := rawString(t.thread, "id"), rawString(req, "id")
 	kind, node, ts := req["kind"], req["nodeId"], req["createdAt"]

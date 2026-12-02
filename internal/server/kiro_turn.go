@@ -111,6 +111,17 @@ func (t *turn) executeKiro(ctx context.Context, input string, started func()) er
 	if native == "" {
 		return errors.New("Kiro returned an empty session ID")
 	}
+	autopilot := "off"
+	if t.kiroFullAccess() {
+		autopilot = "on"
+	}
+	for _, option := range providerRows(session["configOptions"]) {
+		if option["id"] == "autopilot" && option["currentValue"] != autopilot {
+			if _, err = cli.Call("session/set_config_option", object{"sessionId": native, "configId": "autopilot", "value": autopilot}); err != nil {
+				return err
+			}
+		}
+	}
 	if model := rawString(t.selection, "model"); model != "" && model != "default" {
 		if _, err = cli.Call("session/set_config_option", object{"sessionId": native, "configId": "model", "value": model}); err != nil {
 			return err
@@ -130,7 +141,8 @@ func (t *turn) executeKiro(ctx context.Context, input string, started func()) er
 	}
 	t.s.mu.Unlock()
 	started()
-	cli.Event = func(f codex.Frame) error { return t.kiroFrame(cli, native, f) }
+	tools := make(map[string]object)
+	cli.Event = func(f codex.Frame) error { return t.kiroFrame(processCtx, cli, native, tools, f) }
 	result, err := cli.Call("session/prompt", object{"sessionId": native, "prompt": prompt})
 	select {
 	case <-t.stopRequested:
@@ -149,12 +161,15 @@ func (t *turn) executeKiro(ctx context.Context, input string, started func()) er
 	return fmt.Errorf("Kiro stopped the turn: %v", result["stopReason"])
 }
 
-func (t *turn) kiroFrame(cli *codex.Client, native string, f codex.Frame) error {
+func (t *turn) kiroFrame(ctx context.Context, cli *codex.Client, native string, tools map[string]object, f codex.Frame) error {
 	turnID := rawString(asObject(t.providerTurn["nativeTurnRef"]), "nativeId")
 
 	if len(f.ID) > 0 {
 		if f.Method == "session/request_permission" {
-			return cli.Reply(f, object{"outcome": object{"outcome": "cancelled"}})
+			if f.Params["sessionId"] != native {
+				return cli.Reply(f, object{"outcome": object{"outcome": "cancelled"}})
+			}
+			return t.kiroApproval(ctx, cli, f, tools)
 		}
 		return cli.Reject(f)
 	}
@@ -162,6 +177,9 @@ func (t *turn) kiroFrame(cli *codex.Client, native string, f codex.Frame) error 
 		return nil
 	}
 	update := asObject(f.Params["update"])
+	if update["sessionUpdate"] == "tool_call" || update["sessionUpdate"] == "tool_call_update" {
+		return t.kiroTool(native, tools, update)
+	}
 	if update["sessionUpdate"] != "agent_message_chunk" {
 		return nil
 	}

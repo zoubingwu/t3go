@@ -82,12 +82,20 @@ func (t *turn) codexToolNotification(f codex.Frame) error {
 }
 
 func (t *turn) projectTool(id, status string, details object, startedAt string) error {
+	return t.projectNativeTool(id, id, status, details, startedAt)
+}
+
+func (t *turn) projectNativeTool(key, id, status string, details object, startedAt string) error {
 	thread := rawString(t.thread, "id")
-	itemID := t.toolItemID(id)
-	nodeID := "node:provider:" + t.driver + ":native-item:" + launchIDPart(id)
+	itemID := t.toolItemID(key)
+	nodeID := "node:provider:" + t.driver + ":native-item:" + launchIDPart(key)
 	ts := now()
 	var completed any = ts
-	if status == "running" {
+	nodeStatus := status
+	if status == "pending" {
+		nodeStatus = "running"
+	}
+	if nodeStatus == "running" || nodeStatus == "waiting" {
 		completed = nil
 	}
 	tx, err := t.s.db.Begin()
@@ -113,7 +121,7 @@ func (t *turn) projectTool(id, status string, details object, startedAt string) 
 	}
 	root := t.run["rootNodeId"]
 	ref := object{"driver": t.driver, "nativeId": id, "strength": "strong"}
-	node := object{"id": nodeID, "threadId": thread, "runId": t.id, "parentNodeId": root, "rootNodeId": root, "kind": "tool_call", "status": status, "countsForRun": false, "providerThreadId": t.run["providerThreadId"], "providerTurnId": t.providerTurn["id"], "nativeItemRef": ref, "runtimeRequestId": nil, "checkpointScopeId": nil, "startedAt": started, "completedAt": completed}
+	node := object{"id": nodeID, "threadId": thread, "runId": t.id, "parentNodeId": root, "rootNodeId": root, "kind": "tool_call", "status": nodeStatus, "countsForRun": false, "providerThreadId": t.run["providerThreadId"], "providerTurnId": t.providerTurn["id"], "nativeItemRef": ref, "runtimeRequestId": nil, "checkpointScopeId": nil, "startedAt": started, "completedAt": completed}
 	item := object{"id": itemID, "threadId": thread, "runId": t.id, "nodeId": nodeID, "providerThreadId": t.run["providerThreadId"], "providerTurnId": t.providerTurn["id"], "nativeItemRef": ref, "parentItemId": nil, "status": status, "title": nil, "startedAt": started, "completedAt": completed, "updatedAt": ts}
 	maps.Copy(item, details)
 	if err := t.saveTool(tx, node, item, ts); err != nil {
@@ -171,7 +179,7 @@ func (t *turn) settleOpenTools(tx *sql.Tx, status, ts string) ([]string, error) 
 	rows, err := tx.Query(`SELECT n.payload_json,i.payload_json FROM orchestration_v2_projection_turn_items i
  JOIN orchestration_v2_projection_nodes n ON n.thread_id=i.thread_id AND n.node_id=i.node_id
  WHERE i.thread_id=? AND i.run_id=? AND n.provider_turn_id=? AND (`+predicate+`)
- AND i.status='running' AND n.status='running' ORDER BY CASE WHEN i.type='command_execution' THEN 0 ELSE 1 END,i.ordinal`, t.thread["id"], t.id, t.providerTurn["id"])
+ AND i.status IN ('pending','running','waiting') AND n.status IN ('running','waiting') ORDER BY CASE WHEN i.type='command_execution' THEN 0 ELSE 1 END,i.ordinal`, t.thread["id"], t.id, t.providerTurn["id"])
 	if err != nil {
 		return nil, err
 	}

@@ -646,7 +646,7 @@ func (t *turn) finish(state string, problem error) error {
 func (t *turn) finishExecution(tx *sql.Tx, state string, handoffErr *handoffStartError) error {
 	var e error
 	ts := now()
-	if t.driver == "claudeAgent" && t.providerTurn != nil {
+	if (t.driver == "claudeAgent" || t.driver == "kiro") && t.providerTurn != nil {
 		if _, err := t.settleOpenTools(tx, state, ts); err != nil {
 			return err
 		}
