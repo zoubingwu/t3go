@@ -42,7 +42,7 @@ func dispatchArgs(args []string) []string {
 		case rest[0] == "--log-level" && len(rest) > 1 && !strings.HasPrefix(rest[1], "-"):
 			rest = rest[2:]
 		default:
-			if len(rest) < len(args) && slices.Contains([]string{"auth", "doctor", "environment", "help", "policy", "project", "theme", "thread", "trace", "workflow"}, rest[0]) {
+			if len(rest) < len(args) && slices.Contains([]string{"auth", "doctor", "environment", "help", "policy", "project", "status", "theme", "thread", "trace", "workflow"}, rest[0]) {
 				return slices.Concat(rest[:1], args[:len(args)-len(rest)], rest[1:])
 			}
 			return args
@@ -63,6 +63,9 @@ func run(ctx context.Context, args []string) error {
 	cwd, e := os.Getwd()
 	if e != nil {
 		return e
+	}
+	if len(args) > 0 && args[0] == "status" {
+		return server.StatusCLI(ctx, args, strings.TrimSpace(version))
 	}
 	if len(args) > 0 && args[0] == "environment" {
 		return server.EnvironmentCLI(ctx, args[1:], strings.TrimSpace(version))

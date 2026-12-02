@@ -39,17 +39,41 @@ func systemdUnitFolder(ctx context.Context, home string) string {
 	}
 	return filepath.Join(config, "systemd", "user")
 }
+func serviceUnitPath(ctx context.Context, home string) string {
+	switch runtime.GOOS {
+	case "linux":
+		return filepath.Join(systemdUnitFolder(ctx, home), "t3code.service")
+	case "darwin":
+		return filepath.Join(home, "Library", "LaunchAgents", "com.t3tools.t3code.service.plist")
+	}
+	return ""
+}
+
+func serviceUnitHome(raw []byte) string {
+	var target string
+	if m := linuxServiceHome.FindSubmatch(raw); m != nil {
+		target = strings.TrimSpace(string(m[1]))
+		if len(target) >= 2 && target[0] == '"' && target[len(target)-1] == '"' {
+			target = strings.NewReplacer(`\"`, `"`, `\\`, `\`).Replace(target[1 : len(target)-1])
+		}
+		target = strings.ReplaceAll(target, "%%", "%")
+	} else if m := launchdHome.FindSubmatch(raw); m != nil {
+		target = strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&").Replace(string(m[1]))
+	}
+	return target
+}
+
 func withDoctorServiceStopped(ctx context.Context, base string, operation func() error) (err error) {
 	home, e := os.UserHomeDir()
 	if e != nil {
 		return e
 	}
-	var unit, tool string
+	unit := serviceUnitPath(ctx, home)
+	var tool string
 	var enabled, active, stop, restart, reset []string
 	var stopLabel string
 	switch runtime.GOOS {
 	case "linux":
-		unit = filepath.Join(systemdUnitFolder(ctx, home), "t3code.service")
 		tool = "systemctl"
 		stopLabel = "stopping the installed service"
 		enabled = []string{"--user", "is-enabled", "t3code.service"}
@@ -61,7 +85,6 @@ func withDoctorServiceStopped(ctx context.Context, base string, operation func()
 		const label = "com.t3tools.t3code.service"
 		domain := fmt.Sprintf("gui/%d", os.Getuid())
 		job := domain + "/" + label
-		unit = filepath.Join(home, "Library", "LaunchAgents", label+".plist")
 		tool = "launchctl"
 		stopLabel = "stopping the installed launch agent"
 		active = []string{"print", job}
@@ -74,27 +97,11 @@ func withDoctorServiceStopped(ctx context.Context, base string, operation func()
 	if e != nil {
 		return operation()
 	}
-	var target string
-	if m := linuxServiceHome.FindSubmatch(raw); m != nil {
-		target = strings.TrimSpace(string(m[1]))
-		if len(target) >= 2 && target[0] == '"' && target[len(target)-1] == '"' {
-			target = strings.NewReplacer(`\"`, `"`, `\\`, `\`).Replace(target[1 : len(target)-1])
-		}
-		target = strings.ReplaceAll(target, "%%", "%")
-	} else if m := launchdHome.FindSubmatch(raw); m != nil {
-		target = strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&").Replace(string(m[1]))
-	}
+	target := serviceUnitHome(raw)
 	if target == "" {
 		return operation()
 	}
-	canonical := func(p string) string {
-		p = absDir(p)
-		if v, e := filepath.EvalSymlinks(p); e == nil {
-			return v
-		}
-		return p
-	}
-	if canonical(target) != canonical(base) {
+	if realOrClean(absDir(target)) != realOrClean(absDir(base)) {
 		return operation()
 	}
 	run := func(parent context.Context, args []string, label string, timeout time.Duration) error {

@@ -101,23 +101,37 @@ func taskLauncherActive(ctx context.Context, path string) (bool, error) {
 	}
 	return false, err
 }
-func withDoctorServiceStopped(ctx context.Context, base string, operation func() error) (err error) {
+func serviceUnitPath(_ context.Context, _ string) string {
 	local := os.Getenv("LOCALAPPDATA")
-	if local == "" || os.Getenv("USERNAME") == "" {
+	if local == "" || (os.Getenv("USERNAME") == "" && os.Getenv("USERDOMAIN") == "") {
+		return ""
+	}
+	return filepath.Join(local, "t3code", "t3code-task.xml")
+}
+
+func serviceUnitHome(b []byte) string {
+	match := taskHomeArgument.FindStringSubmatch(decodeServiceUnit(b))
+	if match == nil {
+		return ""
+	}
+	name := strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&").Replace(match[1])
+	stem := strings.TrimRight(name, `\`)
+	return stem + strings.Repeat(`\`, (len(name)-len(stem))/2)
+}
+
+func withDoctorServiceStopped(ctx context.Context, base string, operation func() error) (err error) {
+	unit := serviceUnitPath(ctx, "")
+	if unit == "" || os.Getenv("USERNAME") == "" {
 		return operation()
 	}
-	unit := filepath.Join(local, "t3code", "t3code-task.xml")
 	b, e := os.ReadFile(unit)
 	if e != nil {
 		return operation()
 	}
-	match := taskHomeArgument.FindStringSubmatch(decodeServiceUnit(b))
-	if match == nil {
+	name := serviceUnitHome(b)
+	if name == "" {
 		return operation()
 	}
-	name := strings.NewReplacer("&lt;", "<", "&gt;", ">", "&amp;", "&").Replace(match[1])
-	stem := strings.TrimRight(name, `\`)
-	name = stem + strings.Repeat(`\`, (len(name)-len(stem))/2)
 	left, e1 := os.Stat(name)
 	right, e2 := os.Stat(base)
 	if e1 != nil || e2 != nil || !os.SameFile(left, right) {
