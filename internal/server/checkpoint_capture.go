@@ -295,7 +295,7 @@ func (s *Server) captureRun(thread string, request object) error {
 	}
 	if err = tx.Commit(); err == nil {
 		s.refreshIdentityAfterTurn(t.project)
-		s.notify("thread/" + thread)
+		s.signalStream("thread/"+thread, false)
 		s.notify("shell")
 		for i, scope := range scopes {
 			if i == 0 || len(events[i]) > 0 {
