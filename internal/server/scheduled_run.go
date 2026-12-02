@@ -57,7 +57,11 @@ func (s *Server) runScheduledTask(ctx context.Context, id, trigger string) (obje
 			s.watchScheduledRun(id, ts, thread, message)
 		}
 	}
-	return object{"task": recorded}, nil
+	result := object{"task": recorded, "threadId": nil}
+	if dispatchErr == nil && thread != "" {
+		result["threadId"] = thread
+	}
+	return result, nil
 }
 
 func (s *Server) dispatchSchedule(ctx context.Context, task object, command, message string) (string, error) {

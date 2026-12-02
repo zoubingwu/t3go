@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { peerProvider } from "./peer-mcp-checks.mjs";
+import { outsideCall } from "./mcp-transport.mjs";
+import { peerProvider, mcpClient } from "./peer-mcp-checks.mjs";
 import { firstFrame, withServer, until, connect } from "./server-fixture.mjs";
 
 const [official, native] = process.argv.slice(2);
@@ -196,6 +197,35 @@ async function manual(binary) {
           next.creationSource,
           queued.freshContext,
           queued.status,
+        ];
+        await save("mcp-run", { projectId });
+        const full = await mcpClient(client, "full-access");
+        const called = await outsideCall(
+          client.base,
+          full,
+          "run_scheduled_task_now",
+          { taskId: "mcp-run" },
+        );
+        const result = called.structuredContent;
+        assert.equal(
+          result?.lastRunStatus,
+          "succeeded",
+          JSON.stringify(called),
+        );
+        assert.equal(result.taskId, "mcp-run");
+        assert.equal(result.runCount, 1);
+        assert.notEqual(result.threadId, task.threadId);
+        assert.ok(
+          result.link.includes(encodeURIComponent(result.threadId)),
+          result.link,
+        );
+        assert.deepEqual(JSON.parse(called.content[0].text), result);
+        results.mcp = [
+          result.taskId,
+          result.lastRunStatus,
+          result.lastRunError,
+          result.nextRunAt,
+          result.runCount,
         ];
         await save("archived", { projectId, threadId: task.threadId });
         db.prepare(

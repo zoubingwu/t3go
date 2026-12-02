@@ -591,6 +591,10 @@ for (const name of ["list_scheduled_tasks", "delete_scheduled_task"]) {
   roots["mcp-input:"+name] = describe(tool.parametersSchema.ast);
   roots["peer-result:"+name] = describe(tool.successSchema.ast);
 }
+const { ThreadToolkit } = await import(path.join(source, "apps/server/src/mcp/toolkits/thread/tools.ts"));
+const runScheduled = ThreadToolkit.tools.run_scheduled_task_now;
+roots["mcp-input:run_scheduled_task_now"] = describe(runScheduled.parametersSchema.ast);
+roots["peer-result:run_scheduled_task_now"] = describe(runScheduled.successSchema.ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

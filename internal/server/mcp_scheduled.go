@@ -87,3 +87,40 @@ func (s *Server) mcpSchedule(ctx context.Context, caller mcpCaller, name string,
 	}
 	return mcpToolResult(mcpResultJSON(shape, object{"scheduledTaskId": id, "deleted": true}))
 }
+
+//go:embed mcp_scheduled_run_tool.json
+var mcpScheduledRunSchema []byte
+
+func (s *Server) mcpRunScheduled(ctx context.Context, caller mcpCaller, args object) object {
+	if fail := s.checkEnvironmentWrite(ctx, caller, false); fail != nil {
+		return fail
+	}
+	page, err := s.scheduledTaskList(ctx)
+	if err != nil {
+		return mcpQueueError(err)
+	}
+	id := rawString(args, "taskId")
+	found := false
+	for _, t := range page["tasks"].([]object) {
+		if t["id"] == id {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return mcpToolFailure("invalid_request", "The scheduled task was not found.")
+	}
+	run, err := s.runScheduledTask(ctx, id, "manual")
+	if err != nil {
+		return mcpToolFailure("orchestration_error", err.Error())
+	}
+	task := asObject(run["task"])
+	result := object{"taskId": id, "threadId": run["threadId"]}
+	if thread, ok := run["threadId"].(string); ok && thread != "" {
+		result["link"] = s.mcpThreadLink(caller, thread, "")
+	}
+	for _, k := range []string{"lastRunStatus", "lastRunError", "runCount", "nextRunAt"} {
+		result[k] = task[k]
+	}
+	return mcpToolResult(mcpResultJSON(storageContracts.Roots["peer-result:run_scheduled_task_now"], result))
+}

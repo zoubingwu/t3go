@@ -983,7 +983,9 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 	case "assets.createUrl":
 		v, e = c.issueAssetURL(asObject(f.Payload["resource"]))
 	case "scheduledTasks.runNow":
-		v, e = c.runScheduledTask(ctx, rawString(f.Payload, "id"), "manual")
+		var run object
+		run, e = c.runScheduledTask(ctx, rawString(f.Payload, "id"), "manual")
+		v = object{"task": run["task"]}
 	case "scheduledTasks.upsert":
 		v, e = c.saveScheduledTask(ctx, f.Payload)
 	case "scheduledTasks.setEnabled":

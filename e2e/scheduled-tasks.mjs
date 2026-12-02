@@ -377,7 +377,9 @@ async function checkMcp(db, client, result) {
     }),
   });
   const catalog = (await tools.json()).result.tools;
-  result["MCP catalog"] = catalog.filter((t) => [list, del].includes(t.name));
+  result["MCP catalog"] = catalog.filter((t) =>
+    [list, del, "run_scheduled_task_now"].includes(t.name),
+  );
   const page = await call("list", list, {}, read);
   assert.equal(page.structuredContent.tasks.length, 3);
   assert.equal(page.structuredContent.tasks.at(-1).webhookSignature, "set");
@@ -401,6 +403,17 @@ async function checkMcp(db, client, result) {
   });
   await call("missing id", del, {});
   await call("absent task", del, { scheduledTaskId: "absent" });
+  const now = "run_scheduled_task_now";
+  await call("run needs full access", now, { taskId: hook }, read);
+  await call("run mode limit", now, { taskId: hook }, full, {
+    "T3-Mode-Limit": "auto/default",
+  });
+  await call("run plan mode", now, { taskId: hook }, full, {
+    "T3-Mode-Limit": "full-access/plan",
+  });
+  await call("run missing", now, { taskId: "absent" });
+  await call("run webhook", now, { taskId: hook });
+  await call("run bad args", now, { id: hook });
   const saved = await firstFrame(client, "scheduledTasks.upsert", {
     id: "disposable",
     title: "T",
