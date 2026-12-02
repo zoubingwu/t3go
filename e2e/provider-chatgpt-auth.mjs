@@ -185,19 +185,6 @@ async function exercise(
       SSL_CERT_FILE: cert,
       NODE_EXTRA_CA_CERTS: cert,
     };
-    await mkdir(join(dir, "userdata"));
-    await writeFile(
-      join(dir, "userdata/settings.json"),
-      JSON.stringify({
-        providerInstances: {
-          [instanceId]: {
-            driver: "codex",
-            enabled: true,
-            config: { setupMode: "managed" },
-          },
-        },
-      }),
-    );
     for (const restart of [false, true])
       await withServer(
         restart ? restartBinary : binary,
@@ -205,6 +192,27 @@ async function exercise(
         async (_, get, browser) => {
           const c = await connect(browser);
           try {
+            if (!restart) {
+              const added = await c.call("server.updateSettings", {
+                patch: { enableProviderUpdateChecks: false },
+                providerInstanceMutation: {
+                  operation: "create",
+                  instanceId,
+                  instance: {
+                    driver: "codex",
+                    enabled: true,
+                    config: { setupMode: "managed" },
+                  },
+                },
+              });
+              assert.equal(added._tag, "Success", JSON.stringify(added));
+              const setup = await c.call("provider.install.start", {
+                instanceId,
+              });
+              assert.equal(setup._tag, "Success", JSON.stringify(setup));
+              assert.equal(setup.value.source, "local");
+              assert.equal(setup.value.phase, "succeeded");
+            }
             const stream = c.stream("provider.auth.subscribe", { instanceId });
             const phase = (name) =>
               until(() => {
