@@ -217,7 +217,7 @@ func (s *Server) mcpToolAvailable(ctx context.Context, name, threadID string) bo
 		return s.mcpWatchVisible(ctx, threadID)
 	case "orchestrator_capabilities":
 		return true
-	case "create_threads", "delegate_task", "task_status", "task_cancel", "t3_worktree_handoff", "t3_worktree_status":
+	case "t3_submit_output", "create_threads", "delegate_task", "task_status", "task_cancel", "t3_worktree_handoff", "t3_worktree_status":
 		return threadID != ""
 	case "t3_pending_request", "t3_thread_organize", "t3_thread_update", "t3_thread_configure", "t3_thread_transfer", "t3_thread_interrupt", "t3_thread_search", "t3_attachment_prepare_upload", "t3_attachment_discard", "t3_thread_send_attachments", "schedule_task", "run_scheduled_task_now", "list_scheduled_tasks", "delete_scheduled_task", "t3_theme_read", "t3_theme_set", "t3_environment_read", "t3_environment_preferences_update", "t3_worktree_list", "t3_thread_launch", "t3_thread_wait", "t3_thread_send", "t3_thread_read", "t3_thread_list", "t3_queue", "t3_project_list", "t3_project_read", "t3_project_clone", "t3_project_create", "t3_project_update", "t3_project_delete", "list_thread_pull_requests":
 		return true
@@ -272,6 +272,7 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 			tools = slices.Insert(slices.Clone(tools), at+1, workflowToolSchema())
 		} else {
 			tools = append(slices.Clone(previewTools()), tools...)
+			tools = append(tools, submitOutputToolSchema())
 			at := slices.IndexFunc(tools, func(t object) bool { return t["name"] == "t3_worktree_list" })
 			tools = slices.Insert(slices.Clone(tools), at, worktreeThreadTools()...)
 		}
@@ -316,6 +317,8 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 				result = s.mcpEnvironmentUnlink(r.Context(), caller, str(args, "environmentId"))
 			} else if target := str(args, "environmentId"); target != "" && target != s.id {
 				result = s.forwardMcpTool(r.Context(), caller, name, target, args)
+			} else if name == "t3_submit_output" {
+				result = s.mcpSubmitOutput(r.Context(), caller, rawString(args, "json"))
 			} else if name == "create_threads" {
 				result = s.mcpCreateThreads(r.Context(), caller, args)
 			} else if name == "orchestrator_capabilities" || name == "delegate_task" || name == "task_status" || name == "task_cancel" {
