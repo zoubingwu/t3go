@@ -213,7 +213,9 @@ func (s *Server) mcpToolAvailable(ctx context.Context, name, threadID string) bo
 		return threadID == ""
 	case "t3_environment_links", "t3_environment_link", "t3_environment_unlink":
 		return s.linksEnabled()
-	case "t3_worktree_handoff", "t3_worktree_status":
+	case "orchestrator_capabilities":
+		return true
+	case "delegate_task", "task_status", "task_cancel", "t3_worktree_handoff", "t3_worktree_status":
 		return threadID != ""
 	case "t3_thread_interrupt", "t3_thread_search", "t3_attachment_prepare_upload", "t3_attachment_discard", "t3_thread_send_attachments", "schedule_task", "run_scheduled_task_now", "list_scheduled_tasks", "delete_scheduled_task", "t3_theme_read", "t3_theme_set", "t3_environment_read", "t3_environment_preferences_update", "t3_worktree_list", "t3_thread_launch", "t3_thread_wait", "t3_thread_send", "t3_thread_read", "t3_thread_list", "t3_queue", "t3_project_list", "t3_project_read", "t3_project_clone", "t3_project_create", "t3_project_update", "t3_project_delete", "list_thread_pull_requests":
 		return true
@@ -271,6 +273,12 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 			at := slices.IndexFunc(tools, func(t object) bool { return t["name"] == "t3_worktree_list" })
 			tools = slices.Insert(slices.Clone(tools), at, worktreeThreadTools()...)
 		}
+		at := slices.IndexFunc(tools, func(t object) bool { return t["name"] == "t3_queue" })
+		catalog := delegationTools()
+		if caller.thread == "" {
+			catalog = catalog[:1]
+		}
+		tools = slices.Insert(slices.Clone(tools), at, catalog...)
 		result["tools"] = mcpCatalogue(append(slices.Clone(tools), mcpIssueTools()...), stateless)
 	case method == "tools/call":
 		name, ok := params["name"].(string)
@@ -299,6 +307,8 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 				result = s.mcpEnvironmentUnlink(r.Context(), caller, str(args, "environmentId"))
 			} else if target := str(args, "environmentId"); target != "" && target != s.id {
 				result = s.forwardMcpTool(r.Context(), caller, name, target, args)
+			} else if name == "orchestrator_capabilities" || name == "delegate_task" || name == "task_status" || name == "task_cancel" {
+				result = s.mcpDelegation(r.Context(), caller, name, args)
 			} else if name == "run_scheduled_task_now" {
 				result = s.mcpRunScheduled(r.Context(), caller, args)
 			} else if name == "schedule_task" {
