@@ -222,18 +222,26 @@ func (s *Server) visibleGithubSettings(fields object) (object, error) {
 }
 
 func (c *socket) clientSettings(settings object) object {
-	hosts := asObject(settings["sourceControlHosts"])
-	fields := asObject(hosts["github"])
-	if c.secretReferences || fields == nil {
+	if c.secretReferences || settings == nil {
 		return settings
 	}
 	out := maps.Clone(settings)
-	out["sourceControlHosts"] = object{"github": mapGithubSecrets(fields, func(_ string, v any) any {
-		if secretReference(v) {
+	legacy := func(_ string, value any) any {
+		if secretReference(value) {
 			return secretMarker
 		}
-		return v
-	})}
+		return value
+	}
+	if fields := githubHostSettings(settings); fields != nil {
+		out["sourceControlHosts"] = object{"github": mapGithubSecrets(fields, legacy)}
+	}
+	if entries := asObject(settings["providerInstances"]); len(entries) > 0 {
+		instances := object{}
+		for id, value := range entries {
+			instances[id] = mapProviderFields(id, asObject(value), legacy)
+		}
+		out["providerInstances"] = instances
+	}
 	return out
 }
 

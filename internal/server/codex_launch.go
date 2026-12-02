@@ -46,7 +46,7 @@ func (s *Server) codexCommand(ctx context.Context, id string) (*exec.Cmd, error)
 	for _, entry := range arrayField(instance, "environment") {
 		v := asObject(entry)
 		value, ok := v["value"].(string)
-		if !ok {
+		if !ok || v["secret"] != nil {
 			return nil, fmt.Errorf("Could not read %s from its secret provider. Unlock it, then refresh.", rawString(v, "name"))
 		}
 		name := rawString(v, "name")

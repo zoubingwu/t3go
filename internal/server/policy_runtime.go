@@ -3,7 +3,6 @@ package server
 import (
 	"cmp"
 	"database/sql"
-	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -82,12 +81,11 @@ func (c sidebarCommand) checkPlannedModes(tx *sql.Tx, policy *policyDocument, ch
 	return nil
 }
 
-// Disk writes always use readSettingsData so removing a policy restores the user's choices.
-func (s *Server) runtimeSettings() (object, error) {
-	raw, err := readSettingsData(s.settingsPath())
+// Apply the policy to a freshly decoded settings object. Preserve the user's values on disk.
+func (s *Server) applyModeCeiling(raw object) {
 	ceiling := s.policy.modeCeiling()
-	if err != nil || ceiling == "" {
-		return raw, err
+	if ceiling == "" {
+		return
 	}
 	clamp := func(settings object) {
 		if modeAbove(rawString(settings, "defaultRuntimeMode"), ceiling) {
@@ -116,36 +114,6 @@ func (s *Server) runtimeSettings() (object, error) {
 			}
 		}
 	}
-	return raw, nil
-}
-
-// Launch overrides and environment variables have already been removed by runtimeSettings.
-func ceilingClientInstances(raw object) object {
-	out := object{}
-	for id, v := range asObject(raw["providerInstances"]) {
-		entry := asObject(v)
-		driver := rawString(entry, "driver")
-		if _, ok := policyContract.Drivers[driver]; !ok {
-			continue
-		}
-		instance := object{"driver": driver}
-		for _, key := range []string{"displayName", "accentColor", "enabled"} {
-			if value, ok := entry[key]; ok {
-				instance[key] = value
-			}
-		}
-		if fields := asObject(entry["config"]); fields != nil {
-			config := maps.Clone(fields)
-			for _, key := range policyContract.Secrets.Providers[driver] {
-				if val := config[key]; val != nil && val != "" {
-					config[key] = secretMarker
-				}
-			}
-			instance["config"] = config
-		}
-		out[id] = instance
-	}
-	return out
 }
 
 func (s *Server) checkCeilingProviderPatch(raw, patch object) error {

@@ -19,7 +19,11 @@ func (s *Server) settingsPath() string { return filepath.Join(s.dir, "settings.j
 func (s *Server) settings() (object, error) {
 	s.hostFiles.RLock()
 	defer s.hostFiles.RUnlock()
-	raw, _ := s.runtimeSettings()
+	raw, _ := readSettingsData(s.settingsPath())
+	if raw == nil {
+		raw = object{}
+	}
+	s.applyModeCeiling(raw)
 	var result object
 	if e := json.Unmarshal(defaults, &result); e != nil {
 		return nil, e
@@ -35,9 +39,11 @@ func (s *Server) settings() (object, error) {
 			result[k] = v
 		}
 	}
-	if s.policy.modeCeiling() != "" {
-		result["providerInstances"] = ceilingClientInstances(raw)
+	instances, err := s.instanceSettings(asObject(raw["providerInstances"]), true)
+	if err != nil {
+		return nil, err
 	}
+	result["providerInstances"] = instances
 	if fields := githubHostSettings(raw); fields != nil {
 		visible, err := s.visibleGithubSettings(fields)
 		if err != nil {
