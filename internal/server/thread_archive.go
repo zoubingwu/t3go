@@ -57,7 +57,7 @@ func (c sidebarCommand) archiveTaskReadError(parent sidebarCommand, err error) e
 
 func (c sidebarCommand) archiveThread(tx *sql.Tx, t, p object, ts string) (threadLifecyclePlan, error) {
 	plan := threadLifecyclePlan{threadChangeGroup: threadChangeGroup{command: c}}
-	plan.attachments = pendingGuestAttachmentIDs(t)
+	plan.attachments = releasedGuestAttachmentIDs(asObject(t["guestShare"]), nil)
 	t["archivedAt"], t["updatedAt"], t["titleRegeneration"], t["guestShare"] = ts, ts, nil, nil
 	endPullRequestWatches(t)
 	work := threadSettlement{tx: tx, thread: t, changes: []threadChange{{"thread.archived", ts, t, changeMeta(nil, nil, t["providerInstanceId"], nil), t}}}
@@ -91,19 +91,6 @@ func (c sidebarCommand) archiveThread(tx *sql.Tx, t, p object, ts string) (threa
 	}
 	plan.changes = work.changes
 	return plan, nil
-}
-
-func pendingGuestAttachmentIDs(t object) []string {
-	var ids []string
-	for _, v := range arrayField(asObject(t["guestShare"]), "messages") {
-		msg := asObject(v)
-		if msg["status"] == "pending" {
-			for _, file := range arrayField(msg, "attachments") {
-				ids = append(ids, rawString(asObject(file), "id"))
-			}
-		}
-	}
-	return ids
 }
 
 func (c sidebarCommand) archiveProjectionError(err error) error {
@@ -146,11 +133,8 @@ func (s *threadSettlement) archivePreparations(runs []object) ([]object, error) 
 }
 
 func (p threadLifecyclePlan) enqueueArchive(tx *sql.Tx, ts string) error {
-	if len(p.attachments) > 0 {
-		req := object{"type": "attachment.cleanup", "attachmentIds": p.attachments}
-		if err := insertLocalEffect(tx, p.command, "attachment.cleanup", req, "effect:"+p.command.id+":guest-attachment.cleanup", ts); err != nil {
-			return err
-		}
+	if err := p.command.enqueueGuestCleanup(tx, p.attachments, ts); err != nil {
+		return err
 	}
 	for _, v := range p.changes {
 		if v.kind == "provider-session.detached" {

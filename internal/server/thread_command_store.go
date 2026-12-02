@@ -12,6 +12,7 @@ type sidebarCommand struct {
 	id, op, thread string
 	edit           *queuedEdit
 	control        *runControl
+	guest          *guestShareChange
 	provider       *providerCommand
 	rollback       *rollbackCommand
 	mcp            *queueCaller
@@ -174,6 +175,8 @@ func (s *Server) prepareSidebarCommand(input object, caller *queueCaller) sideba
 		c.control = &runControl{}
 	}
 	switch c.op {
+	case "thread.guest-share.close", "thread.guest-message.dismiss":
+		c.guest = &guestShareChange{}
 	case retryPreparation:
 		c.retry = &preparationRetry{}
 	case "thread.model-selection.set", "thread.runtime-mode.set", "thread.interaction-mode.set", "provider.switch", "provider-session.detach":
@@ -253,7 +256,7 @@ func (s *Server) applySidebarCommand(c sidebarCommand, input object) (object, er
 	s.signalStream("shell", false)
 	s.signalStream("thread/"+c.thread, false)
 	c.control.notifyChildren(s)
-	if c.steer != nil || c.rollback != nil || c.provider != nil || c.op == "thread.settle" || c.op == "thread.auto-settle" || c.edit != nil && len(c.edit.dropped) > 0 {
+	if c.steer != nil || c.rollback != nil || c.provider != nil || c.op == "thread.settle" || c.op == "thread.auto-settle" || c.edit != nil && len(c.edit.dropped) > 0 || c.guest != nil && len(c.guest.released) > 0 {
 		select {
 		case s.effectWake <- struct{}{}:
 		default:
@@ -408,6 +411,11 @@ func (c sidebarCommand) recordChanges(tx *sql.Tx, changes []threadChange, ts str
 			return nil, c.writeFailure("outbox", kind, err, len(changes))
 		}
 	}
+	if c.guest != nil {
+		if err = c.enqueueGuestCleanup(tx, c.guest.released, ts); err != nil {
+			return nil, c.writeFailure("outbox", kind, err, len(changes))
+		}
+	}
 	if err = c.accept(tx, ts, seq, kind, len(changes)); err != nil {
 		return nil, err
 	}
@@ -451,7 +459,13 @@ func (e *projectionSchemaError) detail() string {
 
 func (c sidebarCommand) schemaFailure(err *projectionSchemaError, collection bool) error {
 	detail := err.detail()
-	return c.failure(projectionSchemaCause(c.thread, detail, collection), detail)
+	cause := projectionSchemaCause(c.thread, detail, collection)
+	if c.guest != nil && !collection {
+		// Guest commands read the root through the thread-records API.
+		read := asObject(cause["cause"])
+		cause["cause"] = namedCause("ProjectionStoreReadError", rawString(read, "message"), read)
+	}
+	return c.failure(cause, detail)
 }
 func projectionSchemaCause(id, detail string, collection bool) object {
 	message := "Failed to read orchestration projection for thread " + id + "."
