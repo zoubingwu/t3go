@@ -245,6 +245,9 @@ func (s *Server) applySidebarCommand(c sidebarCommand, input object) (object, er
 		files.finishEdit(changed, err)
 	}
 	conn.Close()
+	if err == nil && changed && c.op == "thread.runtime-mode.set" && s.policy.modeCeiling() != "" {
+		err = s.deliverQueuedTurn(c.thread, queueStart{})
+	}
 	if err == nil && (c.op == "queue.resume" || c.op == "queued-run.start") {
 		err = s.deliverQueuedTurn(c.thread, queueStart{user: true, selected: rawString(input, "runId")})
 	}
@@ -334,6 +337,9 @@ func (s *Server) planAndCommitSidebar(conn *sql.Conn, c sidebarCommand, input ob
 	if rejection != nil {
 		result, err := c.reject(tx, ts, seq, asObject(rejection.value["cause"]), rawString(rejection.value, "detail"))
 		return result, false, err
+	}
+	if err := c.checkPlannedModes(tx, s.policy, changes); err != nil {
+		return nil, false, err
 	}
 	result, err := c.commitChanges(tx, changes, ts, seq)
 	return result, len(changes) > 0, err

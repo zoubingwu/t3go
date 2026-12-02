@@ -164,7 +164,7 @@ func (c sidebarCommand) switchModel(tx *sql.Tx, t, target object, sessions []obj
 	if err != nil {
 		return nil, c.providerReadError(err, true)
 	}
-	settings, err := readSettingsData(c.provider.server.settingsPath())
+	settings, err := c.provider.server.runtimeSettings()
 	if err != nil {
 		return nil, err
 	}

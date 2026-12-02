@@ -4,22 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"slices"
 	"time"
 
 	"t3go/internal/workflows"
 )
 
 func (s *Server) scheduledModeDenial(mode string, thread any) string {
-	if s.policy == nil || thread != nil {
+	if thread != nil {
 		return ""
 	}
-	ceiling := rawString(asObject(s.policy.data["limits"]), "maxRuntimeMode")
-	if ceiling == "" || slices.Index(mcpRuntimeModes, mode) <= slices.Index(mcpRuntimeModes, ceiling) {
-		return ""
-	}
-	labels := map[string]string{"approval-required": "Supervised", "auto-accept-edits": "Auto-accept edits", "auto": "Auto", "full-access": "Full access"}
-	return rawString(s.policy.data, "organization") + " limits threads to " + labels[ceiling] + "."
+	return s.policy.modeRefusal(mode, false)
 }
 
 func nextScheduledTaskTime(schedule object, at time.Time) *string {

@@ -64,6 +64,9 @@ func (s *Server) enqueueMessage(tx *sql.Tx, input object, limits *queueCaller) (
 	if err != nil {
 		return nil, true, err
 	}
+	if err := q.checkPlannedModes(tx, s.policy, changes); err != nil {
+		return nil, true, err
+	}
 	result, err := q.commitChanges(tx, changes, ts, seq)
 	if err == nil && parent != "" {
 		s.signalStream("thread/"+parent, false)
@@ -279,7 +282,7 @@ func (q *queuedSubmission) plan(s *Server, tx *sql.Tx, ts string) ([]threadChang
 	rid := fmt.Sprintf("run:thread:%s:ordinal:%d", launchIDPart(id), q.ordinal)
 	if pt == nil {
 		driver := instance
-		raw, _ := readSettingsData(s.settingsPath())
+		raw, _ := s.runtimeSettings()
 		if d := rawString(asObject(asObject(raw["providerInstances"])[instance]), "driver"); d != "" {
 			driver = d
 		}

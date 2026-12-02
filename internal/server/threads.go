@@ -419,6 +419,9 @@ func (s *Server) dispatchThreadTx(tx *sql.Tx, cmd object) (object, error) {
 				}
 			}
 		}
+		if err := (sidebarCommand{id: command, op: op, thread: id}).checkMode(s.policy, rawString(t, "runtimeMode"), false); err != nil {
+			return nil, err
+		}
 		_, e = tx.Exec(`INSERT INTO orchestration_v2_projection_threads(thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json,provider_instance_id) VALUES(?,?,?,?,?,?,?,?,?,?)`, id, projectID, t["title"], instance, t["runtimeMode"], t["interactionMode"], ts, ts, jsonValue(t), instance)
 		event = "thread.created"
 	} else {

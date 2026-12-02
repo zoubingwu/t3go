@@ -293,6 +293,10 @@ func (w *launchWorkspace) claim(p object, message object, branch, worktree any, 
 			}
 			return nil, launchFailure(p, operation, namedCause("OrchestratorThreadAlreadyExistsError", msg, nil))
 		}
+		var mode *rpcFailure
+		if errors.As(err, &mode) && asObject(mode.value["cause"])["name"] == aboveModeCeiling {
+			return nil, launchFailure(p, operation, mode.value["cause"])
+		}
 		var failed *launchDispatchError
 		if errors.As(err, &failed) {
 			return nil, launchFailure(p, operation, failed.cause)
@@ -337,7 +341,7 @@ func (w *launchWorkspace) finishInitialClaim(p, message, result object, claimedS
 }
 
 func (s *Server) launchProviderEnabled(project, instance string) bool {
-	raw, _ := readSettingsData(s.settingsPath())
+	raw, _ := s.runtimeSettings()
 	return projectProviderEnabled(raw, project, instance)
 }
 

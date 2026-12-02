@@ -302,7 +302,7 @@ func claudeConfigEnvironment(instance object) string {
 
 func (s *Server) providerModeLimits(input object) object {
 	result := object{"limits": []object{}}
-	settings, _ := readSettingsData(s.settingsPath())
+	settings, _ := s.runtimeSettings()
 	id := rawString(input, "instanceId")
 	provider := configuredProvider(settings, id)
 	if provider.driver != "claudeAgent" {

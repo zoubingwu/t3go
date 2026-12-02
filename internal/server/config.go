@@ -19,7 +19,7 @@ func (s *Server) settingsPath() string { return filepath.Join(s.dir, "settings.j
 func (s *Server) settings() (object, error) {
 	s.hostFiles.RLock()
 	defer s.hostFiles.RUnlock()
-	raw, _ := readSettingsData(s.settingsPath())
+	raw, _ := s.runtimeSettings()
 	var result object
 	if e := json.Unmarshal(defaults, &result); e != nil {
 		return nil, e
@@ -34,6 +34,9 @@ func (s *Server) settings() (object, error) {
 			}
 			result[k] = v
 		}
+	}
+	if s.policy.modeCeiling() != "" {
+		result["providerInstances"] = ceilingClientInstances(raw)
 	}
 	if fields := githubHostSettings(raw); fields != nil {
 		visible, err := s.visibleGithubSettings(fields)
@@ -95,6 +98,9 @@ func (s *Server) changeSettings(change func(object) error) (object, error) {
 
 func (s *Server) updateSettings(patch object) (object, error) {
 	return s.changeSettings(func(raw object) error {
+		if err := s.checkCeilingProviderPatch(raw, patch); err != nil {
+			return err
+		}
 		var spec object
 		if e := json.Unmarshal(defaults, &spec); e != nil {
 			return e
@@ -232,6 +238,13 @@ func (s *Server) config() (object, error) {
 			delete(limits, "connect")
 			if !s.policy.allowsConnect() {
 				limits["connect"] = false
+			}
+			if s.policy.modeCeiling() != "" {
+				fields := object{}
+				for name, driver := range policyContract.Drivers {
+					fields[name] = driver.CeilingFields
+				}
+				limits["providers"] = object{"lockedInstanceFields": fields}
 			}
 			summary["limits"] = limits
 		}

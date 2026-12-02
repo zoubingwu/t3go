@@ -51,7 +51,7 @@ func (s *Server) prepareRewindWorktree(r *conversationRewind) error {
 	if work == "" || branch == "" {
 		return nil
 	}
-	settings, err := readSettingsData(s.settingsPath())
+	settings, err := s.runtimeSettings()
 	if err != nil {
 		return err
 	}

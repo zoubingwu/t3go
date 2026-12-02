@@ -5,6 +5,13 @@
       "pins": [
         "binaryPath",
         "launchArgs"
+      ],
+      "ceilingFields": [
+        "config.binaryPath",
+        "config.launchArgs",
+        "config.homePath",
+        "config.shadowHomePath",
+        "environment"
       ]
     },
     "claudeAgent": {
@@ -12,48 +19,83 @@
       "pins": [
         "binaryPath",
         "launchArgs"
+      ],
+      "ceilingFields": [
+        "config.binaryPath",
+        "config.launchArgs",
+        "config.homePath",
+        "environment"
       ]
     },
     "antigravity": {
       "label": "Antigravity",
       "pins": [
         "binaryPath"
+      ],
+      "ceilingFields": [
+        "config.binaryPath",
+        "environment"
       ]
     },
     "cursor": {
       "label": "Cursor",
       "pins": [
         "binaryPath"
+      ],
+      "ceilingFields": [
+        "config.binaryPath",
+        "environment"
       ]
     },
     "grok": {
       "label": "Grok",
       "pins": [
         "binaryPath"
+      ],
+      "ceilingFields": [
+        "config.binaryPath",
+        "environment"
       ]
     },
     "fx": {
       "label": "fx",
       "pins": [
         "binaryPath"
+      ],
+      "ceilingFields": [
+        "config.binaryPath",
+        "environment"
       ]
     },
     "kiro": {
       "label": "Kiro",
       "pins": [
         "binaryPath"
+      ],
+      "ceilingFields": [
+        "config.binaryPath",
+        "environment"
       ]
     },
     "muse": {
       "label": "Muse Code",
       "pins": [
         "binaryPath"
+      ],
+      "ceilingFields": [
+        "config.binaryPath",
+        "environment"
       ]
     },
     "opencode": {
       "label": "OpenCode",
       "pins": [
         "binaryPath"
+      ],
+      "ceilingFields": [
+        "config.binaryPath",
+        "config.serverUrl",
+        "environment"
       ]
     },
     "pi": {
@@ -61,11 +103,21 @@
       "pins": [
         "binaryPath",
         "launchArgs"
+      ],
+      "ceilingFields": [
+        "config.binaryPath",
+        "config.launchArgs",
+        "environment"
       ]
     },
     "acpRegistry": {
       "label": "ACP Registry",
-      "pins": []
+      "pins": [],
+      "ceilingFields": [
+        "config.commandPath",
+        "config.commandArgs",
+        "environment"
+      ]
     }
   },
   "recordKeys": {

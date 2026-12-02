@@ -149,7 +149,7 @@ func (c sidebarCommand) validateQueuePrompt(s *Server, text string, attachments 
 		case "", "edit", "clear", "pause", "resume":
 			instance := rawString(model, "instanceId")
 			driver := instance
-			settings, _ := readSettingsData(s.settingsPath())
+			settings, _ := s.runtimeSettings()
 			instanceConfig := asObject(asObject(settings["providerInstances"])[instance])
 			if configured := rawString(instanceConfig, "driver"); configured != "" {
 				driver = configured

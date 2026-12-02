@@ -634,6 +634,7 @@ writeFileSync(
 const { knownDriverLabels, makeManagedProviders } = await import(
   path.join(source, "apps/server/src/policy/managedProviders.ts")
 );
+const ceilingFields = makeManagedProviders({}, "auto", "linux").providers.lockedInstanceFields;
 const drivers = Object.fromEntries(
   knownDriverLabels().map(({ driver, label }) => {
     const pins = ["binaryPath", "launchArgs"].filter(
@@ -644,7 +645,7 @@ const drivers = Object.fromEntries(
           "linux",
         )._tag === "Valid",
     );
-    return [driver, { label, pins }];
+    return [driver, { label, pins, ceilingFields: ceilingFields[driver] }];
   }),
 );
 const secrets = {};

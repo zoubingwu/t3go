@@ -11,7 +11,7 @@ func (s *Server) terminalProviderEnvironment(r *terminalInput, id string) error 
 	if id == "" {
 		return nil
 	}
-	settings, e := readSettingsData(s.settingsPath())
+	settings, e := s.runtimeSettings()
 	if e != nil {
 		return &rpcFailure{object{"_tag": "TerminalProviderEnvironmentError", "providerInstanceId": id, "cause": namedCause("Error", e.Error(), nil)}}
 	}

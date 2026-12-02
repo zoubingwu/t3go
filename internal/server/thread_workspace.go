@@ -368,12 +368,8 @@ func (w launchWorkspace) projectCommandPermission() (reason string, belowFullAcc
 		return "", false
 	}
 	const agentOnly = "which an agent can only have run from a thread in Full access. "
-	if w.s.policy != nil {
-		mode := rawString(asObject(w.s.policy.data["limits"]), "maxRuntimeMode")
-		if mode != "" && mode != "full-access" {
-			label := map[string]string{"approval-required": "Supervised", "auto-accept-edits": "Auto-accept edits", "auto": "Auto"}[mode]
-			return fmt.Sprintf("%s%s limits threads to %s. Start the worktree thread yourself.", agentOnly, w.s.policy.data["organization"], label), true
-		}
+	if msg := w.s.policy.modeRefusal("full-access", false); msg != "" {
+		return agentOnly + msg + " Start the worktree thread yourself.", true
 	}
 	asker := thread
 	if w.asker != w.thread {

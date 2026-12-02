@@ -46,7 +46,7 @@ func (s *Server) deliverQueuedTurn(id string, start queueStart) error {
 	if err != nil {
 		return err
 	}
-	if thread["archivedAt"] != nil || thread["deletedAt"] != nil {
+	if thread["archivedAt"] != nil || thread["deletedAt"] != nil || modeAbove(rawString(thread, "runtimeMode"), s.policy.modeCeiling()) {
 		return nil
 	}
 	runs, msgs, err := queueInputs(tx, id)
@@ -77,7 +77,7 @@ func (s *Server) deliverQueuedTurn(id string, start queueStart) error {
 	}
 	ended := start.latestEnded || (start.ended != "" && start.ended == latest["id"])
 	providerFailed := ended && latest["providerInstanceId"] == instance && failure["class"] != nil && failure["class"] != "validation_error"
-	settings, err := readSettingsData(s.settingsPath())
+	settings, err := s.runtimeSettings()
 	if err != nil {
 		return err
 	}

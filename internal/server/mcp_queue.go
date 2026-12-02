@@ -331,11 +331,7 @@ func (s *Server) mcpQueue(ctx context.Context, args object, caller mcpCaller) ob
 		cmd["type"], cmd["queuedRunId"], cmd["targetRunId"] = queuePromote, cmd["runId"], str(args, "targetRunId")
 		delete(cmd, "runId")
 	}
-	if s.policy != nil {
-		if ceiling := rawString(asObject(s.policy.data["limits"]), "maxRuntimeMode"); ceiling != "" && slices.Index(mcpRuntimeModes, ceiling) < slices.Index(mcpRuntimeModes, limits.mode) {
-			limits.mode = ceiling
-		}
-	}
+	limits.mode = s.policy.clampMode(limits.mode)
 	result, err := s.changeThreadAs(cmd, &limits)
 	if err != nil {
 		return mcpQueueError(err)

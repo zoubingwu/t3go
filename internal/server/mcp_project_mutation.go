@@ -79,7 +79,7 @@ func (s *Server) mcpProjectMutation(ctx context.Context, caller mcpCaller, name 
 	if name == "t3_project_delete" {
 		return mcpToolResult(mcpProjectFields(p))
 	}
-	settings, err := readSettingsData(s.settingsPath())
+	settings, err := s.runtimeSettings()
 	if err != nil {
 		if create {
 			return mcpToolResult(mcpProjectFields(p))

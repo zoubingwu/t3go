@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	_ "embed"
 	"errors"
-	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -167,11 +166,7 @@ func (s *Server) sendMcpMessage(ctx context.Context, caller mcpCaller, limits qu
 	if args["outputSchema"] != nil {
 		cmd["outputSchema"] = args["outputSchema"]
 	}
-	if s.policy != nil {
-		if ceiling := rawString(asObject(s.policy.data["limits"]), "maxRuntimeMode"); ceiling != "" && slices.Index(mcpRuntimeModes, ceiling) < slices.Index(mcpRuntimeModes, limits.mode) {
-			limits.mode = ceiling
-		}
-	}
+	limits.mode = s.policy.clampMode(limits.mode)
 	if _, err := s.beginClaimedTurn(cmd, &limits, files); err != nil {
 		var refusal *mcpRefusal
 		if errors.As(err, &refusal) {

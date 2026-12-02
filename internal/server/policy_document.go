@@ -19,8 +19,8 @@ var policyContractJSON []byte
 
 var policyContract = func() (c struct {
 	Drivers map[string]struct {
-		Label string
-		Pins  []string
+		Label               string
+		Pins, CeilingFields []string
 	}
 	Secrets struct {
 		Providers, Hosts                                                                              map[string][]string

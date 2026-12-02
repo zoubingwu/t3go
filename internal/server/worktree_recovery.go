@@ -118,7 +118,7 @@ func (s *Server) restoreThreadWorkspace(ctx context.Context, thread object, work
 		s.restoreScratchFolder(thread)
 		return nil, nil
 	}
-	settings, _ := readSettingsData(s.settingsPath())
+	settings, _ := s.runtimeSettings()
 	project, branch := rawString(thread, "projectId"), rawString(thread, "branch")
 	modules := submoduleSetting(settings, project)
 	if task, _ := s.findTask(work); task != nil {

@@ -21,7 +21,7 @@ func (s *Server) openCodex(ctx context.Context, id string) (*codex.Client, error
 }
 
 func (s *Server) codexCommand(ctx context.Context, id string) (*exec.Cmd, error) {
-	settings, err := readSettingsData(s.settingsPath())
+	settings, err := s.runtimeSettings()
 	if err != nil {
 		return nil, err
 	}

@@ -38,7 +38,7 @@ func (c sidebarCommand) restartChanges(tx *sql.Tx, changes []threadChange, threa
 	var handoff *providerHandoff
 	nextProvider := provider
 	if model["instanceId"] != old["providerInstanceId"] {
-		settings, err := readSettingsData(c.steer.server.settingsPath())
+		settings, err := c.steer.server.runtimeSettings()
 		if err != nil {
 			return nil, err
 		}

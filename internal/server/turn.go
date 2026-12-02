@@ -412,6 +412,9 @@ func (s *Server) recordTurn(tx *sql.Tx, cmd object, prep *launchWorkspace) (*tur
 		_, err = c.reject(tx, now(), seq, c.dispatchCause(detail), detail)
 		return nil, 0, err
 	}
+	if err := (sidebarCommand{id: command, op: "message.dispatch", thread: id}).checkMode(s.policy, rawString(thread, "runtimeMode"), true); err != nil {
+		return nil, 0, err
+	}
 	model, _ := thread["modelSelection"].(map[string]any)
 	if choice, ok := cmd["modelSelection"].(map[string]any); ok {
 		model = choice
@@ -420,7 +423,7 @@ func (s *Server) recordTurn(tx *sql.Tx, cmd object, prep *launchWorkspace) (*tur
 	if instance == "" || str(model, "model") == "" {
 		return nil, 0, errors.New("unsupported provider instance")
 	}
-	raw, e := readSettingsData(s.settingsPath())
+	raw, e := s.runtimeSettings()
 	if e != nil {
 		return nil, 0, e
 	}
@@ -523,7 +526,10 @@ func (s *Server) startTurn(t *turn, input string, prep *launchWorkspace) {
 			s.mu.Unlock()
 		}()
 		var err error
-		if prep != nil {
+		if msg := s.policy.modeRefusal(rawString(t.thread, "runtimeMode"), true); msg != "" {
+			err = errors.New(msg)
+		}
+		if prep != nil && err == nil {
 			t.cwd, err = prep.prepare(ctx, t)
 			if err != nil && ctx.Err() == nil {
 				if e := t.recordPreparation(prep.command, "failed", err); e == nil {

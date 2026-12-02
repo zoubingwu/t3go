@@ -85,10 +85,8 @@ func (s *Server) mcpLinkCaller(ctx context.Context, caller mcpCaller, write bool
 		return nil, queueCaller{}, refused
 	}
 	limits := caller.queueLimits(thread)
-	if caller.thread == "" && s.policy != nil {
-		if mode := rawString(asObject(s.policy.data["limits"]), "maxRuntimeMode"); mode != "" && slices.Index(mcpRuntimeModes, mode) < slices.Index(mcpRuntimeModes, limits.mode) {
-			limits.mode = mode
-		}
+	if caller.thread == "" {
+		limits.mode = s.policy.clampMode(limits.mode)
 	}
 	return thread, limits, nil
 }

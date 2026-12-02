@@ -190,6 +190,9 @@ func (s *Server) recordLinkOutcome(tx *sql.Tx, card, outcome object, retry bool)
 			if err != nil {
 				return err
 			}
+			if err := command.checkPlannedModes(tx, s.policy, changes); err != nil {
+				return err
+			}
 			seq, err = command.applyChangeBatch(tx, changes, ts, seq)
 			if err != nil {
 				return err

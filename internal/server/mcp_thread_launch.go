@@ -184,7 +184,7 @@ func (s *Server) mcpThreadLaunch(ctx context.Context, caller mcpCaller, args obj
 func (s *Server) threadLaunchSettings(id string, project object) (object, error) {
 	s.hostFiles.RLock()
 	defer s.hostFiles.RUnlock()
-	raw, err := readSettingsData(s.settingsPath())
+	raw, err := s.runtimeSettings()
 	if err != nil {
 		return nil, err
 	}
@@ -267,7 +267,12 @@ func mcpLaunchFailure(err error, strategy object) object {
 		} else {
 			hint += ", or set startFromOrigin:true if it exists only on a remote."
 		}
-	case "ThreadManagementProviderInstanceDisabledError", "OrchestratorRuntimeModeAboveCeilingError":
+	case "ThreadLaunchError":
+		if nested := asObject(cause["cause"]); nested["name"] == aboveModeCeiling {
+			return mcpToolFailure("invalid_request", rawString(nested, "message"))
+		}
+		return mcpToolFailure("orchestration_error", "The operation could not be completed.")
+	case "ThreadManagementProviderInstanceDisabledError":
 		return mcpToolFailure("invalid_request", msg)
 	default:
 		if f.value["_tag"] == "AttachmentClaimError" {

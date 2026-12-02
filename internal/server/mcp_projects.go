@@ -410,7 +410,7 @@ func (s *Server) mcpReadCall(ctx context.Context, caller mcpCaller, name string,
 	unavailable := func() (object, string) {
 		return mcpToolFailure("orchestration_error", "The operation could not be completed."), ""
 	}
-	settings, err := readSettingsData(s.settingsPath())
+	settings, err := s.runtimeSettings()
 	if err != nil {
 		return unavailable()
 	}
