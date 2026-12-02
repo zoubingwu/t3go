@@ -158,8 +158,12 @@ func hasExtractedDocument(path string) bool {
 	return err == nil
 }
 func (s *Server) codexInput(text string, attachments []any) ([]object, error) {
+	return s.attachmentInput("codex", codexSkillText(text), attachments)
+}
+
+func (s *Server) attachmentInput(driver, text string, attachments []any) ([]object, error) {
 	var sections []string
-	if text = codexSkillText(text); text != "" {
+	if text != "" {
 		sections = append(sections, text)
 	}
 	images := []object{}
@@ -167,8 +171,12 @@ func (s *Server) codexInput(text string, attachments []any) ([]object, error) {
 		a := asObject(v)
 		rel := attachmentRelative(a)
 		kind, name, id := rawString(a, "type"), rawString(a, "name"), rawString(a, "id")
+		mime := rawString(a, "mimeType")
+		if driver == "claudeAgent" && kind == "image" && (!nativeImageMIME(mime) || strings.ToLower(mime) != mime) {
+			return nil, fmt.Errorf("Unsupported Claude image attachment type '%s'", mime)
+		}
 		if rel == "" {
-			if kind == "image" && nativeImageMIME(rawString(a, "mimeType")) {
+			if kind == "image" && nativeImageMIME(mime) {
 				return nil, fmt.Errorf("Invalid attachment id '%s'", id)
 			}
 			sections = append(sections, fmt.Sprintf("[Attached %s \"%s\" is unavailable: could not resolve a saved path for attachment '%s'.]", kind, name, id))
@@ -180,7 +188,6 @@ func (s *Server) codexInput(text string, attachments []any) ([]object, error) {
 			note += " (text extracted to: " + path + ".txt)"
 		}
 		sections = append(sections, note+"]")
-		mime := rawString(a, "mimeType")
 		if kind != "image" || !nativeImageMIME(mime) {
 			continue
 		}
@@ -193,7 +200,12 @@ func (s *Server) codexInput(text string, attachments []any) ([]object, error) {
 		if err != nil {
 			return nil, fmt.Errorf("Failed to read attachment '%s'.", id)
 		}
-		images = append(images, object{"type": "image", "url": "data:" + mime + ";base64," + base64.StdEncoding.EncodeToString(b)})
+		data := base64.StdEncoding.EncodeToString(b)
+		if driver == "claudeAgent" {
+			images = append(images, object{"type": "image", "source": object{"type": "base64", "media_type": mime, "data": data}})
+		} else {
+			images = append(images, object{"type": "image", "url": "data:" + mime + ";base64," + data})
+		}
 	}
 	const truncated = "[Optional captured-window context was truncated to fit the prompt budget. Attachments are listed above.]"
 	used := jsLength(strings.Join(sections, "\n\n"))
@@ -224,5 +236,9 @@ func (s *Server) codexInput(text string, attachments []any) ([]object, error) {
 	if len(sections) == 0 {
 		return images, nil
 	}
-	return append([]object{{"type": "text", "text": strings.Join(sections, "\n\n")}}, images...), nil
+	caption := object{"type": "text", "text": strings.Join(sections, "\n\n")}
+	if driver == "claudeAgent" {
+		return append(images, caption), nil
+	}
+	return append([]object{caption}, images...), nil
 }

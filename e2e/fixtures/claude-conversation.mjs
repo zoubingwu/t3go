@@ -215,7 +215,24 @@ for await (const line of createInterface({ input: process.stdin })) {
       typeof content === "string"
         ? content
         : content.map((v) => v.text).join("");
-    if (prompt.includes("first question")) await readThread(threadServer);
+    if (prompt.includes("first question")) {
+      await readThread(threadServer);
+      const imageIndex = content.findIndex((block) => block.type === "image");
+      const caption = content.at(-1);
+      const saved =
+        /\[Attached image "screenshot\.png" is saved at: ([^\n]+)\]/.exec(
+          caption.text ?? "",
+        );
+      if (imageIndex < 0 || imageIndex >= content.length - 1 || !saved)
+        throw Error("missing image before the prompt");
+      const image = content[imageIndex].source;
+      if (
+        image.type !== "base64" ||
+        image.media_type !== "image/png" ||
+        image.data !== readFileSync(saved[1]).toString("base64")
+      )
+        throw Error("provider image differs from the uploaded PNG");
+    }
     if (resumed && readFileSync(file, "utf8") !== session)
       throw Error("unexpected resume id");
     if (prompt.includes("long operation")) {

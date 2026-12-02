@@ -224,6 +224,16 @@ async function exercise(binary) {
         },
       }),
     );
+    const png = Buffer.from(
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNwaDgAAAKEAYEml6crAAAAAElFTkSuQmCC",
+      "base64",
+    );
+    const image = {
+      type: "image",
+      name: "screenshot.png",
+      mimeType: "image/png",
+      sizeBytes: png.length,
+    };
     let native;
     for (const i of [0, 1, 2]) {
       await withServer(binary, dir, async (_, get, auth) => {
@@ -246,6 +256,12 @@ async function exercise(binary) {
               title: "Example",
               workspaceRoot,
             });
+            const upload = await call("attachments.createUploadUrl", image);
+            const uploaded = await fetch(auth.base + upload.relativeUrl, {
+              method: "POST",
+              body: png,
+            });
+            assert.equal(uploaded.status, 204);
             await call("orchestration.launchThread", {
               threadId,
               projectId,
@@ -262,7 +278,7 @@ async function exercise(binary) {
               initialMessage: {
                 messageId: "one",
                 text: "first question",
-                attachments: [],
+                attachments: [{ ...image, id: upload.attachmentId }],
               },
             });
           } else {
@@ -273,6 +289,20 @@ async function exercise(binary) {
               saved.projection.messages.map((m) => m.text),
               ["first question", "First answer."],
             );
+            const [savedImage] = saved.projection.messages[0].attachments;
+            for (const [key, value] of Object.entries(image))
+              assert.equal(savedImage[key], value);
+            const asset = await call("assets.createUrl", {
+              resource: {
+                _tag: "attachment",
+                attachmentId: savedImage.id,
+                disposition: "inline",
+              },
+            });
+            const response = await get(asset.relativeUrl, false);
+            assert.equal(response.status, 200);
+            assert.equal(response.headers.get("content-type"), "image/png");
+            assert.deepEqual(Buffer.from(await response.arrayBuffer()), png);
             await call("orchestration.dispatchCommand", {
               type: "message.dispatch",
               commandId: "continue",

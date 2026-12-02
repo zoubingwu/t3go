@@ -11,7 +11,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"sync"
 	"time"
 
@@ -97,20 +96,13 @@ func claudeSetupRequest(lines *bufio.Scanner, send func(object) error, cancel co
 	return fmt.Errorf("Claude exited while waiting for %s", request["subtype"])
 }
 
-func (t *turn) claudePrompt(input string) ([]object, error) {
-	prompt := withMessageSender(t.messageOrigin, projectMessageContext(input, t.messageContext))
-	blocks, err := t.s.codexInput(outputPrompt(prompt, t.run["outputSchema"]), t.attachments)
-	if err != nil {
-		return nil, err
+func (t *turn) claudePrompt(input string) (any, error) {
+	text := withMessageSender(t.messageOrigin, projectMessageContext(input, t.messageContext))
+	text = outputPrompt(text, t.run["outputSchema"])
+	if len(t.attachments) == 0 {
+		return text, nil
 	}
-	for i, block := range blocks {
-		if block["type"] != "image" {
-			continue
-		}
-		mime, data, _ := strings.Cut(strings.TrimPrefix(rawString(block, "url"), "data:"), ";base64,")
-		blocks[i] = object{"type": "image", "source": object{"type": "base64", "media_type": mime, "data": data}}
-	}
-	return blocks, nil
+	return t.s.attachmentInput("claudeAgent", text, t.attachments)
 }
 
 func (t *turn) executeClaude(ctx context.Context, input string, started func()) error {
