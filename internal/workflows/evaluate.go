@@ -33,6 +33,9 @@ type Summary struct {
 }
 
 type Trigger struct {
+	Kind     string    `json:"kind"`
+	Project  string    `json:"project"`
+	Query    *string   `json:"query"`
 	ID       string    `json:"id"`
 	Schedule *Schedule `json:"schedule"`
 }

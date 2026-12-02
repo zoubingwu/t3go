@@ -21,7 +21,7 @@ func (w *workflowCatalog) checkTriggers() {
 }
 
 // Run one sweep at a time. Definition reads and workflow starts can both need the catalog lock.
-func (s *Server) watchWorkflowSchedules() {
+func (s *Server) watchWorkflowTriggers() {
 	w := &s.workflows
 	for {
 		select {
@@ -31,16 +31,18 @@ func (s *Server) watchWorkflowSchedules() {
 		}
 		w.mu.Lock()
 		var good definitionSet
+		var opened *workflowOpenedState
 		if w.active != nil && w.active.engineLoaded {
 			good = w.active.good
+			opened = w.active.opened
 		}
 		w.mu.Unlock()
 		if good != nil {
 			if err := s.recoverWorkflowChildren(s.ctx, good.byTag()); err != nil && s.ctx.Err() == nil {
 				fmt.Fprintln(os.Stderr, "recover workflow children:", err)
 			}
-			if err := s.fireWorkflowSchedules(s.ctx, good); err != nil && s.ctx.Err() == nil {
-				fmt.Fprintln(os.Stderr, "workflow schedules:", err)
+			if err := s.sweepWorkflowTriggers(s.ctx, good, opened); err != nil && s.ctx.Err() == nil {
+				fmt.Fprintln(os.Stderr, "workflow triggers:", err)
 			}
 		}
 	}
@@ -51,7 +53,7 @@ type workflowSchedule struct {
 	schedule          *workflows.Schedule
 }
 
-func (s *Server) fireWorkflowSchedules(ctx context.Context, good definitionSet) error {
+func (s *Server) sweepWorkflowTriggers(ctx context.Context, good definitionSet, opened *workflowOpenedState) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -78,6 +80,7 @@ func (s *Server) fireWorkflowSchedules(ctx context.Context, good definitionSet) 
 	}
 	defs := good.byTag()
 	var schedules []workflowSchedule
+	var pulls []workflowPullTrigger
 	keep := map[string]bool{}
 	for _, summary := range good.summaries() {
 		prefix := summary.Name + "/"
@@ -95,6 +98,8 @@ func (s *Server) fireWorkflowSchedules(ctx context.Context, good definitionSet) 
 			keep[id] = true
 			if t.Schedule != nil {
 				schedules = append(schedules, workflowSchedule{summary.Name, id, dues[id], t.Schedule})
+			} else if t.Kind == "pullRequests" {
+				pulls = append(pulls, workflowPullTrigger{workflow: summary.Name, id: id, since: dues[id], trigger: t})
 			}
 		}
 	}
@@ -111,6 +116,11 @@ func (s *Server) fireWorkflowSchedules(ctx context.Context, good definitionSet) 
 	at := time.Now()
 	for _, trigger := range schedules {
 		if err := s.fireWorkflowSchedule(ctx, trigger, at, defs); err != nil && ctx.Err() == nil {
+			fmt.Fprintln(os.Stderr, "workflow trigger", trigger.id, err)
+		}
+	}
+	for _, trigger := range pulls {
+		if err := s.fireWorkflowPulls(ctx, trigger, at, opened, defs); err != nil && ctx.Err() == nil {
 			fmt.Fprintln(os.Stderr, "workflow trigger", trigger.id, err)
 		}
 	}

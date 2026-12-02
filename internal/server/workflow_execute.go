@@ -33,7 +33,8 @@ type workflowStartOptions struct {
 		RunID string
 		Wait  string
 	}
-	Subject object
+	Subject          object
+	triggerReference object
 }
 
 func (s *Server) startWorkflowID(ctx context.Context, args object, defs map[string]workflows.Definition, options workflowStartOptions) (string, error) {
@@ -109,6 +110,11 @@ func (s *Server) startWorkflowID(ctx context.Context, args object, defs map[stri
 	}
 	if n, _ := inserted.RowsAffected(); n != 0 && options.Subject != nil {
 		if err = workflowSubject(ctx, tx, run.id, options.Subject); err != nil {
+			return "", err
+		}
+	}
+	if n, _ := inserted.RowsAffected(); n != 0 && options.triggerReference != nil {
+		if _, _, err = workflowTriggerReference(ctx, tx, run.id, options.triggerReference); err != nil {
 			return "", err
 		}
 	}

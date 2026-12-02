@@ -96,7 +96,7 @@ func (s *Server) authoredWorkflowRuns(ctx context.Context, filter object) ([]obj
 	FROM workflow_runs r WHERE `+strings.Join(where, " AND ")+" ORDER BY started_at DESC,rowid DESC LIMIT 500", args...)
 }
 
-func workflowSubject(ctx context.Context, tx *sql.Tx, id string, subject object) error {
+func workflowTriggerReference(ctx context.Context, tx *sql.Tx, id string, subject object) (string, *string, error) {
 	title := utf16Prefix(rawString(subject, "title"), 300)
 	kind, key := subject["kind"], subject["key"]
 	var url *string
@@ -105,9 +105,15 @@ func workflowSubject(ctx context.Context, tx *sql.Tx, id string, subject object)
 	ON CONFLICT(run_id,kind,key) DO UPDATE SET address_json=excluded.address_json,
 	title=coalesce(nullif(excluded.title,''),title),url=coalesce(excluded.url,url),state=coalesce(excluded.state,state)
 	RETURNING title,url`, id, kind, key, jsonValue(subject["address"]), title, subject["url"], subject["state"], now()).Scan(&title, &url)
+	return title, url, err
+}
+
+func workflowSubject(ctx context.Context, tx *sql.Tx, id string, subject object) error {
+	title, url, err := workflowTriggerReference(ctx, tx, id, subject)
 	if err != nil {
 		return err
 	}
+	kind, key := subject["kind"], subject["key"]
 	kept := object{"kind": kind, "key": key, "address": subject["address"], "title": utf16Prefix(title, 200), "url": url}
 	_, err = tx.ExecContext(ctx, "UPDATE workflow_runs SET subject_kind=?,subject_key=?,subject_url=?,subject_json=? WHERE run_id=?", kind, key, url, jsonValue(kept), id)
 	return err

@@ -4,10 +4,11 @@ import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import http from "node:http";
+import { DatabaseSync } from "node:sqlite";
 import { join, resolve } from "node:path";
 import { mcpClient } from "./peer-mcp-checks.mjs";
 import { outsideCall } from "./mcp-transport.mjs";
-import { until, withServer } from "./server-fixture.mjs";
+import { firstFrame, until, withServer } from "./server-fixture.mjs";
 import { listResponse } from "./github-list-cases.mjs";
 
 const [official, go] = process.argv.slice(2).map((p) => resolve(p));
@@ -38,6 +39,7 @@ await writeFile(
   '#!/bin/sh\nif [ "$1 $2" = "config get" ]; then echo "' + root + '/gh.sock"; else exit 1; fi\n',
   { mode: 0o755 },
 );
+let newAtCursor = false;
 const api = http.createServer(async (req, res) => {
   let raw = "";
   for await (const b of req) raw += b;
@@ -49,6 +51,17 @@ const api = http.createServer(async (req, res) => {
       ["PullRequestSearch", "PullRequestList", "PullRequestStackMembership"].includes(operationName)
     )
       reply = listResponse(operationName, variables, "", res);
+  }
+  const nodes = reply?.data?.search?.nodes ?? reply?.data?.repository?.pullRequests?.nodes;
+  if (nodes) {
+    for (const row of nodes) {
+      if (row.number === 901) row.createdAt = "2025-01-02T12:00:00Z";
+      if (row.number === 904) row.createdAt = "2025-01-04T12:00:00Z";
+    }
+    if (newAtCursor && nodes.length === 4) {
+      const last = nodes.find((row) => row.number === 904);
+      if (last) nodes.push({ ...last, number: 905, url: last.url.replace(/904$/, "905") });
+    }
   }
   if (!reply) {
     res.statusCode = 404;
@@ -63,16 +76,18 @@ const api = http.createServer(async (req, res) => {
 api.listen(join(root, "gh.sock"));
 await once(api, "listening");
 const source = `
+T3.workflow("new-pr",{version:1,payload:Schema.Struct({number:Schema.Literals([901,903,904,905]),url:Schema.String}),triggers:[T3.pullRequests.opened({project:"local"})]},pr=>Effect.succeed(pr.number));
 T3.workflow("pr-list",{version:1,payload:Schema.Json},q=>T3.step("list",{returns:Schema.Json},
  T3.pullRequests.list(q).pipe(Effect.map(rows=>rows.map(({observedAt,...row})=>({...row,observed:typeof observedAt==="number"}))),
  Effect.catchTag("WorkflowForgeError",e=>Effect.succeed({error:e.reason})))));
 `;
-async function exercise(binary, dir) {
+async function exercise(binary, restart, dir) {
+  newAtCursor = false;
   await mkdir(join(dir, "workflows"), { recursive: true });
   await mkdir(join(dir, "userdata"));
   await writeFile(join(dir, "userdata/settings.json"), '{"workflowsEnabled":true}');
   await writeFile(join(dir, "workflows/pr-list.mjs"), source);
-  return withServer(
+  const seen = await withServer(
     binary,
     dir,
     async (db, _, auth) => {
@@ -113,15 +128,79 @@ async function exercise(binary, dir) {
       }
       assert.equal(seen.byID.length, 2, JSON.stringify(seen));
       assert.deepEqual(seen.byID, seen.byPath);
+      const mark = await until(
+        () =>
+          db
+            .prepare(
+              "SELECT trigger_id,next_at FROM workflow_triggers WHERE trigger_id LIKE 'new-pr/%'",
+            )
+            .get(),
+        "initial PR cursor",
+      );
+      assert.ok(Math.abs(Date.parse(mark.next_at) - Date.now()) < 30000);
+      assert.equal(
+        db.prepare("SELECT count(*) n FROM workflow_runs WHERE workflow='new-pr'").get().n,
+        0,
+      );
+      seen.initial = mark.trigger_id;
       return seen;
     },
     env,
   );
+  // Resume from a saved cursor at an item's creation instant.
+  const db = new DatabaseSync(join(dir, "userdata/statev2.sqlite"));
+  db.prepare("UPDATE workflow_triggers SET next_at=? WHERE trigger_id=?").run(
+    "2025-01-03T12:00:00.000Z",
+    seen.initial,
+  );
+  db.close();
+  for (const [server, n, label] of [
+    [restart, 2, "resume"],
+    [binary, 3, "same timestamp"],
+  ]) {
+    newAtCursor = n === 3;
+    await withServer(
+      server,
+      dir,
+      async (db, _, auth) => {
+        await until(
+          () =>
+            db
+              .prepare(
+                "SELECT count(*) n FROM workflow_runs WHERE workflow='new-pr' AND status='completed'",
+              )
+              .get().n === n,
+          label,
+        );
+        const rows = db
+          .prepare(
+            "SELECT run_id,idempotency_key FROM workflow_runs WHERE workflow='new-pr' ORDER BY rowid",
+          )
+          .all();
+        seen[label] = [];
+        for (const row of rows) {
+          const r = await firstFrame(auth, "workflows.get", { runId: row.run_id });
+          assert.equal(r._tag, "Success", JSON.stringify(r));
+          const { run, references } = r.value;
+          assert.equal(references.length, 1);
+          seen[label].push([run.result, run.runId, row.idempotency_key, references]);
+        }
+        seen[label + " cursor"] = db
+          .prepare("SELECT next_at FROM workflow_triggers WHERE trigger_id=?")
+          .get(seen.initial).next_at;
+      },
+      env,
+    );
+  }
+  return seen;
 }
 try {
-  const reference = await exercise(official, join(root, "reference"));
-  assert.deepEqual(await exercise(go, join(root, "go")), reference);
-  console.log(Object.keys(reference).length + " workflow GitHub PR listing comparisons passed");
+  const reference = await exercise(official, official, join(root, "reference"));
+  assert.deepEqual(await exercise(go, go, join(root, "go")), reference);
+  assert.deepEqual(await exercise(official, go, join(root, "takeover")), reference);
+  console.log(
+    Object.keys(reference).length + " workflow GitHub PR listing and trigger comparisons passed",
+  );
 } finally {
   api.close();
   await once(api, "close");

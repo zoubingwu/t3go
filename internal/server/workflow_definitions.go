@@ -42,6 +42,7 @@ type workflowCatalog struct {
 }
 
 type workflowFiles struct {
+	opened               *workflowOpenedState
 	hookStarts           map[string][]time.Time
 	modules              map[*workflows.Module]bool
 	engineLoaded         bool
@@ -71,7 +72,7 @@ func (s *Server) startWorkflowCatalog() {
 	w.runsChanged = make(chan struct{})
 	w.runChanges = make(chan struct{}, 1)
 	w.triggerChanges = make(chan struct{}, 1)
-	s.jobs.Go(s.watchWorkflowSchedules)
+	s.jobs.Go(s.watchWorkflowTriggers)
 	s.jobs.Go(s.watchWorkflowFiles)
 }
 
@@ -292,6 +293,7 @@ func (s *Server) reloadWorkflowFiles(ctx context.Context, f *workflowFiles) bool
 	}
 	f.reconcile(runs)
 	f.hookStarts = make(map[string][]time.Time)
+	f.opened = &workflowOpenedState{last: map[string]time.Time{}, declined: map[string]bool{}}
 	if f.hasDefinitions() {
 		f.engineLoaded = true
 		s.expireWorkflowSignals()
