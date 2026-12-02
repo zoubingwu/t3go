@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { connect, withServer } from "./server-fixture.mjs";
+import { connect, until, withServer } from "./server-fixture.mjs";
 
 const root = await mkdtemp(join(tmpdir(), "t3-generator-"));
 let state;
@@ -26,6 +26,20 @@ const mock = createServer(async (req, res) => {
     res.writeHead(status, { "content-type": "application/json" });
     res.end(JSON.stringify(v));
   };
+  if (state.hold === req.method) {
+    res.on("close", () => {
+      state.closed = true;
+    });
+    return;
+  }
+  if (state.pages) {
+    end({
+      data: [{ id: "page-" + state.requests.length }],
+      has_more: true,
+      last_id: "Page " + state.requests.length + "+~*",
+    });
+    return;
+  }
   if (state.redirect) {
     res.writeHead(302, { location: "/target" }).end();
     return;
@@ -255,6 +269,34 @@ async function run(binary, restartBinary, dir) {
         } finally {
           refs.close();
         }
+        state.pages = true;
+        await call("ten pages and escaped cursor", { config: { ...config, kind: "anthropic" } });
+        assert.equal(state.requests.length, 10);
+        state.pages = false;
+        for (const method of ["GET", "POST"]) {
+          state.hold = method;
+          state.closed = false;
+          state.requests = [];
+          const stream = client.stream("server.listTextGeneratorModels", {
+            id: "fixture",
+            refresh: true,
+            test: method === "POST",
+          });
+          await until(() => state.requests.some(([m]) => m === method), "blocked model API");
+          stream.stop();
+          const exit = await until(stream.exit, "model request interrupt");
+          out["interrupt " + method] = [exit.cause.map((c) => c._tag), [...state.requests]];
+          await until(() => state.closed, "upstream request closed");
+        }
+        state.hold = "GET";
+        state.closed = false;
+        out["list timeout"] = await client.call(
+          "server.listTextGeneratorModels",
+          { id: "fixture", refresh: true },
+          35000,
+        );
+        await until(() => state.closed, "expired upstream request closed");
+        state.hold = "";
         return out;
       } finally {
         client.close();

@@ -10,7 +10,6 @@ import (
 	"io"
 	"maps"
 	"net/http"
-	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -203,7 +202,7 @@ func (api textAPI) models(parent context.Context) ([]object, error) {
 		if anthropic {
 			path, shape, name = "/models?limit=1000", "AnthropicModelPage", "display_name"
 			if after != "" {
-				path += "&after_id=" + url.QueryEscape(after)
+				path += "&after_id=" + formEncode(after)
 			}
 		}
 		result, err := api.request(ctx, path, shape, nil)
