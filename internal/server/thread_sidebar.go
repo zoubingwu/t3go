@@ -13,6 +13,9 @@ func isProjectedThreadCommand(op string) bool {
 }
 
 func (c sidebarCommand) apply(tx *sql.Tx, t, input object, ts string) (string, object, string, error) {
+	if c.op == "thread.metadata.update" {
+		return c.updateMetadata(tx, t, input, ts)
+	}
 	if c.guest != nil {
 		return c.guest.apply(t, input, ts)
 	}

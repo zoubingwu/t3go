@@ -303,6 +303,89 @@ try {
           "update orchestration_v2_projection_runs set provider_instance_id='other',payload_json=json_set(payload_json,'$.providerInstanceId','other') where run_id='other'",
         );
         await send(snooze("other-provider", "limit"));
+        const meta = (id, fields, subject = "limit") =>
+          make("metadata.update", id, fields, subject);
+        const resetAt = "2099-07-03T02:00:00.000Z";
+        db.prepare(
+          "UPDATE orchestration_v2_projection_turn_items SET payload_json=json_set(payload_json,'$.failure.resetAt',?) WHERE turn_item_id='error'",
+        ).run(resetAt);
+        const recovery = { runId: "failed", resetAt, snooze: true };
+        await send(meta("metadata-no-options", { limitRecovery: { runId: "failed", resetAt } }));
+        await send(
+          meta("metadata-stale-limit", { limitRecovery: { ...recovery, runId: "stale" } }),
+        );
+        await send(
+          meta("metadata-past", {
+            limitRecovery: { ...recovery, resetAt: "2000-01-01T00:00:00Z" },
+          }),
+        );
+        await send(meta("metadata-snooze", { limitRecovery: recovery }));
+        assert.equal(state("limit").limitRecovery.requestId, "metadata-snooze");
+        await send(
+          meta("metadata-resume", {
+            limitRecovery: { runId: "failed", resetAt, autoResume: true },
+          }),
+        );
+        assert.equal(state("limit").limitRecovery.snooze, true);
+        await send(meta("metadata-clear", { limitRecovery: null }));
+        assert.equal(state("limit").snoozedUntil, null);
+        await send(meta("metadata-nonempty", { expectedEmpty: true }));
+        const pull = {
+          projectId: "p",
+          repository: "ORG/Repo",
+          number: 7,
+          url: "https://github.com/ORG/Repo/pull/7",
+        };
+        const linked = meta(
+          "metadata-link",
+          { linkedPullRequest: pull, branch: "feature", expectedBranch: null },
+          tid,
+        );
+        const metadataStream = viewer.stream("orchestration.subscribeThread", {
+          threadId: tid,
+          requestCompletionMarker: true,
+        });
+        await until(
+          () => metadataStream.list.some((v) => v.kind === "synchronized"),
+          "metadata subscription",
+        );
+        const linkedReply = await send(linked);
+        const liveEvent = () =>
+          metadataStream.list.find(
+            (v) => v.kind === "event" && v.sequence === linkedReply.value.sequence,
+          );
+        await until(liveEvent, "thread metadata update");
+        check("live metadata event", liveEvent());
+        metadataStream.stop();
+        await send(meta("metadata-stale-branch", { expectedBranch: "old", branch: "lost" }, tid));
+        await send(
+          meta("metadata-stale-tree", { expectedWorktreePath: "/old", branch: "lost" }, tid),
+        );
+        const renamed = meta(
+          "metadata-rename",
+          { title: "  Name  ", expectedBranch: "feature", linkedPullRequest: null },
+          tid,
+        );
+        await send(renamed);
+        assert.equal(state(tid).pullRequests.length, 0);
+        await send(linked, "metadata replay");
+        assert.equal(state(tid).title, "Name");
+        await send(
+          meta("metadata-archived", { expectedEmpty: true, branch: "archive" }, "archived"),
+        );
+        const contenders = ["one", "two"].map((branch, i) =>
+          (i ? socket : viewer).call(
+            "orchestration.dispatchCommand",
+            meta("race-" + branch, { expectedBranch: "feature", branch }, tid),
+          ),
+        );
+        const race = await Promise.all(contenders);
+        assert.deepEqual(race.map((r) => r._tag).sort(), ["Failure", "Success"]);
+        const winner = race[0]._tag === "Success" ? "one" : "two";
+        assert.equal(state(tid).branch, winner);
+        // Restore the deterministic fixture so later comparisons use the same state.
+        await send(meta("metadata-reset-branch", { branch: "feature" }, tid));
+        await send(meta("metadata-bad-pr", { linkedPullRequest: { ...pull, number: -1 } }, tid));
         runRow(db, "broken", "bad", 1, "queued", null, null);
         db.exec(
           "update orchestration_v2_projection_runs set payload_json=json_remove(payload_json,'$.status') where run_id='bad'",
@@ -559,6 +642,26 @@ try {
             )
             .get().payload_json,
         ),
+      );
+      for (const commandId of ["metadata-link", "metadata-stale-branch"])
+        check(
+          "restart " + commandId,
+          await firstFrame(c, "orchestration.dispatchCommand", {
+            type: "thread.metadata.update",
+            threadId: "organize",
+            commandId,
+            branch: "should-not-apply",
+          }),
+        );
+      assert.equal(
+        JSON.parse(
+          db
+            .prepare(
+              "SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id='organize'",
+            )
+            .get().payload_json,
+        ).branch,
+        "feature",
       );
       for (const id of ["later", "bad-time"])
         check(

@@ -42,6 +42,14 @@ func syncThreadBranchPull(tx *sql.Tx, thread, input object, ts string) (string, 
 
 func replaceLegacyPullLink(thread, replacement object, ts string) {
 	links := storedPullLinks(thread)
+	prev := asObject(thread["linkedPullRequest"])
+	oldKey := singlePullKey(prev).normalized()
+	removePrevious := func(v any) bool { return prev != nil && storedPullKey(asObject(v)) == oldKey }
+	if replacement == nil {
+		thread["pullRequests"] = slices.DeleteFunc(links, removePrevious)
+		thread["linkedPullRequest"] = nil
+		return
+	}
 	key := singlePullKey(replacement)
 	normalized := key.normalized()
 	link := key.link(rawString(replacement, "url"), "manual", ts)
@@ -56,14 +64,8 @@ func replaceLegacyPullLink(thread, replacement object, ts string) {
 			link["endedWatch"] = w
 		}
 	}
-	prev := asObject(thread["linkedPullRequest"])
-	var oldKey threadPullKey
-	if prev != nil {
-		oldKey = singlePullKey(prev).normalized()
-	}
 	links = slices.DeleteFunc(links, func(v any) bool {
-		k := storedPullKey(asObject(v))
-		return k == normalized || (prev != nil && k == oldKey)
+		return removePrevious(v) || storedPullKey(asObject(v)) == normalized
 	})
 	thread["pullRequests"], thread["linkedPullRequest"] = append(links, link), replacement
 }

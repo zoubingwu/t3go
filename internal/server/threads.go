@@ -314,6 +314,11 @@ func (s *Server) dispatch(cmd object) (object, error) {
 		return s.dispatchThreadCascade(cmd)
 	}
 	if isProjectedThreadCommand(op) {
+		if op == "thread.metadata.update" {
+			if err := s.ensureLegacyTranscript(id); err != nil {
+				return nil, err
+			}
+		}
 		return s.changeThreadSidebar(cmd)
 	}
 	if id != "" && op != "thread.create" {
@@ -427,37 +432,6 @@ func (s *Server) dispatchThreadTx(tx *sql.Tx, cmd object) (object, error) {
 		case "thread.project.adopt-folder":
 			if err := adoptThreadFolder(tx, t, cmd); err != nil {
 				return nil, err
-			}
-			event = "thread.metadata-updated"
-		case "thread.metadata.update":
-			for k := range cmd {
-				if !slices.Contains([]string{"commandId", "threadId", "type", "title", "branch", "worktreePath", "expectedEmpty", "expectedWorktreePath"}, k) {
-					return nil, fmt.Errorf("unsupported thread metadata field %q", k)
-				}
-			}
-			if path, ok := cmd["expectedWorktreePath"]; ok && path != t["worktreePath"] {
-				return nil, fmt.Errorf("Thread %s worktree changed before the metadata update could be applied.", id)
-			}
-			if cmd["expectedEmpty"] == true {
-				var busy bool
-				if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_messages WHERE thread_id=?1) OR EXISTS(SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id=?1)", id).Scan(&busy); err != nil {
-					return nil, err
-				}
-				if busy || t["archivedAt"] != nil {
-					return nil, errors.New("Only an empty active thread in the target project can change workspace during launch.")
-				}
-			}
-			if _, ok := cmd["title"]; ok {
-				if str(cmd, "title") == "" {
-					return nil, errors.New("empty title")
-				}
-				t["title"] = str(cmd, "title")
-				t["titleRenamed"] = true
-			}
-			for _, key := range []string{"branch", "worktreePath"} {
-				if v, ok := cmd[key]; ok {
-					t[key] = v
-				}
 			}
 			event = "thread.metadata-updated"
 		default:

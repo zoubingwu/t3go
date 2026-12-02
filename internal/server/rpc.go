@@ -385,6 +385,12 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 							continue
 						}
 					}
+					if name == "thread.metadata.update" {
+						if r := asObject(f.Payload["limitRecovery"]); r != nil && r["snooze"] == nil && r["autoResume"] == nil {
+							c.fail(f.ID, object{"_tag": "Die", "defect": "A recovery update must include autoResume or snooze.\n  at [\"limitRecovery\"]"})
+							continue
+						}
+					}
 					if f.Tag == "orchestration.getTurnDiff" && findInteger(f.Payload, "fromTurnCount") > findInteger(f.Payload, "toTurnCount") {
 						c.fail(f.ID, object{"_tag": "Die", "defect": "fromTurnCount must be less than or equal to toTurnCount"})
 						continue

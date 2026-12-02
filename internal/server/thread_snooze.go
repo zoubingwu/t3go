@@ -105,6 +105,10 @@ func rootQueueFailure(tx *sql.Tx, id string, latest object) (object, error) {
 	if err != nil {
 		return nil, err
 	}
+	return latestRootFailure(items, latest), nil
+}
+
+func latestRootFailure(items []object, latest object) object {
 	var last object
 	for _, it := range items {
 		if it["type"] != "error" || it["status"] != "failed" || it["runId"] != latest["id"] || it["nodeId"] != latest["rootNodeId"] {
@@ -114,7 +118,7 @@ func rootQueueFailure(tx *sql.Tx, id string, latest object) (object, error) {
 			last = it
 		}
 	}
-	return asObject(last["failure"]), nil
+	return asObject(last["failure"])
 }
 
 func queueSessionMatches(tx *sql.Tx, id, instance string, failure object) (bool, error) {

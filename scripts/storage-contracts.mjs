@@ -605,6 +605,9 @@ roots["peer-result:t3_thread_search"] = describe(threadSearch.successSchema.ast)
 const interruptTool = OrchestratorToolkit.tools.t3_thread_interrupt;
 roots["mcp-input:t3_thread_interrupt"] = describe(interruptTool.parametersSchema.ast);
 roots["peer-result:t3_thread_interrupt"] = describe(interruptTool.successSchema.ast);
+const metadataUpdate = commandShape("thread.metadata.update");
+roots["thread.metadata.update"] = describe(metadataUpdate);
+addNullableRpcFields("thread.metadata.update", metadataUpdate);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),
