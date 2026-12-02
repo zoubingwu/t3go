@@ -28,6 +28,8 @@ const env = {
   PATH: root + ":/usr/bin:/bin",
   GH_CONFIG_DIR: root,
   GH_TOKEN: "personal",
+  GH_HOST: "github.enterprise.invalid",
+  GH_ENTERPRISE_TOKEN: "enterprise",
   GITHUB_TOKEN: "",
   GIT_CONFIG_GLOBAL: "/dev/null",
   GIT_CONFIG_NOSYSTEM: "1",
@@ -106,7 +108,7 @@ const api = http.createServer(async (req, res) => {
   for await (const b of req) raw += b;
   let reply;
   if (req.url === "/user") reply = { login: "personal", id: 1 };
-  else if (req.url === "/graphql") {
+  else if (req.url === "/graphql" || req.url === "/api/graphql") {
     const json = JSON.parse(raw),
       { operationName, variables } = json;
     if (["AddComment", "ClosePullRequest"].includes(operationName))

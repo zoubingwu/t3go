@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
@@ -59,6 +60,8 @@ func (s *Server) githubIssueScopes(ctx context.Context, p object) []githubProjec
 }
 
 type issueScopePage struct {
+	route   githubProjectRoute
+	viewer  string
 	items   []object
 	next    any
 	failure *issueFailure
@@ -126,41 +129,18 @@ func (s *Server) listIssues(ctx context.Context, in object) (object, error) {
 	if cursors != nil {
 		all = slices.DeleteFunc(all, func(r githubProjectRoute) bool { return cursors[r.cursorKey()] == nil })
 	}
+	pages := s.readIssuePages(ctx, all, in, cursors)
 	viewers := object{}
-	identities := map[string]issueViewer{}
-	if involvement := str(in, "involvement"); involvement != "" && involvement != "all" {
-		for _, r := range all {
-			if _, ok := identities[r.host]; ok {
-				continue
-			}
-			request := githubDiscussionRequest{server: s, route: r}
-			reply, f := request.issueGraph(ctx, "getViewer", "IssueViewer", object{})
-			var v issueViewer
-			if f == nil {
-				v.login = rawString(asObject(reply["viewer"]), "login")
-				viewers[r.host] = v.login
-			} else {
-				v.failure = issueRequestFailure("getViewer", f)
-			}
-			identities[r.host] = v
-		}
-	}
-	pages := mapPullReadsLimit(ctx, all, 4, func(r githubProjectRoute) issueScopePage {
-		v := identities[r.host]
-		if v.failure != nil {
-			return issueScopePage{failure: v.failure}
-		}
-		request := githubDiscussionRequest{server: s, route: r}
-		rows, next, f := request.searchIssues(ctx, in, v.login, cursors[r.cursorKey()])
-		return issueScopePage{rows, next, f}
-	})
 	entries := []any{}
 	failures := []any{}
 	next := object{}
 	usable := map[string]bool{}
 	unusable := map[string]string{}
-	for i, page := range pages {
-		r := all[i]
+	for _, page := range pages {
+		r := page.route
+		if page.viewer != "" {
+			viewers[r.host] = page.viewer
+		}
 		key := r.cursorKey()
 		if f := page.failure; f != nil {
 			title := str(r.project, "title")
@@ -196,11 +176,56 @@ func (s *Server) listIssues(ctx context.Context, in object) (object, error) {
 		return nil, ctx.Err()
 	}
 	result := object{"viewers": viewers, "trackers": trackers, "scopes": scopes, "entries": entries, "errors": failures, "nextCursors": next}
-	// Use the wire codec for the tracker rows, including its trimmed string fields.
-	if v, ok := decodeStoredShape(storageContracts.Roots["IssueListResult"], result, ""); ok {
+	return result, nil
+}
+
+func (s *Server) issueListRPC(ctx context.Context, in object) (object, error) {
+	result, err := s.listIssues(ctx, in)
+	if err != nil {
+		return nil, err
+	}
+	shape := storageContracts.Roots["IssueListResult"]
+	if v, ok := decodeStoredShape(shape, result, ""); ok {
 		return asObject(v), nil
 	}
-	return nil, fmt.Errorf("Failed to encode response for RPC %q", "issues.list")
+	return nil, fmt.Errorf("Failed to encode response for RPC %q: %w", "issues.list", settingShapeError(shape, result, "[\"value\"]"))
+}
+
+func (s *Server) readIssuePages(ctx context.Context, routes []githubProjectRoute, in, cursors object) []issueScopePage {
+	// Scopes sharing a host also share the viewer lookup, including its failure.
+	viewers := map[string]func() issueViewer{}
+	if involvement := str(in, "involvement"); involvement != "" && involvement != "all" {
+		for _, r := range routes {
+			if viewers[r.host] != nil {
+				continue
+			}
+			viewers[r.host] = sync.OnceValue(func() issueViewer {
+				request := githubDiscussionRequest{server: s, route: r}
+				reply, f := request.issueGraph(ctx, "getViewer", "IssueViewer", object{})
+				if f != nil {
+					return issueViewer{failure: issueRequestFailure("getViewer", f)}
+				}
+				return issueViewer{login: rawString(asObject(reply["viewer"]), "login")}
+			})
+		}
+	}
+	var mu sync.Mutex
+	var completed []issueScopePage
+	forEachPullRead(ctx, routes, 4, func(_ int, r githubProjectRoute) {
+		var v issueViewer
+		if viewer := viewers[r.host]; viewer != nil {
+			v = viewer()
+		}
+		page := issueScopePage{route: r, viewer: v.login, failure: v.failure}
+		if page.failure == nil {
+			request := githubDiscussionRequest{server: s, route: r}
+			page.items, page.next, page.failure = request.searchIssues(ctx, in, v.login, cursors[r.cursorKey()])
+		}
+		mu.Lock()
+		completed = append(completed, page)
+		mu.Unlock()
+	})
+	return completed
 }
 
 func sortIssueEntries(entries []any, sort string) {

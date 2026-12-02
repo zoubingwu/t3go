@@ -68,6 +68,11 @@ func mapPullReads[T, U any](ctx context.Context, items []T, read func(T) U) []U 
 
 func mapPullReadsLimit[T, U any](ctx context.Context, items []T, limit int, read func(T) U) []U {
 	out := make([]U, len(items))
+	forEachPullRead(ctx, items, limit, func(i int, item T) { out[i] = read(item) })
+	return out
+}
+
+func forEachPullRead[T any](ctx context.Context, items []T, limit int, read func(int, T)) {
 	var wg sync.WaitGroup
 	slots := make(chan struct{}, limit)
 	for i, item := range items {
@@ -75,13 +80,12 @@ func mapPullReadsLimit[T, U any](ctx context.Context, items []T, limit int, read
 		case slots <- struct{}{}:
 			wg.Go(func() {
 				defer func() { <-slots }()
-				out[i] = read(item)
+				read(i, item)
 			})
 		case <-ctx.Done():
 			wg.Wait()
-			return out
+			return
 		}
 	}
 	wg.Wait()
-	return out
 }

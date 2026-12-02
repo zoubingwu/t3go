@@ -841,7 +841,7 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 	case "pullRequests.reviewerCandidates", "pullRequests.labelCandidates":
 		v, e = c.pullCandidates(ctx, strings.TrimPrefix(f.Tag, "pullRequests."), f.Payload)
 	case "issues.list":
-		v, e = c.listIssues(ctx, f.Payload)
+		v, e = c.issueListRPC(ctx, f.Payload)
 	case "pullRequests.list":
 		v, e = c.pullList(ctx, f.Payload)
 	case "pullRequests.filterOptions":

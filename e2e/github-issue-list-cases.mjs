@@ -51,6 +51,7 @@ export function issueFixture() {
       row.createdAt = row.updatedAt = "2025-02-01T00:00:00Z";
       newer.createdAt = newer.updatedAt = "2025-02-02T00:00:00Z";
     }
+    if (q.includes('"blank"')) row.title = " ";
     let reply;
     if (op === "IssueViewer") reply = { data: { viewer: { login: "octo" } } };
     else if (q.includes('"denied"')) {
@@ -79,7 +80,11 @@ export function issueFixture() {
         },
       };
     res.setHeader("content-type", "application/graphql-response+json");
-    res.end(JSON.stringify(reply));
+    if (q.includes('"ordered"')) {
+      res.statusCode = 401;
+      reply = { message: "rejected" };
+      setTimeout(() => res.end(JSON.stringify(reply)), q.includes("repo:Fork/Repo") ? 10 : 140);
+    } else res.end(JSON.stringify(reply));
     return true;
   }
   return { respond, calls };
@@ -110,6 +115,7 @@ export async function issueListCases(db, auth, repo, calls) {
     otherHost: { state: "open", host: "elsewhere.invalid" },
     unknown: { state: "all", projectId: "other" },
     previewFallback: { state: "closed", query: "fallback" },
+    blank: { state: "open", query: "blank" },
     broken: { state: "all", query: "broken" },
     denied: { state: "all", query: "denied", cursors: { "github.com org/repo": "retry" } },
     missingState: {},
@@ -143,6 +149,7 @@ export async function issueListCases(db, auth, repo, calls) {
   insert.run("fork", "Fork", fork, at, at);
   for (const [label, opts] of [
     ["fork", {}],
+    ["concurrent failures", { query: "ordered", involvement: "assigned" }],
     ["fork continuation", { cursors: { "github.com fork/repo": "later" } }],
   ]) {
     calls.length = 0;
@@ -152,8 +159,25 @@ export async function issueListCases(db, auth, repo, calls) {
       ...opts,
     });
     assert.equal(exit.value.scopes.length, 2);
-    seen[label] = [exit, [...calls].sort((a, b) => a[1].q.localeCompare(b[1].q))];
+    seen[label] = [exit, [...calls].sort((a, b) => (a[1].q ?? "").localeCompare(b[1].q ?? ""))];
   }
+  const enterprise = repo + "-enterprise";
+  execFileSync("git", ["init", "-q", enterprise]);
+  execFileSync("git", [
+    "-C",
+    enterprise,
+    "config",
+    "remote.origin.url",
+    "https://github.enterprise.invalid/Org/Repo.git",
+  ]);
+  insert.run("enterprise", "Enterprise", enterprise, at, at);
+  calls.length = 0;
+  seen.enterprise = [
+    await firstFrame(auth, "issues.list", { state: "open", host: "github.enterprise.invalid" }),
+    [...calls],
+  ];
+  assert.equal(seen.enterprise[0].value?.entries?.length, 2, JSON.stringify(seen.enterprise));
+  assert.equal(calls[0][0], "IssueSearch");
   db.exec("UPDATE auth_sessions SET scopes='[]'");
   calls.length = 0;
   seen.deniedScope = [await firstFrame(auth, "issues.list", { state: "all" }), [...calls]];
