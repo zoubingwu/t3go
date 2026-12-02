@@ -389,6 +389,9 @@ func Serve(ctx context.Context, c Config) error {
 	if e = s.reconcileLegacyThreads(); e != nil {
 		return fmt.Errorf("import legacy threads: %w", e)
 	}
+	if e = s.recoverScheduledTasks(ctx); e != nil {
+		fmt.Fprintln(os.Stderr, "recover interrupted scheduled tasks:", e)
+	}
 	if e = s.initKeys(); e != nil {
 		return e
 	}
