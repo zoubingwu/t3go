@@ -108,8 +108,8 @@ func questionAnswers(input object) (object, error) {
 	return result, nil
 }
 
-func (s *Server) respondToQuestion(cmd object, q *liveQuestion) (object, error) {
-	c := sidebarCommand{thread: rawString(cmd, "threadId"), id: rawString(cmd, "commandId"), op: "runtime-request.respond"}
+func (s *Server) respondToQuestion(cmd object, q *liveQuestion, limits *queueCaller) (object, error) {
+	c := sidebarCommand{thread: rawString(cmd, "threadId"), id: rawString(cmd, "commandId"), op: "runtime-request.respond", mcp: limits}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
@@ -172,6 +172,22 @@ func (s *Server) respondToQuestion(cmd object, q *liveQuestion) (object, error) 
 	thread, err := threadRow(tx, c.thread)
 	if err != nil {
 		return nil, err
+	}
+	if limits != nil {
+		if err = limits.permit(thread, true); err != nil {
+			return nil, err
+		}
+		attempts, err := objects(tx, `SELECT a.payload_json FROM orchestration_v2_projection_run_attempts a JOIN orchestration_v2_projection_runs r ON a.attempt_id=json_extract(r.payload_json,'$.activeAttemptId') WHERE r.thread_id=? AND r.run_id=?`, c.thread, node["runId"])
+		if err != nil {
+			return nil, err
+		}
+		var attempt object
+		if len(attempts) > 0 {
+			attempt = attempts[0]
+		}
+		if err = c.permitSteeredAttempt(thread, attempt); err != nil {
+			return nil, err
+		}
 	}
 	if state == "completed" && thread["snoozedUntil"] != nil {
 		thread["snoozedUntil"], thread["snoozedAt"], thread["updatedAt"] = nil, nil, ts

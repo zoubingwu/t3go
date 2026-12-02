@@ -5,7 +5,8 @@ import { mkdtemp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promise
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { peerProvider } from "./peer-mcp-checks.mjs";
+import { outsideCall } from "./mcp-transport.mjs";
+import { mcpClient, peerProvider } from "./peer-mcp-checks.mjs";
 import { connect, until, withServer } from "./server-fixture.mjs";
 
 const threadId = "conversation";
@@ -40,7 +41,30 @@ async function reviewFromTerminal(client, call, cwd) {
   }
 }
 
-async function answerQuestion(call, timeline, emit, gate) {
+async function pendingQuestionClient(auth, requestId, question, answers) {
+  const reader = await mcpClient(auth, "read-only");
+  const owner = await mcpClient(auth, "full-access");
+  const tool = async (token, args) => {
+    const reply = await outsideCall(auth.base, token, "t3_pending_request", { threadId, ...args });
+    assert.equal(reply.isError, false, JSON.stringify(reply.content));
+    return reply.structuredContent;
+  };
+  const list = () => tool(reader, { action: "list" });
+  assert.deepEqual(await list(), { requestIds: [requestId] });
+  assert.deepEqual(await tool(reader, { action: "read", requestId }), {
+    requestId,
+    questions: [question],
+  });
+  const input = { action: "respond", requestId, answers };
+  const denied = await outsideCall(auth.base, reader, "t3_pending_request", { threadId, ...input });
+  assert.equal(JSON.parse(denied.content[0].text).code, "capability_denied");
+  const receipt = await tool(owner, input);
+  assert.deepEqual(await list(), { requestIds: [] });
+  return receipt;
+}
+
+async function answerQuestion(call, timeline, emit, gate, mcpAuth) {
+  await rm(gate + "-question-answer", { force: true });
   const question = {
     id: "source",
     header: "Project",
@@ -51,7 +75,7 @@ async function answerQuestion(call, timeline, emit, gate) {
     id: "fixture-question",
     method: "item/tool/requestUserInput",
     params: {
-      itemId: "choose-source",
+      itemId: mcpAuth ? "choose-source-mcp" : "choose-source",
       questions: [{ ...question, isOther: true, isSecret: false }],
       isBlocking: true,
       autoResolutionMs: null,
@@ -83,12 +107,14 @@ async function answerQuestion(call, timeline, emit, gate) {
     requestId: pending.id,
     answers,
   };
-  const receipt = await call("orchestration.dispatchCommand", cmd);
+  const receipt = mcpAuth
+    ? await pendingQuestionClient(mcpAuth, pending.id, question, answers)
+    : await call("orchestration.dispatchCommand", cmd);
   assert.ok(receipt.sequence > 0);
   await until(() => existsSync(gate + "-question-answer"), "answer delivered to model");
   const delivered = JSON.parse(await readFile(gate + "-question-answer", "utf8"));
   assert.deepEqual(delivered.result, { answers: { source: { answers: ["README.md"] } } });
-  assert.deepEqual(await call("orchestration.dispatchCommand", cmd), receipt);
+  if (!mcpAuth) assert.deepEqual(await call("orchestration.dispatchCommand", cmd), receipt);
   const after = await projection();
   const resolved = after.runtimeRequests.find((r) => r.id === pending.id);
   assert.equal(resolved.status, "resolved");
@@ -325,7 +351,7 @@ async function exercise(binary) {
               () => timeline.list.some((v) => v.kind === "synchronized"),
               "thread subscription",
             );
-            if (i === 0) await answerQuestion(call, timeline, emit, gate);
+            await answerQuestion(call, timeline, emit, gate, i === 1 ? auth : undefined);
             const id = "answer-" + i;
             const item = { id, type: "agentMessage", phase: "final_answer", text: "" };
             const partial = replies[i].split(" ")[0];

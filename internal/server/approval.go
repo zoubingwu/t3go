@@ -25,7 +25,7 @@ func (s *Server) answer(cmd object) (object, error) {
 	id, thread, decision, command := str(cmd, "requestId"), str(cmd, "threadId"), str(cmd, "decision"), str(cmd, "commandId")
 	if q, ok := s.questions.Load(id); ok || cmd["answers"] != nil {
 		live, _ := q.(*liveQuestion)
-		return s.respondToQuestion(cmd, live)
+		return s.respondToQuestion(cmd, live, nil)
 	}
 	if command == "" || !slices.Contains([]string{"accept", "acceptForSession", "decline", "cancel"}, decision) {
 		return nil, errors.New("unsupported approval decision")
