@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { peerProvider } from "./peer-mcp-checks.mjs";
-import { firstFrame, withServer, until } from "./server-fixture.mjs";
+import { firstFrame, withServer, until, connect } from "./server-fixture.mjs";
 
 const [official, native] = process.argv.slice(2);
 const base = {
@@ -127,6 +127,27 @@ async function manual(binary) {
           "TIME",
         );
         assert.equal(failed.value.task.runCount, 1);
+        await save("busy-lock");
+        const live = await connect(client);
+        try {
+          db.exec("BEGIN IMMEDIATE");
+          const calls = [
+            live.call("scheduledTasks.runNow", { id: "busy-lock" }),
+            live.call("scheduledTasks.runNow", { id: "busy-lock" }),
+          ];
+          let rejected;
+          try {
+            rejected = await Promise.race(calls);
+          } finally {
+            db.exec("ROLLBACK");
+          }
+          const both = await Promise.all(calls);
+          assert.equal(rejected._tag, "Failure", JSON.stringify(both));
+          assert.equal(both.filter((x) => x._tag === "Success").length, 1);
+          results.concurrent = rejected;
+        } finally {
+          live.close();
+        }
         await save("hook", { schedule: { type: "webhook" } });
         results.hook = await run("hook");
         const {
