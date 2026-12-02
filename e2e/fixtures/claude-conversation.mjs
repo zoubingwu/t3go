@@ -288,6 +288,10 @@ for await (const line of createInterface({ input: process.stdin })) {
       typeof content === "string"
         ? content
         : content.map((v) => v.text).join("");
+    if (prompt.includes("Recall the queued label")) {
+      replyFromTranscript((prompt.includes("marker-queued") ? "marker-queued" : "missing context") + " received", frame.uuid ?? randomUUID());
+      continue;
+    }
     if (prompt.includes("Repeat the previous label")) {
       const label = prompt.match(/marker-[a-z]+/)?.[0] ?? "missing context";
       replyFromTranscript(label + " remembered", frame.uuid ?? randomUUID());

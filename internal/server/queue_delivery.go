@@ -2,6 +2,7 @@ package server
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"hash/maphash"
 	"maps"
@@ -81,7 +82,7 @@ func (s *Server) deliverQueuedTurn(id string, start queueStart) error {
 	if err != nil {
 		return err
 	}
-	if ended && pendingWorkspace(thread, latest) || providerFailed || !projectProviderEnabled(settings, rawString(thread, "projectId"), instance) {
+	holdQueue := func() error {
 		for _, r := range queued {
 			r["queueHeld"] = true
 			change := threadChange{"run.updated", ts, r, changeMeta(r["id"], nil, r["providerInstanceId"], nil), nil}
@@ -94,6 +95,9 @@ func (s *Server) deliverQueuedTurn(id string, start queueStart) error {
 			s.notify("shell")
 		}
 		return err
+	}
+	if ended && pendingWorkspace(thread, latest) || providerFailed || !projectProviderEnabled(settings, rawString(thread, "projectId"), instance) {
+		return holdQueue()
 	}
 	if driver := configuredProvider(settings, instance).driver; !supportsConversation(driver) {
 		return nil
@@ -112,7 +116,10 @@ func (s *Server) deliverQueuedTurn(id string, start queueStart) error {
 	if !complete {
 		return s.failIncompleteQueue(tx, id, next, execution, provider, ts)
 	}
-	if err := s.prepareQueueDelivery(tx, thread, next, msg, model, execution, provider, ts); err != nil {
+	if err := s.prepareQueueDelivery(tx, thread, next, msg, model, execution, provider, settings, ts); err != nil {
+		if errors.Is(err, errHoldProviderSwitch) {
+			return holdQueue()
+		}
 		return err
 	}
 	if err = tx.Commit(); err != nil {
@@ -141,32 +148,23 @@ func storeSystemThreadChange(tx *sql.Tx, thread string, v threadChange) error {
 	return v.project(tx, sidebarCommand{thread: thread})
 }
 
-func (s *Server) prepareQueueDelivery(tx *sql.Tx, thread, run, msg, model object, execution *preparedRun, provider object, ts string) error {
+func (s *Server) prepareQueueDelivery(tx *sql.Tx, thread, run, msg, model object, execution *preparedRun, provider, settings object, ts string) error {
 	id, rid := rawString(thread, "id"), rawString(run, "id")
-	pID := run["providerThreadId"]
-	if msg["followsThreadSelection"] == true && run["freshContext"] != true && thread["activeProviderThreadId"] != nil {
-		pID = thread["activeProviderThreadId"]
-	}
-	var err error
-	if pID != provider["id"] {
-		rows, err := storedObjects(tx, "OrchestrationV2ProviderThreadJson", "SELECT payload_json FROM orchestration_v2_projection_provider_threads WHERE thread_id=? AND provider_thread_id=?", id, pID)
-		if err != nil {
-			return err
-		}
-		if len(rows) == 0 {
-			return fmt.Errorf("queued run %s has no active Codex conversation", rid)
-		}
-		provider = rows[0]
-	}
-	if provider["providerInstanceId"] != model["instanceId"] {
-		return fmt.Errorf("queued run %s requires a provider handoff", rid)
-	}
-	if !supportsConversation(rawString(provider, "driver")) {
-		return fmt.Errorf("queued run %s requires driver %s", rid, provider["driver"])
-	}
-	if err = advanceQueuedOrdinal(tx, id, run); err != nil {
+	target := rawString(model, "instanceId")
+	driver := configuredProvider(settings, target).driver
+	plan := turn{s: s, thread: thread, run: maps.Clone(run), selection: model, driver: driver, messageOrigin: messageOrigin(msg)}
+	plan.run["providerInstanceId"] = target
+	provider, handoff, detach, err := plan.queuedTurnProvider(tx, provider, settings, msg, ts)
+	if err != nil {
 		return err
 	}
+	if provider["driver"] != driver {
+		return fmt.Errorf("queued run %s requires driver %s", rid, driver)
+	}
+	if err := advanceQueuedOrdinal(tx, id, run); err != nil {
+		return err
+	}
+	pID := provider["id"]
 	cwd, err := turnWorkspace(tx, thread)
 	if err != nil {
 		return err
@@ -174,9 +172,18 @@ func (s *Server) prepareQueueDelivery(tx *sql.Tx, thread, run, msg, model object
 	meta := changeMeta(rid, run["rootNodeId"], model["instanceId"], nil)
 	var changes []threadChange
 	if !reflect.DeepEqual(thread["modelSelection"], model) {
+		kind := "thread.model-selection-updated"
+		if thread["providerInstanceId"] != target {
+			kind = "thread.provider-switched"
+		}
 		thread["modelSelection"], thread["providerInstanceId"], thread["updatedAt"] = model, model["instanceId"], ts
-		changes = append(changes, threadChange{"thread.model-selection-updated", ts, thread, changeMeta(nil, nil, model["instanceId"], nil), thread})
+		changes = append(changes, threadChange{kind, ts, thread, changeMeta(nil, nil, model["instanceId"], nil), thread})
 	}
+	if handoff != nil {
+		changes = append(changes, threadChange{"context-transfer.created", ts, handoff.transfer, meta, nil}, threadChange{"context-handoff.updated", ts, handoff.record, meta, nil}, threadChange{"turn-item.updated", ts, handoff.item, meta, nil})
+		run["contextHandoffId"] = handoff.record["id"]
+	}
+	changes = append(changes, detach...)
 	scopeID := "checkpoint-scope:thread:" + launchIDPart(id) + ":name:root"
 	var reusable bool
 	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_checkpoint_scopes scope JOIN orchestration_v2_projection_nodes n ON n.node_id=? WHERE scope.scope_id=json_extract(n.payload_json,'$.checkpointScopeId') AND json_extract(scope.payload_json,'$.cwd')=?)`, run["rootNodeId"], cwd).Scan(&reusable); err != nil {

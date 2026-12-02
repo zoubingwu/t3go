@@ -68,6 +68,9 @@ func (t *turn) startExecution(tx *sql.Tx, cmd string, workspace bool, settings o
 	pt := rawString(provider, "id")
 	t.native = rawString(asObject(provider["nativeThreadRef"]), "nativeId")
 	if !workspace || t.thread["activeProviderThreadId"] != pt {
+		if provider["firstRunOrdinal"] == nil {
+			provider["firstRunOrdinal"] = r["ordinal"]
+		}
 		provider["lastRunOrdinal"], provider["updatedAt"] = r["ordinal"], ts
 		if provider["providerSessionId"] == nil {
 			provider["providerSessionId"] = newProviderSessionID(t.driver, rawString(r, "providerInstanceId"), id)

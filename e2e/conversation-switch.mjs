@@ -66,7 +66,7 @@ async function exercise(firstBinary, secondBinary) {
               commandId: randomUUID(),
               ...cmd,
             });
-          async function send(text) {
+          async function dispatch(text, extra = {}) {
             const messageId = randomUUID();
             await command({
               type: "message.dispatch",
@@ -76,7 +76,12 @@ async function exercise(firstBinary, secondBinary) {
               createdBy: "user",
               creationSource: "web",
               dispatchMode: { type: "start_immediately" },
+              ...extra,
             });
+            return messageId;
+          }
+          const send = async (text) => finished(await dispatch(text));
+          async function finished(messageId) {
             for (let i = 0; i < 200; i++) {
               const p = await call("orchestration.getThreadProjection", {
                 threadId,
@@ -163,6 +168,31 @@ async function exercise(firstBinary, secondBinary) {
               assert.equal(injected.length, 1);
               assert.ok(
                 JSON.stringify(injected[0]).includes(label + " remembered"),
+              );
+              await rm(env.T3GO_FIXTURE_GATE);
+              await dispatch("marker-queued");
+              const queued = await dispatch("Recall the queued label", {
+                modelSelection: claude,
+                dispatchMode: { type: "queue_after_active" },
+              });
+              const waiting = await call("orchestration.getThreadProjection", {
+                threadId,
+              });
+              assert.equal(
+                waiting.runs.find((r) => r.userMessageId === queued).status,
+                "queued",
+              );
+              await writeFile(env.T3GO_FIXTURE_GATE, "");
+              const done = await finished(queued);
+              const lastRun = done.runs.find((r) => r.userMessageId === queued);
+              const delta = done.contextHandoffs.find(
+                (v) => v.id === lastRun.contextHandoffId,
+              );
+              assert.deepEqual(delta.coveredRunOrdinals, { from: 3, to: 4 });
+              assert.equal(delta.strategy, "delta_since_target_last_seen");
+              assert.equal(done.thread.providerInstanceId, "claudeAgent");
+              assert.ok(
+                done.messages.at(-1).text.endsWith("marker-queued received"),
               );
             }
           } finally {

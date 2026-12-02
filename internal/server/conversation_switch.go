@@ -6,14 +6,14 @@ import (
 	"slices"
 )
 
-func (t *turn) pendingProviderThread(ts string) object {
+func (t *turn) pendingProviderThread(native, ts string) object {
 	r, thread := t.run, rawString(t.thread, "id")
 	return object{
-		"id":     "provider-thread:provider:" + t.driver + ":native-thread:" + launchIDPart("pending:"+rawString(r, "id")),
+		"id":     "provider-thread:provider:" + t.driver + ":native-thread:" + launchIDPart(native),
 		"driver": t.driver, "providerInstanceId": r["providerInstanceId"],
 		"providerSessionId": newProviderSessionID(t.driver, rawString(r, "providerInstanceId"), thread),
 		"appThreadId":       thread, "ownerNodeId": nil, "nativeThreadRef": nil, "nativeConversationHeadRef": nil,
-		"status": "not_loaded", "firstRunOrdinal": r["ordinal"], "lastRunOrdinal": r["ordinal"],
+		"status": "not_loaded", "firstRunOrdinal": nil, "lastRunOrdinal": nil,
 		"handoffIds": []any{}, "forkedFrom": nil, "createdAt": ts, "updatedAt": ts,
 	}
 }
@@ -21,7 +21,7 @@ func (t *turn) pendingProviderThread(ts string) object {
 func (t *turn) selectTurnProvider(tx *sql.Tx, settings object, ts string) (object, *providerHandoff, error) {
 	active := rawString(t.thread, "activeProviderThreadId")
 	if active == "" {
-		return t.pendingProviderThread(ts), nil, nil
+		return t.pendingProviderThread("pending:"+rawString(t.run, "id"), ts), nil, nil
 	}
 	thread := rawString(t.thread, "id")
 	rows, err := objects(tx, "SELECT payload_json FROM orchestration_v2_projection_provider_threads WHERE thread_id=? AND provider_thread_id=?", thread, active)
@@ -48,18 +48,23 @@ func (t *turn) selectTurnProvider(tx *sql.Tx, settings object, ts string) (objec
 	if err != nil {
 		return nil, nil, err
 	}
-	targets, err := objects(tx, `SELECT payload_json FROM orchestration_v2_projection_provider_threads WHERE thread_id=? AND provider_instance_id=? AND owner_node_id IS NULL AND (?=0 OR first_run_ordinal>=?) ORDER BY last_run_ordinal DESC,updated_at DESC LIMIT 1`, thread, targetID, boundary, boundary)
+	provider, err := t.latestProviderOrPending(tx, boundary, "pending:"+rawString(t.run, "id"), ts)
 	if err != nil {
 		return nil, nil, err
 	}
-	var provider object
-	if len(targets) > 0 {
-		provider = targets[0]
-	} else {
-		provider = t.pendingProviderThread(ts)
-	}
 	h, err := t.switchHistory(tx, provider, boundary, ts)
 	return provider, h, err
+}
+
+func (t *turn) latestProviderOrPending(tx *sql.Tx, boundary int, native, ts string) (object, error) {
+	targets, err := objects(tx, `SELECT payload_json FROM orchestration_v2_projection_provider_threads WHERE thread_id=? AND provider_instance_id=? AND owner_node_id IS NULL AND (first_run_ordinal IS NULL OR first_run_ordinal>=?) ORDER BY last_run_ordinal DESC,updated_at DESC,provider_thread_id LIMIT 1`, t.thread["id"], t.selection["instanceId"], boundary)
+	if err != nil {
+		return nil, err
+	}
+	if len(targets) > 0 {
+		return targets[0], nil
+	}
+	return t.pendingProviderThread(native, ts), nil
 }
 
 func (t *turn) switchHistory(tx *sql.Tx, provider object, boundary int, ts string) (*providerHandoff, error) {
@@ -69,6 +74,9 @@ func (t *turn) switchHistory(tx *sql.Tx, provider object, boundary int, ts strin
  ORDER BY r.ordinal`, thread, boundary)
 	if err != nil || len(runs) == 0 {
 		return nil, err
+	}
+	if runs[len(runs)-1]["providerInstanceId"] == t.selection["instanceId"] {
+		return nil, nil
 	}
 	var base object
 	if provider["nativeThreadRef"] != nil {
@@ -122,4 +130,82 @@ func (t *turn) switchHistory(tx *sql.Tx, provider object, boundary int, ts strin
 		h.transfer["basePoint"], err = transferSourcePoint(tx, base, nil)
 	}
 	return h, err
+}
+
+var errHoldProviderSwitch = errors.New("background work is still using the native session")
+
+// Resolve the reserved provider when a queued message actually starts. Only then
+// is the preceding run's final answer available for delivery to the new model.
+func (t *turn) queuedTurnProvider(tx *sql.Tx, reserved, settings, msg object, ts string) (object, *providerHandoff, []threadChange, error) {
+	target := rawString(t.selection, "instanceId")
+	native := "pending:" + rawString(t.run, "id")
+	if t.run["freshContext"] == true {
+		if reserved["providerInstanceId"] != target || reserved["firstRunOrdinal"] != nil || reserved["nativeThreadRef"] != nil {
+			reserved = t.pendingProviderThread(native+":fresh", ts)
+		}
+		return reserved, nil, nil, nil
+	}
+	activeID := rawString(t.thread, "activeProviderThreadId")
+	var active object
+	if activeID != "" {
+		rows, err := objects(tx, "SELECT payload_json FROM orchestration_v2_projection_provider_threads WHERE thread_id=? AND provider_thread_id=?", t.thread["id"], activeID)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		if len(rows) > 0 {
+			active = rows[0]
+		}
+	}
+	boundary, err := handoffBoundary(tx, rawString(t.thread, "id"))
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	predates := func(p object) bool {
+		return p["firstRunOrdinal"] != nil && int(queueNumber(p, "firstRunOrdinal")) < boundary
+	}
+	if followsThreadModel(msg) || reserved["providerInstanceId"] != target || predates(reserved) {
+		if active["providerInstanceId"] == target && !predates(active) {
+			reserved = active
+		} else {
+			if reserved["providerInstanceId"] != target {
+				native += ":" + target
+			}
+			reserved, err = t.latestProviderOrPending(tx, boundary, native, ts)
+			if err != nil {
+				return nil, nil, nil, err
+			}
+		}
+	}
+	var detach []threadChange
+	if active != nil && active["providerInstanceId"] != target {
+		sessions, err := storedObjects(tx, "OrchestrationV2ProviderSessionJson", boundSessionsSQL, t.thread["id"])
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		from, to := configuredProvider(settings, rawString(active, "providerInstanceId")), configuredProvider(settings, target)
+		resume := from.driver == to.driver && from.key == to.key && active["nativeThreadRef"] != nil
+		for _, session := range sessions {
+			if !liveSession(session) || session["providerInstanceId"] == target {
+				continue
+			}
+			change := detachSession(session, "Provider or model selection changed.", ts)
+			if t.s.detachingBackgroundWork(rawString(t.thread, "id"), []threadChange{change}) {
+				if resume {
+					return nil, nil, nil, errHoldProviderSwitch
+				}
+				continue
+			}
+			detach = append(detach, change)
+		}
+		if resume {
+			for _, key := range []string{"status", "nativeThreadRef", "nativeConversationHeadRef", "nativeMetadata"} {
+				if value, ok := active[key]; ok {
+					reserved[key] = value
+				}
+			}
+			return reserved, nil, detach, nil
+		}
+	}
+	h, err := t.switchHistory(tx, reserved, boundary, ts)
+	return reserved, h, detach, err
 }
