@@ -265,8 +265,7 @@ func (s *Server) workflowStore(ctx context.Context, action string, loaded bool, 
 		var value string
 		value, err = legacyJSONStringify(raw)
 		if err == nil {
-			_, err = tx.ExecContext(ctx, `INSERT INTO workflow_store(key,value_json,updated_at) VALUES(?,?,?)
-		ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at`, key, value, now())
+			_, err = tx.ExecContext(ctx, setWorkflowEntry, key, value, now())
 		}
 	case "store_delete":
 		_, err = tx.ExecContext(ctx, "DELETE FROM workflow_store WHERE key=?", key)
@@ -274,23 +273,15 @@ func (s *Server) workflowStore(ctx context.Context, action string, loaded bool, 
 	if err != nil {
 		return nil, err
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT key,value_json FROM workflow_store WHERE key>=? AND key<? ORDER BY key", key, key+"\U0010ffff")
+	rows, err := workflowEntries(ctx, tx, key)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	entries := []json.RawMessage{}
-	for rows.Next() {
-		var k string
-		var value string
-		if err := rows.Scan(&k, &value); err != nil {
-			return nil, err
-		}
-		entries = append(entries, json.RawMessage(orderedIdentityJSON(object{"key": k, "value": json.RawMessage(value)}, "key", "value")))
+	entries := make([]json.RawMessage, 0, len(rows))
+	for _, r := range rows {
+		entries = append(entries, json.RawMessage(orderedIdentityJSON(object{"key": r.Key, "value": json.RawMessage(r.ValueJSON)}, "key", "value")))
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
+
 	return object{"entries": entries}, tx.Commit()
 }
 

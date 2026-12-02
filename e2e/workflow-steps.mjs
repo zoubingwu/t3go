@@ -25,6 +25,23 @@ T3.workflow("steps",{
   yield* T3.title("First");
   yield* T3.tags(["pr","go","pr"]);
   yield* T3.title("Work "+mode);
+  if(mode==="store") {
+    const counter=T3.store.entry("prefix_%count",Schema.Number);
+    const discarded=T3.store.entry("prefix_%discarded",Schema.String);
+    const inc=counter.update(current=>Option.getOrElse(current,()=>0)+1);
+    const count=yield* T3.step("counter",{returns:Schema.Number},Effect.gen(function*(){
+      yield* Effect.all([inc,inc,inc,inc],{concurrency:"unbounded"});
+      yield* T3.store.transaction(Effect.gen(function*(){
+        yield* discarded.set("before");
+        yield* Effect.ignore(T3.store.transaction(Effect.andThen(discarded.set("inside"),Effect.fail("rollback"))));
+        if(Option.getOrThrow(yield* discarded.get)!=="before") throw new Error("nested rollback lost");
+        yield* discarded.delete;
+      }));
+      yield* Effect.ignore(T3.store.transaction(Effect.andThen(counter.set(99),Effect.fail("rollback"))));
+      return Option.getOrThrow(yield* counter.get);
+    }));
+    return {count,entries:yield* T3.step("list",{returns:Schema.Json},T3.store.entries("prefix_%",Schema.Number))};
+  }
   if(mode==="dup"){
     yield* done("twice","ok");
     return yield* done("twice","again");
@@ -118,6 +135,7 @@ async function exercise(binary, dir, isReference, resumer = binary) {
       retry: "completed",
       try: "completed",
       parallel: "completed",
+      store: "completed",
       invalid: "paused",
       dup: "paused",
       stop: "stopped",
@@ -133,6 +151,11 @@ async function exercise(binary, dir, isReference, resumer = binary) {
       });
       id = started.run.runId;
       await inspect(mode, id, status);
+      if (mode === "store") {
+        const { entries } = await call({ action: "store", key: "prefix_%" });
+        assert.deepEqual(entries, [{ key: "prefix_%count", value: 4 }]);
+        record("store read from MCP", entries);
+      }
     }
     assert.equal(await readFile(join(dir, "workflows/writes"), "utf8"), "write\n");
     process.kill(auth.pid, "SIGKILL");

@@ -1,6 +1,8 @@
 // The pinned SDK runs the author's Effects. Go commits the activity results and step projections.
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import { KeyValues } from "t3-step-services";
 import * as Schema from "effect/Schema";
 import { Workflow, WorkflowEngine } from "effect/workflow";
 import { claim, END_RETRY, END_STEP, engineWorkflow, RunContext, stepAs } from "t3-workflow-error";
@@ -13,6 +15,34 @@ export function cleanup(definition, input, runId, end) {
     { returns: Schema.Void, retry: END_RETRY },
     definition.onEnd(input, { id: runId, outcome: end.status, reason: end.reason }),
   );
+}
+
+const transactionId = Context.Reference("t3go/workflow-store/transaction", {
+  defaultValue: () => 0,
+});
+
+export function stepContext(invoke) {
+  const query = (method, name, value) =>
+    Effect.flatMap(transactionId, (transaction) =>
+      Effect.promise(() => invoke({ method: "store." + method, transaction, name, value })),
+    );
+  return Context.make(KeyValues, {
+    get: (key) => Effect.map(query("get", key), (value) => value ?? undefined),
+    set: (key, value) => query("set", key, value),
+    delete: (key) => query("delete", key),
+    list: (prefix) => query("list", prefix),
+    transaction: (effect) =>
+      Effect.acquireUseRelease(
+        query("begin"),
+        (id) => Effect.provideService(effect, transactionId, id),
+        (id, exit) =>
+          Effect.provideService(
+            query(Exit.isSuccess(exit) ? "commit" : "rollback"),
+            transactionId,
+            id,
+          ),
+      ),
+  });
 }
 
 export function executionContext(definition, runId, invoke) {
@@ -34,7 +64,7 @@ export function executionContext(definition, runId, invoke) {
     workflow: definition.name,
     store,
     names: new Set(),
-    forStep: () => Context.empty(),
+    forStep: () => stepContext(invoke),
     inFlight: { track: (_, effect) => effect },
     placesFreed: Effect.void,
   };

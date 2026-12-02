@@ -31,10 +31,11 @@ type moduleCall struct {
 
 // Operation is a scripting API request within one execution.
 type Operation struct {
-	Method  string          `json:"method"`
-	Name    string          `json:"name"`
-	Attempt int             `json:"attempt"`
-	Value   json.RawMessage `json:"value"`
+	Transaction uint64          `json:"transaction"`
+	Method      string          `json:"method"`
+	Name        string          `json:"name"`
+	Attempt     int             `json:"attempt"`
+	Value       json.RawMessage `json:"value"`
 }
 
 type Handler func(context.Context, Operation) (any, error)
@@ -171,27 +172,39 @@ func (m *Module) Call(ctx context.Context, request any, result any, handle Handl
 	if err := m.send(map[string]any{"id": id, "request": request}); err != nil {
 		return err
 	}
+	ops, cancel := context.WithCancel(ctx)
+	var pending sync.WaitGroup
+	fault := make(chan error, 1)
+	defer pending.Wait()
+	defer cancel()
 	for {
 		select {
 		case r := <-ch:
 			if r.Callback != 0 {
-				reply := map[string]any{"callback": r.Callback}
-				if handle == nil {
-					reply["error"] = "Unexpected operation outside a workflow run."
-				} else if value, err := handle(ctx, r.Operation); err != nil {
-					reply["error"] = err.Error()
-				} else {
-					reply["result"] = value
-				}
-				if err := m.send(reply); err != nil {
-					return err
-				}
+				pending.Go(func() {
+					reply := map[string]any{"callback": r.Callback}
+					if handle == nil {
+						reply["error"] = "Unexpected operation outside a workflow run."
+					} else if value, err := handle(ops, r.Operation); err != nil {
+						reply["error"] = err.Error()
+					} else {
+						reply["result"] = value
+					}
+					if err := m.send(reply); err != nil {
+						select {
+						case fault <- err:
+						default:
+						}
+					}
+				})
 				continue
 			}
 			if r.Error != nil {
 				return errors.New(*r.Error)
 			}
 			return json.Unmarshal(r.Result, result)
+		case err := <-fault:
+			return err
 		case <-m.done:
 			return errors.New("The workflow module exited during execution.")
 		case <-ctx.Done():

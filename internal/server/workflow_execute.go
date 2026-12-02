@@ -119,9 +119,7 @@ func (s *Server) executeWorkflow(ctx context.Context, run workflowExecution, d w
 		Reason *string         `json:"reason"`
 		Value  json.RawMessage `json:"value"`
 	}
-	err := d.Module.Call(ctx, object{"op": "execute", "tag": d.Tag, "runId": run.id, "input": json.RawMessage(run.input)}, &result, func(ctx context.Context, op workflows.Operation) (any, error) {
-		return s.workflowOperation(ctx, run.id, run.tag, op)
-	})
+	err := d.Module.Call(ctx, object{"op": "execute", "tag": d.Tag, "runId": run.id, "input": json.RawMessage(run.input)}, &result, s.workflowHandler(run.id, run.tag))
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
