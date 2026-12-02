@@ -133,6 +133,7 @@ var rpcPayloadShapes = map[string]string{
 	"server.getProviderRuntimeModeLimits": "ProviderRuntimeModeLimitsInput",
 	"server.listTextGeneratorModels":      "ListTextGeneratorModelsInput",
 	"server.refreshProviders":             "ProviderRefreshInput",
+	"server.checkSecretSource":            "CheckSecretSourceInput",
 	"orchestration.getTurnDiff":           "OrchestrationGetTurnDiffInput",
 	"orchestration.getFullThreadDiff":     "OrchestrationGetFullThreadDiffInput",
 	"issues.linkedThreads":                "ThreadIssueKey",
@@ -424,6 +425,10 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 						c.fail(f.ID, object{"_tag": "Die", "defect": err.Error()})
 						continue
 					}
+					if err := decodeSecretProviderPatch(asObject(f.Payload["patch"])); err != nil {
+						c.fail(f.ID, object{"_tag": "Die", "defect": err.Error()})
+						continue
+					}
 					if err := decodeGeneratorPatch(asObject(f.Payload["patch"])); err != nil {
 						c.fail(f.ID, object{"_tag": "Die", "defect": err.Error()})
 						continue
@@ -583,7 +588,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					topic = "pull-refreshes"
 				case "pullRequests.subscribeLinkedThreadRefreshes":
 					topic = "linked-thread-refreshes"
-				case "worktreeSetup.cancel", "server.refreshProviders", "server.listTextGeneratorModels":
+				case "worktreeSetup.cancel", "server.refreshProviders", "server.listTextGeneratorModels", "server.checkSecretSource":
 					topic = "unary"
 				case "subscribeWorktreeSetup":
 					topic = "worktree-setup"
@@ -747,7 +752,7 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		}
 	case "scheduledTasks.runNow", "scheduledTasks.upsert", "scheduledTasks.setEnabled", "scheduledTasks.delete", "scheduledTasks.rotateWebhookToken", "scheduledTasks.listWebhookDeliveries", "scheduledTasks.getWebhookDelivery", "workflows.answer", "workflows.resume", "workflows.cancel", "worktreeSetup.cancel", "assets.persistChatAttachments", "attachments.createUploadUrl", "attachments.delete", "projects.ensureScratch", "projects.createNew", "projects.createFromThread", "projects.mutate", "orchestration.dispatchCommand", "orchestration.launchThread":
 		scope = "orchestration:operate"
-	case "sourceControl.signInStart", "sourceControl.signInWait", "sourceControl.signInCancel", "server.upsertKeybinding", "server.removeKeybinding":
+	case "server.checkSecretSource", "sourceControl.signInStart", "sourceControl.signInWait", "sourceControl.signInCancel", "server.upsertKeybinding", "server.removeKeybinding":
 		scope = "settings:write"
 	case "server.updateSettings":
 		scopes := settingsWriteScopes(asObject(f.Payload["patch"]), f.Payload["providerInstanceMutation"] != nil)
@@ -869,6 +874,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		v = object{"serverTime": now()}
 	case "server.listTextGeneratorModels":
 		v, e = c.listTextGeneratorModels(ctx, f.Payload)
+	case "server.checkSecretSource":
+		v = c.checkSecretSource(ctx, asObject(f.Payload["source"]))
 	case "server.refreshProviders":
 		v, e = c.refreshProviders(ctx, f.Payload)
 	case "server.getProviderRuntimeModeLimits":

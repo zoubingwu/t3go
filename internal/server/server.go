@@ -33,16 +33,16 @@ type Config struct {
 	AutoPort, Browser, Bootstrap, PrivateNetworkOnly, ExplicitBase, Headless bool
 }
 type Server struct {
-	hooks             scheduledHooks
-	activeSchedules   sync.Map // Task IDs reserved for dispatch.
-	workflows         workflowCatalog
-	commandTails      commandTails
-	guestImages       guestReplyImages
-	guestKey          cachedSigningSecret
-	connector         atomic.Pointer[liveConnector]
-	relayProbes       pullReadMemoryCache[relayProbeKey, relayVersion]
-	discoveryEnv      discoveryEnv
-	githubAppClientID string
+	hooks           scheduledHooks
+	activeSchedules sync.Map // Task IDs reserved for dispatch.
+	workflows       workflowCatalog
+	commandTails    commandTails
+	guestImages     guestReplyImages
+	guestKey        cachedSigningSecret
+	connector       atomic.Pointer[liveConnector]
+	relayProbes     pullReadMemoryCache[relayProbeKey, relayVersion]
+	discoveryEnv    discoveryEnv
+	featureFlags
 	appLogin          githubAppLogin
 	mcpThreads        mcpThreadRegistry
 	mcpEndpoint       string
@@ -79,6 +79,7 @@ type Server struct {
 	runs              map[string]*turn
 	jobs              sync.WaitGroup
 	closing           bool
+	secrets           secretResolver
 	textModels        sync.Map
 	manifest          modelManifestCache
 	providers         providerRegistry
@@ -164,7 +165,7 @@ func (s *Server) descriptor() object {
 	if kind := environmentMachine(); kind != "" {
 		platform["machine"] = kind
 	}
-	return object{"environmentId": s.id, "label": s.label, "platform": platform, "serverVersion": s.UpstreamVersion, "databaseMigration": s.migrationHead, "orchestrationProtocolVersion": 2, "capabilities": object{"repositoryIdentity": true, "connectionProbe": true, "environmentThemes": true, "databaseStorage": true, "threadVisitedTracking": true, "threadSettlement": true, "threadPinning": true, "threadPinReorder": true, "threadActiveReorder": true, "threadSnooze": true, "threadAutoSettleOptOut": true, "linkedThreadRefreshes": true, "mcpModeLimitHeader": true, "linkFence": true, "peerLinkPairingCodes": true, "linkClientPairing": true, "linkPairingForLink": true, "linkThreadStream": true, "shellThreadFamilies": true, "shellOlderSettled": true}}
+	return object{"environmentId": s.id, "label": s.label, "platform": platform, "serverVersion": s.UpstreamVersion, "databaseMigration": s.migrationHead, "orchestrationProtocolVersion": 2, "capabilities": object{"repositoryIdentity": true, "connectionProbe": true, "secretSourceCheck": true, "environmentThemes": true, "databaseStorage": true, "threadVisitedTracking": true, "threadSettlement": true, "threadPinning": true, "threadPinReorder": true, "threadActiveReorder": true, "threadSnooze": true, "threadAutoSettleOptOut": true, "linkedThreadRefreshes": true, "mcpModeLimitHeader": true, "linkFence": true, "peerLinkPairingCodes": true, "linkClientPairing": true, "linkPairingForLink": true, "linkThreadStream": true, "shellThreadFamilies": true, "shellOlderSettled": true}}
 }
 func (s *Server) routes() (http.Handler, error) {
 	static, e := web.New()
@@ -364,7 +365,7 @@ func Serve(ctx context.Context, c Config) error {
 	if e != nil {
 		return e
 	}
-	s := &Server{providers: providerRegistry{refresh: make(chan struct{}, 1), changed: make(chan struct{}, 1)}, githubAppClientID: githubClientFlag(), clones: projectClones{actions: make(chan struct{}, 1)}, settlement: settlementWorker{full: make(chan struct{}, 1), targeted: make(chan struct{}, 1), pending: map[string]bool{}, running: map[string]bool{}}, effectWake: make(chan struct{}, 1), captureSlots: make(chan struct{}, 4), terminals: newTerminalManager(dir, c.Version), browseStats: make(chan struct{}, 2), exportSlots: make(chan struct{}, 2), ctx: ctx, runs: map[string]*turn{}, approvals: map[string]*approval{}, Config: c, store: db, dir: dir, started: now(), label: hostLabel(c.Cwd), subs: make(map[*streamSubscription]struct{})}
+	s := &Server{secrets: secretResolver{access: make(chan struct{}, 1)}, providers: providerRegistry{refresh: make(chan struct{}, 1), changed: make(chan struct{}, 1)}, featureFlags: readFeatureFlags(), clones: projectClones{actions: make(chan struct{}, 1)}, settlement: settlementWorker{full: make(chan struct{}, 1), targeted: make(chan struct{}, 1), pending: map[string]bool{}, running: map[string]bool{}}, effectWake: make(chan struct{}, 1), captureSlots: make(chan struct{}, 4), terminals: newTerminalManager(dir, c.Version), browseStats: make(chan struct{}, 2), exportSlots: make(chan struct{}, 2), ctx: ctx, runs: map[string]*turn{}, approvals: map[string]*approval{}, Config: c, store: db, dir: dir, started: now(), label: hostLabel(c.Cwd), subs: make(map[*streamSubscription]struct{})}
 	s.manifest.load(dir)
 	s.taskWake = make(chan struct{}, 1)
 	s.linkedRefreshes.wake = make(chan struct{}, 1)

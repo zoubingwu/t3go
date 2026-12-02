@@ -44,6 +44,7 @@ func (s *Server) settings() (object, error) {
 		return nil, err
 	}
 	result["providerInstances"] = instances
+	result["secretProviders"] = visibleSecretProviders(asObject(raw["secretProviders"]))
 	if !s.generatorsRestricted() {
 		generators, err := s.visibleGenerators(asObject(raw["textGenerators"]))
 		if err != nil {
@@ -98,10 +99,11 @@ func (s *Server) changeSettings(change func(object) error) (object, error) {
 	before := githubHostSettings(raw)
 	beforeInstances := asObject(raw["providerInstances"])
 	beforeGenerators := asObject(raw["textGenerators"])
+	beforeSecretProviders := asObject(raw["secretProviders"])
 	if e = change(raw); e != nil {
 		return nil, e
 	}
-	if e = s.persistSettings(raw, before, beforeInstances, beforeGenerators); e != nil {
+	if e = s.persistSettings(raw, before, beforeInstances, beforeGenerators, beforeSecretProviders); e != nil {
 		return nil, e
 	}
 	settings, e := s.settings()
@@ -133,6 +135,12 @@ func (s *Server) updateSettings(patch, mutation object) (object, error) {
 			}
 			expected, known := spec[k]
 			if !known || slices.Contains([]string{"projectSettingsFolded", "defaultTheme", "defaultAppearance", "defaultThemeSetAt", "defaultAppearanceSetAt"}, k) {
+				continue
+			}
+			if k == "secretProviders" {
+				if err := s.patchSecretProviders(raw, asObject(v)); err != nil {
+					return err
+				}
 				continue
 			}
 			if k == "textGenerators" {
@@ -272,6 +280,9 @@ func (s *Server) config() (object, error) {
 		}
 		cfg["managedPolicy"] = summary
 	}
+	cfg["featureFlags"] = object{"secretProviders": s.secretProviders, "tanstackSource": false}
+	cfg["secretProviderSettings"] = true
+	cfg["secretReferences"] = true
 	cfg["shellThreadFamilies"] = true
 	cfg["shellOlderSettled"] = true
 	cfg["threadLinkMetadata"] = true

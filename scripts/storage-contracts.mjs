@@ -658,6 +658,9 @@ for (const key of generatorShapes) roots[key] = describe(generator[key].ast);
 roots.TextGeneratorConfig = describe(contracts.TextGeneratorConfig.ast);
 roots.ListTextGeneratorModelsInput = describe(contracts.ListTextGeneratorModelsInput.ast);
 addNullableRpcFields("ListTextGeneratorModelsInput",contracts.ListTextGeneratorModelsInput.ast);
+roots.CheckSecretSourceInput = describe(S.Struct({ source: contracts.SecretReference }).ast);
+roots.SecretProvidersPatch = describe(contracts.ServerSettingsPatch.fields.secretProviders.ast);
+roots.SecretProviderConfig = describe(contracts.SecretProviderConfig.ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

@@ -90,15 +90,13 @@ func (s *Server) listTextGeneratorModels(ctx context.Context, input object) (obj
 			return object{"models": entry.(textModelCacheEntry).models}, nil
 		}
 	}
-	if ref := asObject(cfg["apiKey"]); ref != nil {
-		provider := rawString(ref, "provider")
-		label := rawString(asObject(providers[provider]), "label")
-		if label == "" {
-			label = provider
-		}
-		return nil, textGeneratorError(fmt.Sprintf("Could not read the credential from the secret provider %q. Unlock or fix it in Settings, then try again.", label))
-	}
 	api := textAPI{kind: rawString(cfg, "kind"), endpoint: strings.TrimRight(rawString(cfg, "baseUrl"), "/"), label: rawString(cfg, "label"), key: rawString(cfg, "apiKey")}
+	if ref := asObject(cfg["apiKey"]); ref != nil {
+		api.key = s.secrets.read(ctx, providers, ref, false)
+		if api.key == "" {
+			return nil, textGeneratorError(`Could not read the credential from the secret provider "` + secretLabel(providers, ref) + `". Unlock or fix it in Settings, then try again.`)
+		}
+	}
 	if api.label == "" {
 		api.label = "The model API"
 		if u, err := weburl.Parse(api.endpoint); err == nil {

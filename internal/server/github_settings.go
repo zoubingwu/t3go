@@ -336,7 +336,7 @@ func (s *Server) migrateGithubSettings(raw object, write bool, updating bool) er
 	return nil
 }
 
-func (s *Server) persistSettings(raw, before, beforeInstances, beforeGenerators object) error {
+func (s *Server) persistSettings(raw, before, beforeInstances, beforeGenerators, beforeSecretProviders object) error {
 	s.hostFiles.Lock()
 	defer s.hostFiles.Unlock()
 	fields := githubHostSettings(raw)
@@ -390,6 +390,7 @@ func (s *Server) persistSettings(raw, before, beforeInstances, beforeGenerators 
 		hosts["github"] = canonical
 	}
 	delete(raw, "github")
+	clearRemovedSecretReferences(raw, beforeSecretProviders)
 	return s.commitSettingsFiles(raw, changes)
 }
 

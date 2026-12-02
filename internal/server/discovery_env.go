@@ -17,18 +17,37 @@ type discoveryEnv struct {
 	loading chan struct{}
 }
 
-func githubClientFlag() string {
-	value := ""
+type featureFlags struct {
+	githubAppClientID string
+	secretProviders   bool
+}
+
+func readFeatureFlags() featureFlags {
+	values := map[string]string{}
 	for _, pair := range strings.Split(os.Getenv("T3CODE_FEATURE_FLAGS"), ",") {
 		name, v, hasValue := strings.Cut(pair, "=")
-		if strings.TrimSpace(name) == "github_app_client_id" {
-			value = strings.TrimSpace(v)
-			if !hasValue {
-				value = "true"
+		if !hasValue {
+			v = "true"
+		}
+		values[strings.TrimSpace(name)] = strings.TrimSpace(v)
+	}
+	flags := featureFlags{githubAppClientID: values["github_app_client_id"]}
+	for _, key := range []string{"secret_providers", "tanstack_source"} {
+		v, ok := values[key]
+		if !ok {
+			continue
+		}
+		switch v {
+		case "true", "yes", "on", "1", "y":
+			if key == "secret_providers" {
+				flags.secretProviders = true
 			}
+		case "false", "no", "off", "0", "n":
+		default:
+			return featureFlags{}
 		}
 	}
-	return value
+	return flags
 }
 
 func (s *Server) refreshDiscoveryEnv(ctx context.Context) {
