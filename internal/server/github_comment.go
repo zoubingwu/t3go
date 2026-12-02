@@ -197,7 +197,9 @@ func (r githubDiscussionRequest) apiValue(ctx context.Context, path string, body
 	q := &r.server.github.quota
 	lease, _ := q.providerLease(key, true)
 	var retryAt float64
-	opts.retryAt = &retryAt
+	if opts.retryAt == nil {
+		opts.retryAt = &retryAt
+	}
 	result, f := send(token)
 	withheld := slices.ContainsFunc(arrayField(asObject(result), "errors"), func(v any) bool { kind := str(asObject(v), "type"); return kind == "NOT_FOUND" || kind == "FORBIDDEN" })
 	if app && f != nil && (withheld || f.cause["name"] == "GitHubApiNotFoundError" || *opts.status == 403 && strings.Contains(strings.ToLower(f.detail), "not accessible by integration")) {
@@ -210,7 +212,7 @@ func (r githubDiscussionRequest) apiValue(ctx context.Context, path string, body
 		}
 	}
 	if !opts.internalRead {
-		q.providerResult(key, lease, workflowRateFailure(f), f == nil, retryAt)
+		q.providerResult(key, lease, workflowRateFailure(f), f == nil, *opts.retryAt)
 	}
 	return result, f
 }

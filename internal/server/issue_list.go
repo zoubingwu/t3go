@@ -151,7 +151,7 @@ func (s *Server) listIssues(ctx context.Context, in object) (object, error) {
 			if v := cursors[key]; v != nil {
 				next[key] = v
 			}
-			if f.unusable {
+			if f.reason == "missing-tool" || f.reason == "unauthenticated" {
 				unusable[r.host] = f.detail
 			} else {
 				usable[r.host] = true
@@ -201,7 +201,7 @@ func (s *Server) readIssuePages(ctx context.Context, routes []githubProjectRoute
 			}
 			viewers[r.host] = sync.OnceValue(func() issueViewer {
 				request := githubDiscussionRequest{server: s, route: r}
-				reply, f := request.issueGraph(ctx, "getViewer", "IssueViewer", object{})
+				reply, f := request.issueGraph(ctx, "IssueViewer", object{})
 				if f != nil {
 					return issueViewer{failure: issueRequestFailure("getViewer", f)}
 				}

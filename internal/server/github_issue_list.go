@@ -10,19 +10,29 @@ import (
 var issueRepoPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$`)
 var issueStatusRefused = regexp.MustCompile(`(?i)planningStatus|viewerCanSetStatus|\bstatus\b`)
 
-type issueFailure struct {
-	detail   string
-	unusable bool
+func validIssueRepository(scope string) bool {
+	return issueRepoPattern.MatchString(scope) && !strings.HasSuffix(scope, "/.") && !strings.HasSuffix(scope, "/..")
 }
 
-func (r githubDiscussionRequest) issueGraph(ctx context.Context, op, name string, vars object) (object, *githubFailure) {
-	result, f := r.apiRequest(ctx, "", object{"operationName": name, "query": storageContracts.GraphDocuments[name], "variables": vars}, githubHTTPOptions{quota: githubQuotaOrdinary, typedGraphQL: true})
+type issueFailure struct {
+	detail string
+	reason string
+}
+
+func (r githubDiscussionRequest) issueGraph(ctx context.Context, name string, vars object) (object, *githubFailure) {
+	return r.issueGraphRead(ctx, name, vars, githubHTTPOptions{quota: githubQuotaOrdinary})
+}
+
+func (r githubDiscussionRequest) issueGraphRead(ctx context.Context, name string, vars object, opts githubHTTPOptions) (object, *githubFailure) {
+	opts.typedGraphQL = true
+	result, f := r.apiRequest(ctx, "", object{"operationName": name, "query": storageContracts.GraphDocuments[name], "variables": vars}, opts)
 	if f != nil {
 		return nil, f
 	}
-	v, ok := decodeStoredShape(storageContracts.Roots["GitHub"+name], result["data"], "")
+	shape := storageContracts.Roots["GitHub"+name]
+	v, ok := decodeStoredShape(shape, result["data"], "")
 	if !ok {
-		return nil, githubGraphFailure(op, "DecodeError", "unexpected issue response")
+		return nil, githubGraphFailure(name, "DecodeError", strings.TrimSuffix(settingShapeError(shape, result["data"], "").Error(), "\n  at "))
 	}
 	return asObject(v), nil
 }
@@ -30,13 +40,13 @@ func (r githubDiscussionRequest) issueGraph(ctx context.Context, op, name string
 func issueRequestFailure(op string, f *githubFailure) *issueFailure {
 	switch f.cause["name"] {
 	case "GitHubCliMissingError":
-		return &issueFailure{"GitHub CLI is not installed.", true}
+		return &issueFailure{"GitHub CLI is not installed.", "missing-tool"}
 	case "GitHubNotSignedInError", "GitHubHostDisabledError", "GitHubApiAuthenticationError":
-		return &issueFailure{"GitHub authentication is unavailable. Sign in and retry.", true}
+		return &issueFailure{"GitHub authentication is unavailable. Sign in and retry.", "unauthenticated"}
 	case "GitHubApiRateLimitError", "SourceControlRateLimitPausedError":
-		return &issueFailure{detail: "GitHub API rate limit exceeded."}
+		return &issueFailure{"GitHub API rate limit exceeded.", "rate-limited"}
 	case "GitHubApiNotFoundError":
-		return &issueFailure{detail: "GitHub could not find the requested issue."}
+		return &issueFailure{"GitHub could not find the requested issue.", "not-found"}
 	case "~effect/graphql/GraphQLClientError":
 		return &issueFailure{detail: "GitHub returned an unreadable " + op + " response."}
 	default:
@@ -80,7 +90,7 @@ func githubIssueSearchQuery(repo, viewer string, in object) string {
 
 func (r githubDiscussionRequest) searchIssues(ctx context.Context, in object, viewer string, cursor any) ([]object, any, *issueFailure) {
 	scope := r.route.repository
-	if !issueRepoPattern.MatchString(scope) || strings.HasSuffix(scope, "/.") || strings.HasSuffix(scope, "/..") {
+	if !validIssueRepository(scope) {
 		return nil, nil, &issueFailure{detail: "A repository was named that GitHub cannot address."}
 	}
 	limit := 50
@@ -95,9 +105,9 @@ func (r githubDiscussionRequest) searchIssues(ctx context.Context, in object, vi
 	if r.route.host == "github.com" {
 		name = "IssueSearchWithStatus"
 	}
-	page, f := r.issueGraph(ctx, "listIssues", name, vars)
+	page, f := r.issueGraph(ctx, name, vars)
 	if f != nil && name == "IssueSearchWithStatus" && f.cause["name"] == "GitHubApiResponseError" && issueStatusRefused.MatchString(f.detail) {
-		page, f = r.issueGraph(ctx, "listIssues", "IssueSearch", vars)
+		page, f = r.issueGraph(ctx, "IssueSearch", vars)
 	}
 	if f != nil {
 		return nil, nil, issueRequestFailure("listIssues", f)

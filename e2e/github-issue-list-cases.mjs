@@ -3,11 +3,29 @@ import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { firstFrame } from "./server-fixture.mjs";
 
+import { issueReadCases, issueReadResponse } from "./github-issue-read-cases.mjs";
+
 export function issueFixture() {
   const calls = [];
   function respond(req, res, json) {
     const { operationName: op, variables } = json;
-    if (!["IssueViewer", "IssueSearchWithStatus", "IssueSearch"].includes(op)) return false;
+    if (
+      ![
+        "IssueViewer",
+        "IssueSearchWithStatus",
+        "IssueSearch",
+        "IssueComments",
+        "IssueCandidates",
+      ].includes(op)
+    )
+      return false;
+    res.setHeader("content-type", "application/graphql-response+json");
+    const read = issueReadResponse(op, variables, res);
+    if (read) {
+      calls.push([op, variables]);
+      res.end(JSON.stringify(read));
+      return true;
+    }
     calls.push([op, variables]);
     const q = variables.q ?? "";
     const actor = {
@@ -178,8 +196,18 @@ export async function issueListCases(db, auth, repo, calls) {
   ];
   assert.equal(seen.enterprise[0].value?.entries?.length, 2, JSON.stringify(seen.enterprise));
   assert.equal(calls[0][0], "IssueSearch");
+  await issueReadCases(auth, calls, seen);
   db.exec("UPDATE auth_sessions SET scopes='[]'");
   calls.length = 0;
   seen.deniedScope = [await firstFrame(auth, "issues.list", { state: "all" }), [...calls]];
+  for (const method of ["candidates", "comments"]) {
+    seen["no scope " + method] = await firstFrame(auth, "issues." + method, {
+      projectId: "local",
+      scope: "Org/Repo",
+      tracker: "github",
+      key: "13",
+      cursor: "start",
+    });
+  }
   return seen;
 }

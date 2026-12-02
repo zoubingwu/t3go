@@ -507,7 +507,7 @@ try {
     const reference = await list(official, join(root, "official"));
     const native = await list(go, join(root, "go"));
     for (const key of Object.keys(reference)) assert.deepEqual(native[key], reference[key], key);
-    console.log(Object.keys(reference).length + " GitHub Issue listing comparisons passed");
+    console.log(Object.keys(reference).length + " GitHub Issue RPC comparisons passed");
   } else if (process.argv.includes("--grace")) {
     const [release, rewritten] = await Promise.all([
       grace(official, join(root, "official")),
