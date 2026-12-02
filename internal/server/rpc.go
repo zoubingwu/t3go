@@ -456,6 +456,11 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 						continue
 					}
 
+				case "workflows.get":
+					if _, err := inputString(f.Payload, "runId", false, false, 0); err != nil {
+						c.fail(f.ID, object{"_tag": "Die", "defect": err.Error()})
+						continue
+					}
 				case "workflows.saveDefinition", "workflows.deleteDefinition":
 					keys := []string{"name"}
 					if f.Tag == "workflows.saveDefinition" {
@@ -492,7 +497,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 				}
 				topic := ""
 				switch f.Tag {
-				case "workflows.getDefinition", "workflows.saveDefinition", "workflows.deleteDefinition", "guestShare.create", "cloud.getRelayClientStatus", "peerLinks.list", "peerLinks.link", "peerLinks.unlink", "peerLinks.answerRequest", "peerLinks.pairClient", "peerLinks.pairLink", "peerLinks.threadHistoryPage", "peerLinks.threadItem":
+				case "workflows.get", "workflows.getDefinition", "workflows.saveDefinition", "workflows.deleteDefinition", "guestShare.create", "cloud.getRelayClientStatus", "peerLinks.list", "peerLinks.link", "peerLinks.unlink", "peerLinks.answerRequest", "peerLinks.pairClient", "peerLinks.pairLink", "peerLinks.threadHistoryPage", "peerLinks.threadItem":
 					topic = "unary"
 				case "orchestration.searchThreadStream":
 					topic = "thread-find"
@@ -679,6 +684,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		return
 	}
 	switch f.Tag {
+	case "workflows.get":
+		v, e = c.workflowRun(ctx, rawString(f.Payload, "runId"))
 	case "workflows.getDefinition", "workflows.saveDefinition", "workflows.deleteDefinition":
 		v, e = c.workflowDefinition(ctx, f.Tag, f.Payload)
 	case "git.preparePullRequestThread":

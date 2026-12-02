@@ -62,7 +62,13 @@ async function read() {
       throw new Error(
         "Something it exports is not a workflow. Export only what `T3.workflow` returned.",
       );
-    definitions.push(item.name + "@" + item.version);
+    definitions.push({
+      tag: item.name + "@" + item.version,
+      resumeAfter: item.resumeAfter.map((delay) => {
+        const duration = Duration.fromInput(delay);
+        return Option.isSome(duration) ? Duration.toMillis(duration.value) : null;
+      }),
+    });
   }
   return { definitions };
 }

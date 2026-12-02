@@ -22,9 +22,14 @@ type Problem struct {
 	Line    int    `json:"line,omitempty"`
 }
 
+type Definition struct {
+	Tag         string     `json:"tag"`
+	ResumeAfter []*float64 `json:"resumeAfter"`
+}
+
 type Result struct {
-	Definitions []string `json:"definitions"`
-	Problem     *Problem `json:"problem"`
+	Definitions []Definition `json:"definitions"`
+	Problem     *Problem     `json:"problem"`
 }
 
 func Evaluate(ctx context.Context, file, name string, generation int) Result {

@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 
+	"t3go/internal/workflows"
+
 	"golang.org/x/text/collate"
 	"golang.org/x/text/language"
 )
@@ -22,7 +24,8 @@ func workflowConflicts(next, previous definitionSet, runs []string) []workflowCo
 	owners := map[string][]string{}
 	var tags []string
 	for _, name := range names {
-		for _, tag := range next[name] {
+		for _, def := range next[name] {
+			tag := def.Tag
 			if _, ok := owners[tag]; !ok {
 				tags = append(tags, tag)
 			}
@@ -59,7 +62,7 @@ func workflowConflicts(next, previous definitionSet, runs []string) []workflowCo
 		message := fmt.Sprintf("%s is no longer defined, and %d of its runs %s not ended. Keep that version until they end, or cancel them first.", tag, n, verb)
 		var files []string
 		for _, name := range slices.Sorted(maps.Keys(previous)) {
-			if slices.Contains(previous[name], tag) {
+			if slices.ContainsFunc(previous[name], func(d workflows.Definition) bool { return d.Tag == tag }) {
 				files = append(files, name)
 			}
 		}

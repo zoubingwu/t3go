@@ -23,7 +23,7 @@ var workflowFile = regexp.MustCompile(`^[A-Za-z0-9_][\w.-]*\.(ts|mts|js|mjs)$`)
 var workflowCode = regexp.MustCompile(`^[^.].*\.(ts|mts|js|mjs)$`)
 
 type definitionProblem = workflows.Problem
-type definitionSet map[string][]string
+type definitionSet map[string][]workflows.Definition
 
 type workflowCatalog struct {
 	mu                sync.Mutex
@@ -240,6 +240,16 @@ func (s *Server) reloadWorkflowFiles(ctx context.Context, f *workflowFiles) bool
 	return true
 }
 
+func (files definitionSet) byTag() map[string]workflows.Definition {
+	result := map[string]workflows.Definition{}
+	for _, defs := range files {
+		for _, d := range defs {
+			result[d.Tag] = d
+		}
+	}
+	return result
+}
+
 func (f *workflowFiles) hasDefinitions() bool {
 	for _, tags := range f.good {
 		if len(tags) > 0 {
@@ -316,7 +326,10 @@ func (w *workflowCatalog) read(f *workflowFiles) object {
 			continue
 		}
 		data, _ := os.ReadFile(filepath.Join(w.directory, name))
-		tags := append([]string{}, f.good[name]...)
+		tags := make([]string, 0, len(f.good[name]))
+		for _, d := range f.good[name] {
+			tags = append(tags, d.Tag)
+		}
 		files = append(files, object{"name": name, "source": string(data), "workflows": tags, "problems": f.problems(name)})
 	}
 	problems = append(problems, f.misnamed...)
