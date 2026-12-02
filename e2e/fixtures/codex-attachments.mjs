@@ -83,20 +83,27 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
       origins: {},
       layers: null,
     };
-  else if (method === "thread/start" || method === "thread/resume" || (process.env.T3GO_FIXTURE_HISTORY && ["thread/read", "thread/revert"].includes(method))) {
+  else if (method === "thread/start" || method === "thread/resume" || (process.env.T3GO_FIXTURE_FORKS && method === "thread/fork") || (process.env.T3GO_FIXTURE_HISTORY && ["thread/read", "thread/revert"].includes(method))) {
     if (process.env.T3GO_FIXTURE_REJECT_THREAD && params.config?.["shell_environment_policy.set.T3CODE_THREAD_ID"] === process.env.T3GO_FIXTURE_REJECT_THREAD) {
       emit({id,error:{code:-32603,message:"failed provider attach"}});
       continue;
     }
     const openGate = process.env.T3GO_FIXTURE_THREAD_GATE;
     while (openGate && !existsSync(openGate)) await delay(15);
-    const threadId = params.threadId ?? randomUUID();
+    const threadId = method === "thread/fork" ? randomUUID() : params.threadId ?? randomUUID();
+    if (method === "thread/fork") {
+      const directory = process.env.T3GO_FIXTURE_FORKS;
+      const history = JSON.parse(readFileSync(join(directory, params.threadId)));
+      const boundary = history.findIndex((entry) => entry.id === params.lastTurnId);
+      if (boundary < 0) throw Error("Missing fork turn");
+      writeFileSync(join(directory, threadId), JSON.stringify(history.slice(0, boundary + 1)));
+    }
     result = {
       thread: {
         id: threadId,
         sessionId: threadId,
         projectId: null,
-        forkedFromId: null,
+        forkedFromId: method === "thread/fork" ? params.threadId : null,
         preview: "",
         ephemeral: false,
         modelProvider: "openai",
@@ -234,8 +241,20 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
         }
         await delay(15);
       }
-      if (process.env.T3GO_FIXTURE_REPORT && params.input?.some(item => item.text?.endsWith(process.env.T3GO_FIXTURE_REPORT))) {
-        const item = { type: "agentMessage", id: randomUUID(), text: "Review complete.", phase: "final_answer" };
+      let replyText;
+      if (process.env.T3GO_FIXTURE_FORKS) {
+        const file = join(process.env.T3GO_FIXTURE_FORKS, threadId);
+        const history = existsSync(file) ? JSON.parse(readFileSync(file)) : [];
+        const marker = params.input.map((item) => item.text ?? "").join("").match(/marker-\w+/)?.[0];
+        if (!marker) throw Error("Missing conversation marker");
+        history.push({ id: turn.id, marker });
+        writeFileSync(file, JSON.stringify(history));
+        replyText = history.map((entry) => entry.marker).join(" / ");
+      } else if (process.env.T3GO_FIXTURE_REPORT && params.input?.some(item => item.text?.endsWith(process.env.T3GO_FIXTURE_REPORT))) {
+        replyText = "Review complete.";
+      }
+      if (replyText) {
+        const item = { type: "agentMessage", id: randomUUID(), text: replyText, phase: "final_answer" };
         emit({ method: "item/started", params: { threadId, turnId: turn.id, startedAtMs: Date.now(), item: { ...item, text: "" } } });
         emit({ method: "item/agentMessage/delta", params: { threadId, turnId: turn.id, itemId: item.id, delta: item.text } });
         emit({ method: "item/completed", params: { threadId, turnId: turn.id, completedAtMs: Date.now(), item } });

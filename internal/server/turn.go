@@ -16,6 +16,7 @@ import (
 )
 
 type turn struct {
+	fork                   *nativeFork
 	id                     string
 	cancel                 context.CancelFunc
 	stopRequested          chan struct{}
@@ -721,6 +722,15 @@ func (t *turn) bindNative(native string, recoverHistory bool) error {
 		p["nativeMetadata"] = object{"itemIdentityVersion": 2}
 	}
 	p["nativeThreadRef"] = object{"driver": t.driver, "nativeId": native, "strength": "strong"}
+	if fork := t.fork; fork != nil {
+		p["forkedFrom"] = fork.parent
+		fork.transfer["status"], fork.transfer["updatedAt"], fork.transfer["consumedAt"] = "consumed", ts, ts
+		fork.transfer["resolution"] = object{"strategy": "native_fork", "providerThreadRef": p["nativeThreadRef"]}
+		if err := t.writeForkTransfer(tx, fork.transfer, ts); err != nil {
+			return err
+		}
+	}
+
 	p["status"], p["updatedAt"], p["lastRunOrdinal"] = "active", ts, t.run["ordinal"]
 	if _, ok := p["contextUsage"]; !ok {
 		p["contextUsage"] = nil
@@ -793,6 +803,9 @@ func supportsConversation(driver string) bool {
 }
 
 func (t *turn) execute(ctx context.Context, input string, started func()) error {
+	if err := t.prepareFork(); err != nil {
+		return err
+	}
 	if t.driver == "kiro" {
 		return t.executeKiro(ctx, input, started)
 	}
@@ -840,6 +853,10 @@ func (t *turn) executeSession(ctx context.Context, input string, started func())
 		method = "thread/resume"
 		p["threadId"] = t.native
 	}
+	if t.fork != nil {
+		method = "thread/fork"
+		p["threadId"], p["lastTurnId"], p["excludeTurns"] = t.fork.threadID, t.fork.turnID, true
+	}
 	opening, opened := sessionAttach, sessionTurnReady
 	if t.native != "" {
 		opening, opened = sessionResume, sessionResumed
@@ -865,6 +882,9 @@ func (t *turn) executeSession(ctx context.Context, input string, started func())
 	if native == "" {
 		return "", false, errors.New("Codex returned an empty thread id")
 	}
+	if t.fork != nil && native == t.fork.threadID {
+		return "", false, errors.New("Codex returned the source session for a fork")
+	}
 	if uncertain && oldNative == native {
 		return "", false, errors.New("Codex reused the native thread after uncertain history delivery")
 	}
@@ -872,6 +892,7 @@ func (t *turn) executeSession(ctx context.Context, input string, started func())
 		return "", false, e
 	}
 	t.changed()
+	t.fork = nil
 	retired := map[string]bool{}
 	for {
 		problem := t.executeAttempt(ctx, client, native, maps.Clone(params), input, started, retired)
