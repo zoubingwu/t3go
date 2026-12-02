@@ -89,10 +89,11 @@ func (s *Server) changeSettings(change func(object) error) (object, error) {
 		}
 	}
 	before := githubHostSettings(raw)
+	beforeInstances := asObject(raw["providerInstances"])
 	if e = change(raw); e != nil {
 		return nil, e
 	}
-	if e = s.persistHostSettings(raw, before); e != nil {
+	if e = s.persistSettings(raw, before, beforeInstances); e != nil {
 		return nil, e
 	}
 	settings, e := s.settings()
@@ -102,9 +103,9 @@ func (s *Server) changeSettings(change func(object) error) (object, error) {
 	return settings, e
 }
 
-func (s *Server) updateSettings(patch object) (object, error) {
+func (s *Server) updateSettings(patch, mutation object) (object, error) {
 	return s.changeSettings(func(raw object) error {
-		if err := s.checkCeilingProviderPatch(raw, patch); err != nil {
+		if err := s.patchInstances(raw, patch, mutation); err != nil {
 			return err
 		}
 		var spec object
@@ -124,6 +125,9 @@ func (s *Server) updateSettings(patch object) (object, error) {
 			}
 			expected, known := spec[k]
 			if !known || slices.Contains([]string{"projectSettingsFolded", "defaultTheme", "defaultAppearance", "defaultThemeSetAt", "defaultAppearanceSetAt"}, k) {
+				continue
+			}
+			if k == "providerInstances" {
 				continue
 			}
 			if k == "sourceControlHosts" {

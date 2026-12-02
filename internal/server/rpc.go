@@ -412,6 +412,10 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 						continue
 					}
 				case "server.updateSettings":
+					if err := decodeInstancePatch(f.Payload); err != nil {
+						c.fail(f.ID, object{"_tag": "Die", "defect": err.Error()})
+						continue
+					}
 					if msg := hostPatchDefect(asObject(f.Payload["patch"])); msg != "" {
 						c.fail(f.ID, object{"_tag": "Die", "defect": msg})
 						continue
@@ -970,14 +974,14 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		v = c.clientSettings(settings)
 	case "server.updateSettings":
 		p, ok := f.Payload["patch"].(map[string]any)
-		if !ok || f.Payload["providerInstanceMutation"] != nil {
+		if !ok {
 			e = errors.New("invalid settings patch")
 		} else {
 			var settings object
 			if f.hostSettings != nil {
 				asObject(p["sourceControlHosts"])["github"] = f.hostSettings
 			}
-			settings, e = c.updateSettings(p)
+			settings, e = c.updateSettings(p, asObject(f.Payload["providerInstanceMutation"]))
 			v = c.clientSettings(settings)
 		}
 	case "attachments.createUploadUrl":

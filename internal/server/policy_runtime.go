@@ -3,7 +3,6 @@ package server
 import (
 	"cmp"
 	"database/sql"
-	"reflect"
 	"slices"
 	"strings"
 )
@@ -114,31 +113,4 @@ func (s *Server) applyModeCeiling(raw object) {
 			}
 		}
 	}
-}
-
-func (s *Server) checkCeilingProviderPatch(raw, patch object) error {
-	if s.policy.modeCeiling() == "" {
-		return nil
-	}
-	for id, v := range asObject(patch["providerInstances"]) {
-		entry := asObject(v)
-		old := asObject(asObject(raw["providerInstances"])[id])
-		driver := cmp.Or(rawString(entry, "driver"), rawString(old, "driver"), id)
-		for _, field := range policyContract.Drivers[driver].CeilingFields {
-			changed := false
-			if key, ok := strings.CutPrefix(field, "config."); ok {
-				next := asObject(entry["config"])[key]
-				changed = next != nil && !reflect.DeepEqual(next, asObject(old["config"])[key]) && !(key == "serverUrl" && next == "")
-			} else {
-				before := arrayField(old, "environment")
-				changed = slices.ContainsFunc(arrayField(entry, "environment"), func(v any) bool {
-					return !slices.ContainsFunc(before, func(prev any) bool { return reflect.DeepEqual(v, prev) })
-				})
-			}
-			if changed {
-				return &rpcFailure{object{"_tag": "ServerSettingsError", "settingsPath": s.settingsPath(), "operation": "write-managed-setting", "managedSetting": "providerInstances." + id + "." + field, "managedBy": s.policy.data["organization"]}}
-			}
-		}
-	}
-	return nil
 }

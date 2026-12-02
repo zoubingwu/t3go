@@ -245,9 +245,10 @@ func (c *socket) clientSettings(settings object) object {
 	return out
 }
 
-type githubSlotChange struct {
-	value []byte
-	op    string
+type settingsSlotChange struct {
+	instance, variable string
+	value              []byte
+	op                 string
 }
 
 // Imports run on load. A failed copy leaves the original slot available for retry.
@@ -323,13 +324,14 @@ func (s *Server) migrateGithubSettings(raw object, write bool, updating bool) er
 	return nil
 }
 
-func (s *Server) persistHostSettings(raw, before object) error {
+func (s *Server) persistSettings(raw, before, beforeInstances object) error {
 	s.hostFiles.Lock()
 	defer s.hostFiles.Unlock()
 	fields := githubHostSettings(raw)
 	replaced := map[string]any{}
 	mapGithubSecrets(before, func(slot string, v any) any { replaced[slot] = v; return v })
-	changes := map[string]githubSlotChange{}
+	changes := map[string]settingsSlotChange{}
+	prepareInstanceSecrets(raw, beforeInstances, changes)
 	canonical := mapGithubSecrets(fields, func(slot string, v any) any {
 		old := replaced[slot]
 		delete(replaced, slot)
@@ -340,25 +342,25 @@ func (s *Server) persistHostSettings(raw, before object) error {
 		case string:
 			if t == secretMarker {
 				if prev, ok := old.(string); ok && prev != "" && prev != secretMarker {
-					changes[slot] = githubSlotChange{[]byte(prev), "write-secret"}
+					changes[slot] = settingsSlotChange{value: []byte(prev), op: "write-secret"}
 				}
 				return t
 			}
 			if t != "" {
-				changes[slot] = githubSlotChange{[]byte(t), "write-secret"}
+				changes[slot] = settingsSlotChange{value: []byte(t), op: "write-secret"}
 				return secretMarker
 			}
-			changes[slot] = githubSlotChange{nil, "remove-secret"}
+			changes[slot] = settingsSlotChange{value: nil, op: "remove-secret"}
 		default:
 			if _, literal := old.(string); literal {
-				changes[slot] = githubSlotChange{nil, "remove-stale-secret"}
+				changes[slot] = settingsSlotChange{value: nil, op: "remove-stale-secret"}
 			}
 		}
 		return v
 	})
 	for slot, old := range replaced {
 		if _, ok := old.(string); ok {
-			changes[slot] = githubSlotChange{nil, "remove-stale-secret"}
+			changes[slot] = settingsSlotChange{value: nil, op: "remove-stale-secret"}
 		}
 	}
 	if fields != nil {
@@ -370,10 +372,10 @@ func (s *Server) persistHostSettings(raw, before object) error {
 		hosts["github"] = canonical
 	}
 	delete(raw, "github")
-	return s.commitHostSettings(raw, changes)
+	return s.commitSettingsFiles(raw, changes)
 }
 
-func (s *Server) commitHostSettings(raw object, changes map[string]githubSlotChange) (err error) {
+func (s *Server) commitSettingsFiles(raw object, changes map[string]settingsSlotChange) (err error) {
 	type undo struct {
 		name     string
 		previous []byte
@@ -393,17 +395,20 @@ func (s *Server) commitHostSettings(raw object, changes map[string]githubSlotCha
 		change := changes[name]
 		old, e := s.readSlot(name)
 		if e != nil {
-			return e
+			return change.failure(e)
 		}
 		if old == nil && change.value == nil {
 			continue
 		}
 		if e = s.setSlot(name, change.value); e != nil {
-			return s.slotError(name, change.op, e)
+			return change.failure(s.slotError(name, change.op, e))
 		}
 		applied = append(applied, undo{name, old})
 	}
 	if _, e := s.visibleGithubSettings(githubHostSettings(raw)); e != nil {
+		return e
+	}
+	if _, e := s.instanceSettings(asObject(raw["providerInstances"]), true); e != nil {
 		return e
 	}
 	if e := s.writeSettings(raw); e != nil {

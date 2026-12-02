@@ -69,6 +69,14 @@ async function observe(binary, dir) {
           providerInstances: { custom: { driver: "codex", ...fields } },
         } }));
       }
+      const edited = await ws.call("server.updateSettings", { patch: {}, providerInstanceMutation: {
+        operation: "upsert", instanceId: "custom", instance: { ...seen.instance, displayName: "Policy instance" },
+      } });
+      assert.equal(edited._tag, "Success", JSON.stringify(edited.cause));
+      seen.rename = edited.value.providerInstances.custom;
+      await denied("lockedMutation", ws.call("server.updateSettings", { patch: {}, providerInstanceMutation: {
+        operation: "upsert", instanceId: "custom", instance: { driver: "codex", config: { binaryPath: "/new" } },
+      } }));
       await denied("launch", ws.call("orchestration.launchThread", {
         commandId: "launch", threadId: "launched", projectId: "p", title: "Launch",
         modelSelection, runtimeMode: "full-access", interactionMode: "default", workspaceStrategy: { type: "root" },

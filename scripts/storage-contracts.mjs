@@ -611,6 +611,19 @@ addNullableRpcFields("thread.metadata.update", metadataUpdate);
 const handoffTool = WorktreeToolkit.tools.t3_worktree_handoff;
 roots["mcp-input:t3_worktree_handoff"] = describe(handoffTool.parametersSchema.ast);
 roots["peer-result:t3_worktree_handoff"] = describe(handoffTool.successSchema.ast);
+// Preserve the wire fields used to carry a variable's secret reference to older clients.
+const envFields = Object.fromEntries(contracts.ProviderInstanceEnvironmentVariable.ast.encoding[0].to.propertySignatures.map(
+  ({ name, type }) => [name, name === "value" ? S.optionalKey(S.String) : S.make(type)]
+));
+const instanceWire = S.Struct({
+  ...contracts.ProviderInstanceConfig.fields,
+  environment: S.optionalKey(S.Array(S.Struct(envFields))),
+});
+roots.ProviderInstanceWire = describe(instanceWire.ast);
+roots.ProviderInstanceId = describe(contracts.ProviderInstanceId.ast);
+roots.ProviderInstanceMutationWire = describe(S.Union(contracts.ProviderInstanceMutation.members.map(member =>
+  S.Struct("instance" in member.fields ? {...member.fields, instance: instanceWire} : member.fields)
+)).ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

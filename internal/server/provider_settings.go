@@ -44,26 +44,7 @@ func (s *Server) instanceSettings(raw object, forClient bool) (object, error) {
 	out := object{}
 	for id, value := range raw {
 		stored := asObject(value)
-		entry := object{"driver": rawString(stored, "driver")}
-		for _, key := range []string{"displayName", "accentColor"} {
-			if text, ok := stored[key].(string); ok {
-				entry[key] = strings.Trim(text, jsWhitespace)
-			}
-		}
-		for _, key := range []string{"enabled", "config"} {
-			if v, ok := stored[key]; ok {
-				entry[key] = v
-			}
-		}
-		// Older settings kept the enabled flag inside each driver's opaque config.
-		if cfg := asObject(entry["config"]); cfg != nil {
-			if enabled, ok := cfg["enabled"].(bool); ok {
-				cfg = maps.Clone(cfg)
-				delete(cfg, "enabled")
-				entry["config"] = cfg
-				entry["enabled"] = enabled && entry["enabled"] != false
-			}
-		}
+		entry := providerEnvelope(stored)
 		var fieldErr error
 		entry = mapProviderFields(id, entry, func(slot string, v any) any {
 			text, literal := v.(string)
@@ -88,27 +69,17 @@ func (s *Server) instanceSettings(raw object, forClient bool) (object, error) {
 		if vars, ok := stored["environment"].([]any); ok {
 			env := make([]any, 0, len(vars))
 			for _, item := range vars {
-				variable := asObject(item)
-				name := rawString(variable, "name")
-				text := rawString(variable, "value")
-				sensitive := variable["sensitive"] == true
-				redacted := sensitive && variable["valueRedacted"] == true
-				row := object{"name": name, "value": text, "sensitive": sensitive}
-				switch {
-				case secretReference(variable["secret"]):
-					row["secret"], row["value"], row["sensitive"] = variable["secret"], "", true
-				case redacted:
+				row := normalizedVariable(asObject(item))
+				name := rawString(row, "name")
+				if row["valueRedacted"] == true {
 					data, err := s.readSlot("provider-env-" + slotPart(id) + "-" + slotPart(name))
 					if err != nil {
 						return nil, providerEnvError(err, id, name)
 					}
-					row["value"], row["valueRedacted"] = string(data), true
+					row["value"] = string(data)
 				}
-				if forClient && sensitive {
-					row["value"] = ""
-					if text != "" && row["secret"] == nil {
-						row["valueRedacted"] = true
-					}
+				if forClient && row["sensitive"] == true && row["value"] != "" {
+					row["value"], row["valueRedacted"] = "", true
 				}
 				env = append(env, row)
 			}
@@ -143,4 +114,28 @@ func (s *Server) runtimeSettings() (object, error) {
 		raw["providerInstances"] = instances
 	}
 	return raw, err
+}
+
+func providerEnvelope(stored object) object {
+	entry := object{"driver": rawString(stored, "driver")}
+	for _, key := range []string{"displayName", "accentColor"} {
+		if text, ok := stored[key].(string); ok {
+			entry[key] = strings.Trim(text, jsWhitespace)
+		}
+	}
+	for _, key := range []string{"enabled", "config"} {
+		if v, ok := stored[key]; ok {
+			entry[key] = v
+		}
+	}
+	// Older settings kept the enabled flag inside each driver's opaque config.
+	if cfg := asObject(entry["config"]); cfg != nil {
+		if enabled, ok := cfg["enabled"].(bool); ok {
+			cfg = maps.Clone(cfg)
+			delete(cfg, "enabled")
+			entry["config"] = cfg
+			entry["enabled"] = enabled && entry["enabled"] != false
+		}
+	}
+	return entry
 }

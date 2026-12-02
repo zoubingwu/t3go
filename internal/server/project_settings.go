@@ -187,6 +187,10 @@ func (f shapeErrorFormat) failure(id int, v any, path string) error {
 				key = "kind"
 				tag, ok = storageContracts.Nodes[member].Fields[key]
 			}
+			if !ok {
+				key = "operation"
+				tag, ok = storageContracts.Nodes[member].Fields[key]
+			}
 			if !ok || storageContracts.Nodes[tag].Type != "Literal" {
 				break
 			}
