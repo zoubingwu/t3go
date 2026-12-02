@@ -71,6 +71,9 @@ func (s *Server) completeLocalEffects() (time.Duration, error) {
 		ts := now()
 		var id string
 		eligibleKinds := "(" + settleDetachRow + ") OR (c.effect_type='provider-session.detach' AND json_extract(c.payload_json,'$.revokeMcpCredential')=1) OR (" + queuedStartEffect + ") OR c.effect_type IN ('provider-session.apply-thread-title','attachment.cleanup','delegated-tasks.stop','thread-content.purge','terminal.cleanup','preview.cleanup','scheduled-tasks.cleanup') OR (" + ownedInterrupt + ") OR (c.effect_type IN ('provider-turn.steer','provider-turn.restart') AND c.command_id IN (SELECT command_id FROM orchestration_command_receipts WHERE command_type IN ('queued-message.promote-to-steer','message.dispatch')))"
+		if len(s.titleSlots) < cap(s.titleSlots) {
+			eligibleKinds += " OR c.effect_type='thread-title.generate'"
+		}
 		if len(s.captureSlots) < cap(s.captureSlots) {
 			eligibleKinds += " OR c.effect_type='checkpoint.capture' OR c.effect_type='provider-thread.rollback'"
 		}
@@ -100,6 +103,19 @@ func (s *Server) completeLocalEffects() (time.Duration, error) {
 		}
 		if err != nil {
 			return time.Second, err
+		}
+		if kind == "thread-title.generate" {
+			s.titleSlots <- struct{}{}
+			s.jobs.Go(func() {
+				defer func() { <-s.titleSlots; s.wakeEffects() }()
+				problem := s.generateConversationTitle(thread, command, payload)
+				if s.ctx.Err() == nil {
+					if err := s.finishLocalEffect(id, owner, attempt, problem); err != nil && s.ctx.Err() == nil {
+						fmt.Fprintln(os.Stderr, "finish thread title:", err)
+					}
+				}
+			})
+			continue
 		}
 		if kind == "provider-thread.rollback" {
 			s.captureSlots <- struct{}{}

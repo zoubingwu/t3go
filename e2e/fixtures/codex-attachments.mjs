@@ -17,6 +17,14 @@ if (process.argv.includes("--help")) {
 }
 const log = process.env.T3GO_FIXTURE_LOG,
   emit = (x) => console.log(JSON.stringify(x));
+if (process.env.T3GO_FIXTURE_TITLE && process.argv.includes("exec")) {
+  const prompt = readFileSync(0, "utf8");
+  appendFileSync(log, JSON.stringify(["title", prompt]) + "\n");
+  writeFileSync(process.argv[process.argv.indexOf("--output-last-message") + 1], JSON.stringify({
+    title: process.env.T3GO_FIXTURE_TITLE, needsRefinement: false,
+  }));
+  process.exit(0);
+}
 const quotaConfig = () => {
   const file = process.env.T3GO_FIXTURE_CODEX_QUOTA;
   return file && existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null;

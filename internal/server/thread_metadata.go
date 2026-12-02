@@ -27,9 +27,6 @@ func (c sidebarCommand) updateMetadata(tx *sql.Tx, thread, input object, ts stri
 			return "", nil, "Thread " + c.thread + " is no longer empty.", nil
 		}
 	}
-	if input["regenerateTitle"] == true {
-		return "", nil, "Unsupported thread metadata update.", nil
-	}
 	if value, ok := input["limitRecovery"]; ok {
 		detail, err := c.configureLimitRecovery(tx, thread, asObject(value), ts)
 		if detail != "" || err != nil {
@@ -42,7 +39,9 @@ func (c sidebarCommand) updateMetadata(tx *sql.Tx, thread, input object, ts stri
 		}
 		thread["title"], thread["titleRenamed"], thread["titleRegeneration"] = title, true, nil
 	}
-	if input["regenerateTitle"] == false {
+	if input["regenerateTitle"] == true {
+		thread["titleRegeneration"] = object{"requestId": c.id, "startedAt": ts}
+	} else if input["regenerateTitle"] == false {
 		thread["titleRegeneration"] = nil
 	}
 	for _, field := range []string{"branch", "worktreePath"} {

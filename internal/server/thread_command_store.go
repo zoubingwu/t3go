@@ -408,6 +408,12 @@ func (c sidebarCommand) recordChanges(tx *sql.Tx, changes []threadChange, ts str
 		kind = changes[len(changes)-1].kind
 	}
 	for _, v := range changes {
+		if v.kind == "thread.metadata-updated" && asObject(v.payload["titleRegeneration"])["requestId"] == c.id {
+			request := object{"type": "thread-title.generate", "kind": object{"type": "regenerate"}}
+			if err := enqueueLocalEffect(tx, c, "thread-title.generate", request, "", ts); err != nil {
+				return nil, c.writeFailure("outbox", v.kind, err, len(changes))
+			}
+		}
 		if v.kind == "provider-session.detached" {
 			if err = enqueueSessionDetach(tx, c, v.payload); err != nil {
 				return nil, c.writeFailure("outbox", v.kind, err, len(changes))

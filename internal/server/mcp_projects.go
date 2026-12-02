@@ -234,7 +234,13 @@ func mcpToolArguments(name string, args object, body []byte) string {
 		}
 	}
 	if projectMutation {
-		return decodeMcpProjectArguments(shape, args, body)
+		if invalid := decodeMcpProjectArguments(shape, args, body); invalid != "" {
+			return invalid
+		}
+		if name == "t3_thread_update" && (args["action"] == "rename") != (args["title"] != nil) {
+			return "rename requires title; regenerate_title does not accept one."
+		}
+		return ""
 	}
 	var issues []string
 	for _, k := range keys {

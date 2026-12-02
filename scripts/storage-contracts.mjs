@@ -768,6 +768,24 @@ const createThreads = OrchestratorToolkit.tools.create_threads;
 roots["mcp-input:create_threads"] = describe(createThreads.parametersSchema.ast);
 roots["peer-result:create_threads"] = describe(createThreads.successSchema.ast);
 
+const updateThread = OrchestratorToolkit.tools.t3_thread_update;
+roots["mcp-input:t3_thread_update"] = describe(updateThread.parametersSchema.ast);
+roots["peer-result:t3_thread_update"] = describe(updateThread.successSchema.ast);
+const titleTemplates = {};
+for (const phase of ["initial", "regenerate"]) {
+  for (const custom of [false, true]) {
+    const template = promptBuilder.buildThreadTitlePrompt({
+      message: "{{message}}", projectTitle: "{{project}}",
+      previousTitle: phase === "regenerate" ? "{{previous}}" : undefined,
+      instructions: custom ? "{{instructions}}" : undefined,
+    });
+    titleTemplates[phase + (custom ? "Custom" : "")] = template.prompt;
+    titleTemplates.schema = toJsonSchemaObject(template.outputSchema);
+    roots.ThreadTitleOutput ??= describe(template.outputSchema.ast);
+  }
+}
+writeFileSync(new URL("../internal/server/thread_title_prompts.json", import.meta.url), JSON.stringify(titleTemplates, null, 2) + "\n");
+
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

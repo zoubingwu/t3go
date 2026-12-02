@@ -1,0 +1,135 @@
+{
+  "name": "t3_thread_update",
+  "title": "Update T3 thread metadata",
+  "description": "Rename a thread (`action:'rename'` with `title`) or regenerate its title. Omit `threadId` for this thread. Workspace and branch cannot change here.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "threadId": {
+        "type": "string"
+      },
+      "action": {
+        "type": "string",
+        "enum": [
+          "rename",
+          "regenerate_title"
+        ]
+      },
+      "title": {
+        "type": "string"
+      },
+      "clientRequestId": {
+        "type": "string"
+      },
+      "environmentId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "action"
+    ]
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "threadId": {
+        "type": "string"
+      },
+      "action": {
+        "type": "string",
+        "enum": [
+          "rename",
+          "regenerate_title"
+        ]
+      },
+      "commandId": {
+        "type": "string"
+      },
+      "sequence": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "title": {
+        "type": "string"
+      },
+      "titleRegeneration": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "requestId": {
+                "type": "string"
+              },
+              "startedAt": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "requestId",
+              "startedAt"
+            ],
+            "additionalProperties": true
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "linkedPullRequest": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "projectId": {
+                "type": "string"
+              },
+              "repository": {
+                "type": "string"
+              },
+              "number": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "projectId",
+              "repository",
+              "number",
+              "url"
+            ],
+            "additionalProperties": true
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "updatedAt": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "threadId",
+      "action",
+      "commandId",
+      "sequence",
+      "title",
+      "titleRegeneration",
+      "linkedPullRequest",
+      "updatedAt"
+    ],
+    "additionalProperties": true
+  },
+  "annotations": {
+    "title": "Update T3 thread metadata",
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": true
+  }
+}
