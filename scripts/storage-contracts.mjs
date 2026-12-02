@@ -599,6 +599,9 @@ const { AttachmentToolkit } = await import(path.join(source, "apps/server/src/mc
 for (const [name, tool] of Object.entries(AttachmentToolkit.tools)) {
   roots["mcp-input:"+name] = describe(tool.parametersSchema.ast);
 }
+const threadSearch = ThreadToolkit.tools.t3_thread_search;
+roots["mcp-input:t3_thread_search"] = describe(threadSearch.parametersSchema.ast);
+roots["peer-result:t3_thread_search"] = describe(threadSearch.successSchema.ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

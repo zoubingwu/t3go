@@ -60,6 +60,7 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
         "t3_project_delete",
         "t3_thread_list",
         "t3_thread_read",
+        "t3_thread_search",
         "t3_attachment_prepare_upload",
         "t3_attachment_discard",
         "t3_thread_send_attachments",

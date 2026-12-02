@@ -4,6 +4,8 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import { withServer, connect, firstFrame } from "./server-fixture.mjs";
+import { outsideCall } from "./mcp-transport.mjs";
+import { mcpClient } from "./peer-mcp-checks.mjs";
 import { thread, runRow } from "./thread-fixture.mjs";
 
 const binaries = process.argv.slice(2);
@@ -283,6 +285,34 @@ async function exercise(binary, i) {
       "UPDATE projection_projects SET deleted_at=? WHERE project_id='deleted-project'",
     ).run(old);
     seed(db);
+    const reader = await mcpClient(c, "read-only");
+    const { environmentId } = await (await request("/.well-known/t3/environment")).json();
+    async function tool(label, args, fail = false) {
+      const result = await outsideCall(c.base, reader, "t3_thread_search", args);
+      assert.equal(result?.isError, fail, label + " " + result?.content[0].text);
+      const text = result.content[0].text;
+      if (!fail) assert.deepEqual(JSON.parse(text), result.structuredContent);
+      observations.push(["MCP " + label, text.replaceAll(environmentId, "<environment>")]);
+      return result.structuredContent;
+    }
+    for (const query of new Set([...queries, ...titles])) await tool(query, { query });
+    for (const args of [
+      {}, { query: 123 }, { query: "x" }, { query: " ".repeat(300) }, { query: "a".repeat(201) },
+      { query: "ab", limit: null }, { query: "ab", limit: 51 }, { query: "ab", projectId: " " },
+      { titlesOnly: true },
+    ]) await tool("bad " + JSON.stringify(args), args, true);
+    for (const projectId of ["q", "p", "missing"]) {
+      for (const limit of [1, 5, 50]) {
+        const { matches } = await tool(projectId + limit, { query: "rust", projectId, limit });
+        assert.ok(matches.every(m => m.projectId === projectId));
+      }
+    }
+    const scoped = await tool("own environment", { query: "identical", environmentId });
+    assert.equal(scoped.matches.length, 19);
+    db.prepare("UPDATE orchestration_v2_projection_messages SET search_text='identical note' WHERE message_id='m-u1'").run();
+    const reserved = await tool("reserve one message slot", { query: "identical", limit: 5 });
+    assert.deepEqual(reserved.matches.map(m => m.source), ["title", "title", "title", "title", "assistant"]);
+    db.prepare("UPDATE orchestration_v2_projection_messages SET search_text=NULL WHERE message_id='m-u1'").run();
     const client = await connect(c);
     async function observe(label, p, expected = "Success") {
       const res = await client.call(method, p);
@@ -532,7 +562,10 @@ async function exercise(binary, i) {
       for (const name of ["insert", "update", "delete"])
         db.exec("DROP TRIGGER orchestration_v2_message_search_" + name);
       db.exec("DROP TABLE orchestration_v2_message_search");
-      for (const query of queries) await observe("scan " + query, { query });
+      for (const query of queries) {
+        await observe("scan " + query, { query });
+        await tool("scan " + query, { query });
+      }
       fill("scan-noise-", 19999, "unrelated payload");
       assert.equal(
         (await observe("19999 newer", { query: "kestrel ci" })).matches[0].messageId,
@@ -546,6 +579,7 @@ async function exercise(binary, i) {
       db.exec("ALTER TABLE orchestration_v2_projection_messages RENAME TO missing_messages");
       try {
         await observe("SQL error", { query: "rust" }, "Failure");
+        await tool("SQL error", { query: "rust" }, true);
       } finally {
         db.exec("ALTER TABLE missing_messages RENAME TO orchestration_v2_projection_messages");
       }

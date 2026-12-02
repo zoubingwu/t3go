@@ -368,7 +368,7 @@ func (s paletteSubject) match(original, fieldQuery string, exact, typos bool) ti
 	return q
 }
 
-func rankPaletteTitles(ctx context.Context, input string, subjects []paletteSubject) ([]string, error) {
+func rankPaletteTitles(ctx context.Context, input string, subjects []paletteSubject, limit int) ([]string, error) {
 	q := tokenizePaletteQuery(input)
 	base := strings.Join(strings.FieldsFunc(foldPaletteText(normPaletteQuery(input)), paletteSpace), " ")
 	field := stripThreadBranch(strings.TrimLeft(strings.TrimPrefix(prPrefix.ReplaceAllString(base, "${1}"), "#"), jsWhitespace))
@@ -430,8 +430,8 @@ func rankPaletteTitles(ctx context.Context, input string, subjects []paletteSubj
 		}
 		return a.quality.quality*a.use.boost > b.quality.quality*b.use.boost
 	})
-	ids := make([]string, 0, min(len(matches), 15))
-	for _, m := range matches[:min(len(matches), 15)] {
+	ids := make([]string, 0, min(len(matches), limit))
+	for _, m := range matches[:min(len(matches), limit)] {
 		ids = append(ids, m.id)
 	}
 	return ids, nil

@@ -163,7 +163,7 @@ func (f shapeErrorFormat) failure(id int, v any, path string) error {
 			expected = "a string matching the RegExp " + n.Pattern
 		} else if val, ok := v.(string); ok && n.SingleLineTag && strings.Trim(val, jsWhitespace) != "" {
 			return fmt.Errorf("A thread tag must be a single line of text.\n  at %s", path)
-		} else if val, ok := v.(string); ok && n.MinLengthExpected != "" && jsLength(val) < n.MinLength {
+		} else if val, ok := v.(string); ok && n.MinLengthExpected != "" && (jsLength(val) < n.MinLength || n.Trim && jsLength(strings.Trim(val, jsWhitespace)) < n.MinLength) {
 			expected = n.MinLengthExpected
 		} else if _, ok := v.(string); ok && n.MinLength == 1 {
 			expected = "a non-blank string"

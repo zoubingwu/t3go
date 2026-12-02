@@ -169,7 +169,13 @@ type paletteHit struct {
 	count, offset          int
 }
 
-func paletteStatement(q paletteQuery, indexed bool) (string, []any) {
+type messageSearchOptions struct {
+	project     string
+	excluded    []string
+	ignorePicks bool
+}
+
+func paletteStatement(q paletteQuery, indexed bool, opts messageSearchOptions) (string, []any) {
 	tokens := []string{}
 	if !indexed {
 		tokens = append(tokens, q.long...)
@@ -192,7 +198,7 @@ func paletteStatement(q paletteQuery, indexed bool) (string, []any) {
 	rowid := "m.rowid"
 	filter := `m.streaming=0 AND (m.role='assistant' OR (m.role='user' AND coalesce(json_extract(m.payload_json,'$.createdBy'),'user')='user'))
  AND m.rowid>(SELECT coalesce(max(rowid),0)-20000 FROM ` + messages + `)`
-	var args []any
+	args := []any{opts.project, opts.project, jsonValue(opts.excluded)}
 	if indexed {
 		words := make([]string, 0, len(q.long))
 		for _, w := range q.long {
@@ -214,7 +220,7 @@ func paletteStatement(q paletteQuery, indexed bool) (string, []any) {
 	args = append(args, jsonValue(substrings), jsonValue(spellings), limit)
 	return `WITH eligible AS MATERIALIZED (
  SELECT t.thread_id,t.project_id FROM orchestration_v2_projection_threads t JOIN projection_projects p ON p.project_id=t.project_id
- WHERE p.deleted_at IS NULL AND ` + paletteVisibleThread + `)
+ WHERE p.deleted_at IS NULL AND (?='' OR t.project_id=?) AND t.thread_id NOT IN (SELECT value FROM json_each(?) WHERE value IS NOT NULL) AND ` + paletteVisibleThread + `)
  SELECT m.thread_id,e.project_id,m.message_id,m.role,` + paletteReadable + `,m.created_at FROM ` + from + `
  JOIN eligible e ON e.thread_id=m.thread_id WHERE ` + filter + ` AND ` + palettePlaceholder + `
  AND m.message_id NOT LIKE 'async-answer:%'
@@ -231,7 +237,7 @@ func paletteStatement(q paletteQuery, indexed bool) (string, []any) {
 // Keep the two fixed query plans on the database handle. Release the first
 // snapshot before preparing on the pool, then recheck the index in the snapshot
 // that reads the hits. A doctor rebuild can change the index in between.
-func (s *Server) readPaletteRows(ctx context.Context, q paletteQuery) ([]searchMessage, error) {
+func (s *Server) readPaletteRows(ctx context.Context, q paletteQuery, opts messageSearchOptions) ([]searchMessage, error) {
 	const hasIndex = "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='orchestration_v2_message_search')"
 	for {
 		tx, err := s.exportReaders.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -248,7 +254,7 @@ func (s *Server) readPaletteRows(ctx context.Context, q paletteQuery) ([]searchM
 		if indexed {
 			slot = &s.paletteIndex
 		}
-		query, args := paletteStatement(q, indexed)
+		query, args := paletteStatement(q, indexed, opts)
 		stmt := slot.Load()
 		if stmt == nil {
 			tx.Rollback()
@@ -403,9 +409,9 @@ func decodePaletteOpens(raw sql.NullString) object {
 	return o
 }
 
-func (s *Server) paletteMessages(ctx context.Context, query string, limit int) ([]object, error) {
+func (s *Server) paletteMessages(ctx context.Context, query string, limit int, opts messageSearchOptions) ([]object, error) {
 	q := tokenizePaletteQuery(query)
-	messages, err := s.readPaletteRows(ctx, q)
+	messages, err := s.readPaletteRows(ctx, q, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -460,7 +466,9 @@ func (s *Server) paletteMessages(ctx context.Context, query string, limit int) (
 		h := best[id]
 		use := paletteUsage(activity.String, decodePaletteOpens(opened), pick, now)
 		h.score = (1 + math.Log2(1+float64(h.count))) * use.boost
-		h.picked = use.pick
+		if !opts.ignorePicks {
+			h.picked = use.pick
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -600,7 +608,7 @@ func (s *Server) olderPaletteIDs(ctx context.Context, p object, messages []objec
 	if err = rows.Err(); err != nil {
 		return nil, err
 	}
-	ids, err := rankPaletteTitles(ctx, query, subjects)
+	ids, err := rankPaletteTitles(ctx, query, subjects, 15)
 	if err != nil {
 		return nil, err
 	}
@@ -651,7 +659,7 @@ func (s *Server) searchThreads(ctx context.Context, p object) (object, error) {
 		if n, ok := p["limit"].(float64); ok {
 			limit = int(n)
 		}
-		messages, err = s.paletteMessages(ctx, rawString(p, "query"), limit)
+		messages, err = s.paletteMessages(ctx, rawString(p, "query"), limit, messageSearchOptions{})
 		if err != nil {
 			return nil, paletteFailure(err)
 		}

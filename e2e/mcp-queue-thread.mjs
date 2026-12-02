@@ -115,6 +115,16 @@ async function run(binary, index, parked, childReads = false) {
             assert.match(page.thread.link, /^\[Queue\]\(t3-thread:\/\/v2\/[^/]+\/agent\)$/);
             return result;
           }
+          if (name === "t3_thread_search") {
+            const page = result.structuredContent;
+            assert.equal(page.currentThreadId, "agent");
+            if (args.projectId) assert.deepEqual(page.matches, []);
+            else {
+              assert.equal(page.matches[0].projectId, "p");
+              assert.match(page.matches[0].link, /^\[Queue\]\(t3-thread:\/\/v2\/[^/]+\/agent\)$/);
+            }
+            return result;
+          }
           if (name === "t3_thread_list") {
             const page = result.structuredContent;
             assert.deepEqual(JSON.parse(result.content[0].text), page);
@@ -326,6 +336,8 @@ async function run(binary, index, parked, childReads = false) {
         }
         await call("live thread", { threadId: "agent" }, "t3_thread_read");
         await call("caller project", {}, "t3_thread_list");
+        await call("search own project", { query: "Queue" }, "t3_thread_search");
+        await call("override project", { query: "Queue", projectId: "missing" }, "t3_thread_search");
         for (const id of ["two", "three", "four"]) {
           await ok("orchestration.dispatchCommand", {
             type: "message.dispatch",

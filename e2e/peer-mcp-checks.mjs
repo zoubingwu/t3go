@@ -351,6 +351,7 @@ export async function peerMcpChecks(
     );
     for (const [tool, input] of [
       ["t3_thread_list", { allProjects: true }],
+      ["t3_thread_search", { query: "peer" }],
       ["t3_thread_read", { threadId: "peer-thread" }],
       ["list_thread_pull_requests", { threadId: "peer-thread" }],
     ]) {
