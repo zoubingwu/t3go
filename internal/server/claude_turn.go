@@ -111,7 +111,9 @@ func (t *turn) executeClaude(ctx context.Context, input string, started func()) 
 	if err := t.s.exportReaders.QueryRowContext(ctx, `SELECT provider_session_id,
  coalesce(json_extract(p.payload_json,'$.nativeConversationHeadRef.nativeId'),''),
  json_extract(p.payload_json,'$.forkedFrom') IS NOT NULL OR EXISTS (
- SELECT 1 FROM orchestration_v2_projection_provider_turns WHERE provider_thread_id=p.provider_thread_id)
+ SELECT 1 FROM orchestration_v2_projection_provider_turns WHERE provider_thread_id=p.provider_thread_id) OR EXISTS (
+ SELECT 1 FROM provider_session_runtime r WHERE r.thread_id=p.thread_id
+ AND json_extract(r.resume_cursor_json,'$.resume')=json_extract(p.payload_json,'$.nativeThreadRef.nativeId'))
  FROM orchestration_v2_projection_provider_threads p WHERE p.provider_thread_id=?`, t.run["providerThreadId"]).Scan(&t.providerSessionID, &cursor, &hasHistory); err != nil {
 		return err
 	}

@@ -713,7 +713,7 @@ roots.GitRunStackedActionInput = describe(contracts.GitRunStackedActionInput.ast
 addNullableRpcFields("GitRunStackedActionInput", contracts.GitRunStackedActionInput.ast);
 roots.SourceControlPublishRepositoryInput = describe(contracts.SourceControlPublishRepositoryInput.ast);
 addNullableRpcFields("SourceControlPublishRepositoryInput", contracts.SourceControlPublishRepositoryInput.ast);
-for (const name of ["ProviderSetupInput", "ProviderAuthStartInput", "ProviderAuthCompleteInput", "ProviderAuthCancelInput", "ProviderAuthRespondInput", "ProviderInstallCancelInput", "LaunchEditorInput"]) {
+for (const name of ["ProviderSetupInput", "ProviderAuthStartInput", "ProviderAuthCompleteInput", "ProviderAuthCancelInput", "ProviderAuthRespondInput", "ProviderInstallCancelInput", "LaunchEditorInput", "AgentSessionScanInput", "AgentSessionImportInput"]) {
   roots[name] = describe(contracts[name].ast);
   addNullableRpcFields(name, contracts[name].ast);
 }

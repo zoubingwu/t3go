@@ -243,7 +243,15 @@ for await (const line of createInterface({ input: process.stdin })) {
     const rewound = prompt.includes("Continue from first answer"),
       next = prompt.includes("Continue on new branch"),
       reset = prompt.includes("Start after full rewind");
-    if (rewound || next || reset || prompt.includes("after stopping")) {
+    const imported = prompt.includes("Continue imported history");
+    if (imported && !resumed) throw Error("expected original CLI session");
+    if (
+      imported ||
+      rewound ||
+      next ||
+      reset ||
+      prompt.includes("after stopping")
+    ) {
       if (
         rewound &&
         flag("--resume-session-at") !==
@@ -265,15 +273,18 @@ for await (const line of createInterface({ input: process.stdin })) {
       )
         throw Error("expected a fresh session");
       onBranch = rewound || next;
-      const reply = reset
-        ? "New empty conversation."
-        : rewound
-          ? "First branch resumed."
-          : next
-            ? "New branch continued."
-            : "Ready again.";
+      const reply = imported
+        ? "Imported conversation continued."
+        : reset
+          ? "New empty conversation."
+          : rewound
+            ? "First branch resumed."
+            : next
+              ? "New branch continued."
+              : "Ready again.";
       if (
         !reset &&
+        !imported &&
         readFileSync(join(process.env.HOME, "fixture-interrupt"), "utf8") !==
           session
       )
