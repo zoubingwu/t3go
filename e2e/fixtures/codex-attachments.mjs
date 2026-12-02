@@ -1,4 +1,5 @@
 import readline from "node:readline";
+import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { appendFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
@@ -195,6 +196,17 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     result = limits;
   } else if (method === "model/list") result = { data: JSON.parse(process.env.T3GO_FIXTURE_MODELS ?? "[]"), nextCursor: null };
   emit({ id, result });
+  if (method === "turn/start" && process.env.T3GO_FIXTURE_MANAGED_TOKEN) {
+    const config = process.argv.find(arg => arg.startsWith("model_providers.openai_token_sharing="));
+    const auth = /auth=\{command=("(?:[^"\\]|\\.)*"),args=(\[.*?\]),timeout_ms=/.exec(config ?? "");
+    if (!auth) throw Error("missing managed Codex token command");
+    const token = execFileSync(JSON.parse(auth[1]), JSON.parse(auth[2]), { encoding: "utf8" });
+    const inherited = [...process.argv, ...Object.values(process.env)];
+    if (token !== "fixture-access" || inherited.some((value) => value.includes(token))) {
+      throw Error("managed token unavailable or inherited");
+    }
+    writeFileSync(join(process.env.HOME, "used-credential"), "verified");
+  }
   if (method === "turn/start") {
     const threadId = params.threadId;
     setTimeout(async () => {

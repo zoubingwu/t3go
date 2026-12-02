@@ -9,6 +9,7 @@ import https from "node:https";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { peerProvider } from "./peer-mcp-checks.mjs";
 import { connect, until, withServer } from "./server-fixture.mjs";
 
 const issuer = "https://auth.openai.com";
@@ -142,7 +143,19 @@ async function exercise(binary) {
     proxy.listen(0, "127.0.0.1");
     await once(proxy, "listening");
     const endpoint = "http://127.0.0.1:" + proxy.address().port;
+    const provider = await peerProvider(dir);
+    await writeFile(
+      join(dir, "bin", "codex-code-mode-host"),
+      "#!/bin/sh\nexit 0\n",
+      { mode: 0o755 },
+    );
+    await writeFile(provider.T3GO_FIXTURE_GATE, "");
+    const work = join(dir, "workspace");
+    await mkdir(work);
     const env = {
+      ...provider,
+      T3GO_FIXTURE_REPORT: "Which account?",
+      T3GO_FIXTURE_MANAGED_TOKEN: "1",
       NODE_USE_ENV_PROXY: "1",
       HTTPS_PROXY: endpoint,
       https_proxy: endpoint,
@@ -185,6 +198,63 @@ async function exercise(binary) {
             assert.equal(idle.credentialOwner, "t3");
             if (restart) {
               assert.equal(idle.methods[0].accountEmail, who);
+              const project = await c.call("projects.mutate", {
+                type: "project.create",
+                projectId: "managed-project",
+                commandId: "create",
+                workspaceRoot: work,
+                title: "Example",
+              });
+              assert.equal(project._tag, "Success", JSON.stringify(project));
+              const launched = await c.call("orchestration.launchThread", {
+                threadId: "managed-thread",
+                projectId: "managed-project",
+                commandId: "launch",
+                title: "Managed chat",
+                runtimeMode: "auto",
+                interactionMode: "default",
+                modelSelection: { instanceId, model: "gpt-5" },
+                workspaceStrategy: { type: "root" },
+                initialMessage: {
+                  messageId: "first",
+                  text: "Which account?",
+                  attachments: [],
+                },
+              });
+              assert.equal(launched._tag, "Success", JSON.stringify(launched));
+              const live = c.stream("orchestration.subscribeThread", {
+                threadId: "managed-thread",
+                requestCompletionMarker: true,
+              });
+              await until(() => {
+                const runs = live.list.flatMap((v) =>
+                  v.event?.type === "run.updated"
+                    ? [v.event.payload]
+                    : (v.projection?.runs ?? []),
+                );
+                assert.ok(
+                  !runs.some((r) => r.status === "failed"),
+                  JSON.stringify(
+                    runs
+                      .filter((r) => r.status === "failed")
+                      .map((r) => r.failure),
+                  ),
+                );
+                return runs.some((r) => r.status === "completed");
+              }, "managed Codex reply");
+              const projection = await c.call(
+                "orchestration.getThreadProjection",
+                { threadId: "managed-thread" },
+              );
+              assert.equal(
+                projection.value.messages.at(-1).text,
+                "Review complete.",
+              );
+              assert.equal(
+                await readFile(join(dir, "used-credential"), "utf8"),
+                "verified",
+              );
+
               return;
             }
             const result = await c.call("provider.auth.start", {

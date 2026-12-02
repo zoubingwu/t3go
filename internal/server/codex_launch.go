@@ -55,6 +55,9 @@ func (s *Server) configuredCodexProcess(ctx context.Context, settings object, id
 	if provider := configuredProvider(settings, id); provider.driver != "codex" || !provider.enabled {
 		return nil, fmt.Errorf("no Codex adapter for %s", id)
 	}
+	if config["setupMode"] == "managed" {
+		return s.managedCodexCommand(ctx, id, instance, arguments)
+	}
 	if strings.TrimSpace(rawString(config, "shadowHomePath")) != "" {
 		return nil, errors.New("Codex shadow home is unavailable")
 	}

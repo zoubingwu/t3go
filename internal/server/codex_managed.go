@@ -1,0 +1,160 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"time"
+)
+
+type codexInstallation struct {
+	path, version string
+}
+
+func executableFile(path string) bool {
+	fi, err := os.Stat(path)
+	return err == nil && fi.Mode().IsRegular() && fi.Size() > 0 && (runtime.GOOS == "windows" || fi.Mode().Perm()&0111 != 0)
+}
+
+func executableSuffix() string {
+	if runtime.GOOS == "windows" {
+		return ".exe"
+	}
+	return ""
+}
+
+func installRecord(path string) object {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, 8193))
+	var result object
+	if err != nil || len(data) > 8192 || json.Unmarshal(data, &result) != nil {
+		return nil
+	}
+	return result
+}
+
+func packagedCodex(base, v string) string {
+	dir := filepath.Join(base, v)
+	m := installRecord(filepath.Join(dir, "codex-package.json"))
+	r := installRecord(filepath.Join(dir, ".install-complete.json"))
+	target := str(r, "target")
+	entry := "bin/codex" + executableSuffix()
+	if r["version"] != v || target == "" || str(r, "sha256") == "" || m["target"] != target || m["version"] != v || m["layoutVersion"] != float64(1) || m["entrypoint"] != entry {
+		return ""
+	}
+	for _, name := range []string{entry, "bin/codex-code-mode-host" + executableSuffix(), "codex-path/rg" + executableSuffix()} {
+		if !executableFile(filepath.Join(dir, name)) {
+			return ""
+		}
+	}
+	return filepath.Join(dir, entry)
+}
+
+func (s *Server) managedInstallation(ctx context.Context) codexInstallation {
+	base := filepath.Join(s.Base, "tools", "codex")
+	supported := func(v string) bool {
+		return stableProviderVersion.MatchString(v) && s.manifest.current.Load().advisory("codex", v, s.UpstreamVersion)["status"] == "supported"
+	}
+	v := str(installRecord(filepath.Join(base, "active.json")), "version")
+	if supported(v) {
+		if bin := packagedCodex(base, v); bin != "" {
+			return codexInstallation{bin, v}
+		}
+	}
+	suffix := executableSuffix()
+	bin, err := exec.LookPath("codex")
+	if err != nil {
+		return codexInstallation{}
+	}
+	path, err := filepath.EvalSymlinks(bin)
+	if err != nil || !executableFile(path) {
+		return codexInstallation{}
+	}
+	name := strings.ToLower(strings.TrimSuffix(filepath.Base(path), suffix))
+	launcher := slices.Contains([]string{"volta-shim", "mise", "aqua-proxy"}, name)
+	if runtime.GOOS == "windows" {
+		launcher = launcher || !strings.EqualFold(filepath.Ext(path), ".exe") || executableFile(strings.TrimSuffix(path, ".exe")+".bunx") || executableFile(strings.TrimSuffix(path, ".exe")+".shim")
+	} else if f, err := os.Open(path); err == nil {
+		var prefix [2]byte
+		_, err = io.ReadFull(f, prefix[:])
+		f.Close()
+		launcher = launcher || err == nil && string(prefix[:]) == "#!"
+	}
+	if !launcher && !executableFile(filepath.Join(filepath.Dir(path), "codex-code-mode-host"+suffix)) {
+		return codexInstallation{}
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, bin, "--version").Output()
+	version, ok := strings.CutPrefix(strings.TrimSpace(string(out)), "codex-cli ")
+	if err != nil || !ok || !supported(version) || exec.CommandContext(ctx, bin, "app-server", "--help").Run() != nil {
+		return codexInstallation{}
+	}
+	return codexInstallation{bin, version}
+}
+
+func (s *Server) managedCodexCommand(ctx context.Context, id string, instance object, arguments func([]string) []string) (*exec.Cmd, error) {
+	installation := s.managedInstallation(ctx)
+	if installation.path == "" {
+		return nil, errors.New("Set up managed Codex before starting a session.")
+	}
+	endpoint, err := s.brokerEndpoint()
+	if err != nil {
+		return nil, err
+	}
+	controller, err := s.chatController(id, "runtime")
+	if err != nil {
+		return nil, err
+	}
+	r, err := controller.access(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	config := asObject(instance["config"])
+	home := strings.TrimSpace(rawString(config, "shadowHomePath"))
+	if home == "" && id != "codex" {
+		if !filepath.IsLocal(id) || filepath.Base(id) != id || id == "." {
+			return nil, errors.New("Invalid managed Codex instance ID.")
+		}
+		home = filepath.Join(s.dir, "providers", "codex", id, "shadow")
+	}
+	if home == "" {
+		home = rawString(config, "homePath")
+	}
+	if home == "" {
+		home = "~/.codex"
+	}
+	home = absDir(expandHome(home))
+	if err = os.MkdirAll(home, 0700); err != nil {
+		return nil, err
+	}
+	env := hostProviderEnvironment(map[string]string{})
+	if err = setInstanceEnvironment(env, instance); err != nil {
+		return nil, err
+	}
+	for _, key := range []string{"ACCESS_TOKEN", "T3CODE_CODEX_LAUNCH_ARGS", "OPENAI_API_KEY", "OPENAI_BASE_URL"} {
+		delete(env, key)
+	}
+	env["CODEX_HOME"], env["CODEX_INTERNAL_ORIGINATOR_OVERRIDE"] = home, "T3 Code"
+	helperArgs := []string{"__managed-chatgpt-token", endpoint, id, s.id, chatProfile(r)}
+	provider := `model_providers.openai_token_sharing={name="OpenAI Token Sharing",base_url="https://api.openai.com/v1",model_catalog_url="https://api.openai.com/v1/models",wire_api="responses",requires_openai_auth=false,supports_websockets=false,auth={command=` + jsonValue(self) + `,args=` + jsonValue(helperArgs) + `,timeout_ms=80000,refresh_interval_ms=0}}`
+	args := []string{"-c", `model_provider="openai_token_sharing"`, "-c", provider, "-c", "features.api_key_model_discovery=true", "-c", "features.multi_agent=false", "-c", "features.multi_agent_v2=false"}
+	cmd := exec.CommandContext(ctx, installation.path, arguments(args)...)
+	cmd.Dir, cmd.Env = s.Cwd, processEntries(env)
+	return cmd, cmd.Err
+}
