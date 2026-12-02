@@ -193,7 +193,15 @@ func (s *Server) workflowAction(ctx context.Context, action string, args object,
 		return nil, workflowError(workflowEmpty)
 	}
 	if action == "signal" {
-		return s.workflowSignal(ctx, args, body, clientLabel)
+		value, err := legacyJSONStringify(rawObjectField(rawObjectField(rawObjectField(body, "params"), "arguments"), "value"))
+		if err != nil {
+			return nil, err
+		}
+		stamp := object{"answeredAt": now()}
+		if clientLabel != "" {
+			stamp["answeredBy"] = clientLabel
+		}
+		return s.deliverWorkflowSignal(ctx, workflowSignal{args: args, value: json.RawMessage(value), sender: stamp}, defs)
 	}
 	if action == "start" {
 		input := rawObjectField(rawObjectField(rawObjectField(body, "params"), "arguments"), "input")
@@ -202,7 +210,7 @@ func (s *Server) workflowAction(ctx context.Context, action string, args object,
 		}
 		args["input"] = input
 	}
-	return s.workflowControl(ctx, action, args, defs)
+	return s.workflowControl(ctx, action, args, defs, clientLabel)
 }
 
 const workflowEmpty = "This server defines no workflows yet. Add a file to the workflows folder of its T3 home."

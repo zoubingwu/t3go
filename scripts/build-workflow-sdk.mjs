@@ -25,6 +25,8 @@ const bundle = await rolldown({
   resolve: {
     alias: {
       "t3-workflow-error": join(source, "apps/server/src/workflows/workflow.ts"),
+      "t3-workflow-agent": join(source, "apps/server/src/workflows/workflowAgent.ts"),
+      "t3-workflow-output": join(source, "apps/server/src/orchestration-v2/runOutput.ts"),
       "t3-step-services": join(source, "apps/server/src/workflows/stepServices.ts"),
       "t3-workflow-api": join(source, "apps/server/src/workflows/api.ts"),
     },

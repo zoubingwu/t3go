@@ -4,13 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"strings"
 
 	"t3go/internal/workflows"
 )
 
 func (s *Server) workflowOperation(ctx context.Context, id, tag string, op workflows.Operation) (any, error) {
+	if op.Method == "await" {
+		return s.awaitWorkflowWake(ctx, id, tag, op.Name)
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -67,7 +69,7 @@ func (s *Server) workflowOperation(ctx context.Context, id, tag string, op workf
 	case "tags":
 		_, err = tx.ExecContext(ctx, "UPDATE workflow_runs SET tags_json=? WHERE run_id=?", string(op.Value), id)
 	default:
-		return nil, fmt.Errorf("unknown workflow operation %q", op.Method)
+		value, err = workflowWaitOperation(ctx, tx, id, op, at)
 	}
 	if err != nil {
 		return nil, err
@@ -75,7 +77,11 @@ func (s *Server) workflowOperation(ctx context.Context, id, tag string, op workf
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
-	s.workflows.runUpdated()
+	if op.Method == "wait.deliver" && value == "delivered" {
+		s.workflows.wakeRun(id)
+	} else {
+		s.workflows.runUpdated()
+	}
 	return value, nil
 }
 
@@ -97,10 +103,7 @@ func saveWorkflowActivity(ctx context.Context, tx *sql.Tx, id, tag string, op wo
 	if !step {
 		return nil
 	}
-	preview := full
-	if prefix := utf16Prefix(full, 8000); len(prefix) != len(full) {
-		preview = jsJSON(prefix + "…")
-	}
+	preview := workflowResultPreview(full)
 	if _, err = tx.ExecContext(ctx, `UPDATE workflow_steps SET status='completed',detail=NULL,ended_at=?,result_json=?
 	WHERE run_id=? AND name=?`, at, preview, id, name); err != nil {
 		return err

@@ -3,7 +3,17 @@ import { writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createInterface } from "node:readline";
-import { ANY_JSON, engineWorkflow, encodeFailure, text, untypedResult } from "t3-workflow-error";
+import { answerProblem } from "t3-workflow-agent";
+import { checkOutput, rejectionText } from "t3-workflow-output";
+import * as Result from "effect/Result";
+import {
+  answerStamped,
+  ANY_JSON,
+  engineWorkflow,
+  encodeFailure,
+  text,
+  untypedResult,
+} from "t3-workflow-error";
 import { executionContext, cleanup, stepContext } from "./run-context.mjs";
 import * as sdk from "t3-workflow-api";
 
@@ -124,7 +134,23 @@ const definitions = new Map(Array.from(registered, (d) => [d.name + "@" + d.vers
 const calls = new Map();
 const runEffect = (effect, signal) => Effect.runPromise(effect, { signal });
 
-async function perform({ op, tag, input, key, runId, reason }, signal, invoke) {
+async function perform({ op, tag, input, key, runId, reason, wait, sender }, signal, invoke) {
+  if (op === "signal") {
+    const problem = answerProblem(wait.request, input);
+    if (problem !== undefined) return { problem };
+    const value =
+      answerStamped({ request: wait.request != null, schemaJson: wait.schema }, input, sender) ??
+      input;
+    const checked = await runEffect(
+      checkOutput(JSON.parse(wait.schema), JSON.stringify(value)),
+      signal,
+    );
+    return Result.isFailure(checked)
+      ? {
+          problem: `The value does not fit what ${wait.name} waits for. ${rejectionText(checked.failure)}`,
+        }
+      : { woke: { expired: false, value } };
+  }
   const d = definitions.get(tag);
   if (!d) throw new Error("No workflow named " + tag + " is registered.");
   const codec = Schema.toCodecJson(d.payload);

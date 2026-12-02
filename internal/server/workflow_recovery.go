@@ -6,12 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"sync"
 	"time"
 
 	"t3go/internal/workflows"
 )
 
 type workflowJob struct {
+	wakeMu    sync.Mutex
+	wake      chan struct{}
 	interrupt func()
 	cancel    context.CancelFunc
 	done      chan struct{}
@@ -21,7 +24,7 @@ func (s *Server) recoverWorkflowRuns(defs map[string]workflows.Definition) {
 	defer s.pruneWorkflowHistory()
 	defer s.recoverCancelledCleanups(defs)
 	rows, err := s.exportReaders.QueryContext(s.ctx, `SELECT run_id,engine_tag,status,input_json,pauses,held,updated_at
-	FROM workflow_runs WHERE ended_at IS NULL AND input_json IS NOT NULL AND status IN ('running','paused')`)
+	FROM workflow_runs WHERE ended_at IS NULL AND input_json IS NOT NULL AND status IN ('running','paused','waiting')`)
 	if err != nil {
 		return
 	}

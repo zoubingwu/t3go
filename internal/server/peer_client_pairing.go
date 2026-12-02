@@ -100,7 +100,7 @@ func (s *Server) issuePeerPairing(w http.ResponseWriter, r *http.Request) {
 	response(w, 200, object{"credential": issued["credential"], "expiresAt": issued["expiresAt"]})
 }
 
-func (c *socket) peerPairClientLabel(ctx context.Context) string {
+func (c *socket) clientSessionLabel(ctx context.Context) string {
 	var label, browser, system string
 	err := c.db.QueryRowContext(ctx, "SELECT COALESCE(client_label,''),COALESCE(client_browser,''),COALESCE(client_os,'') FROM auth_sessions WHERE session_id=?", c.session.ID).Scan(&label, &browser, &system)
 	if err == nil {
@@ -151,7 +151,7 @@ func (c *socket) requestPeerPairing(ctx context.Context, input object) (object, 
 	if caps["linkClientPairing"] != true || forLink && caps["linkPairingForLink"] != true {
 		return unsupported("version")
 	}
-	request := object{"clientLabel": c.peerPairClientLabel(ctx), "scopes": c.session.Scopes}
+	request := object{"clientLabel": c.clientSessionLabel(ctx), "scopes": c.session.Scopes}
 	if forLink {
 		request["scopes"] = []string{}
 		request["link"] = object{"access": input["access"]}

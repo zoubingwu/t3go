@@ -85,12 +85,12 @@ func (s *Server) startWorkflow(ctx context.Context, args object, defs map[string
 }
 
 func (s *Server) launchWorkflow(run workflowExecution, d workflows.Definition) {
-	if run.ended || run.status != "running" || run.input == nil || d.Module == nil || !d.Module.Retain() {
+	if run.ended || (run.status != "running" && run.status != "waiting") || run.input == nil || d.Module == nil || !d.Module.Retain() {
 		return
 	}
 	ctx, cancel := context.WithCancel(s.ctx)
 	interrupted := make(chan struct{})
-	job := &workflowJob{cancel: cancel, done: make(chan struct{}), interrupt: sync.OnceFunc(func() { close(interrupted) })}
+	job := &workflowJob{wake: make(chan struct{}), cancel: cancel, done: make(chan struct{}), interrupt: sync.OnceFunc(func() { close(interrupted) })}
 	if _, already := s.workflows.runs.LoadOrStore(run.id, job); already {
 		cancel()
 		d.Module.Release()
@@ -110,7 +110,7 @@ func (s *Server) launchWorkflow(run workflowExecution, d workflows.Definition) {
 func (s *Server) executeWorkflow(ctx context.Context, run workflowExecution, d workflows.Definition, interrupt <-chan struct{}) error {
 	// A duplicate start may finish preparing after the first execution already ended.
 	var live bool
-	if err := s.exportReaders.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM workflow_runs WHERE run_id=? AND status='running' AND ended_at IS NULL)", run.id).Scan(&live); err != nil || !live {
+	if err := s.exportReaders.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM workflow_runs WHERE run_id=? AND status IN ('running','waiting') AND ended_at IS NULL)", run.id).Scan(&live); err != nil || !live {
 		return err
 	}
 	if err := s.ensureWorkflowJournal(ctx); err != nil {

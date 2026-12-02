@@ -1,6 +1,7 @@
 // The pinned SDK runs the author's Effects. Go commits the activity results and step projections.
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Exit from "effect/Exit";
 import { KeyValues } from "t3-step-services";
 import * as Schema from "effect/Schema";
@@ -48,13 +49,35 @@ export function stepContext(invoke) {
 export function executionContext(definition, runId, invoke) {
   const call = (method, name, value, attempt) =>
     Effect.promise(() => invoke({ method, name, value, attempt }));
+  const closing = new Set();
   const store = {
     run: () => call("run"),
     stepStarted: (_, name, kind) => call("start", name, kind),
     // A successful step and its display value are committed together with its journal entry.
     stepEnded: (_, name, status, detail) =>
-      status === "completed" ? Effect.void : call("fail", name, detail),
-    stepResult: () => Effect.void,
+      status !== "completed"
+        ? call("fail", name, detail)
+        : closing.has(name)
+          ? call("wait.end", name, detail)
+          : Effect.void,
+    stepResult: (_, name, value) =>
+      closing.has(name) ? call("wait.result", name, value) : Effect.void,
+    stepDetail: (_, name, detail) => call("wait.detail", name, detail),
+    waitOpened: (wait) => call("wait.open", wait.name, wait),
+    waitReopened: (_, name, token) => call("wait.reopen", name, token),
+    waitClosed: (_, name) => {
+      closing.add(name);
+      return call("wait.close", name);
+    },
+    runResumed: () => call("wait.resume"),
+    runStatus: (_, status, detail) => call("wait.status", status, detail),
+    mailNext: (addresses, passed) =>
+      Effect.map(
+        call("wait.next", "", { addresses, passed: [...passed] }),
+        (row) => row ?? undefined,
+      ),
+    mailDeliver: (signalId, _, name, woke) => call("wait.deliver", name, { signalId, woke }),
+    mailDelete: (id) => call("wait.deleteMail", id),
     runPaused: (_, reason, held) => call("pause", "", { reason, held }),
     runTitle: (_, title) => call("title", "", title),
     runTags: (_, tags) => call("tags", "", tags),
@@ -69,6 +92,10 @@ export function executionContext(definition, runId, invoke) {
     placesFreed: Effect.void,
   };
   const engine = {
+    deferredResult: (deferred) =>
+      Effect.map(call("await", deferred.name), (value) => Option.some(Exit.succeed(value))),
+    // Delivery commits the durable deferred and its receipt together.
+    deferredDone: () => Effect.void,
     activityExecute(activity, attempt) {
       const codec = Schema.toCodecJson(activity.successSchema);
       const execute = Effect.gen(function* () {
