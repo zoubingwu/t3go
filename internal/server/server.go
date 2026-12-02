@@ -33,6 +33,7 @@ type Config struct {
 	AutoPort, Browser, Bootstrap, PrivateNetworkOnly, ExplicitBase, Headless bool
 }
 type Server struct {
+	activeSchedules   sync.Map // Task IDs reserved for dispatch.
 	workflows         workflowCatalog
 	commandTails      commandTails
 	guestImages       guestReplyImages

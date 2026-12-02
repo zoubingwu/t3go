@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { firstFrame, withServer } from "./server-fixture.mjs";
+import { peerProvider } from "./peer-mcp-checks.mjs";
+import { firstFrame, withServer, until } from "./server-fixture.mjs";
 
 const [official, native] = process.argv.slice(2);
 const base = {
@@ -91,4 +92,115 @@ async function recovery(binary) {
 assert.deepEqual(await recovery(native), await recovery(official));
 console.log(
   "Scheduled task restart recovery matched for six tasks over two restarts.",
+);
+
+async function manual(binary) {
+  const home = await mkdtemp(join(tmpdir(), "t3-task-manual-"));
+  try {
+    const env = await peerProvider(home);
+    return await withServer(
+      binary,
+      home,
+      async (db, _, client) => {
+        const rpc = (m, p) => firstFrame(client, m, p);
+        const run = (id) => rpc("scheduledTasks.runNow", { id });
+        const save = async (id, changes = {}) => {
+          const reply = await rpc("scheduledTasks.upsert", {
+            ...base,
+            id,
+            ...changes,
+          });
+          assert.equal(reply._tag, "Success", JSON.stringify(reply));
+          return reply.value.task;
+        };
+        const results = {};
+        results.missing = await run("missing");
+        await save("no-project");
+        const failed = await run("no-project");
+        assert.equal(
+          failed.value?.task.lastRunStatus,
+          "failed",
+          JSON.stringify(failed),
+        );
+        results.unknownProject = failed.value.task.lastRunError.replace(
+          String(Date.parse(failed.value.task.lastRunAt)),
+          "TIME",
+        );
+        assert.equal(failed.value.task.runCount, 1);
+        await save("hook", { schedule: { type: "webhook" } });
+        results.hook = await run("hook");
+        const {
+          value: { projectId },
+        } = await rpc("projects.ensureScratch", {});
+        await save("fresh", {
+          threadMode: "fresh_session",
+          projectId,
+          schedule: { type: "once", runAt: future },
+          enabled: true,
+        });
+        const fired = await run("fresh");
+        const task = fired.value?.task;
+        assert.ok(task?.threadId, JSON.stringify(fired));
+        assert.equal(task.lastRunStatus, "succeeded");
+        assert.equal(task.nextRunAt, future);
+        const getMsg = (at) =>
+          db
+            .prepare(
+              "SELECT payload_json FROM orchestration_v2_projection_messages WHERE message_id=?",
+            )
+            .get("scheduled-task-message:fresh:" + Date.parse(at) + ":manual");
+        const first = JSON.parse(getMsg(task.lastRunAt).payload_json);
+        results.first = [
+          first.text,
+          first.scheduledTaskId,
+          first.createdBy,
+          first.creationSource,
+          first.threadId === task.threadId,
+        ];
+        const second = (await run("fresh")).value.task;
+        assert.equal(second.threadId, task.threadId);
+        assert.equal(second.runCount, 2);
+        const next = JSON.parse(getMsg(second.lastRunAt).payload_json);
+        const queued = JSON.parse(
+          db
+            .prepare(
+              "SELECT payload_json FROM orchestration_v2_projection_runs WHERE run_id=?",
+            )
+            .get(next.runId).payload_json,
+        );
+        results.second = [
+          next.text,
+          next.scheduledTaskId,
+          next.createdBy,
+          next.creationSource,
+          queued.freshContext,
+          queued.status,
+        ];
+        await save("archived", { projectId, threadId: task.threadId });
+        db.prepare(
+          "UPDATE orchestration_v2_projection_threads SET archived_at=?,payload_json=json_set(payload_json,'$.archivedAt',?) WHERE thread_id=?",
+        ).run(started, started, task.threadId);
+        const archived = (await run("archived")).value.task;
+        results.archived = archived.lastRunError.replace(
+          task.threadId,
+          "THREAD",
+        );
+        db.prepare("UPDATE auth_sessions SET scopes=?").run(
+          JSON.stringify(["orchestration:read"]),
+        );
+        results.denied = await run("fresh");
+        return results;
+      },
+      env,
+    );
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+}
+const wantManual = await manual(official);
+assert.equal(wantManual.first[1], "fresh");
+const gotManual = await manual(native);
+assert.deepEqual(gotManual, wantManual);
+console.log(
+  "Manual scheduled runs matched for new threads, queued fresh sessions and dispatch failures.",
 );

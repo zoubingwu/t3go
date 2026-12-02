@@ -165,6 +165,10 @@ func (s *Server) launchWithOrigin(p object, origin *mcpLaunchOrigin) (out object
 		}
 		message = object{"threadId": id, "commandId": command, "messageId": messageID, "text": initial["text"], "modelSelection": p["modelSelection"], "creationSource": p["creationSource"]}
 	}
+	if message != nil && initial["scheduledTaskId"] != nil {
+		message["scheduledTaskId"] = initial["scheduledTaskId"]
+		message["createdBy"] = p["createdBy"]
+	}
 	if message != nil && origin != nil {
 		message["createdBy"] = "agent"
 		if origin.sender != "" {
