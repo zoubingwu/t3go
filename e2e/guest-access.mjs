@@ -34,6 +34,19 @@ async function openStream(base, cookie, share) {
   return { next, headers: response.headers, close: () => reader.cancel() };
 }
 
+async function checkDeliveredImage(base, dir, cookie, share, note, label) {
+  const result = await fetch(
+    base +
+      "/api/guest/media?share=" +
+      share +
+      "&path=" +
+      encodeURIComponent(join(dir, "shown.png")),
+    { headers: { cookie } },
+  );
+  assert.equal(result.status, 200);
+  note(label, Buffer.from(await result.arrayBuffer()).toString("hex"));
+}
+
 async function checkGuestStream(base, cookie, share, note) {
   const stream = await openStream(base, cookie, share);
   try {
@@ -143,6 +156,7 @@ async function checkProposals({ db, c, base, request, cookie, share, note, fail,
     ["history", "cursor"],
     ["render", "item"],
     ["attachment", "id"],
+    ["media", "path"],
     ["command-output", "item"],
   ]) {
     fail(route + " missing parameter", await get(route + "?x="), 400, "invalid");
@@ -206,6 +220,32 @@ async function checkProposals({ db, c, base, request, cookie, share, note, fail,
   assert.ok(page.body.items.some((row) => row.item.id === "changed-file"));
   assert.ok(!JSON.stringify(page.body).includes("hidden-"));
   note("guest history", page);
+  const media = (file) =>
+    fetch(
+      base + "/api/guest/media?share=" + share + "&path=" + encodeURIComponent(join(dir, file)),
+      { headers: { cookie } },
+    );
+  for (const file of ["shown.png", "dark.gif", "light.gif", "reference.jpg"]) {
+    const r = await media(file);
+    assert.equal(r.status, 200, file);
+    note("reply image " + file, [
+      r.headers.get("content-type"),
+      r.headers.get("content-security-policy"),
+      Buffer.from(await r.arrayBuffer()).toString("hex"),
+    ]);
+  }
+  for (const file of [
+    "linked.png",
+    "code.png",
+    "comment.png",
+    "bad.png",
+    "standalone.svg",
+    "unused.png",
+  ]) {
+    const r = await media(file);
+    assert.equal(r.status, 403, file);
+    note("hidden or unsupported image " + file, await r.json());
+  }
   const rows = () => {
     const t = JSON.parse(
       db
@@ -389,7 +429,8 @@ console.log("INF Starting metrics server on 127.0.0.1:"+httpd.address().port+"/m
 writeFileSync(${JSON.stringify(announced)},"ready");
 });
 `;
-  const note = (label, v) => results.push([label, v]);
+  const note = (label, v) =>
+    results.push([label, JSON.parse(JSON.stringify(v).replaceAll(dir, "<fixture>"))]);
   const host = "fixture.example",
     create = "guestShare.create";
   let port, link, cookie, share;
@@ -498,9 +539,36 @@ writeFileSync(${JSON.stringify(announced)},"ready");
             oldStr: "hidden-old",
             newStr: "hidden-new",
           });
+          const png = Buffer.from("89504e470d0a1a0a", "hex");
+          for (const file of [
+            "shown.png",
+            "linked.png",
+            "code.png",
+            "comment.png",
+            "unused.png",
+            "standalone.svg",
+          ])
+            await writeFile(join(dir, file), png);
+          for (const file of ["dark.gif", "light.gif"]) await writeFile(join(dir, file), "GIF89a");
+          await writeFile(join(dir, "reference.jpg"), Buffer.from([255, 216, 255]));
+          await writeFile(join(dir, "bad.png"), "plain text");
+          const reply = [
+            "![shown](file://" + join(dir, "shown.png") + ")",
+            '<picture><source media="(prefers-color-scheme: dark)" srcset="' +
+              join(dir, "dark.gif") +
+              '"><img src="' +
+              join(dir, "light.gif") +
+              '"></picture>',
+            "![ref][r]",
+            "[r]: " + join(dir, "reference.jpg"),
+            "[link](" + join(dir, "linked.png") + ")",
+            "\`![code](" + join(dir, "code.png") + ")\`",
+            "<!-- ![hidden](" + join(dir, "comment.png") + ") -->",
+            "![bad](" + join(dir, "bad.png") + ") ![svg](" + join(dir, "standalone.svg") + ")",
+          ].join("\n\n");
           item(db, "shared", "reply", 2, "assistant_message", {
             messageId: "answer",
-            text: "shared text",
+            text: reply,
             streaming: false,
           });
           item(db, "shared", "cmd", 61, "command_execution", {
@@ -619,7 +687,25 @@ writeFileSync(${JSON.stringify(announced)},"ready");
             403,
             "invalid",
           );
+          fail(
+            "before guest sees reply",
+            await request(
+              auth.base,
+              "media?share=" + share + "&path=" + encodeURIComponent(join(dir, "shown.png")),
+              { headers: { cookie } },
+            ),
+            403,
+            "unavailable",
+          );
           assert.equal(await checkGuestStream(auth.base, cookie, share, note), 204);
+          await checkDeliveredImage(
+            auth.base,
+            dir,
+            cookie,
+            share,
+            note,
+            "image after closing stream",
+          );
           const liveShare = JSON.parse(
             db
               .prepare(
@@ -647,9 +733,39 @@ writeFileSync(${JSON.stringify(announced)},"ready");
       dir,
       async (db, get, auth) => {
         await until(() => existsSync(announced), "connector restarted");
-        const r = await session(auth.base, share, cookie);
+        // The child announces its listener before the parent has consumed its metrics address.
+        let r = await session(auth.base, share, cookie);
+        for (let n = 0; r.body?.reason === "inactive" && n < 40; n++) {
+          await new Promise((resolve) => setTimeout(resolve, 50));
+          r = await session(auth.base, share, cookie);
+        }
         assert.equal(r.code, 204);
         note("session after restart", r);
+        fail(
+          "after server restart before delivery",
+          await request(
+            auth.base,
+            "media?share=" + share + "&path=" + encodeURIComponent(join(dir, "shown.png")),
+            { headers: { cookie } },
+          ),
+          403,
+          "unavailable",
+        );
+        const cursor = Buffer.from(
+          JSON.stringify({ v: 1, st: "shared", si: "cmd", p: 5, seq: 1, inclusive: true }),
+        ).toString("base64url");
+        const page = await request(auth.base, "history?share=" + share + "&cursor=" + cursor, {
+          headers: { cookie },
+        });
+        assert.ok(page.body.items.some((x) => x.item.id === "reply"));
+        await checkDeliveredImage(
+          auth.base,
+          dir,
+          cookie,
+          share,
+          note,
+          "history delivery allows image",
+        );
         const c = await connect(auth);
         try {
           const stream = await openStream(auth.base, cookie, share);

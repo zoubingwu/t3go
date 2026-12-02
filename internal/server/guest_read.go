@@ -14,6 +14,8 @@ func (s *Server) guestRead(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	param := "item"
 	switch r.URL.Path {
+	case "/api/guest/media":
+		param = "path"
 	case "/api/guest/history":
 		param = "cursor"
 	case "/api/guest/attachment":
@@ -30,6 +32,8 @@ func (s *Server) guestRead(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch param {
+	case "path":
+		s.guestMedia(w, r, claims, value)
 	case "id":
 		s.guestAttachment(w, r, claims, value)
 	case "item":
@@ -60,6 +64,7 @@ func (s *Server) guestRead(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		for _, row := range page["items"].([]object) {
+			s.guestImages.remember(claims.Share, asObject(row["item"]))
 			omitGuestFileText(asObject(row["item"]))
 		}
 		response(w, 200, page)

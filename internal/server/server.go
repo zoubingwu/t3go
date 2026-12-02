@@ -33,6 +33,7 @@ type Config struct {
 	AutoPort, Browser, Bootstrap, PrivateNetworkOnly, ExplicitBase, Headless bool
 }
 type Server struct {
+	guestImages       guestReplyImages
 	guestKey          cachedSigningSecret
 	connector         atomic.Pointer[liveConnector]
 	relayProbes       pullReadMemoryCache[relayProbeKey, relayVersion]
@@ -177,7 +178,7 @@ func (s *Server) routes() (http.Handler, error) {
 		fmt.Fprint(w, desktopMAC(*s.Desktop.DesktopReadinessSecret, "t3-desktop-readiness:"+challenge))
 	})
 	mux.HandleFunc("GET /.well-known/t3/environment", func(w http.ResponseWriter, r *http.Request) { response(w, 200, s.descriptor()) })
-	for _, path := range []string{"/api/guest/item", "/api/guest/command-output", "/api/guest/render", "/api/guest/history", "/api/guest/attachment"} {
+	for _, path := range []string{"/api/guest/item", "/api/guest/media", "/api/guest/command-output", "/api/guest/render", "/api/guest/history", "/api/guest/attachment"} {
 		mux.HandleFunc("GET "+path, s.guestRead)
 	}
 	mux.HandleFunc("POST /api/guest/redeem", s.guestRedeem)

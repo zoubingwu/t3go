@@ -96,6 +96,11 @@ func (s *Server) guestStream(w http.ResponseWriter, r *http.Request) {
 		_, err := fmt.Fprintf(w, "data: %s\n\n", jsJSON(frame))
 		return err == nil && flush() == nil
 	}
+	release := s.guestImages.open(claims.Share)
+	defer release()
+	for _, row := range p["visibleTurnItems"].([]object) {
+		s.guestImages.remember(claims.Share, asObject(row["item"]))
+	}
 	if !send(guestView(t, provider)) || !send(object{"type": "thread", "item": snap}) {
 		return
 	}
@@ -138,6 +143,9 @@ func (s *Server) guestStream(w http.ResponseWriter, r *http.Request) {
 			}
 			for _, item := range items {
 				cursor = item["sequence"].(int64)
+				if e := asObject(item["event"]); e["type"] == "turn-item.updated" {
+					s.guestImages.remember(claims.Share, asObject(e["payload"]))
+				}
 				frames, ended := guestLiveFrames(item, provider, claims.Share)
 				for _, frame := range frames {
 					if !send(frame) {
