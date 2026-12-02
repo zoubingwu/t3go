@@ -831,9 +831,12 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		v, e = c.turnItem(f.Payload)
 	case "orchestration.getThreadProjection":
 		var snap object
-		snap, e = c.boundedSnapshot(str(f.Payload, "threadId"), snapshotOptions{legacyProjection: true})
+		id := str(f.Payload, "threadId")
+		snap, e = c.boundedSnapshot(id, snapshotOptions{legacyProjection: true})
 		if e == nil {
 			v = snap["projection"]
+		} else {
+			e = threadSnapshotError(id, e)
 		}
 	case "server.upsertKeybinding", "server.removeKeybinding":
 		v, e = c.editKeys(f.keyEdit, f.Tag == "server.upsertKeybinding")
@@ -1020,13 +1023,15 @@ func (c *socket) stream(ctx context.Context, f rpcFrame, topic string, acks <-ch
 							}
 						}
 					}
-					if e == nil {
-						cursor, _ = snap["snapshotSequence"].(int64)
-						snap["kind"] = "snapshot"
-						values = []object{snap}
-						if f.Payload["requestCompletionMarker"] == true {
-							values = append(values, object{"kind": "synchronized"})
-						}
+					if e != nil {
+						c.failError(f.ID, threadSnapshotError(id, e))
+						return
+					}
+					cursor, _ = snap["snapshotSequence"].(int64)
+					snap["kind"] = "snapshot"
+					values = []object{snap}
+					if f.Payload["requestCompletionMarker"] == true {
+						values = append(values, object{"kind": "synchronized"})
 					}
 				} else {
 					e = fmt.Errorf("unknown subscription %q", topic)

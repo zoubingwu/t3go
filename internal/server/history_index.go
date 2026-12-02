@@ -28,7 +28,7 @@ func readHistoryIndex(tx *sql.Tx, id string, seen map[string]bool) (object, erro
 	}
 	thread, _ := decodeStoredJSON("OrchestrationV2AppThreadJson", raw).(object)
 	if thread == nil {
-		return nil, errors.New("invalid stored thread")
+		return nil, &projectionSchemaError{"OrchestrationV2AppThreadJson", raw}
 	}
 	p := object{"thread": thread, "messages": []object{}}
 	for _, field := range []struct{ key, sql string }{

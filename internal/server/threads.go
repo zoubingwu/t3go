@@ -175,7 +175,7 @@ func readThreadProjection(tx *sql.Tx, id string, seen map[string]bool) (object, 
 	}
 	t, _ := decodeStoredJSON("OrchestrationV2AppThreadJson", raw).(object)
 	if t == nil {
-		return nil, errors.New("invalid stored thread")
+		return nil, &projectionSchemaError{"OrchestrationV2AppThreadJson", raw}
 	}
 	proj := object{"thread": t, "updatedAt": t["updatedAt"]}
 	if e := loadCollections(tx, id, proj); e != nil {

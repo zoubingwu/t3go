@@ -96,6 +96,27 @@ async function exercise(binary) {
         );
         thread(db, "damaged");
         set(db, "threads", "thread_id", "damaged", { title: 12 });
+        const subscribe = async (threadId, options) =>
+          note(
+            "subscribe " + threadId,
+            await firstFrame(auth, "orchestration.subscribeThread", {
+              threadId,
+              requestCompletionMarker: true,
+              ...options,
+            }),
+          );
+        const read = async (threadId) =>
+          note(
+            "projection " + threadId,
+            await client.call("orchestration.getThreadProjection", { threadId }),
+          );
+        for (const id of ["missing", "old-side", "damaged"]) {
+          await read(id);
+          await subscribe(id, {});
+          await subscribe(id, { acceptBoundedSnapshot: true });
+          await subscribe(id, { afterSequence: 0 });
+          await subscribe(id, { afterSequence: 42 });
+        }
         await send("invalid-root", "damaged");
         await send("invalid-root", "damaged");
         set(db, "threads", "thread_id", "damaged", { title: "repaired" });
@@ -105,6 +126,9 @@ async function exercise(binary) {
         set(db, "threads", "thread_id", "damaged-side", { runtimeMode: "auto" });
         runRow(db, "damaged-side", "invalid-run", 1, "completed", at, at);
         set(db, "runs", "run_id", "invalid-run", { providerInstanceId: 123 });
+        await read("damaged-side");
+        await subscribe("damaged-side", {});
+        await subscribe("damaged-side", { acceptBoundedSnapshot: true });
         await send("invalid-child-run", "damaged");
         db.exec("DELETE FROM orchestration_v2_projection_runs WHERE run_id='invalid-run'");
         const watcher = await connect(auth);
