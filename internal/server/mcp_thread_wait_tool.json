@@ -1,0 +1,137 @@
+{
+  "name": "t3_thread_wait",
+  "title": "Wait for a T3 thread",
+  "description": "Wait for a thread's run to finish. No `runId`: latest. Idle: at once. On timeout, with `next` end your turn; without, call again.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "environmentId": {
+        "type": "string"
+      },
+      "threadId": {
+        "type": "string"
+      },
+      "runId": {
+        "type": "string"
+      },
+      "timeoutMs": {
+        "type": "number"
+      },
+      "untilDelegatedWorkSettled": {
+        "type": "boolean",
+        "description": "Also wait for its delegated and background tasks and their completions to settle. `resultRun` then names the run with its final answer."
+      },
+      "untilOutput": {
+        "type": "boolean",
+        "description": "Also wait for the `output` the run was asked for, which a later turn may submit."
+      }
+    },
+    "required": [
+      "threadId"
+    ]
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "threadId": {
+        "type": "string"
+      },
+      "runId": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "status": {
+        "type": "string",
+        "enum": [
+          "idle",
+          "preparing",
+          "queued",
+          "starting",
+          "running",
+          "waiting",
+          "completed",
+          "interrupted",
+          "failed",
+          "cancelled",
+          "rolled_back"
+        ]
+      },
+      "timedOut": {
+        "type": "boolean"
+      },
+      "next": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "resultRun": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "runId": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "preparing",
+                  "queued",
+                  "starting",
+                  "running",
+                  "waiting",
+                  "completed",
+                  "interrupted",
+                  "failed",
+                  "cancelled",
+                  "rolled_back"
+                ]
+              }
+            },
+            "required": [
+              "runId",
+              "status"
+            ],
+            "additionalProperties": true
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "output": {
+        "anyOf": [
+          {},
+          {
+            "type": "null"
+          }
+        ]
+      }
+    },
+    "required": [
+      "threadId",
+      "runId",
+      "status",
+      "timedOut"
+    ],
+    "additionalProperties": true
+  },
+  "annotations": {
+    "title": "Wait for a T3 thread",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": true
+  }
+}

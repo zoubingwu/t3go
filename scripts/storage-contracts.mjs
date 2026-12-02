@@ -535,6 +535,10 @@ for (const [name, tool] of Object.entries(IssuesToolkit.tools)) {
 }
 roots.GitHubIssueLinkMetadata = describe(issueQueries.IssueLinkMetadata.result.ast);
 graphDocuments.IssueLinkMetadata = issueQueries.IssueLinkMetadata.document;
+const { OrchestratorToolkit } = await import(path.join(source, "apps/server/src/mcp/toolkits/orchestrator/tools.ts"));
+const waitTool = OrchestratorToolkit.tools.t3_thread_wait;
+roots["mcp-input:t3_thread_wait"] = describe(waitTool.parametersSchema.ast);
+roots["peer-result:t3_thread_wait"] = describe(waitTool.successSchema.ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),
