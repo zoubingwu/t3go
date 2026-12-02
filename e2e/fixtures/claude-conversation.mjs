@@ -1,7 +1,14 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdirSync,
+  existsSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
@@ -113,6 +120,72 @@ async function readThread(server) {
   if (result.result?.structuredContent?.thread?.title !== "Chat")
     throw Error("registered MCP server did not return the current thread");
 }
+function replyFromTranscript(marker, userId) {
+  const config =
+    process.env.CLAUDE_CONFIG_DIR ?? join(process.env.HOME, ".claude");
+  const cwd = process.cwd();
+  const dir = join(config, "projects", cwd.replace(/[^a-zA-Z0-9]/g, "-"));
+  mkdirSync(dir, { recursive: true });
+  const transcript = join(dir, session + ".jsonl");
+  const rows =
+    flag("--resume") || existsSync(transcript)
+      ? readFileSync(transcript, "utf8").trim().split("\n").map(JSON.parse)
+      : [];
+  const conversation = rows.filter((row) =>
+    ["user", "assistant"].includes(row.type),
+  );
+  const answer = [
+    ...conversation
+      .filter((row) => row.type === "user")
+      .map((row) => row.message.content),
+    marker,
+  ].join(" / ");
+  const assistant = {
+    role: "assistant",
+    id: "msg_" + randomUUID(),
+    type: "message",
+    model: "sonnet",
+    content: [{ type: "text", text: answer }],
+    usage: { input_tokens: 2, output_tokens: 2 },
+  };
+  const base = {
+    sessionId: session,
+    cwd,
+    timestamp: new Date().toISOString(),
+    isSidechain: false,
+  };
+  const uuid = randomUUID();
+  for (const entry of [
+    {
+      type: "user",
+      uuid: userId,
+      parentUuid: conversation.at(-1)?.uuid ?? null,
+      message: { role: "user", content: marker },
+    },
+    { type: "assistant", uuid, parentUuid: userId, message: assistant },
+  ])
+    appendFileSync(transcript, JSON.stringify({ ...base, ...entry }) + "\n");
+  emit({
+    type: "assistant",
+    uuid,
+    message: assistant,
+    parent_tool_use_id: null,
+  });
+  emit({
+    type: "result",
+    subtype: "success",
+    is_error: false,
+    result: answer,
+    num_turns: 1,
+    duration_ms: 10,
+    duration_api_ms: 5,
+    total_cost_usd: 0,
+    usage: assistant.usage,
+    modelUsage: {},
+    permission_denials: [],
+    stop_reason: "end_turn",
+  });
+}
 let threadServer;
 let pending;
 let onBranch = false;
@@ -215,6 +288,11 @@ for await (const line of createInterface({ input: process.stdin })) {
       typeof content === "string"
         ? content
         : content.map((v) => v.text).join("");
+    const marker = prompt.match(/marker-[a-z]+/g)?.at(-1);
+    if (marker) {
+      replyFromTranscript(marker, frame.uuid ?? randomUUID());
+      continue;
+    }
     if (prompt.includes("first question")) {
       await readThread(threadServer);
       const imageIndex = content.findIndex((block) => block.type === "image");

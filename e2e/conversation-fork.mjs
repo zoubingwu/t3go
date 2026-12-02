@@ -1,25 +1,58 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
+import {
+  mkdtemp,
+  mkdir,
+  readFile,
+  realpath,
+  writeFile,
+  rm,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { peerProvider } from "./peer-mcp-checks.mjs";
 import { connect, withServer } from "./server-fixture.mjs";
 
-async function exercise(firstBinary, secondBinary) {
+async function exercise(firstBinary, secondBinary, provider) {
   const dir = await mkdtemp(join(tmpdir(), "t3-fork-"));
   try {
-    const repo = join(dir, "repo");
-    await mkdir(repo);
+    await mkdir(join(dir, "repo"));
+    const repo = await realpath(join(dir, "repo"));
     execFileSync("git", ["init", "-q", repo]);
     const env = await peerProvider(dir);
     env.T3GO_FIXTURE_FORKS = join(dir, "native");
     await mkdir(env.T3GO_FIXTURE_FORKS);
     await writeFile(env.T3GO_FIXTURE_GATE, "");
+    if (provider === "claudeAgent") {
+      const script = await readFile(
+        new URL("./fixtures/claude-conversation.mjs", import.meta.url),
+        "utf8",
+      );
+      const binaryPath = join(dir, "bin", "claude");
+      await writeFile(
+        binaryPath,
+        script.replace(/^#![^\n]+/, "#!" + process.execPath),
+        { mode: 0o755 },
+      );
+      await mkdir(join(dir, "userdata"));
+      await writeFile(
+        join(dir, "userdata/settings.json"),
+        JSON.stringify({
+          providerInstances: {
+            claudeAgent: {
+              driver: provider,
+              enabled: true,
+              config: { binaryPath },
+            },
+          },
+        }),
+      );
+    }
     for (const [phase, binary] of [
       ["fork", firstBinary],
       ["continue", secondBinary],
+      ...(provider === "claudeAgent" ? [["resume-branch", firstBinary]] : []),
     ]) {
       await withServer(
         binary,
@@ -31,7 +64,8 @@ async function exercise(firstBinary, secondBinary) {
             assert.equal(r._tag, "Success", JSON.stringify(r));
             return r.value;
           };
-          const read = (threadId) => call("orchestration.getThreadProjection", { threadId });
+          const read = (threadId) =>
+            call("orchestration.getThreadProjection", { threadId });
           const command = (cmd) => call("orchestration.dispatchCommand", cmd);
           async function send(threadId, text) {
             await command({
@@ -49,7 +83,11 @@ async function exercise(firstBinary, secondBinary) {
               const state = await read(threadId);
               const run = state.runs.find((r) => r.userMessageId === text);
               if (run?.status === "completed") return state;
-              assert.notEqual(run?.status, "failed", JSON.stringify(state.turnItems.at(-1)));
+              assert.notEqual(
+                run?.status,
+                "failed",
+                JSON.stringify(state.turnItems.at(-1)),
+              );
               await delay(50);
             }
             throw Error("missing completed run for " + text);
@@ -70,12 +108,18 @@ async function exercise(firstBinary, secondBinary) {
                 title: "Original",
                 runtimeMode: "auto",
                 interactionMode: "default",
-                modelSelection: { instanceId: "codex", model: "fixture" },
+                modelSelection: {
+                  instanceId: provider,
+                  model: provider === "codex" ? "fixture" : "sonnet",
+                },
                 workspaceStrategy: { type: "root" },
               });
               const first = await send("source", "marker-alpha");
               const second = await send("source", "marker-beta");
-              assert.equal(second.messages.at(-1).text, "marker-alpha / marker-beta");
+              assert.equal(
+                second.messages.at(-1).text,
+                "marker-alpha / marker-beta",
+              );
               const fork = {
                 type: "thread.fork",
                 commandId: "fork",
@@ -102,10 +146,22 @@ async function exercise(firstBinary, secondBinary) {
                 branch.contextTransfers[0].sourcePoint.providerTurnRef,
                 first.providerTurns.at(-1).nativeTurnRef,
               );
+            } else if (phase === "resume-branch") {
+              const next = await send("branch", "marker-epsilon");
+              assert.equal(
+                next.messages.at(-1).text,
+                "marker-alpha / marker-gamma / marker-epsilon",
+              );
             } else {
               const branch = await send("branch", "marker-gamma");
-              assert.equal(branch.messages.at(-1).text, "marker-alpha / marker-gamma");
-              assert.equal(branch.contextTransfers[0].resolution.strategy, "native_fork");
+              assert.equal(
+                branch.messages.at(-1).text,
+                "marker-alpha / marker-gamma",
+              );
+              assert.equal(
+                branch.contextTransfers[0].resolution.strategy,
+                "native_fork",
+              );
               const source = await send("source", "marker-delta");
               assert.equal(
                 source.messages.at(-1).text,
@@ -125,6 +181,38 @@ async function exercise(firstBinary, secondBinary) {
                 result.resolution.providerThreadRef.nativeId,
                 source.providerThreads[0].nativeThreadRef.nativeId,
               );
+              if (provider === "claudeAgent") {
+                const native = branch.providerThreads[0];
+                const sourceCursor =
+                  source.providerTurns[0].nativeTurnRef.nativeId;
+                const forkCursor = native.nativeMetadata?.forkHeadMessageId;
+                assert.ok(forkCursor);
+                assert.notEqual(forkCursor, sourceCursor);
+                const transcriptDir = join(
+                  dir,
+                  ".claude",
+                  "projects",
+                  repo.replace(/[^a-zA-Z0-9]/g, "-"),
+                );
+                const transcript = await readFile(
+                  join(
+                    transcriptDir,
+                    native.nativeThreadRef.nativeId + ".jsonl",
+                  ),
+                  "utf8",
+                );
+                const inherited = transcript
+                  .trim()
+                  .split("\n")
+                  .map(JSON.parse)
+                  .find((row) => row.uuid === forkCursor);
+                assert.equal(inherited.message.content[0].text, "marker-alpha");
+                assert.deepEqual(inherited.forkedFrom, {
+                  sessionId: source.providerThreads[0].nativeThreadRef.nativeId,
+                  messageUuid: sourceCursor,
+                });
+                return;
+              }
               const forks = (await readFile(env.T3GO_FIXTURE_LOG, "utf8"))
                 .trim()
                 .split("\n")
@@ -132,7 +220,10 @@ async function exercise(firstBinary, secondBinary) {
                 .filter(([method]) => method === "thread/fork");
               assert.equal(forks.length, 1);
               const params = forks[0][1];
-              assert.equal(params.lastTurnId, source.providerTurns[0].nativeTurnRef.nativeId);
+              assert.equal(
+                params.lastTurnId,
+                source.providerTurns[0].nativeTurnRef.nativeId,
+              );
               assert.equal(
                 params.config["shell_environment_policy.set.T3CODE_THREAD_ID"],
                 "branch",
@@ -146,7 +237,8 @@ async function exercise(firstBinary, secondBinary) {
       );
     }
     console.log(
-      "Prior-turn fork and independent continuation passed:",
+      provider,
+      "prior-turn fork and independent continuation passed:",
       firstBinary,
       "→",
       secondBinary,
@@ -157,4 +249,7 @@ async function exercise(firstBinary, secondBinary) {
 }
 const binaries = process.argv.slice(2).map((p) => resolve(p));
 assert.ok(binaries.length);
-for (const first of binaries) for (const second of binaries) await exercise(first, second);
+for (const first of binaries)
+  for (const second of binaries)
+    for (const provider of ["codex", "claudeAgent"])
+      await exercise(first, second, provider);

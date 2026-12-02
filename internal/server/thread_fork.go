@@ -174,6 +174,8 @@ func (s *Server) forkThread(cmd object) (object, error) {
 type nativeFork struct {
 	transfer, parent object
 	threadID, turnID string
+	metadata         object
+	transcript       string
 }
 
 func (t *turn) prepareFork() error {
@@ -200,7 +202,7 @@ func (t *turn) prepareFork() error {
 		point := asObject(transfer["sourcePoint"])
 		ref := asObject(point["providerThreadRef"])
 		turnRef := asObject(point["providerTurnRef"])
-		if t.driver != "codex" || t.run["providerInstanceId"] != transfer["sourceProviderInstanceId"] || ref["driver"] != t.driver || ref["strength"] != "strong" || rawString(turnRef, "nativeId") == "" {
+		if (t.driver != "codex" && t.driver != "claudeAgent") || t.run["providerInstanceId"] != transfer["sourceProviderInstanceId"] || ref["driver"] != t.driver || ref["strength"] != "strong" || rawString(turnRef, "nativeId") == "" {
 			return errors.New("fork requires a portable context transfer")
 		}
 		parents, err := objects(tx, `SELECT json_object('providerThreadId',p.provider_thread_id,'providerTurnId',p.provider_turn_id)
@@ -214,6 +216,19 @@ func (t *turn) prepareFork() error {
 			return errors.New("fork source provider turn is unavailable")
 		}
 		t.fork = &nativeFork{transfer: transfer, parent: parents[0], threadID: rawString(ref, "nativeId"), turnID: rawString(turnRef, "nativeId")}
+		if t.driver == "claudeAgent" {
+			if _, err := uuid.Parse(t.fork.turnID); err != nil {
+				return errors.New("Claude fork source has no recorded assistant message cursor")
+			}
+			var budget sql.NullString
+			if err := tx.QueryRow("SELECT json_extract(payload_json,'$.nativeMetadata.claudeAttachmentBudget') FROM orchestration_v2_projection_provider_threads WHERE provider_thread_id=?", parents[0]["providerThreadId"]).Scan(&budget); err != nil {
+				return err
+			}
+			t.fork.metadata = object{}
+			if budget.Valid {
+				t.fork.metadata["claudeAttachmentBudget"] = json.RawMessage(budget.String)
+			}
+		}
 		transfer["targetRunId"], transfer["targetProviderInstanceId"], transfer["error"] = t.run["id"], t.run["providerInstanceId"], nil
 	}
 	transfer["updatedAt"] = ts

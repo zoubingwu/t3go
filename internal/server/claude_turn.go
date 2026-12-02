@@ -17,7 +17,7 @@ import (
 	"github.com/google/uuid"
 )
 
-func (t *turn) claudeProcess(ctx context.Context, sessionArgs []string, privateDir string) (*exec.Cmd, error) {
+func (t *turn) claudeProcess(ctx context.Context, sessionArgs []string, privateDir, native string) (*exec.Cmd, error) {
 	settings, err := t.s.runtimeSettings()
 	if err != nil {
 		return nil, err
@@ -57,6 +57,15 @@ func (t *turn) claudeProcess(ctx context.Context, sessionArgs []string, privateD
 			return nil, err
 		}
 		args = append(args, "--settings", path)
+	}
+	if fork := t.fork; fork != nil {
+		home := resolveFrom(t.cwd, cmp.Or(env["CLAUDE_CONFIG_DIR"], filepath.Join(cmp.Or(env["HOME"], expandHome("~")), ".claude")))
+		path, head, err := forkClaudeTranscript(ctx, home, fork.threadID, fork.turnID, native)
+		if err != nil {
+			return nil, err
+		}
+		fork.transcript = path
+		fork.metadata["forkHeadMessageId"] = head
 	}
 	args = append(args, sessionArgs...)
 	delete(env, "T3CODE_THREAD_MCP_TOKEN")
@@ -122,7 +131,7 @@ func (t *turn) executeClaude(ctx context.Context, input string, started func()) 
 		return err
 	}
 	native := t.native
-	if native == "" {
+	if t.fork != nil || native == "" {
 		native = uuid.NewString()
 	}
 	token, release := t.s.threadMcpCredential(t.thread, rawString(t.selection, "instanceId"))
@@ -135,13 +144,22 @@ func (t *turn) executeClaude(ctx context.Context, input string, started func()) 
 	}
 	defer os.RemoveAll(dir)
 	sessionArgs := []string{"--session-id", native}
-	if t.native != "" && (hasHistory || cursor != "") {
+	if t.fork != nil {
+		sessionArgs = []string{"--resume", native}
+	} else if t.native != "" && (hasHistory || cursor != "") {
 		sessionArgs = []string{"--resume", native}
 		if cursor != "" {
 			sessionArgs = append(sessionArgs, "--resume-session-at", cursor)
 		}
 	}
-	cmd, err := t.claudeProcess(processCtx, sessionArgs, dir)
+	if fork := t.fork; fork != nil {
+		defer func() {
+			if t.fork != nil && fork.transcript != "" {
+				_ = os.Remove(fork.transcript)
+			}
+		}()
+	}
+	cmd, err := t.claudeProcess(processCtx, sessionArgs, dir, native)
 	if err != nil {
 		return &turnStartFailure{err, "provider-session-open-failure", "Provider session failed to open"}
 	}
@@ -198,6 +216,7 @@ func (t *turn) executeClaude(ctx context.Context, input string, started func()) 
 			if err = t.bindNative(native, false); err != nil {
 				return err
 			}
+			t.fork = nil
 			if err = t.acceptProviderTurn(object{"id": "turn:" + rawString(t.run, "activeAttemptId")}); err != nil {
 				return err
 			}

@@ -724,6 +724,9 @@ func (t *turn) bindNative(native string, recoverHistory bool) error {
 	p["nativeThreadRef"] = object{"driver": t.driver, "nativeId": native, "strength": "strong"}
 	if fork := t.fork; fork != nil {
 		p["forkedFrom"] = fork.parent
+		if len(fork.metadata) > 0 {
+			p["nativeMetadata"] = fork.metadata
+		}
 		fork.transfer["status"], fork.transfer["updatedAt"], fork.transfer["consumedAt"] = "consumed", ts, ts
 		fork.transfer["resolution"] = object{"strategy": "native_fork", "providerThreadRef": p["nativeThreadRef"]}
 		if err := t.writeForkTransfer(tx, fork.transfer, ts); err != nil {
