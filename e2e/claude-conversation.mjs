@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -12,6 +13,27 @@ async function exercise(binary) {
   try {
     const workspaceRoot = join(dir, "work");
     await mkdir(workspaceRoot);
+    const git = (...args) =>
+      execFileSync("git", ["-C", workspaceRoot, ...args], {
+        env: {
+          ...process.env,
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_CONFIG_NOSYSTEM: "1",
+        },
+        stdio: "pipe",
+      });
+    git("init", "-b", "main");
+    await writeFile(join(workspaceRoot, "README.md"), "First version\n");
+    git("add", "README.md");
+    git(
+      "-c",
+      "user.name=Fixture",
+      "-c",
+      "user.email=fixture@localhost",
+      "commit",
+      "-m",
+      "Initial project",
+    );
     await mkdir(join(dir, "userdata"));
     const script = fileURLToPath(
       new URL("./fixtures/claude-conversation.mjs", import.meta.url),
@@ -92,7 +114,8 @@ async function exercise(binary) {
             requestCompletionMarker: true,
             acceptBoundedSnapshot: true,
           });
-          if (i) {
+          const started = new Map();
+          for (const tool of i ? ["edit", "shell"] : []) {
             const req = await until(
               () =>
                 stream.list
@@ -101,13 +124,42 @@ async function exercise(binary) {
                       ? [v.event.payload]
                       : (v.snapshot?.runtimeRequests ?? []),
                   )
-                  .find((r) => r.status === "pending"),
+                  .find(
+                    (r) =>
+                      r.status === "pending" &&
+                      r.nativeRequestRef?.nativeId === tool,
+                  ),
               "Claude approval",
             );
+            const type = tool === "edit" ? "file_change" : "command_execution";
+            const active = await until(
+              () =>
+                stream.list
+                  .flatMap((v) =>
+                    v.event?.type === "turn-item.updated"
+                      ? [v.event.payload]
+                      : (v.snapshot?.turnItems ?? []),
+                  )
+                  .find(
+                    (v) =>
+                      v.nativeItemRef?.nativeId === tool &&
+                      v.type === type &&
+                      v.status === "running",
+                  ),
+              "running " + type,
+            );
+            started.set(tool, active);
+            const current = await call("orchestration.getThreadProjection", {
+              threadId,
+            });
+            const approval = current.nodes.find((n) => n.id === req.nodeId);
+            assert.equal(approval.runtimeRequestId, req.id);
+            assert.equal(approval.parentNodeId, active.nodeId);
+            assert.equal(approval.status, "waiting");
             await call("orchestration.dispatchCommand", {
               type: "runtime-request.respond",
               threadId,
-              commandId: "approve",
+              commandId: "approve-" + tool,
               requestId: req.id,
               decision: "accept",
             });
@@ -162,7 +214,62 @@ async function exercise(binary) {
             outputTokens: 2,
           });
           if (i) {
-            const request = state.runtimeRequests.at(-1);
+            async function detail(tool, type) {
+              const card = state.turnItems.find(
+                (v) => v.nativeItemRef?.nativeId === tool && v.type === type,
+              );
+              assert.ok(card, tool);
+              assert.equal(card.status, "completed");
+              assert.equal(card.providerTurnId, turn.id);
+              const active = started.get(tool);
+              if (active) {
+                assert.equal(card.id, active.id);
+                assert.equal(card.nodeId, active.nodeId);
+                assert.equal(card.startedAt, active.startedAt);
+              }
+              return (
+                await call("orchestration.getTurnItem", {
+                  threadId,
+                  itemId: card.id,
+                })
+              ).item;
+            }
+            assert.deepEqual(
+              state.nodes
+                .filter((n) => n.kind === "approval_request")
+                .map((n) => n.status),
+              ["completed", "completed"],
+            );
+            const search = await detail("search", "dynamic_tool");
+            assert.equal(search.title, "Searched *.md in work");
+            assert.deepEqual(search.output.filenames, ["README.md"]);
+            const read = await detail("read", "dynamic_tool");
+            assert.equal(read.title, "Read " + read.input.file_path);
+            assert.equal(read.output.file.content, "First version\n");
+            const edit = await detail("edit", "file_change");
+            assert.equal(edit.fileName, read.input.file_path);
+            assert.equal(
+              edit.diffStr,
+              "--- " +
+                edit.fileName +
+                "\n+++ " +
+                edit.fileName +
+                "\n@@ -1,1 +1,1 @@\n-First version\n+Second version\n",
+            );
+            const shell = await detail("shell", "command_execution");
+            assert.equal(shell.input, "git diff --numstat -- README.md");
+            assert.equal(shell.output, "1\t1\tREADME.md");
+            const preview = await call("review.getDiffPreview", {
+              cwd: workspaceRoot,
+              sourceKind: "working-tree",
+            });
+            const source = preview.sources.find((s) =>
+              s.files.some((f) => f.path === "README.md"),
+            );
+            assert.match(source.diff, /\+Second version/);
+            const request = state.runtimeRequests.find(
+              (r) => r.nativeRequestRef.nativeId === "shell",
+            );
             assert.equal(request.status, "resolved");
             assert.equal(request.nativeRequestRef.nativeId, "shell");
             assert.equal(request.decision, "accept");
@@ -187,5 +294,8 @@ async function exercise(binary) {
 assert.ok(process.argv.length > 2);
 for (const binary of process.argv.slice(2)) {
   await exercise(resolve(binary));
-  console.log("Claude conversation, streaming and restart passed for", binary);
+  console.log(
+    "Claude conversation, restart, tool approvals, file edit and Git diff passed for",
+    binary,
+  );
 }

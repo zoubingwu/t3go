@@ -12,6 +12,7 @@ import (
 )
 
 type claudeTextStream struct {
+	tools        map[string]object
 	model        string
 	hasSubagents bool
 	turn         *turn
@@ -23,6 +24,11 @@ type claudeTextStream struct {
 }
 
 func (s *claudeTextStream) consume(frame object) error {
+	if frame["type"] == "user" || frame["type"] == "assistant" {
+		if err := s.toolBlocks(frame); err != nil {
+			return err
+		}
+	}
 	switch frame["type"] {
 	case "stream_event":
 		return s.event(asObject(frame["event"]))
@@ -145,10 +151,10 @@ func (t *turn) claudeControl(ctx context.Context, wire *json.Encoder, frame obje
 		prompt = rawString(input, "command")
 	case "Edit", "Write", "MultiEdit", "NotebookEdit":
 		kind = "file-change"
-		prompt = rawString(input, "file_path")
+		prompt = tool + ": " + cmp.Or(str(input, "file_path"), str(input, "notebook_path"), str(input, "path"))
 	case "Read", "Glob", "Grep", "LS":
 		kind = "file-read"
-		prompt = rawString(input, "file_path")
+		prompt = tool + ": " + cmp.Or(str(input, "file_path"), str(input, "notebook_path"), str(input, "path"))
 	}
 	native := cmp.Or(rawString(request, "tool_use_id"), id)
 	ref := object{"driver": t.driver, "nativeId": native, "strength": "strong"}
@@ -157,7 +163,14 @@ func (t *turn) claudeControl(ctx context.Context, wire *json.Encoder, frame obje
 	node := "node:runtime-request:" + launchIDPart(requestID)
 	req := object{"id": requestID, "nodeId": node, "providerTurnId": t.providerTurn["id"], "nativeRequestRef": ref, "kind": kind, "status": "pending", "createdAt": stamp, "resolvedAt": nil, "responseCapability": object{"type": "live", "providerSessionId": t.providerSessionID, "supportsFeedback": true}}
 	item := object{"id": "turn-item:runtime-request:" + launchIDPart(requestID), "threadId": t.thread["id"], "runId": t.run["id"], "nodeId": node, "providerThreadId": t.run["providerThreadId"], "providerTurnId": t.providerTurn["id"], "nativeItemRef": ref, "parentItemId": nil, "status": "waiting", "type": "approval_request", "title": nil, "startedAt": stamp, "completedAt": nil, "updatedAt": stamp, "requestId": requestID, "requestKind": kind, "prompt": prompt}
-	return t.awaitApproval(ctx, req, item, func(decision, feedback string) error {
+	approvalNode := object{
+		"id": node, "threadId": t.thread["id"], "runId": t.run["id"], "rootNodeId": t.run["rootNodeId"],
+		"parentNodeId": "node:provider:" + t.driver + ":native-item:" + launchIDPart(native),
+		"kind":         "approval_request", "countsForRun": false, "providerThreadId": t.run["providerThreadId"],
+		"providerTurnId": t.providerTurn["id"], "nativeItemRef": ref, "runtimeRequestId": requestID,
+		"checkpointScopeId": nil, "startedAt": stamp,
+	}
+	return t.awaitApproval(ctx, req, item, approvalNode, func(decision, feedback string) error {
 		if decision == "accept" || decision == "acceptForSession" {
 			result := object{"behavior": "allow", "updatedInput": input, "toolUseID": native, "decisionClassification": "user_temporary"}
 			if decision == "acceptForSession" {

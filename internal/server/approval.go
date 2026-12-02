@@ -94,10 +94,10 @@ func (t *turn) approval(ctx context.Context, client *codex.Client, f codex.Frame
 		}
 		return client.Reply(f, object{"action": decision})
 	}
-	return t.awaitApproval(ctx, req, item, reply)
+	return t.awaitApproval(ctx, req, item, nil, reply)
 }
 
-func (t *turn) awaitApproval(ctx context.Context, req, item object, reply func(string, string) error) error {
+func (t *turn) awaitApproval(ctx context.Context, req, item, approvalNode object, reply func(string, string) error) error {
 	thread, id := rawString(t.thread, "id"), rawString(req, "id")
 	kind, node, ts := req["kind"], req["nodeId"], req["createdAt"]
 	a := &approval{thread: thread, answers: make(chan approvalAnswer), closed: make(chan struct{})}
@@ -107,6 +107,15 @@ func (t *turn) awaitApproval(ctx context.Context, req, item object, reply func(s
 	defer func() { t.s.mu.Lock(); delete(t.s.approvals, id); close(a.closed); t.s.mu.Unlock() }()
 	write := func(tx *sql.Tx, state, command string) error {
 		req["status"] = state
+		if approvalNode != nil {
+			approvalNode["status"], approvalNode["completedAt"] = item["status"], item["completedAt"]
+			if err := storeNode(tx, approvalNode); err != nil {
+				return err
+			}
+			if _, err := event(tx, thread, command, "node.updated", approvalNode, t.run["providerInstanceId"]); err != nil {
+				return err
+			}
+		}
 		_, e := tx.Exec(`INSERT INTO orchestration_v2_projection_runtime_requests(runtime_request_id,thread_id,node_id,kind,status,created_at,resolved_at,payload_json) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(runtime_request_id) DO UPDATE SET status=excluded.status,resolved_at=excluded.resolved_at,payload_json=excluded.payload_json`, id, thread, node, kind, state, ts, req["resolvedAt"], jsonValue(req))
 		if e != nil {
 			return e

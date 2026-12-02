@@ -11,8 +11,8 @@ import (
 	"t3go/internal/codex"
 )
 
-func codexToolItemID(native string) string {
-	return "turn-item:provider:codex:native-item:" + launchIDPart(native)
+func (t *turn) toolItemID(native string) string {
+	return "turn-item:provider:" + t.driver + ":native-item:" + launchIDPart(native)
 }
 
 func (t *turn) codexToolNotification(f codex.Frame) error {
@@ -22,7 +22,7 @@ func (t *turn) codexToolNotification(f codex.Frame) error {
 	thread := rawString(t.thread, "id")
 	if f.Method == "item/commandExecution/outputDelta" {
 		if native := rawString(f.Params, "itemId"); native != "" {
-			t.s.appendCommandOutput(thread, codexToolItemID(native), rawString(f.Params, "delta"))
+			t.s.appendCommandOutput(thread, t.toolItemID(native), rawString(f.Params, "delta"))
 		}
 		return nil
 	}
@@ -69,28 +69,26 @@ func (t *turn) codexToolNotification(f codex.Frame) error {
 			details["exitCode"] = v
 		}
 	}
-	return t.projectCodexTool(id, status, details, startedAt)
-}
-
-func (t *turn) projectCodexTool(id, nativeStatus string, details object, startedAt string) error {
-	thread := rawString(t.thread, "id")
-	itemID := codexToolItemID(id)
-	nodeID := "node:provider:codex:native-item:" + launchIDPart(id)
-	ts := now()
-	var status string
-	var completed any = ts
-	switch nativeStatus {
+	switch status {
 	case "inProgress":
 		status = "running"
-		completed = nil
-	case "completed":
-		status = "completed"
-	case "failed":
-		status = "failed"
 	case "declined":
 		status = "cancelled"
+	case "completed", "failed":
 	default:
 		return nil
+	}
+	return t.projectTool(id, status, details, startedAt)
+}
+
+func (t *turn) projectTool(id, status string, details object, startedAt string) error {
+	thread := rawString(t.thread, "id")
+	itemID := t.toolItemID(id)
+	nodeID := "node:provider:" + t.driver + ":native-item:" + launchIDPart(id)
+	ts := now()
+	var completed any = ts
+	if status == "running" {
+		completed = nil
 	}
 	tx, err := t.s.db.Begin()
 	if err != nil {
@@ -114,11 +112,11 @@ func (t *turn) projectCodexTool(id, nativeStatus string, details object, started
 		return err
 	}
 	root := t.run["rootNodeId"]
-	ref := object{"driver": "codex", "nativeId": id, "strength": "strong"}
+	ref := object{"driver": t.driver, "nativeId": id, "strength": "strong"}
 	node := object{"id": nodeID, "threadId": thread, "runId": t.id, "parentNodeId": root, "rootNodeId": root, "kind": "tool_call", "status": status, "countsForRun": false, "providerThreadId": t.run["providerThreadId"], "providerTurnId": t.providerTurn["id"], "nativeItemRef": ref, "runtimeRequestId": nil, "checkpointScopeId": nil, "startedAt": started, "completedAt": completed}
 	item := object{"id": itemID, "threadId": thread, "runId": t.id, "nodeId": nodeID, "providerThreadId": t.run["providerThreadId"], "providerTurnId": t.providerTurn["id"], "nativeItemRef": ref, "parentItemId": nil, "status": status, "title": nil, "startedAt": started, "completedAt": completed, "updatedAt": ts}
 	maps.Copy(item, details)
-	if err := t.saveCodexTool(tx, node, item, ts); err != nil {
+	if err := t.saveTool(tx, node, item, ts); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
@@ -131,8 +129,8 @@ func (t *turn) projectCodexTool(id, nativeStatus string, details object, started
 	return nil
 }
 
-func (t *turn) saveCodexTool(tx *sql.Tx, node, item object, ts string) error {
-	meta := changeMeta(t.id, node["id"], t.run["providerInstanceId"], "codex")
+func (t *turn) saveTool(tx *sql.Tx, node, item object, ts string) error {
+	meta := changeMeta(t.id, node["id"], t.run["providerInstanceId"], t.driver)
 	for _, change := range []threadChange{{"node.updated", ts, node, meta, nil}, {"turn-item.updated", ts, item, meta, nil}} {
 		if err := storeSystemThreadChange(tx, rawString(t.thread, "id"), change); err != nil {
 			return err
@@ -187,7 +185,7 @@ func (t *turn) endOpenCodexTools(status string) error {
 		}
 		c.item["updatedAt"] = ts
 		delete(c.item, "completionWake")
-		if err := t.saveCodexTool(tx, c.node, c.item, ts); err != nil {
+		if err := t.saveTool(tx, c.node, c.item, ts); err != nil {
 			return err
 		}
 	}

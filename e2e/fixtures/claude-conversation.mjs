@@ -1,6 +1,7 @@
 #!/usr/bin/env node
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
@@ -24,7 +25,53 @@ const emit = (v) =>
   console.log(
     JSON.stringify({ session_id: session, uuid: randomUUID(), ...v }),
   );
-let awaitingApproval = false;
+const path = join(process.cwd(), "README.md");
+const command = "git diff --numstat -- README.md";
+const edit = {
+  file_path: path,
+  old_string: "First version",
+  new_string: "Second version",
+};
+const toolUse = (id, name, input) =>
+  emit({
+    type: "assistant",
+    message: {
+      id: "msg_" + randomUUID(),
+      type: "message",
+      role: "assistant",
+      model: "sonnet",
+      content: [{ type: "tool_use", id, name, input }],
+      usage: { input_tokens: 1, output_tokens: 1 },
+    },
+    parent_tool_use_id: null,
+  });
+const toolResult = (id, content, result) =>
+  emit({
+    type: "user",
+    message: {
+      role: "user",
+      content: [
+        { type: "tool_result", tool_use_id: id, content, is_error: false },
+      ],
+    },
+    tool_use_result: result,
+    parent_tool_use_id: null,
+  });
+function ask(tool, id, input) {
+  toolUse(id, tool, input);
+  emit({
+    type: "control_request",
+    request_id: "request-" + id,
+    request: {
+      subtype: "can_use_tool",
+      tool_name: tool,
+      tool_use_id: id,
+      input,
+      permission_suggestions: [],
+    },
+  });
+}
+let pending;
 for await (const line of createInterface({ input: process.stdin })) {
   const frame = JSON.parse(line);
   if (frame.type === "control_request") {
@@ -45,10 +92,44 @@ for await (const line of createInterface({ input: process.stdin })) {
     });
   }
   const resumed = Boolean(flag("--resume"));
-  if (awaitingApproval && frame.type === "control_response") {
+  if (
+    pending &&
+    frame.type === "control_response" &&
+    frame.response?.request_id === "request-" + pending
+  ) {
     if (frame.response?.response?.behavior !== "allow")
       throw Error("approval was not granted");
-    awaitingApproval = false;
+    if (pending === "edit") {
+      const original = readFileSync(path, "utf8");
+      if (!original.includes(edit.old_string))
+        throw Error("edit target not found");
+      writeFileSync(path, original.replace(edit.old_string, edit.new_string));
+      toolResult("edit", "File updated", {
+        filePath: path,
+        oldString: edit.old_string,
+        newString: edit.new_string,
+        originalFile: original,
+        structuredPatch: [
+          {
+            oldStart: 1,
+            oldLines: 1,
+            newStart: 1,
+            newLines: 1,
+            lines: ["-First version", "+Second version"],
+          },
+        ],
+      });
+      pending = "shell";
+      ask("Bash", pending, { command });
+      continue;
+    }
+    pending = null;
+    const stdout = execFileSync(
+      "git",
+      ["diff", "--numstat", "--", "README.md"],
+      { encoding: "utf8" },
+    ).trimEnd();
+    toolResult("shell", stdout, { stdout, stderr: "", interrupted: false });
   } else {
     if (frame.type !== "user") continue;
     const content = frame.message.content;
@@ -73,18 +154,27 @@ for await (const line of createInterface({ input: process.stdin })) {
         permissionMode: "default",
         apiKeySource: "none",
       });
-      emit({
-        type: "control_request",
-        request_id: "request-shell",
-        request: {
-          subtype: "can_use_tool",
-          tool_name: "Bash",
-          tool_use_id: "shell",
-          input: { command: "pwd" },
-          permission_suggestions: [],
+      toolUse("search", "Glob", { pattern: "*.md", path: process.cwd() });
+      const filenames = readdirSync(".").filter((name) => name.endsWith(".md"));
+      toolResult("search", filenames.join("\n"), {
+        filenames,
+        numFiles: filenames.length,
+        truncated: false,
+      });
+      toolUse("read", "Read", { file_path: path });
+      const content = readFileSync(path, "utf8");
+      toolResult("read", content, {
+        type: "text",
+        file: {
+          filePath: path,
+          content,
+          numLines: 1,
+          startLine: 1,
+          totalLines: 1,
         },
       });
-      awaitingApproval = true;
+      pending = "edit";
+      ask("Edit", pending, edit);
       continue;
     }
   }

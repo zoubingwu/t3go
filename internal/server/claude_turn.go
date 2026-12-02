@@ -136,7 +136,7 @@ func (t *turn) executeClaude(ctx context.Context, input string, started func()) 
 	if err = wire.Encode(object{"type": "user", "session_id": native, "uuid": uuid.NewString(), "message": object{"role": "user", "content": content}, "parent_tool_use_id": nil}); err != nil {
 		return err
 	}
-	stream := claudeTextStream{turn: t}
+	stream := claudeTextStream{turn: t, tools: make(map[string]object)}
 	lines := bufio.NewScanner(out)
 	lines.Buffer(make([]byte, 65536), 32<<20)
 	for lines.Scan() {
@@ -144,17 +144,12 @@ func (t *turn) executeClaude(ctx context.Context, input string, started func()) 
 		if err = json.Unmarshal(lines.Bytes(), &f); err != nil {
 			return fmt.Errorf("Claude stream: %w", err)
 		}
-		if f["type"] == "control_request" {
-			if err = t.claudeControl(ctx, wire, f); err != nil {
-				return err
-			}
-			continue
-		}
-		if f["session_id"] == native && f["parent_tool_use_id"] != nil {
+		control := f["type"] == "control_request"
+		if !control && f["session_id"] == native && f["parent_tool_use_id"] != nil {
 			stream.hasSubagents = true
 			continue
 		}
-		if f["session_id"] != native {
+		if f["session_id"] != native && !control {
 			continue
 		}
 		if t.providerTurn == nil {
@@ -168,6 +163,18 @@ func (t *turn) executeClaude(ctx context.Context, input string, started func()) 
 			t.interrupt = func() error { t.cancel(); return nil }
 			t.s.mu.Unlock()
 			started()
+		}
+		if control {
+			req := asObject(f["request"])
+			if req["subtype"] == "can_use_tool" {
+				if err = stream.startTool(rawString(req, "tool_use_id"), rawString(req, "tool_name"), asObject(req["input"])); err != nil {
+					return err
+				}
+			}
+			if err = t.claudeControl(ctx, wire, f); err != nil {
+				return err
+			}
+			continue
 		}
 		if f["type"] == "result" {
 			if err = stream.result(f); err != nil {
