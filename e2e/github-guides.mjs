@@ -70,6 +70,7 @@ async function exercise(binary) {
       GH_CONFIG_DIR: root,
       GH_TOKEN: "fixture",
       CLAUDE_CODE_SESSION_ID: "outer-fixture",
+      T3GO_FIXTURE_CODEX_QUOTA: join(root,"quota.json"),
       GITHUB_TOKEN: "",
       GIT_CONFIG_GLOBAL: "/dev/null",
       GIT_CONFIG_NOSYSTEM: "1",

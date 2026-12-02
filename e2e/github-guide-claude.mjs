@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { guideQuotaCases } from "./github-guide-quota.mjs";
 import { firstFrame } from "./server-fixture.mjs";
 
 export async function guideClaudeFixture(root, base, repo) {
@@ -153,6 +154,11 @@ export async function guideClaudeCases(root, auth, generate, settled, seen) {
       model: args[args.indexOf("--model") + 1],
     };
   }
+  await patchSettings({
+    reviewGuideModelSelection: { instanceId: "codex", model: "gpt-6-luna" },
+    sourceControlWriterModelSelection: null,
+  });
+  await guideQuotaCases(root, auth, generate, settled, seen);
   const disabled = { enabled: false };
   await patchSettings({
     reviewGuideModelSelection: null,

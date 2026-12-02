@@ -137,6 +137,10 @@ func (s *Server) refreshProviderRegistry(ctx context.Context, input object, expl
 		go func() {
 			row := s.probeInstance(ctx, key, entry, selected, manifest)
 			if old != nil && old["driver"] == row["driver"] && old["enabled"] == row["enabled"] {
+				previous, next := asObject(old["usageLimits"]), asObject(row["usageLimits"])
+				if reg.signatures[key] == signature && previous != nil && previous["unavailable"] == nil && asObject(next["unavailable"])["reason"] == "probeFailed" {
+					row["usageLimits"] = previous
+				}
 				row["models"] = mergeObservedModels(old, row)
 			}
 			if old != nil && reg.signatures[key] == signature && old["workspaceSnapshots"] != nil {
@@ -236,7 +240,11 @@ func (s *Server) probeInstance(ctx context.Context, id string, entry object, sel
 	}
 	delete(base, "message")
 	if driver == "codex" {
-		maps.Copy(base, codex.Discover(ctx, s.UpstreamVersion, func(ctx context.Context) (*exec.Cmd, error) { return s.codexCommand(ctx, id) }))
+		validLimits := func(response object) bool {
+			_, ok := decodeStoredShape(storageContracts.Roots["CodexRateLimitsResponse"], response, "")
+			return ok
+		}
+		maps.Copy(base, codex.Discover(ctx, s.UpstreamVersion, cfg["setupMode"] == "managed", validLimits, func(ctx context.Context) (*exec.Cmd, error) { return s.codexCommand(ctx, id) }))
 		if base["installed"] == false {
 			binary := cmp.Or(rawString(cfg, "binaryPath"), "codex")
 			if strings.Contains(rawString(base, "message"), "executable file not found") {

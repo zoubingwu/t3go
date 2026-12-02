@@ -688,6 +688,10 @@ writeFileSync(new URL("../internal/server/review_guide_prompt.json",import.meta.
 const writeGuides = PullRequestsToolkit.tools.write_pull_request_guides;
 roots["mcp-input:write_pull_request_guides"] = describe(writeGuides.parametersSchema.ast);
 roots["peer-result:write_pull_request_guides"] = describe(writeGuides.successSchema.ast);
+const { V2GetAccountRateLimitsResponse } = await import(
+  path.join(source, "packages/effect-codex-app-server/src/schema.ts")
+);
+roots.CodexRateLimitsResponse = describe(V2GetAccountRateLimitsResponse.ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

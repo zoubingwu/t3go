@@ -143,7 +143,7 @@ var commands = []Object{
 	{"name": "feedback", "description": "Send this thread and Codex logs to OpenAI", "input": Object{"hint": "Describe the issue (optional)"}},
 }
 
-func Discover(parent context.Context, version string, command func(context.Context) (*exec.Cmd, error)) Object {
+func Discover(parent context.Context, version string, managed bool, validLimits func(Object) bool, command func(context.Context) (*exec.Cmd, error)) Object {
 	ctx, cancel := context.WithTimeout(parent, 20*time.Second)
 	defer cancel()
 	ts := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
@@ -192,9 +192,13 @@ func Discover(parent context.Context, version string, command func(context.Conte
 		var models []Object
 		models, err = readModels(client)
 		if err == nil {
-			_, _ = client.Call("config/read", Object{"includeLayers": false})
+			cfg, _ := client.Call("config/read", Object{"includeLayers": false})
+			route, _ := cfg["config"].(Object)
 			v["status"], v["auth"], v["skills"], v["models"], v["slashCommands"] = "ready", auth, skills, models, commands
 			v["usageLimits"] = Object{"checkedAt": ts, "windows": []Object{}, "unavailable": Object{"reason": "unsupported"}}
+			if !managed && account["requiresOpenaiAuth"] == true && info["type"] != "apiKey" && nativeQuotaRoute(route) {
+				v["usageLimits"] = readQuota(client, ts, validLimits)
+			}
 			return v
 		}
 	}

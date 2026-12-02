@@ -1,4 +1,5 @@
 import readline from "node:readline";
+import { dirname, join } from "node:path";
 import { appendFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
@@ -15,6 +16,10 @@ if (process.argv.includes("--help")) {
 }
 const log = process.env.T3GO_FIXTURE_LOG,
   emit = (x) => console.log(JSON.stringify(x));
+const quotaConfig = () => {
+  const file = process.env.T3GO_FIXTURE_CODEX_QUOTA;
+  return file && existsSync(file) ? JSON.parse(readFileSync(file, "utf8")) : null;
+};
 const interrupted = new Set();
 const activeTurns = new Map();
 let rejectedSteer = false;
@@ -25,7 +30,15 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     if (id === "fixture-hook" && process.env.T3GO_FIXTURE_GATE) writeFileSync(process.env.T3GO_FIXTURE_GATE+"-hook-answer", line);
     continue;
   }
-  if (method === "initialize") clientInfo = params.clientInfo;
+  if (method === "initialize") {
+    clientInfo = params.clientInfo;
+    if (quotaConfig()) {
+      writeFileSync(
+        join(dirname(process.env.T3GO_FIXTURE_CODEX_QUOTA), "models_cache.json"),
+        JSON.stringify({ fetched_at: new Date().toISOString() }),
+      );
+    }
+  }
   if (method === "thread/start" && process.env.T3GO_INSTANCE) {
     appendFileSync(log, JSON.stringify(["fixture/launch", {
       args: process.argv.slice(2),
@@ -55,7 +68,7 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
   if (method === "initialize")
     result = {
       userAgent: "codex/" + version,
-      codexHome: process.cwd(),
+      codexHome: process.env.T3GO_FIXTURE_CODEX_QUOTA ? dirname(process.env.T3GO_FIXTURE_CODEX_QUOTA) : process.cwd(),
       platformFamily: "unix",
       platformOs: process.platform,
     };
@@ -65,7 +78,7 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     })) };
   else if (method === "config/read")
     result = {
-      config: process.env.T3GO_FIXTURE_MCP_CONFIG ? { mcp_servers: JSON.parse(process.env.T3GO_FIXTURE_MCP_CONFIG) } : {},
+      config: quotaConfig()?.route ?? (process.env.T3GO_FIXTURE_MCP_CONFIG ? { mcp_servers: JSON.parse(process.env.T3GO_FIXTURE_MCP_CONFIG) } : {}),
       origins: {},
       layers: null,
     };
@@ -161,7 +174,16 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
   } else if (method === "account/read") {
     const gate = process.env.T3GO_FIXTURE_HEALTH_GATE;
     while (gate && existsSync(gate)) await delay(15);
-    result = { account: { type: "apiKey" }, requiresOpenaiAuth: false };
+    result = quotaConfig()
+      ? { account: { type: "chatgpt", email: "quota@example.com", planType: "pro" }, requiresOpenaiAuth: true }
+      : { account: { type: "apiKey" }, requiresOpenaiAuth: false };
+  } else if (method === "account/rateLimits/read" && quotaConfig()) {
+    const { error, limits } = quotaConfig();
+    if (error) {
+      emit({ id, error: { code: -32002, message: "fixture unavailable" } });
+      continue;
+    }
+    result = limits;
   } else if (method === "model/list") result = { data: JSON.parse(process.env.T3GO_FIXTURE_MODELS ?? "[]"), nextCursor: null };
   emit({ id, result });
   if (method === "turn/start") {
