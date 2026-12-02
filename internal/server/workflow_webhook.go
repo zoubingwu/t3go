@@ -44,6 +44,15 @@ func (s *Server) receiveWebhook(w http.ResponseWriter, r *http.Request) {
 		failure(403, "blocked_by_policy", "blocked_by_policy")
 		return
 	}
+	if !strings.HasPrefix(id, "wf-") {
+		reply, err := s.acceptScheduledHook(r, raw)
+		if err != nil {
+			failure(500, "error", "internal_error")
+			return
+		}
+		send(reply.status, reply.outcome, reply.body)
+		return
+	}
 	hook, err := s.findWorkflowHook(r.Context(), id, r.PathValue("token"))
 	if err != nil {
 		failure(500, "error", "internal_error")

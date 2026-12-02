@@ -11,6 +11,9 @@ func (s *Server) pollScheduledTasks() {
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
 	for s.ctx.Err() == nil {
+		if err := s.pollHookWindows(s.ctx, time.Now()); err != nil && s.ctx.Err() == nil {
+			fmt.Fprintln(os.Stderr, "check pending webhook deliveries:", err)
+		}
 		if err := s.runDueSchedules(s.ctx, time.Now()); err != nil && s.ctx.Err() == nil {
 			fmt.Fprintln(os.Stderr, "check due scheduled tasks:", err)
 		}

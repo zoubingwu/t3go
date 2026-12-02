@@ -11,6 +11,10 @@ import (
 )
 
 func (s *Server) runScheduledTask(ctx context.Context, id, trigger string) (object, error) {
+	return s.runScheduled(ctx, id, trigger, nil)
+}
+
+func (s *Server) runScheduled(ctx context.Context, id, trigger string, job *hookJob) (object, error) {
 	task, err := s.scheduledTask(ctx, id)
 	if err != nil {
 		return nil, err
@@ -36,19 +40,24 @@ func (s *Server) runScheduledTask(ctx context.Context, id, trigger string) (obje
 		}
 	}
 	ts := iso(start)
-	var marked string
-	err = s.db.QueryRowContext(ctx, `UPDATE scheduled_tasks SET updated_at=?,last_run_at=?,last_run_status='running',last_run_error=NULL,last_run_webhook_delivery_id=NULL WHERE task_id=? RETURNING task_id`, ts, ts, id).Scan(&marked)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, scheduledTaskError(id, "Schedule task not found.", nil)
+	if job != nil {
+		if reason := s.hookSkipped(task, job); reason != "" {
+			return nil, errors.New(reason)
+		}
 	}
-	if err != nil {
-		return nil, scheduledTaskError(id, "Could not mark schedule task as running.", sqliteFailure(err))
+	if err := s.markScheduleStarted(ctx, id, ts, job); err != nil {
+		return nil, err
 	}
 	s.notify("scheduledTasks")
 	fire := fmt.Sprintf("%s:%d:%s", id, start.UnixMilli(), trigger)
+	if job != nil {
+		fire = id + ":webhook:" + job.id
+		task = maps.Clone(task)
+		task["prompt"] = job.prompt
+	}
 	message := "scheduled-task-message:" + fire
 	thread, dispatchErr := s.dispatchSchedule(ctx, task, "scheduled-task:"+fire, message)
-	recorded, written, err := s.finishScheduledRun(task, ts, dispatchErr)
+	recorded, written, err := s.finishScheduledRun(task, ts, dispatchErr, job)
 	if err != nil {
 		completed := time.Now()
 		_, _ = s.db.Exec(`UPDATE scheduled_tasks SET last_run_status='failed',last_run_error=?,next_run_at=?,updated_at=?,run_count=run_count+1
@@ -62,7 +71,7 @@ func (s *Server) runScheduledTask(ctx context.Context, id, trigger string) (obje
 			s.watchScheduledRun(id, ts, thread, message)
 		}
 	}
-	result := object{"task": recorded, "threadId": nil}
+	result := object{"task": recorded, "threadId": nil, "dispatchFailed": dispatchErr != nil}
 	if dispatchErr == nil && thread != "" {
 		result["threadId"] = thread
 	}
@@ -129,7 +138,7 @@ func (s *Server) bindFirstScheduledThread(ctx context.Context, task object, thre
 	return err
 }
 
-func (s *Server) finishScheduledRun(task object, started string, dispatchErr error) (object, bool, error) {
+func (s *Server) finishScheduledRun(task object, started string, dispatchErr error, job *hookJob) (object, bool, error) {
 	id := rawString(task, "id")
 	completed := time.Now()
 	relay := s.webhookRelayBase()
@@ -162,6 +171,25 @@ func (s *Server) finishScheduledRun(task object, started string, dispatchErr err
 	recorded["lastRunStatus"], recorded["lastRunError"], recorded["runCount"] = status, cause, source["runCount"].(float64)+1
 	if current == nil {
 		return recorded, false, nil
+	}
+	if job != nil && job.persisted {
+		state := "completed"
+		if dispatchErr != nil {
+			state = "failed"
+		}
+		res, err := tx.Exec("UPDATE scheduled_task_webhook_pending SET state=? WHERE delivery_id=? AND state NOT IN ('completed','failed')", state, job.id)
+		if err != nil {
+			return nil, false, fail(err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			var done bool
+			if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM scheduled_task_webhook_pending WHERE delivery_id=?)", job.id).Scan(&done); err != nil {
+				return nil, false, fail(err)
+			}
+			if done {
+				return current, false, nil
+			}
+		}
 	}
 	result, err := tx.Exec(`UPDATE scheduled_tasks SET updated_at=?,next_run_at=?,last_run_status=?,last_run_error=?,run_count=run_count+1
 		WHERE task_id=? AND last_run_at=? AND last_run_status='running'`, iso(completed), next, status, cause, id, started)
