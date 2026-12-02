@@ -196,11 +196,12 @@ func (s *Server) watchScheduledRun(id, started, thread, message string) {
 		ctx, cancel := context.WithTimeout(s.ctx, 24*time.Hour)
 		defer cancel()
 		var run string
-		if s.exportReaders.QueryRowContext(ctx, `SELECT run_id FROM orchestration_v2_projection_messages WHERE thread_id=? AND message_id=?`, thread, message).Scan(&run) != nil {
+		if s.exportReaders.QueryRowContext(ctx, `SELECT run_id FROM orchestration_v2_projection_runs WHERE thread_id=? AND json_extract(payload_json,'$.userMessageId')=? ORDER BY ordinal LIMIT 1`, thread, message).Scan(&run) != nil {
 			return
 		}
 		for ctx.Err() == nil {
-			var status, root string
+			var status string
+			var root *string
 			if s.exportReaders.QueryRowContext(ctx, `SELECT status,json_extract(payload_json,'$.rootNodeId') FROM orchestration_v2_projection_runs WHERE thread_id=? AND run_id=?`, thread, run).Scan(&status, &root) != nil {
 				return
 			}
@@ -217,7 +218,7 @@ func (s *Server) watchScheduledRun(id, started, thread, message string) {
 	})
 }
 
-func (s *Server) recordScheduledOutcome(ctx context.Context, id, started, thread, message, run, root, status string) {
+func (s *Server) recordScheduledOutcome(ctx context.Context, id, started, thread, message, run string, root *string, status string) {
 	var result sql.Result
 	var err error
 	switch status {
@@ -234,7 +235,7 @@ func (s *Server) recordScheduledOutcome(ctx context.Context, id, started, thread
 		}
 		if status == "failed" {
 			var detail string
-			if s.exportReaders.QueryRowContext(ctx, `SELECT json_extract(payload_json,'$.failure.message') FROM orchestration_v2_projection_turn_items WHERE thread_id=? AND run_id=? AND node_id=? AND type='error' AND status='failed' ORDER BY julianday(updated_at) DESC,ordinal DESC,turn_item_id DESC LIMIT 1`, thread, run, root).Scan(&detail) == nil {
+			if s.exportReaders.QueryRowContext(ctx, `SELECT json_extract(payload_json,'$.failure.message') FROM orchestration_v2_projection_turn_items WHERE thread_id=? AND run_id=? AND node_id IS ? AND type='error' AND status='failed' ORDER BY julianday(updated_at) DESC,ordinal DESC,turn_item_id DESC LIMIT 1`, thread, run, root).Scan(&detail) == nil {
 				why = detail
 			}
 		}

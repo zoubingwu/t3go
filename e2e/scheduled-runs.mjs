@@ -198,6 +198,24 @@ async function manual(binary) {
           queued.freshContext,
           queued.status,
         ];
+        const cancelled = await rpc("orchestration.dispatchCommand", {
+          type: "queued-run.cancel",
+          commandId: "cancel-scheduled",
+          threadId: task.threadId,
+          runId: queued.id,
+        });
+        assert.equal(cancelled._tag, "Success", JSON.stringify(cancelled));
+        const outcome = await until(
+          () =>
+            db
+              .prepare(
+                "SELECT last_run_error,run_count FROM scheduled_tasks WHERE task_id='fresh' AND last_run_status='failed'",
+              )
+              .get(),
+          "cancelled scheduled run outcome",
+        );
+        assert.equal(outcome.last_run_error, "The run was cancelled.");
+        results.cancelled = [outcome.last_run_error, outcome.run_count];
         await save("mcp-run", { projectId });
         const full = await mcpClient(client, "full-access");
         const called = await outsideCall(
@@ -349,81 +367,108 @@ async function automatic(binary) {
           projectId,
           threadMode: "continue",
         });
-        const run = () => rpc("scheduledTasks.runNow", { id: "busy" });
-        const first = await run();
-        assert.equal(
-          first.value?.task.lastRunStatus,
-          "succeeded",
-          JSON.stringify(first),
-        );
-        const queued = await run();
-        const queuedMessage =
-          "scheduled-task-message:busy:" +
-          Date.parse(queued.value.task.lastRunAt) +
-          ":manual";
-        const { run_id } = db
-          .prepare(
-            "SELECT run_id FROM orchestration_v2_projection_messages WHERE message_id=?",
-          )
-          .get(queuedMessage);
-        const old = new Date(Date.now() - 3600000).toISOString();
-        for (const id of ["late", "clock", "busy", "paused"]) due(id, old);
-        const at = new Date(Date.now() + 1500).toISOString();
-        await save("timed", {
-          enabled: true,
-          projectId,
-          schedule: { type: "once", runAt: at },
-        });
-        const done = await until(() => {
-          const r = inspect("timed");
-          return r?.status === "succeeded" && r;
-        }, "automatic scheduled thread");
-        assert.equal(done.due, null);
-        const msg = JSON.parse(
-          db
+        const observer = await connect(client);
+        try {
+          const updates = observer.stream("scheduledTasks.subscribe", {});
+          await until(
+            () => updates.list.length,
+            "initial scheduled task subscription",
+          );
+          const run = () => rpc("scheduledTasks.runNow", { id: "busy" });
+          const first = await run();
+          assert.equal(
+            first.value?.task.lastRunStatus,
+            "succeeded",
+            JSON.stringify(first),
+          );
+          const queued = await run();
+          const queuedMessage =
+            "scheduled-task-message:busy:" +
+            Date.parse(queued.value.task.lastRunAt) +
+            ":manual";
+          const { run_id } = db
             .prepare(
-              "SELECT payload_json FROM orchestration_v2_projection_messages WHERE message_id=?",
+              "SELECT run_id FROM orchestration_v2_projection_messages WHERE message_id=?",
             )
-            .get(
-              "scheduled-task-message:timed:" +
-                Date.parse(done.started) +
-                ":scheduled",
-            ).payload_json,
-        );
-        assert.equal(msg.scheduledTaskId, "timed");
-        await until(
-          () =>
-            inspect("late").error &&
-            inspect("clock").count &&
-            inspect("busy").due !== old,
-          "reschedule due tasks",
-        );
-        const states = {};
-        for (const id of ["late", "clock", "busy", "paused"]) {
-          const r = inspect(id);
-          states[id] = [
-            r.status,
-            r.count,
-            r.error?.replace(String(Date.parse(r.started)), "TIME") ?? null,
-            r.due === old,
-          ];
+            .get(queuedMessage);
+          const old = new Date(Date.now() - 3600000).toISOString();
+          for (const id of ["late", "clock", "busy", "paused"]) due(id, old);
+          const at = new Date(Date.now() + 1500).toISOString();
+          await save("timed", {
+            enabled: true,
+            projectId,
+            schedule: { type: "once", runAt: at },
+          });
+          const done = await until(() => {
+            const r = inspect("timed");
+            return r?.status === "succeeded" && r;
+          }, "automatic scheduled thread");
+          assert.equal(done.due, null);
+          const msg = JSON.parse(
+            db
+              .prepare(
+                "SELECT payload_json FROM orchestration_v2_projection_messages WHERE message_id=?",
+              )
+              .get(
+                "scheduled-task-message:timed:" +
+                  Date.parse(done.started) +
+                  ":scheduled",
+              ).payload_json,
+          );
+          assert.equal(msg.scheduledTaskId, "timed");
+          await until(
+            () =>
+              inspect("late").error &&
+              inspect("clock").count &&
+              inspect("busy").due !== old,
+            "reschedule due tasks",
+          );
+          const states = {};
+          for (const id of ["late", "clock", "busy", "paused"]) {
+            const r = inspect(id);
+            states[id] = [
+              r.status,
+              r.count,
+              r.error?.replace(String(Date.parse(r.started)), "TIME") ?? null,
+              r.due === old,
+            ];
+          }
+          assert.equal(states.busy[1], 2);
+          assert.equal(states.paused[1], 0);
+          db.prepare(
+            "UPDATE orchestration_v2_projection_runs SET payload_json=json_set(payload_json,'$.queueHeld',json('true')) WHERE run_id=?",
+          ).run(run_id);
+          due("busy", old);
+          await save("wake", {});
+          await until(
+            () => inspect("busy").status === "failed",
+            "held occurrence",
+          );
+          states.held = inspect("busy").error;
+          await writeFile(env.T3GO_FIXTURE_GATE, "done");
+          await until(
+            () => !inspect("timed"),
+            "completed one-time task removed",
+          );
+          states.once = [msg.scheduledTaskId, msg.text, done.count];
+          await until(
+            () =>
+              updates.list.some(({ tasks }) =>
+                tasks.some(
+                  (t) => t.id === "timed" && t.lastRunStatus === "succeeded",
+                ),
+              ),
+            "automatic run update through RPC subscription",
+          );
+          await until(
+            () => updates.list.at(-1)?.tasks.every((t) => t.id !== "timed"),
+            "completed single run removed from subscription",
+          );
+          states.subscription = true;
+          return states;
+        } finally {
+          observer.close();
         }
-        assert.equal(states.busy[1], 2);
-        assert.equal(states.paused[1], 0);
-        db.prepare(
-          "UPDATE orchestration_v2_projection_runs SET payload_json=json_set(payload_json,'$.queueHeld',json('true')) WHERE run_id=?",
-        ).run(run_id);
-        due("busy", old);
-        await save("wake", {});
-        await until(
-          () => inspect("busy").status === "failed",
-          "held occurrence",
-        );
-        states.held = inspect("busy").error;
-        await writeFile(env.T3GO_FIXTURE_GATE, "done");
-        await until(() => !inspect("timed"), "completed one-time task removed");
-        states.once = [msg.scheduledTaskId, msg.text, done.count];
-        return states;
       },
       env,
     );
