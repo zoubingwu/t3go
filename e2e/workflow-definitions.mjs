@@ -12,7 +12,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { connect, firstFrame, withServer } from "./server-fixture.mjs";
+import { connect, firstFrame, until, withServer } from "./server-fixture.mjs";
 
 const binaries = process.argv.slice(2);
 assert.equal(binaries.length, 2);
@@ -59,6 +59,7 @@ async function scenario(binary, dir) {
   }
   await stage(async ({ call, db, session }) => {
     record("off read", await call("get"));
+    record("off counts", await firstFrame(session, "workflows.counts", {}));
     record("off write", await call("save", { name, source: code }));
     record("off delete", await call("delete", { name }));
     assert.equal(existsSync(folder), false);
@@ -73,6 +74,7 @@ async function scenario(binary, dir) {
       assert.equal(denied._tag, "Failure");
       record("deny " + tag, denied);
     }
+    record("denied counts", await firstFrame(session, "workflows.counts", {}));
     db.prepare("UPDATE auth_sessions SET scopes=?").run(saved);
   });
   const settings = path.join(dir, "userdata/settings.json");
@@ -113,6 +115,14 @@ async function scenario(binary, dir) {
       "2026-01-01",
       "2026-01-01",
     );
+    db.prepare(
+      "INSERT INTO workflow_waits (run_id,name,workflow,token,schema_json,request_json,opened_at) VALUES ('fixture','approve','pr-review','token','{}','{}','2026-01-01')",
+    ).run();
+    const counts = rpc.stream("workflows.counts", {});
+    const initial = await until(() => counts.list[0], "run and question counts");
+    assert.deepEqual(initial, { needsYou: 2, active: 1, total: 1 });
+    record("paused and question", initial);
+    db.exec("DELETE FROM workflow_waits WHERE run_id='fixture'");
     const held = await call("delete", { name });
     assert.equal(held.changed, false);
     record("held version", held);
@@ -136,6 +146,14 @@ async function scenario(binary, dir) {
     const broken = await readWhen((c) => c.files[0]?.problems.length);
     assert.deepEqual(broken.files[0].workflows, ["pr-review@2"]);
     record("last good", broken);
+    const refreshed = await until(
+      () => counts.list.find((v) => v.total === 0),
+      "counts after reload",
+    );
+    record("counts after reload", refreshed);
+    counts.stop();
+    await until(() => counts.exit(), "count subscription interrupt");
+    assert.equal(counts.exit()._tag, "Failure");
     writeFileSync(path.join(folder, name), code);
     record("restored", await readWhen((c) => c.problem === null));
     writeFileSync(path.join(folder, "bad name.ts"), code);
@@ -151,13 +169,19 @@ async function scenario(binary, dir) {
       );
     }
   });
-  await stage(async ({ call }) => {
+  await stage(async ({ call, db }) => {
     record("restart", await call("get"));
     record("delete", await call("delete", { name }));
     record("deleted", await call("get"));
+    db.exec(
+      "INSERT INTO workflow_runs (run_id,workflow,version,engine_tag,idempotency_key,title,status,started_at,updated_at,ended_at) VALUES ('ended','pr-review',2,'pr-review@2','ended','End','completed','2026-01-01','2026-01-01','2026-01-01')",
+    );
   });
   await stage(
-    async ({ call }) => {
+    async ({ call, session }) => {
+      const historical = await firstFrame(session, "workflows.counts", {});
+      assert.deepEqual(historical, { needsYou: 0, active: 0, total: 1 });
+      record("historical counts", historical);
       record("single read", await call("get"));
       record("single save", await call("save", { name, source: code }));
       record("single other", await call("save", { name: "other.mts", source: code }));

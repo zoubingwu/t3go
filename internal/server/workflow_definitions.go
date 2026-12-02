@@ -30,10 +30,12 @@ type workflowCatalog struct {
 	target, directory string
 	single            bool
 	settingsChanged   chan struct{}
+	changed           chan struct{}
 	active            *workflowFiles
 }
 
 type workflowFiles struct {
+	engineLoaded         bool
 	revision, generation int
 	seen                 map[string]string
 	good, pending        definitionSet
@@ -56,6 +58,7 @@ func (s *Server) startWorkflowCatalog() {
 		w.directory = filepath.Dir(w.target)
 	}
 	w.settingsChanged = make(chan struct{}, 1)
+	w.changed = make(chan struct{})
 	s.jobs.Go(s.watchWorkflowFiles)
 }
 
@@ -122,16 +125,29 @@ func (s *Server) currentWorkflowFiles() *workflowFiles {
 	w := &s.workflows
 	settings, _ := readSettingsData(s.settingsPath())
 	if settings["workflowsEnabled"] != true {
-		w.active = nil
+		if w.active != nil {
+			w.active = nil
+			w.notify()
+		}
 		return nil
 	}
 	if w.active == nil {
 		_ = os.MkdirAll(w.directory, 0755)
 		f := &workflowFiles{seen: map[string]string{}, good: definitionSet{}, pending: definitionSet{}, broken: map[string]definitionProblem{}, held: map[string][]definitionProblem{}}
 		s.reloadWorkflowFiles(s.ctx, f)
+		if !f.engineLoaded {
+			_ = s.exportReaders.QueryRowContext(s.ctx, "SELECT EXISTS(SELECT 1 FROM workflow_runs)").Scan(&f.engineLoaded)
+		}
 		w.active = f
+		w.notify()
 	}
 	return w.active
+}
+
+// All listeners move to the new catalog after a definition reload or Labs switch.
+func (w *workflowCatalog) notify() {
+	close(w.changed)
+	w.changed = make(chan struct{})
 }
 
 func (w *workflowCatalog) entries() ([]string, error) {
@@ -209,6 +225,7 @@ func (s *Server) reloadWorkflowFiles(ctx context.Context, f *workflowFiles) bool
 	if !changed && len(f.held) == 0 && len(f.standing) == 0 {
 		if renamed {
 			f.report()
+			w.notify()
 		}
 		return true
 	}
@@ -217,7 +234,9 @@ func (s *Server) reloadWorkflowFiles(ctx context.Context, f *workflowFiles) bool
 		return false
 	}
 	f.reconcile(runs)
+	f.engineLoaded = f.engineLoaded || f.hasDefinitions()
 	f.report()
+	w.notify()
 	return true
 }
 
