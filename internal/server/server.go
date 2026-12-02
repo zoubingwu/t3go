@@ -53,6 +53,7 @@ type Server struct {
 	identities        projectIdentities
 	clones            projectClones
 	linkedRefreshes   linkedThreadRefreshes
+	issueDetails      pullReadMemoryCache[string, object]
 	pullRevisions     pullRevisions
 	pullReports       pullStateReports
 	findCache         threadFindCache

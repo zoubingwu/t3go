@@ -501,6 +501,13 @@ for (const op of [issueQueries.IssueStatuses, issueQueries.SetIssueStatus, issue
   roots["GitHub" + op.name] = describe(op.result.ast);
   graphDocuments[op.name] = op.document;
 }
+roots.IssueDetailInput = describe(contracts.IssueDetailInput.ast);
+addNullableRpcFields("IssueDetailInput", contracts.IssueDetailInput.ast);
+roots.IssueDetail = describe(contracts.IssueDetail.ast);
+for (const op of [issueQueries.IssueDetail, issueQueries.IssueDetailWithStatus, issueQueries.IssueCollections]) {
+  roots["GitHub" + op.name] = describe(op.result.ast);
+  graphDocuments[op.name] = op.document;
+}
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

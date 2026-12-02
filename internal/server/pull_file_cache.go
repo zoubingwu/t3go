@@ -70,6 +70,15 @@ func (c *pullReadMemoryCache[K, V]) get(ctx context.Context, key K, limit int, f
 	}
 }
 
+func (c *pullReadMemoryCache[K, V]) remove(key K) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.entries.values[key]; ok {
+		delete(c.entries.values, key)
+		c.entries.order = slices.DeleteFunc(c.entries.order, func(k K) bool { return k == key })
+	}
+}
+
 func (c *pullReadMemoryCache[K, V]) peek(key K) (V, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
