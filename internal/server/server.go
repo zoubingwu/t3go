@@ -79,6 +79,7 @@ type Server struct {
 	runs              map[string]*turn
 	jobs              sync.WaitGroup
 	closing           bool
+	textModels        sync.Map
 	manifest          modelManifestCache
 	providers         providerRegistry
 	Config

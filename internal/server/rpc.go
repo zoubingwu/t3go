@@ -131,6 +131,7 @@ var rpcPayloadShapes = map[string]string{
 	"git.preparePullRequestThread":        "GitPreparePullRequestThreadInput",
 	"git.resolvePullRequest":              "GitPullRequestRefInput",
 	"server.getProviderRuntimeModeLimits": "ProviderRuntimeModeLimitsInput",
+	"server.listTextGeneratorModels":      "ListTextGeneratorModelsInput",
 	"server.refreshProviders":             "ProviderRefreshInput",
 	"orchestration.getTurnDiff":           "OrchestrationGetTurnDiffInput",
 	"orchestration.getFullThreadDiff":     "OrchestrationGetFullThreadDiffInput",
@@ -379,6 +380,12 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 						continue
 					}
 					f.Payload = value.(object)
+					if f.Tag == "server.listTextGeneratorModels" {
+						if cfg := asObject(f.Payload["config"]); cfg != nil && !validPolicySettingValue("textGenerators", object{"draft": cfg}) {
+							c.fail(f.ID, object{"_tag": "Die", "defect": "Expected <filter>\n  at [\"config\"][\"baseUrl\"]"})
+							continue
+						}
+					}
 					if f.Tag == "scheduledTasks.upsert" {
 						schedule := asObject(f.Payload["schedule"])
 						if schedule["type"] == "once" && !validTaskOnce(rawString(schedule, "runAt")) {
@@ -572,7 +579,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					topic = "pull-refreshes"
 				case "pullRequests.subscribeLinkedThreadRefreshes":
 					topic = "linked-thread-refreshes"
-				case "worktreeSetup.cancel", "server.refreshProviders":
+				case "worktreeSetup.cancel", "server.refreshProviders", "server.listTextGeneratorModels":
 					topic = "unary"
 				case "subscribeWorktreeSetup":
 					topic = "worktree-setup"
@@ -701,6 +708,14 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 	var e error
 	scope := "orchestration:read"
 	switch f.Tag {
+	case "server.listTextGeneratorModels":
+		if !c.allowed(f.ID, "settings:write") {
+			return
+		}
+		scope = ""
+		if secretReference(asObject(f.Payload["config"])["apiKey"]) {
+			scope = "providers:manage"
+		}
 	case "guestShare.create":
 		if !c.allowed(f.ID, "access:write") {
 			return
@@ -848,6 +863,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		v = c.relayClientStatus(ctx)
 	case "server.probe":
 		v = object{"serverTime": now()}
+	case "server.listTextGeneratorModels":
+		v, e = c.listTextGeneratorModels(ctx, f.Payload)
 	case "server.refreshProviders":
 		v, e = c.refreshProviders(ctx, f.Payload)
 	case "server.getProviderRuntimeModeLimits":

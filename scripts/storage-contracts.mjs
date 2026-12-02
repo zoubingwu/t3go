@@ -630,29 +630,34 @@ const refreshInput = WsServerRefreshProvidersRpc.payloadSchema.ast;
 roots.ProviderRefreshInput = describe(refreshInput);
 addNullableRpcFields("ProviderRefreshInput", refreshInput);
 
-// Expose the pinned private manifest schema only in this generator's module instance.
-const manifestModule = pathToFileURL(realpathSync(path.join(source, "apps/server/src/provider/ModelManifest.ts")));
-manifestModule.search = "?contract";
-const manifestHook = registerHooks({
-  load(url, context, next) {
-    const module = next(url, context);
-    return url === manifestModule.href
-      ? { ...module, source: module.source.toString() + "\nexport { ModelManifestSchema };\n" }
-      : module;
-  },
-});
-try {
-  const { ModelManifestSchema } = await import(manifestModule.href);
-  roots.ProviderModelManifest = describe(ModelManifestSchema.ast);
-} finally {
-  manifestHook.deregister();
+// Export private response schemas only from the generator's module instance.
+async function extractServerSchemas(file, names) {
+  const url = pathToFileURL(realpathSync(path.join(source, "apps/server/src", file)));
+  url.search = "?contract";
+  const hook = registerHooks({
+    load(id, context, next) {
+      const module = next(id, context);
+      return id === url.href
+        ? { ...module, source: module.source.toString() + "\nexport { " + names.join(", ") + " };\n" }
+        : module;
+    },
+  });
+  try { return await import(url.href); } finally { hook.deregister(); }
 }
+const {ModelManifestSchema} = await extractServerSchemas("provider/ModelManifest.ts", ["ModelManifestSchema"]);
+roots.ProviderModelManifest = describe(ModelManifestSchema.ast);
 roots.ServerProvider = describe(contracts.ServerProvider.ast);
 const claudeManifest = await import(path.join(source, "apps/server/src/provider/ClaudeModelManifest.ts"));
 for (const key of ["ClaudeModelAdapterSchema", "ClaudeProfileAdapterSchema"]) {
   roots[key] = describe(claudeManifest[key].ast);
 }
 writeFileSync(new URL("../internal/server/model_manifest.json", import.meta.url), readFileSync(path.join(source, "apps/server/src/provider/model-manifest.json")));
+const generatorShapes = ["OpenAIModelList", "AnthropicModelPage", "ChatCompletion", "AnthropicMessage"];
+const generator = await extractServerSchemas("textGeneration/textGeneratorDrivers.ts",generatorShapes);
+for (const key of generatorShapes) roots[key] = describe(generator[key].ast);
+roots.TextGeneratorConfig = describe(contracts.TextGeneratorConfig.ast);
+roots.ListTextGeneratorModelsInput = describe(contracts.ListTextGeneratorModelsInput.ast);
+addNullableRpcFields("ListTextGeneratorModelsInput",contracts.ListTextGeneratorModelsInput.ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),
