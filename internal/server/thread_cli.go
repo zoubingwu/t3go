@@ -65,7 +65,7 @@ func withCLITools(ctx context.Context, opts cliAuthOptions, level, label string,
 		return err
 	}
 	quiet := opts.json || slices.Contains([]string{"warn", "warning", "error", "fatal", "none"}, level)
-	s, err := openCLIAuth(ctx, opts.dir, cfg, quiet)
+	s, err := openCLIAuth(ctx, opts.dir, cfg, cliMigrationLog(quiet, 27))
 	if err != nil {
 		return err
 	}

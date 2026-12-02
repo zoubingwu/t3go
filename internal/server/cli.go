@@ -1,18 +1,13 @@
 package server
 
 import (
-	"bytes"
+	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
-	"io"
-	"net"
 	"net/http"
-	"os"
 	"path/filepath"
-	"strconv"
+	"slices"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 )
@@ -22,163 +17,203 @@ type runtimeState struct {
 	Host, Origin string
 }
 
-func running(base string) (runtimeState, error) {
-	var r runtimeState
-	b, e := os.ReadFile(filepath.Join(base, "userdata", "server-runtime.json"))
-	if e != nil {
-		return r, e
+func ProjectCLI(ctx context.Context, args []string, version string) error {
+	help := cliGroupHelp("project")
+	cmd, err := parseCLIGroup(args, version, "t3go project", help, map[string]cliSubcommand{
+		"add":    {argument: "path", flags: strings.Fields("--base-dir --title --track"), repeated: []string{"--track"}},
+		"rename": {argument: "project", secondArgument: "title", flags: []string{"--base-dir"}},
+		"remove": {argument: "project", flags: []string{"--base-dir", "--force"}, boolean: []string{"--force"}},
+	})
+	if err != nil || cmd == nil {
+		return err
 	}
-	if e = json.Unmarshal(b, &r); e != nil {
-		return r, e
+	opts, err := authOptions(cmd, help, "")
+	if err != nil {
+		return err
 	}
-	if r.Port < 1 || r.Port > 65535 {
-		return r, errors.New("invalid runtime state port")
+	var cfg Config
+	if err = cfg.LoadManagedPolicy(); err != nil {
+		return err
 	}
-	return r, nil
-}
-func ProjectCLI(base string, args []string, title string) error {
-	if len(args) < 2 {
-		return errors.New("usage: t3go project add <path> | rename <project> <title> | remove <project>")
+	quiet := slices.Contains([]string{"warn", "warning", "error", "fatal", "none"}, cmd.level)
+	s, err := openCLIAuth(ctx, opts.dir, cfg, cliMigrationLog(quiet, 29))
+	if err != nil {
+		return err
 	}
-	verb, arg := args[0], args[1]
-	cmd := object{"commandId": uuid.NewString()}
-	var list func() ([]object, error)
-	var change func(object) (object, error)
-	dir := filepath.Join(base, "userdata")
-	r, e := running(base)
-	if errors.Is(e, os.ErrNotExist) {
-		db, e := openStore(dir)
-		if e != nil {
-			return e
+	defer s.store.close()
+	text, err := changeCLIState(ctx, s, standard, func() (string, error) {
+		defer s.jobs.Wait()
+		projects, err := projectRows(s.db, false)
+		if err != nil {
+			return "", err
 		}
-		defer db.close()
-		s := Server{store: db}
-		list = func() ([]object, error) { return s.projects(false) }
-		change = s.mutate
-	} else if e != nil {
-		return e
-	} else {
-		// Local control credentials only travel to an interface on this machine.
-		host := r.Host
-		if host == "" || net.ParseIP(host).IsUnspecified() {
-			host = "127.0.0.1"
-		}
-		if !loopback(host) {
-			local := false
-			addrs, _ := net.InterfaceAddrs()
-			for _, addr := range addrs {
-				ip, _, _ := net.ParseCIDR(addr.String())
-				if ip != nil && ip.Equal(net.ParseIP(host)) {
-					local = true
-				}
+		return cmd.changeProject(projects, func(m object) error {
+			_, err := s.mutate(m)
+			if err != nil {
+				cause := projectErrorCause(err)
+				return authCLIError(rawString(cause, "name"), rawString(cause, "message"))
 			}
-			if !local {
-				return errors.New("runtime address is not local")
-			}
+			return nil
+		})
+	}, func(ctx context.Context, client cliControlClient) (string, error) {
+		var snapshot struct{ Projects []object }
+		if err := client.projectRequest(ctx, "/api/projects", nil, &snapshot); err != nil {
+			return "", err
 		}
-		db, e := openDB(filepath.Join(dir, "statev2.sqlite"))
-		if e != nil {
-			return e
-		}
-		defer db.Close()
-		key, e := os.ReadFile(filepath.Join(dir, "secrets", "server-signing-key.bin"))
-		if e != nil {
-			return e
-		}
-		t := time.Now()
-		c := claims{Version: 1, Kind: "session", ID: uuid.NewString(), Subject: "cli", Method: "bearer-access-token", Scopes: []string{"orchestration:read", "orchestration:operate"}, Issued: t.UnixMilli(), Expires: t.Add(time.Minute).UnixMilli()}
-		_, e = db.Exec("INSERT INTO auth_sessions(session_id,subject,scopes,method,issued_at,expires_at) VALUES(?,?,?,?,?,?)", c.ID, c.Subject, jsonValue(c.Scopes), c.Method, iso(t), iso(time.UnixMilli(c.Expires)))
-		if e != nil {
-			return e
-		}
-		defer db.Exec("UPDATE auth_sessions SET revoked_at=? WHERE session_id=?", now(), c.ID)
-		client := &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{Proxy: nil}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-		defer client.CloseIdleConnections()
-		call := func(method, path string, body any, out any) error {
-			req, e := http.NewRequest(method, "http://"+net.JoinHostPort(host, strconv.Itoa(r.Port))+path, bytes.NewBufferString(jsonValue(body)))
-			if e != nil {
-				return e
-			}
-			req.Header.Set("Content-Type", "application/json")
-			req.Header.Set("Authorization", "Bearer "+signed(key, c))
-			res, e := client.Do(req)
-			if e != nil {
-				return e
-			}
-			defer res.Body.Close()
-			if res.StatusCode != 200 {
-				b, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
-				return fmt.Errorf("%s: %s", res.Status, strings.TrimSpace(string(b)))
-			}
-			return json.NewDecoder(res.Body).Decode(out)
-		}
-		list = func() ([]object, error) {
-			var out struct{ Projects []object }
-			e := call("GET", "/api/projects", nil, &out)
-			return out.Projects, e
-		}
-		change = func(cmd object) (object, error) {
-			var out object
-			e := call("POST", "/api/projects/mutate", cmd, &out)
-			return out, e
-		}
+		return cmd.changeProject(snapshot.Projects, func(m object) error {
+			return client.projectRequest(ctx, "/api/projects/mutate", m, nil)
+		})
+	})
+	if err != nil {
+		return err
 	}
-	switch verb {
-	case "add":
-		if len(args) != 2 {
-			return errors.New("expected one project directory")
-		}
-		root, e := normalizeDirectory(arg, false)
-		if e != nil {
-			return e
-		}
-		if title == "" {
-			title = filepath.Base(root)
-		}
-		cmd["type"] = "project.create"
-		cmd["projectId"] = uuid.NewString()
-		cmd["workspaceRoot"] = root
-		cmd["title"] = title
-	case "rename", "remove":
-		if verb == "rename" && len(args) != 3 || verb == "remove" && len(args) != 2 {
-			return errors.New("invalid project arguments")
-		}
-		projects, e := list()
-		if e != nil {
-			return e
-		}
-		root, _ := filepath.Abs(arg)
-		for _, p := range projects {
-			if p["id"] == arg || p["title"] == arg || p["workspaceRoot"] == root {
-				if cmd["projectId"] != nil {
-					return errors.New("ambiguous project identifier")
-				}
-				cmd["projectId"] = p["id"]
-			}
-		}
-		if cmd["projectId"] == nil {
-			return fmt.Errorf("no active project found for %q", arg)
-		}
-		if verb == "remove" {
-			cmd["type"] = "project.delete"
-		} else {
-			cmd["type"] = "project.update"
-			cmd["title"] = args[2]
-		}
-	default:
-		return fmt.Errorf("unknown project command %q", verb)
-	}
-	p, e := change(cmd)
-	if e != nil {
-		return e
-	}
-	switch verb {
-	case "add":
-		fmt.Printf("Added project %s (%s) at %s.\n", p["id"], p["title"], p["workspaceRoot"])
-	case "rename":
-		fmt.Printf("Renamed project %s to %s.\n", p["id"], p["title"])
-	case "remove":
-		fmt.Printf("Removed project %s (%s).\n", p["id"], p["title"])
-	}
+	fmt.Println(text)
 	return nil
+}
+
+func (c cliControlClient) projectRequest(ctx context.Context, path string, cmd object, result any) error {
+	method := http.MethodGet
+	if cmd != nil {
+		method = http.MethodPost
+	}
+	res, err := c.request(ctx, method, path, cmd)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	decoder := json.NewDecoder(res.Body)
+	if res.StatusCode != http.StatusOK {
+		var failure struct{ Code, TraceID string }
+		if decoder.Decode(&failure) == nil && failure.Code != "" && failure.TraceID != "" {
+			return authCLIError("ProjectLiveServerDeclaredResponseError", fmt.Sprintf("Server request failed (%s, trace %s).", failure.Code, failure.TraceID))
+		}
+		return authCLIError("ProjectLiveServerUndeclaredStatusError", fmt.Sprintf("Server request failed with undeclared status %d.", res.StatusCode))
+	}
+	if result == nil {
+		var project object
+		result = &project
+	}
+	return decoder.Decode(result)
+}
+
+func (c *cliArgs) changeProject(projects []object, dispatch func(object) error) (string, error) {
+	cmd := object{"commandId": uuid.NewString()}
+	target := strings.Trim(c.target, jsWhitespace)
+	root := absDir(expandHome(target))
+	if c.sub == "add" {
+		return c.addProject(projects, root, cmd, dispatch)
+	}
+	if target == "" {
+		return "", authCLIError("ProjectIdentifierEmptyError", "Project identifier cannot be empty.")
+	}
+	i := slices.IndexFunc(projects, func(p object) bool { return p["id"] == target })
+	if i < 0 {
+		i = slices.IndexFunc(projects, func(p object) bool { return p["workspaceRoot"] == root })
+	}
+	if i < 0 {
+		return "", authCLIError("ProjectNotFoundError", fmt.Sprintf("No active project found for '%s'.", target))
+	}
+	project := projects[i]
+	id, old := rawString(project, "id"), rawString(project, "title")
+	cmd["projectId"] = id
+	if c.sub == "remove" {
+		cmd["type"], cmd["force"] = "project.delete", c.enabled("--force")
+		return fmt.Sprintf("Removed project %s (%s).", id, old), dispatch(cmd)
+	}
+	title := strings.Trim(c.second, jsWhitespace)
+	if title == "" {
+		return "", authCLIError("ProjectTitleEmptyError", "Project title cannot be empty.")
+	}
+	if old == title {
+		return fmt.Sprintf("Project %s is already named %s.", id, title), nil
+	}
+	cmd["type"], cmd["title"] = "project.update", title
+	return fmt.Sprintf("Renamed project %s to %s.", id, title), dispatch(cmd)
+}
+
+func (c *cliArgs) addProject(projects []object, root string, cmd object, dispatch func(object) error) (string, error) {
+	if _, err := normalizeDirectory(root, false); err != nil {
+		if cause := workspaceRootCause(root, err); cause != nil {
+			return "", authCLIError(rawString(cause, "name"), rawString(cause, "message"))
+		}
+		return "", err
+	}
+	i := slices.IndexFunc(projects, func(p object) bool { return p["workspaceRoot"] == root })
+	if i >= 0 && projects[i]["archivedAt"] == nil {
+		return "", authCLIError("ProjectAlreadyExistsError", fmt.Sprintf("An active project already exists for '%s'.", root))
+	}
+	title := strings.Trim(filepath.Base(root), jsWhitespace)
+	if title == "" || filepath.Dir(root) == root {
+		title = "project"
+	}
+	if c.values["--title"] != nil {
+		title = strings.Trim(c.first("--title"), jsWhitespace)
+		if title == "" {
+			return "", authCLIError("ProjectTitleEmptyError", "Project title cannot be empty.")
+		}
+		cmd["title"] = title
+	}
+	var previous []any
+	if i >= 0 {
+		previous = arrayField(projects[i], "trackedFolders")
+	}
+	folders, added := namedProjectFolders(previous, c.values["--track"])
+	if len(folders) > trackedFolderLimit {
+		return "", authCLIError("ProjectTooManyTrackedFoldersError", fmt.Sprintf("--track names %d folders, but a project tracks at most %d.", len(folders), trackedFolderLimit))
+	}
+	var text string
+	if i >= 0 {
+		project := projects[i]
+		cmd["type"], cmd["projectId"], cmd["archived"] = "project.update", project["id"], false
+		if c.values["--title"] == nil {
+			title = rawString(project, "title")
+		}
+		text = fmt.Sprintf("Unarchived project %s (%s) at %s.", project["id"], title, root)
+		if added > 0 {
+			cmd["trackedFolders"] = folders
+			text += fmt.Sprintf(" It now also covers %d more %s.", added, folderNoun(added))
+		}
+	} else {
+		id := uuid.NewString()
+		cmd["type"], cmd["projectId"], cmd["workspaceRoot"], cmd["title"] = "project.create", id, root, title
+		text = fmt.Sprintf("Added project %s (%s) at %s.", id, title, root)
+		folders = mergeProjectFolders(discoveredFolders(root), folders)
+		if n := len(folders); n > 0 {
+			cmd["trackedFolders"] = folders
+			text += fmt.Sprintf(" It also covers %d other %s.", n, folderNoun(n))
+		}
+	}
+	return text, dispatch(cmd)
+}
+
+func folderNoun(n int) string {
+	if n == 1 {
+		return "folder"
+	}
+	return "folders"
+}
+
+func namedProjectFolders(previous []any, paths []string) ([]any, int) {
+	seen := map[string]bool{}
+	var folders []any
+	for _, v := range previous {
+		f := asObject(v)
+		if f["discovered"] != true {
+			path := rawString(f, "path")
+			seen[path] = true
+			folders = append(folders, object{"path": path, "name": f["name"]})
+		}
+	}
+	kept := len(folders)
+	for _, v := range paths {
+		path := absDir(expandHome(v))
+		if seen[path] {
+			continue
+		}
+		seen[path] = true
+		name := strings.TrimLeft(filepath.Base(path), jsWhitespace)
+		name = strings.Trim(utf16Prefix(name, 128), jsWhitespace)
+		folders = append(folders, object{"path": path, "name": name})
+	}
+	return folders, len(folders) - kept
 }

@@ -126,7 +126,7 @@ func (s *Server) mutateDecoded(m object) (object, error) {
 		}
 	}
 	project, err := s.applyProjectMutation(m)
-	if err == nil && m["type"] == "project.delete" && s.ctx != nil {
+	if err == nil && m["type"] == "project.delete" && s.clones.actions != nil {
 		_, _ = s.projectCloneAction(context.WithoutCancel(s.ctx), str(m, "projectId"), "discard")
 	}
 	return project, err

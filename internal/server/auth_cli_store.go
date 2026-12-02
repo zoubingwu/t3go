@@ -37,7 +37,7 @@ func cliSchemaReady(path string) (bool, error) {
 	return head >= len(migrationNames)-1, err
 }
 
-func prepareCLIAuthDB(dir string, quiet bool) error {
+func prepareCLIAuthDB(dir string, report func(string)) error {
 	path := filepath.Join(dir, "statev2.sqlite")
 	if ready, err := cliSchemaReady(path); err != nil || ready {
 		return err
@@ -65,40 +65,41 @@ func prepareCLIAuthDB(dir string, quiet bool) error {
 		return err
 	}
 	defer db.Close()
-	if _, err = initializeSchema(db, func(msg string) {
-		if !quiet {
-			logAuthMigration(msg)
-		}
-	}); err != nil {
+	if _, err = initializeSchema(db, report); err != nil {
 		return err
 	}
 	return resetPlannerStats(db)
 }
 
-func logAuthMigration(msg string) {
-	fmt.Printf("[%s] INFO (#27): %s", time.Now().Format("15:04:05.000"), msg)
-	if msg == "Migrations ran successfully" {
-		last := len(migrationNames) - 1
-		var names []string
-		for n := 1; n <= last && len(names) < 100; n++ {
-			names = append(names, fmt.Sprintf("'%d_%s'", n, migrationNames[n]))
-		}
-		if extra := last - len(names); extra > 0 {
-			names = append(names, fmt.Sprintf("... %d more items", extra))
-		}
-		fmt.Print(" {\n  migrations: [\n    " + strings.Join(names, ",\n    ") + "\n  ]\n}")
+func cliMigrationLog(quiet bool, fiber int) func(string) {
+	if quiet {
+		return nil
 	}
-	fmt.Println()
+	return func(msg string) {
+		fmt.Printf("[%s] INFO (#%d): %s", time.Now().Format("15:04:05.000"), fiber, msg)
+		if msg == "Migrations ran successfully" {
+			last := len(migrationNames) - 1
+			var names []string
+			for n := 1; n <= last && len(names) < 100; n++ {
+				names = append(names, fmt.Sprintf("'%d_%s'", n, migrationNames[n]))
+			}
+			if extra := last - len(names); extra > 0 {
+				names = append(names, fmt.Sprintf("... %d more items", extra))
+			}
+			fmt.Print(" {\n  migrations: [\n    " + strings.Join(names, ",\n    ") + "\n  ]\n}")
+		}
+		fmt.Println()
+	}
 }
 
-func openCLIAuth(ctx context.Context, dir string, config Config, quiet bool) (_ *Server, err error) {
+func openCLIAuth(ctx context.Context, dir string, config Config, report func(string)) (_ *Server, err error) {
 	if err = prepareCLIPaths(dir); err != nil {
 		return nil, err
 	}
 	if err = os.MkdirAll(filepath.Join(dir, "secrets"), 0700); err != nil {
 		return nil, err
 	}
-	if err = prepareCLIAuthDB(dir, quiet); err != nil {
+	if err = prepareCLIAuthDB(dir, report); err != nil {
 		return nil, err
 	}
 	db, err := openDB(filepath.Join(dir, "statev2.sqlite"))

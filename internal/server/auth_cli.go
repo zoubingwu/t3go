@@ -224,7 +224,8 @@ func AuthCLI(ctx context.Context, args []string, version string) error {
 	if err = config.LoadManagedPolicy(); err != nil {
 		return err
 	}
-	s, err := openCLIAuth(ctx, o.dir, config, o.json || o.tokenOnly || slices.Contains([]string{"warn", "warning", "error", "fatal", "none"}, c.level))
+	quiet := o.json || o.tokenOnly || slices.Contains([]string{"warn", "warning", "error", "fatal", "none"}, c.level)
+	s, err := openCLIAuth(ctx, o.dir, config, cliMigrationLog(quiet, 27))
 	if err != nil {
 		return err
 	}

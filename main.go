@@ -42,7 +42,7 @@ func dispatchArgs(args []string) []string {
 		case rest[0] == "--log-level" && len(rest) > 1 && !strings.HasPrefix(rest[1], "-"):
 			rest = rest[2:]
 		default:
-			if len(rest) < len(args) && slices.Contains([]string{"auth", "doctor", "help", "policy", "theme", "thread", "trace", "workflow"}, rest[0]) {
+			if len(rest) < len(args) && slices.Contains([]string{"auth", "doctor", "help", "policy", "project", "theme", "thread", "trace", "workflow"}, rest[0]) {
 				return slices.Concat(rest[:1], args[:len(args)-len(rest)], rest[1:])
 			}
 			return args
@@ -60,6 +60,9 @@ func run(ctx context.Context, args []string) error {
 	cwd, e := os.Getwd()
 	if e != nil {
 		return e
+	}
+	if len(args) > 0 && args[0] == "project" {
+		return server.ProjectCLI(ctx, args[1:], strings.TrimSpace(version))
 	}
 	if len(args) > 0 && args[0] == "workflow" {
 		return server.WorkflowCLI(ctx, args[1:], strings.TrimSpace(version))
@@ -106,10 +109,35 @@ func run(ctx context.Context, args []string) error {
 	}
 	cli.IntVar(&c.TailscalePort, "tailscale-serve-port", tailPort, "Tailscale Serve HTTPS port")
 	bootstrapFD := cli.Int("bootstrap-fd", -1, "desktop bootstrap file descriptor")
-	title := cli.String("title", "", "project title")
 	noBrowser := cli.Bool("no-browser", truth("T3CODE_NO_BROWSER"), "disable browser opening")
 	bootstrap := cli.Bool("auto-bootstrap-project-from-cwd", truth("T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD"), "add current project on startup")
 	lan := cli.Bool("lan", truth("T3CODE_LAN"), "listen on the local network")
+	// A root option placed before "project" belongs to the parent. Preserve
+	// its token as an unrecognized group option instead of applying a mutation
+	// using a data directory the released CLI would reject.
+	var parentOptions []string
+	for i := 0; i < len(args); i++ {
+		word := args[i]
+		if word == "project" {
+			return server.ProjectCLI(ctx, slices.Concat(parentOptions, args[i+1:]), c.Version)
+		}
+		if !strings.HasPrefix(word, "--") || word == "--" {
+			break
+		}
+		name, _, assigned := strings.Cut(word[2:], "=")
+		f := cli.Lookup(name)
+		if f == nil {
+			break
+		}
+		if !assigned && f.NoOptDefVal == "" {
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") {
+				break
+			}
+			i++
+			word += "=" + args[i]
+		}
+		parentOptions = append(parentOptions, word)
+	}
 	if e = cli.Parse(args); e != nil {
 		return e
 	}
@@ -166,9 +194,6 @@ func run(ctx context.Context, args []string) error {
 	}
 	if len(cmd) > 0 && cmd[0] == "pair" {
 		return server.PairCLI(ctx, cwd, c.Base, append([]string{"--base-dir", c.Base}, cmd[1:]...))
-	}
-	if len(cmd) > 0 && cmd[0] == "project" {
-		return server.ProjectCLI(c.Base, cmd[1:], *title)
 	}
 	headless := len(cmd) > 0 && cmd[0] == "serve"
 	c.Headless = headless
