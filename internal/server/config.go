@@ -230,9 +230,9 @@ func (s *Server) config() (object, error) {
 	}
 	editors = append(editors, "file-manager")
 	s.mu.Lock()
-	providers := []object{}
-	if s.provider != nil {
-		providers = append(providers, s.provider)
+	providers := s.providers.ordered
+	if providers == nil {
+		providers = []object{}
 	}
 	s.mu.Unlock()
 	cfg := object{"environment": s.descriptor(), "auth": s.authDescriptor(), "cwd": s.Cwd, "hostname": host, "keybindingsConfigPath": filepath.Join(s.dir, "keybindings.json"), "keybindings": keys.Keys, "issues": keys.Issues, "providers": providers, "availableEditors": editors, "remoteOpenTargets": []any{}, "directEndpoints": []any{}, "observability": object{"logsDirectoryPath": filepath.Join(s.dir, "logs"), "localTracingEnabled": true, "otlpTracesEnabled": false, "otlpMetricsEnabled": false, "otlpLogsEnabled": false, "relayTracingAllowed": false}, "settings": settings, "newProjectsRoot": filepath.Join(s.Base, "projects"), "serverTime": now()}

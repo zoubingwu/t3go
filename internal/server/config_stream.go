@@ -21,6 +21,10 @@ func isThemeEvent(e object) bool { return e["type"] == "environmentThemesUpdated
 func (s *Server) publishConfig(event object) {
 	if event["type"] == "settingsUpdated" {
 		select {
+		case s.providers.changed <- struct{}{}:
+		default:
+		}
+		select {
 		case s.workflows.settingsChanged <- struct{}{}:
 		default:
 		}
@@ -84,6 +88,7 @@ func (c *socket) streamConfig(ctx context.Context, f rpcFrame, acks <-chan struc
 	}
 	defer func() { c.mu.Lock(); delete(c.configSubs, q); c.mu.Unlock() }()
 	var event object
+	var previous []object
 	var window chunkWindow
 	for {
 		if event == nil {
@@ -92,7 +97,17 @@ func (c *socket) streamConfig(ctx context.Context, f rpcFrame, acks <-chan struc
 				c.failError(f.ID, err)
 				return
 			}
+			previous = providerReply(providerRows(snapshot["providers"]), f.Payload, true)
+			snapshot["providers"] = previous
 			event = object{"version": 1, "type": "snapshot", "config": snapshot}
+		} else if event["type"] == "providerStatuses" {
+			next := providerReply(providerRows(asObject(event["payload"])["providers"]), f.Payload, true)
+			kind, rows := "providerStatuses", next
+			if f.Payload["providerStatusDeltas"] == true {
+				kind, rows = "providerStatusDeltas", providerDeltas(previous, next)
+			}
+			previous = next
+			event = object{"version": 1, "type": kind, "payload": object{"providers": rows}}
 		}
 		if event["type"] == "settingsUpdated" && !c.secretReferences {
 			payload := maps.Clone(asObject(event["payload"]))

@@ -6,9 +6,12 @@ import (
 	"time"
 )
 
-func guestView(thread, provider object) object {
+func (s *Server) guestView(thread object) object {
 	share := asObject(thread["guestShare"])
 	selection := asObject(thread["modelSelection"])
+	s.mu.Lock()
+	provider := s.providers.byID[rawString(selection, "instanceId")]
+	s.mu.Unlock()
 	model := object{"driver": nil, "name": selection["model"]}
 	if provider != nil && provider["instanceId"] == selection["instanceId"] {
 		model["driver"] = provider["driver"]
@@ -27,7 +30,7 @@ func guestView(thread, provider object) object {
 	return object{"type": "view", "view": object{"shareId": share["id"], "title": thread["title"], "guestName": share["guestName"], "expiresAt": share["expiresAt"], "messages": share["messages"], "model": model}}
 }
 
-func guestLiveFrames(item, provider object, share string) ([]object, bool) {
+func (s *Server) guestLiveFrames(item object, share string) ([]object, bool) {
 	event := asObject(item["event"])
 	payload := asObject(event["payload"])
 	thread := object{"type": "thread", "item": item}
@@ -38,7 +41,7 @@ func guestLiveFrames(item, provider object, share string) ([]object, bool) {
 		if asObject(payload["guestShare"])["id"] != share {
 			return []object{{"type": "ended"}}, true
 		}
-		return []object{thread, guestView(payload, provider)}, false
+		return []object{thread, s.guestView(payload)}, false
 	case "turn-item.updated":
 		payload = wireItem(payload)
 		omitGuestFileText(payload)
@@ -62,7 +65,6 @@ func (s *Server) guestStream(w http.ResponseWriter, r *http.Request) {
 	}
 	sub := &streamSubscription{topic: "thread/" + claims.Thread, wake: make(chan struct{}, 1)}
 	s.mu.Lock()
-	provider := s.provider
 	s.subs[sub] = struct{}{}
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); delete(s.subs, sub); s.mu.Unlock() }()
@@ -101,7 +103,7 @@ func (s *Server) guestStream(w http.ResponseWriter, r *http.Request) {
 	for _, row := range p["visibleTurnItems"].([]object) {
 		s.guestImages.remember(claims.Share, asObject(row["item"]))
 	}
-	if !send(guestView(t, provider)) || !send(object{"type": "thread", "item": snap}) {
+	if !send(s.guestView(t)) || !send(object{"type": "thread", "item": snap}) {
 		return
 	}
 	expires, _ := time.Parse(time.RFC3339Nano, rawString(share, "expiresAt"))
@@ -146,7 +148,7 @@ func (s *Server) guestStream(w http.ResponseWriter, r *http.Request) {
 				if e := asObject(item["event"]); e["type"] == "turn-item.updated" {
 					s.guestImages.remember(claims.Share, asObject(e["payload"]))
 				}
-				frames, ended := guestLiveFrames(item, provider, claims.Share)
+				frames, ended := s.guestLiveFrames(item, claims.Share)
 				for _, frame := range frames {
 					if !send(frame) {
 						return

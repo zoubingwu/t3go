@@ -56,9 +56,13 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
       platformFamily: "unix",
       platformOs: process.platform,
     };
-  else if (method === "config/read" && process.env.T3GO_FIXTURE_MCP_CONFIG)
+  else if (method === "skills/list")
+    result = { data: params.cwds.map(cwd => ({
+      cwd, errors: [], skills: JSON.parse(process.env.T3GO_FIXTURE_SKILLS ?? "[]"),
+    })) };
+  else if (method === "config/read")
     result = {
-      config: { mcp_servers: JSON.parse(process.env.T3GO_FIXTURE_MCP_CONFIG) },
+      config: process.env.T3GO_FIXTURE_MCP_CONFIG ? { mcp_servers: JSON.parse(process.env.T3GO_FIXTURE_MCP_CONFIG) } : {},
       origins: {},
       layers: null,
     };

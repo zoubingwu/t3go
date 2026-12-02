@@ -131,6 +131,7 @@ var rpcPayloadShapes = map[string]string{
 	"git.preparePullRequestThread":        "GitPreparePullRequestThreadInput",
 	"git.resolvePullRequest":              "GitPullRequestRefInput",
 	"server.getProviderRuntimeModeLimits": "ProviderRuntimeModeLimitsInput",
+	"server.refreshProviders":             "ProviderRefreshInput",
 	"orchestration.getTurnDiff":           "OrchestrationGetTurnDiffInput",
 	"orchestration.getFullThreadDiff":     "OrchestrationGetFullThreadDiffInput",
 	"issues.linkedThreads":                "ThreadIssueKey",
@@ -571,7 +572,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					topic = "pull-refreshes"
 				case "pullRequests.subscribeLinkedThreadRefreshes":
 					topic = "linked-thread-refreshes"
-				case "worktreeSetup.cancel":
+				case "worktreeSetup.cancel", "server.refreshProviders":
 					topic = "unary"
 				case "subscribeWorktreeSetup":
 					topic = "worktree-setup"
@@ -847,6 +848,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		v = c.relayClientStatus(ctx)
 	case "server.probe":
 		v = object{"serverTime": now()}
+	case "server.refreshProviders":
+		v, e = c.refreshProviders(ctx, f.Payload)
 	case "server.getProviderRuntimeModeLimits":
 		v = c.providerModeLimits(f.Payload)
 	case "server.getConfig":

@@ -624,6 +624,11 @@ roots.ProviderInstanceId = describe(contracts.ProviderInstanceId.ast);
 roots.ProviderInstanceMutationWire = describe(S.Union(contracts.ProviderInstanceMutation.members.map(member =>
   S.Struct("instance" in member.fields ? {...member.fields, instance: instanceWire} : member.fields)
 )).ast);
+const { WsServerRefreshProvidersRpc } = await import(path.join(source, "packages/contracts/src/rpc.ts"));
+const refreshInput = WsServerRefreshProvidersRpc.payloadSchema.ast;
+roots.ProviderRefreshInput = describe(refreshInput);
+addNullableRpcFields("ProviderRefreshInput", refreshInput);
+
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

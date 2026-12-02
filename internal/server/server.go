@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"t3go/internal/codex"
+
 	"t3go/internal/httpbody"
 	"t3go/internal/web"
 )
@@ -79,7 +79,7 @@ type Server struct {
 	runs              map[string]*turn
 	jobs              sync.WaitGroup
 	closing           bool
-	provider          object
+	providers         providerRegistry
 	Config
 	*store
 	dir, started, label string
@@ -362,7 +362,7 @@ func Serve(ctx context.Context, c Config) error {
 	if e != nil {
 		return e
 	}
-	s := &Server{githubAppClientID: githubClientFlag(), clones: projectClones{actions: make(chan struct{}, 1)}, settlement: settlementWorker{full: make(chan struct{}, 1), targeted: make(chan struct{}, 1), pending: map[string]bool{}, running: map[string]bool{}}, effectWake: make(chan struct{}, 1), captureSlots: make(chan struct{}, 4), terminals: newTerminalManager(dir, c.Version), browseStats: make(chan struct{}, 2), exportSlots: make(chan struct{}, 2), ctx: ctx, runs: map[string]*turn{}, approvals: map[string]*approval{}, Config: c, store: db, dir: dir, started: now(), label: hostLabel(c.Cwd), subs: make(map[*streamSubscription]struct{})}
+	s := &Server{providers: providerRegistry{changed: make(chan struct{}, 1)}, githubAppClientID: githubClientFlag(), clones: projectClones{actions: make(chan struct{}, 1)}, settlement: settlementWorker{full: make(chan struct{}, 1), targeted: make(chan struct{}, 1), pending: map[string]bool{}, running: map[string]bool{}}, effectWake: make(chan struct{}, 1), captureSlots: make(chan struct{}, 4), terminals: newTerminalManager(dir, c.Version), browseStats: make(chan struct{}, 2), exportSlots: make(chan struct{}, 2), ctx: ctx, runs: map[string]*turn{}, approvals: map[string]*approval{}, Config: c, store: db, dir: dir, started: now(), label: hostLabel(c.Cwd), subs: make(map[*streamSubscription]struct{})}
 	s.taskWake = make(chan struct{}, 1)
 	s.linkedRefreshes.wake = make(chan struct{}, 1)
 	s.linkedRefreshes.changed = make(chan struct{})
@@ -443,16 +443,7 @@ func Serve(ctx context.Context, c Config) error {
 		return fmt.Errorf("ServerRuntimeStartupError: Server runtime startup failed before command readiness. %w", e)
 	}
 	s.jobs.Add(1)
-	go func() {
-		defer s.jobs.Done()
-		snap := codex.Discover(ctx, c.UpstreamVersion, func(ctx context.Context) (*exec.Cmd, error) {
-			return s.codexCommand(ctx, "codex")
-		})
-		s.mu.Lock()
-		s.provider = snap
-		s.mu.Unlock()
-		s.publishConfig(nil)
-	}()
+	go s.watchProviders(ctx)
 	defer func() {
 		s.mu.Lock()
 		s.closing = true

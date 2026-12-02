@@ -286,7 +286,7 @@ func mcpLaunchFailure(err error, strategy object) object {
 func (s *Server) checkLaunchModel(model, parent object, ceiling string) object {
 	instance := rawString(model, "instanceId")
 	s.mu.Lock()
-	provider := s.provider
+	provider := s.providers.byID[instance]
 	s.mu.Unlock()
 	options := arrayField(model, "options")
 	for _, v := range options {
