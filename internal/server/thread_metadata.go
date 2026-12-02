@@ -27,7 +27,7 @@ func (c sidebarCommand) updateMetadata(tx *sql.Tx, thread, input object, ts stri
 			return "", nil, "Thread " + c.thread + " is no longer empty.", nil
 		}
 	}
-	if input["continuation"] != nil || input["regenerateTitle"] == true {
+	if input["regenerateTitle"] == true {
 		return "", nil, "Unsupported thread metadata update.", nil
 	}
 	if value, ok := input["limitRecovery"]; ok {

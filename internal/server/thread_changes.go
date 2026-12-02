@@ -8,6 +8,9 @@ type threadChange struct {
 }
 
 func (c sidebarCommand) planChanges(tx *sql.Tx, t, input object, ts string) ([]threadChange, string, error) {
+	if c.continuation != nil {
+		return c.planContinuation(tx, t, input, ts)
+	}
 	if c.op == "notification.delivery.accept" {
 		d := threadSettlement{tx: tx, thread: t}
 		err := d.settleTaskDelivery(input["messageId"], ts, false)
@@ -66,7 +69,7 @@ func (v threadChange) eventThread(c sidebarCommand) string {
 			return owner
 		}
 	}
-	if c.op == "message.dispatch" {
+	if c.op == "message.dispatch" || c.continuation != nil {
 		if owner := rawString(v.payload, "threadId"); owner != "" {
 			return owner
 		}
@@ -80,7 +83,11 @@ func (v threadChange) eventThread(c sidebarCommand) string {
 func (v threadChange) append(tx *sql.Tx, c sidebarCommand, receiptID string) (int64, error) {
 	owner := v.eventThread(c)
 	if v.kind == "turn-item.updated" {
-		if err := positionUpdatedItem(tx, owner, v.payload); err != nil {
+		var ordinal int64
+		if next := c.continuation; next != nil && next.start != nil && next.start["id"] == v.payload["runId"] {
+			ordinal = int64(queueNumber(next.start, "ordinal"))
+		}
+		if err := positionItemInRun(tx, owner, v.payload, ordinal); err != nil {
 			return 0, err
 		}
 	}
@@ -164,11 +171,19 @@ func changeMeta(run, node, provider, driver any) object {
 
 // Updating a legacy item reserves its durable position in the owning run's range.
 func positionUpdatedItem(tx *sql.Tx, thread string, p object) error {
+	return positionItemInRun(tx, thread, p, 0)
+}
+
+// A command may allocate a run and its first display position in the same event batch.
+func positionItemInRun(tx *sql.Tx, thread string, p object, ordinal int64) error {
 	var run, existing sql.NullInt64
 	err := tx.QueryRow(`SELECT (SELECT ordinal FROM orchestration_v2_projection_runs WHERE thread_id=? AND run_id=?),
 	(SELECT ordinal FROM orchestration_v2_turn_item_positions WHERE thread_id=? AND turn_item_id=?)`, thread, p["runId"], thread, p["id"]).Scan(&run, &existing)
 	if err != nil {
 		return err
+	}
+	if !run.Valid && ordinal > 0 {
+		run = sql.NullInt64{Int64: ordinal, Valid: true}
 	}
 	base := run.Int64 * 1_000_000
 	if existing.Valid && (!run.Valid || p["status"] == "pending" || existing.Int64 >= base && existing.Int64 < base+1_000_000) {

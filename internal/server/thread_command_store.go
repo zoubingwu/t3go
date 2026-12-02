@@ -18,6 +18,7 @@ type sidebarCommand struct {
 	mcp            *queueCaller
 	steer          *queuedSteer
 	retry          *preparationRetry
+	continuation   *metadataContinuation
 }
 
 func (c sidebarCommand) dispatchCause(reason any) object {
@@ -176,6 +177,9 @@ func (s *Server) prepareSidebarCommand(input object, caller *queueCaller) sideba
 	}
 	switch c.op {
 	case "thread.metadata.update":
+		if asObject(input["continuation"]) != nil {
+			c.continuation = &metadataContinuation{server: s}
+		}
 		if input["title"] != nil {
 			c.provider = &providerCommand{server: s}
 		}
@@ -198,7 +202,12 @@ func (s *Server) prepareSidebarCommand(input object, caller *queueCaller) sideba
 
 func (s *Server) changeThreadAs(input object, caller *queueCaller) (object, error) {
 	c := s.prepareSidebarCommand(input, caller)
-	queueCommand := c.retry != nil || c.rollback != nil || c.provider != nil || c.control != nil || c.op == "queue.resume" || strings.HasPrefix(c.op, "queued-run.")
+	if c.continuation != nil {
+		if err := c.checkContinuationTarget(s); err != nil {
+			return nil, err
+		}
+	}
+	queueCommand := c.continuation != nil || c.retry != nil || c.rollback != nil || c.provider != nil || c.control != nil || c.op == "queue.resume" || strings.HasPrefix(c.op, "queued-run.")
 	if queueCommand {
 		lock := s.lockQueue(c.thread)
 		defer lock.Unlock()
@@ -250,6 +259,12 @@ func (s *Server) applySidebarCommand(c sidebarCommand, input object) (object, er
 	}
 	if err != nil || !changed {
 		return result, err
+	}
+	if c.continuation != nil {
+		s.wakeEffects()
+		if c.continuation.parent != "" {
+			s.signalStream("thread/"+c.continuation.parent, false)
+		}
 	}
 	if c.retry != nil {
 		c.retry.start(s, c)
@@ -402,6 +417,15 @@ func (c sidebarCommand) recordChanges(tx *sql.Tx, changes []threadChange, ts str
 	}
 	if c.provider != nil && c.provider.apply != nil {
 		if err = enqueueProviderEffect(tx, c, c.provider.apply, "", ts); err != nil {
+			return nil, c.writeFailure("outbox", kind, err, len(changes))
+		}
+	}
+	if next := c.continuation; next != nil && next.start != nil {
+		rid := rawString(next.start, "id")
+		if _, err = tx.Exec("UPDATE orchestration_v2_projection_threads SET active_provider_thread_id=?1,payload_json=json_set(payload_json,'$.activeProviderThreadId',?1) WHERE thread_id=?2", next.start["providerThreadId"], c.thread); err != nil {
+			return nil, c.writeFailure("projection", kind, err, len(changes))
+		}
+		if err = enqueueLocalEffect(tx, c, "provider-turn.start", object{"type": "provider-turn.start", "runId": rid}, ":"+rid, ts); err != nil {
 			return nil, c.writeFailure("outbox", kind, err, len(changes))
 		}
 	}

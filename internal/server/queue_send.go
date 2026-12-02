@@ -60,29 +60,12 @@ func (s *Server) enqueueMessage(tx *sql.Tx, input object, limits *queueCaller) (
 	if guest != nil {
 		changes = append([]threadChange{*guest}, changes...)
 	}
-	parent := followupParent(q.shell, input)
-	var followup []threadChange
-	if parent != "" {
-		var run object
-		for _, change := range changes {
-			switch change.kind {
-			case "run.created", "run.updated":
-				if change.payload["userMessageId"] == input["messageId"] {
-					run = change.payload
-				}
-			case "run-attempt.created":
-				if run != nil && change.payload["runId"] == run["id"] {
-					followup, err = followupChanges(tx, parent, q.shell, input, run, ts)
-				}
-			}
-		}
-		if err != nil {
-			return nil, true, err
-		}
-		changes = append(changes, followup...)
+	changes, parent, err := q.withFollowup(tx, changes, ts)
+	if err != nil {
+		return nil, true, err
 	}
 	result, err := q.commitChanges(tx, changes, ts, seq)
-	if err == nil && len(followup) > 0 {
+	if err == nil && parent != "" {
 		s.signalStream("thread/"+parent, false)
 	}
 	if err == nil && q.steer != nil {
@@ -91,20 +74,51 @@ func (s *Server) enqueueMessage(tx *sql.Tx, input object, limits *queueCaller) (
 	return result, true, err
 }
 
+func (q queuedSubmission) withFollowup(tx *sql.Tx, changes []threadChange, ts string) ([]threadChange, string, error) {
+	parent := followupParent(q.shell, q.input)
+	if parent == "" {
+		return changes, "", nil
+	}
+	var run object
+	for _, change := range changes {
+		switch change.kind {
+		case "run.created", "run.updated":
+			if change.payload["userMessageId"] == q.input["messageId"] {
+				run = change.payload
+			}
+		case "run-attempt.created":
+			if run != nil && change.payload["runId"] == run["id"] {
+				follow, err := followupChanges(tx, parent, q.shell, q.input, run, ts)
+				if err != nil {
+					return nil, "", err
+				}
+				if len(follow) > 0 {
+					return append(changes, follow...), parent, nil
+				}
+			}
+		}
+	}
+	return changes, "", nil
+}
+
 func (q *queuedSubmission) load(tx *sql.Tx) (bool, error) {
 	id := q.thread
 	mode := asObject(q.input["dispatchMode"])
 	explicitTarget := (mode["type"] == "steer_active" || mode["type"] == "restart_active") && q.input["deliveryIntent"] == nil
-	var candidate bool
-	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id=?1 AND (status IN ('preparing','starting','running','waiting') OR (status IN ('failed','interrupted') AND json_extract(payload_json,'$.workspacePreparation.type')='worktree' AND json_extract(payload_json,'$.startedAt') IS NULL))) OR EXISTS(SELECT 1 FROM orchestration_v2_effect_outbox WHERE thread_id=?1 AND effect_type='checkpoint.capture' AND status IN ('pending','running'))`, id).Scan(&candidate); err != nil || !candidate && !explicitTarget && q.input["steerFollowUpOfRunId"] == nil {
-		return false, err
-	}
-	thread, err := threadRow(tx, id)
-	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
-	}
-	if err != nil {
-		return false, err
+	thread := q.shell
+	if thread == nil {
+		var candidate bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id=?1 AND (status IN ('preparing','starting','running','waiting') OR (status IN ('failed','interrupted') AND json_extract(payload_json,'$.workspacePreparation.type')='worktree' AND json_extract(payload_json,'$.startedAt') IS NULL))) OR EXISTS(SELECT 1 FROM orchestration_v2_effect_outbox WHERE thread_id=?1 AND effect_type='checkpoint.capture' AND status IN ('pending','running'))`, id).Scan(&candidate); err != nil || !candidate && !explicitTarget && q.input["steerFollowUpOfRunId"] == nil {
+			return false, err
+		}
+		var err error
+		thread, err = threadRow(tx, id)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
 	}
 	runs, msgs, err := queueInputs(tx, id)
 	if err != nil {
@@ -163,7 +177,7 @@ func (q *queuedSubmission) load(tx *sql.Tx) (bool, error) {
 		q.targetFinished = true
 	}
 	q.targetMessage = msgs[rawString(q.target, "userMessageId")]
-	if q.input["steerFollowUpOfRunId"] == nil && q.behind == nil && (!explicitTarget || q.steerNeedsSeparateTurn(mode["type"] == "restart_active")) {
+	if q.continuation == nil && q.input["steerFollowUpOfRunId"] == nil && q.behind == nil && (!explicitTarget || q.steerNeedsSeparateTurn(mode["type"] == "restart_active")) {
 		return false, nil
 	}
 	q.ordinal++
@@ -171,6 +185,9 @@ func (q *queuedSubmission) load(tx *sql.Tx) (bool, error) {
 	q.model = asObject(q.input["modelSelection"])
 	if q.model == nil {
 		q.model = asObject(thread["modelSelection"])
+		if q.startsImmediately() {
+			return true, nil
+		}
 		for _, r := range queueDeliveryOrder(slices.Clone(q.queued), msgs) {
 			m := msgs[rawString(r, "userMessageId")]
 			if (q.source == nil || q.behind["id"] != q.source["id"]) && !followsThreadModel(m) {
@@ -179,6 +196,10 @@ func (q *queuedSubmission) load(tx *sql.Tx) (bool, error) {
 		}
 	}
 	return true, nil
+}
+
+func (q *queuedSubmission) startsImmediately() bool {
+	return q.continuation != nil && q.behind == nil
 }
 
 func pendingWorkspace(thread, run object) bool {
@@ -263,13 +284,30 @@ func (q *queuedSubmission) plan(s *Server, tx *sql.Tx, ts string) ([]threadChang
 			driver = d
 		}
 		pt = object{"id": "provider-thread:provider:" + launchIDPart(driver) + ":native-thread:" + launchIDPart("pending:"+rid), "driver": driver, "providerInstanceId": instance, "providerSessionId": nil, "appThreadId": id, "ownerNodeId": nil, "nativeThreadRef": nil, "nativeConversationHeadRef": nil, "status": "not_loaded", "firstRunOrdinal": nil, "lastRunOrdinal": nil, "handoffIds": []any{}, "forkedFrom": nil, "createdAt": ts, "updatedAt": ts}
-		changes = append(changes, threadChange{"provider-thread.updated", ts, pt, changeMeta(nil, nil, instance, nil), nil})
+		if !q.startsImmediately() {
+			changes = append(changes, threadChange{"provider-thread.updated", ts, pt, changeMeta(nil, nil, instance, nil), nil})
+		}
+	}
+	if q.startsImmediately() {
+		if pt["providerSessionId"] == nil {
+			pt["providerSessionId"] = codexSessionID(instance)
+		}
+		if pt["firstRunOrdinal"] == nil {
+			pt["firstRunOrdinal"] = q.ordinal
+		}
+		pt["lastRunOrdinal"], pt["updatedAt"] = q.ordinal, ts
+		changes = append(changes, threadChange{"provider-thread.updated", ts, pt, changeMeta(nil, nil, instance, pt["driver"]), nil})
 	}
 	shifted, err := q.placeSteerFollowUp(tx, ts)
 	if err != nil {
 		return nil, err
 	}
 	run := q.newRun(rid, pt, held, ts)
+	if q.startsImmediately() {
+		delete(run, "queueHeld")
+		run["status"], run["queuePosition"] = "starting", nil
+		q.continuation.start = run
+	}
 	root := run["rootNodeId"]
 	execution := newPendingExecution(run)
 	meta := changeMeta(rid, root, instance, nil)
@@ -290,6 +328,16 @@ func (q *queuedSubmission) plan(s *Server, tx *sql.Tx, ts string) ([]threadChang
 	}
 	msg := q.message(run, ts)
 	add("message.updated", msg)
+	if q.startsImmediately() {
+		delete(msg, "followsThreadSelection")
+		item, err := queuedTurnItem(tx, id, run, msg, pt["id"], ts)
+		if err != nil {
+			return nil, err
+		}
+		item["inputIntent"] = "turn_start"
+		add("turn-item.updated", item)
+		return changes, nil
+	}
 	items, err := storedObjects(tx, "OrchestrationV2TurnItemJson", "SELECT payload_json FROM orchestration_v2_projection_turn_items WHERE thread_id=? AND type='user_message' AND json_extract(payload_json,'$.messageId')=? ORDER BY ordinal LIMIT 1", id, in["messageId"])
 	if err != nil {
 		return nil, err
@@ -341,7 +389,7 @@ func (q queuedSubmission) providerThread(tx *sql.Tx) (object, error) {
 	if active == nil {
 		active = recordWithField(providers, "id", q.behind["providerThreadId"])
 	}
-	if active == nil {
+	if active == nil && !q.startsImmediately() {
 		return nil, q.rejectSend("Active run " + rawString(q.behind, "id") + " has no provider thread for queued dispatch.")
 	}
 	instance := rawString(q.model, "instanceId")
@@ -358,7 +406,7 @@ func (q queuedSubmission) providerThread(tx *sql.Tx) (object, error) {
 	if q.input["freshContext"] == true {
 		pt = nil
 	}
-	if session := pt["providerSessionId"]; session != nil {
+	if session := pt["providerSessionId"]; session != nil && !q.startsImmediately() {
 		sessions, err := storedObjects(tx, "OrchestrationV2ProviderSessionJson", `SELECT payload_json FROM orchestration_v2_projection_provider_sessions s WHERE provider_session_id=? AND EXISTS (SELECT 1 FROM orchestration_v2_projection_provider_session_bindings b WHERE b.thread_id=? AND b.provider_session_id=s.provider_session_id)`, session, q.thread)
 		if err != nil {
 			return nil, err

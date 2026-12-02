@@ -1,0 +1,61 @@
+package server
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"maps"
+)
+
+type metadataContinuation struct {
+	server *Server
+	start  object
+	parent string
+}
+
+// Thread management checks the provider before command replay and receipt creation.
+func (c sidebarCommand) checkContinuationTarget(s *Server) error {
+	t, err := threadRow(s.exportReaders, c.thread)
+	if errors.Is(err, sql.ErrNoRows) {
+		detail := "No orchestration projection exists for thread " + c.thread + "."
+		return c.failure(namedCause("OrchestratorProjectionError", "Failed to load orchestration projection for thread "+c.thread+".", namedCause("ProjectionStoreThreadNotFoundError", detail, nil)), detail)
+	}
+	if err != nil {
+		return err
+	}
+	instance := rawString(asObject(t["modelSelection"]), "instanceId")
+	if !s.launchProviderEnabled(rawString(t, "projectId"), instance) {
+		detail := fmt.Sprintf("Provider instance %q is disabled for project %s.", instance, t["projectId"])
+		return c.failure(namedCause("ThreadManagementProviderInstanceDisabledError", detail, nil), detail)
+	}
+	return nil
+}
+
+func (c sidebarCommand) planContinuation(tx *sql.Tx, thread, input object, ts string) ([]threadChange, string, error) {
+	if thread["creationSource"] == "provider" && asObject(thread["lineage"])["relationshipToParent"] == "subagent" {
+		const detail = "This subagent is run by its provider and cannot take messages. Message the parent thread instead."
+		return nil, "", c.failure(namedCause("OrchestratorSubagentThreadReadOnlyError", detail, nil), detail)
+	}
+	kind, updated, detail, err := c.updateMetadata(tx, thread, input, ts)
+	if err != nil || detail != "" {
+		return nil, detail, err
+	}
+	next := asObject(input["continuation"])
+	message := object{"type": "message.dispatch", "commandId": c.id, "threadId": c.thread, "messageId": next["messageId"], "text": next["text"], "attachments": []any{}, "createdBy": "agent", "creationSource": "mcp", "dispatchMode": object{"type": "queue_after_active"}}
+	batch := []threadChange{{kind, ts, updated, changeMeta(nil, nil, updated["providerInstanceId"], nil), updated}}
+	q := queuedSubmission{sidebarCommand: c, input: message, shell: maps.Clone(updated)}
+	q.op = "message.dispatch"
+	if _, err = q.load(tx); err != nil {
+		return nil, "", err
+	}
+	messageTime := now()
+	submitted, err := q.plan(c.continuation.server, tx, messageTime)
+	if err != nil {
+		return nil, "", err
+	}
+	submitted, c.continuation.parent, err = q.withFollowup(tx, submitted, messageTime)
+	if err != nil {
+		return nil, "", err
+	}
+	return append(batch, submitted...), "", nil
+}
