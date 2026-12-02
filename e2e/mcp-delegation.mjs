@@ -11,6 +11,89 @@ import { connect, until, withServer } from "./server-fixture.mjs";
 import { outsideCall } from "./mcp-transport.mjs";
 import { peerProvider } from "./peer-mcp-checks.mjs";
 
+async function createTopLevelThreads(call, rpc, db, task) {
+  const checkout = (await rpc("orchestration.getThreadProjection", { threadId: "agent" })).thread;
+  assert.equal(checkout.branch, "review");
+  assert.ok(checkout.worktreePath);
+  const args = {
+    clientRequestId: "batch",
+    threads: [{ title: "API review", prompt: "API: " + task }, { prompt: "CLI: " + task }],
+  };
+  const { threads } = await call("create_threads", args);
+  assert.equal(threads.length, 2);
+  assert.notEqual(threads[0].threadId, threads[1].threadId);
+  const listed = await call("t3_thread_list", { projectId: "p" });
+  for (const [i, entry] of threads.entries()) {
+    assert.ok(listed.threads.some((t) => t.threadId === entry.threadId));
+    assert.equal(entry.title, args.threads[i].title ?? args.threads[i].prompt);
+    assert.equal(entry.createdBy, "agent");
+    assert.equal(entry.creationSource, "mcp");
+    assert.ok(
+      entry.link.includes(encodeURIComponent(entry.threadId)) ||
+        entry.link.includes(entry.threadId),
+    );
+    await until(
+      () =>
+        db
+          .prepare(
+            "SELECT 1 FROM orchestration_v2_projection_runs WHERE run_id=? AND status='completed'",
+          )
+          .get(entry.runId),
+      "independent thread reply",
+    );
+    const state = await rpc("orchestration.getThreadProjection", { threadId: entry.threadId });
+    for (const k of ["projectId", "branch", "worktreePath", "modelSelection"])
+      assert.deepEqual(state.thread[k], checkout[k]);
+    assert.equal(state.thread.lineage.parentThreadId, null);
+    assert.deepEqual(
+      state.messages.map((m) => m.text),
+      [args.threads[i].prompt, "Review complete."],
+    );
+    assert.equal(state.messages[0].senderThreadId, "agent");
+  }
+  const retry = await call("create_threads", args);
+  assert.deepEqual(
+    retry.threads.map((v) => v.runId),
+    threads.map((v) => v.runId),
+  );
+  const parent = await rpc("orchestration.getThreadProjection", { threadId: "agent" });
+  const cards = parent.turnItems.filter((t) => t.type === "thread_created");
+  assert.deepEqual(
+    cards.map((t) => t.targetThreadId),
+    threads.map((v) => v.threadId),
+  );
+  assert.deepEqual(
+    cards.map((t) => t.targetRunId),
+    threads.map((v) => v.runId),
+  );
+  const idle = { clientRequestId: "draft", threads: [{}] };
+  const {
+    threads: [draft],
+  } = await call("create_threads", idle);
+  assert.equal(draft.status, "idle");
+  assert.equal(draft.runId, null);
+  assert.equal(draft.title, checkout.title + " thread 1");
+  const {
+    threads: [started],
+  } = await call("create_threads", { ...idle, threads: [{ prompt: task }] });
+  assert.equal(started.threadId, draft.threadId);
+  assert.ok(started.runId);
+  await until(
+    () =>
+      db
+        .prepare(
+          "SELECT 1 FROM orchestration_v2_projection_runs WHERE run_id=? AND status='completed'",
+        )
+        .get(started.runId),
+    "first reply in a draft",
+  );
+  const state = await rpc("orchestration.getThreadProjection", { threadId: draft.threadId });
+  assert.deepEqual(
+    state.messages.map((m) => m.text),
+    [task, "Review complete."],
+  );
+}
+
 async function exercise(binary) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "t3-mcp-delegate-")));
   const env = await peerProvider(dir);
@@ -22,6 +105,8 @@ async function exercise(binary) {
     git("init", "-q", "-b", "main");
     git("-c", "user.name=T3", "-c", "user.email=t3@example.test", "commit", "-q", "--allow-empty", "-m", "Initial checkout");
     const base = git("rev-parse", "HEAD");
+    const reviewCheckout = join(dir, "review-checkout");
+    git("worktree", "add", "-q", "-b", "review", reviewCheckout, base);
     await withServer(
       binary,
       dir,
@@ -48,7 +133,7 @@ async function exercise(binary) {
             modelSelection: { instanceId: "codex", model: "fixture" },
             runtimeMode: "full-access",
             interactionMode: "default",
-            workspaceStrategy: { type: "root" },
+            workspaceStrategy: { type: "existing_worktree", worktreePath: reviewCheckout, branch: "review" },
             initialMessage: {
               messageId: "first",
               text: "Coordinate a review",
@@ -98,7 +183,7 @@ async function exercise(binary) {
               },
             }),
           }).then((r) => r.json());
-          const names = ["orchestrator_capabilities", "delegate_task", "task_status", "task_cancel"];
+          const names = ["orchestrator_capabilities", "delegate_task", "task_status", "task_cancel", "create_threads"];
           assert.deepEqual(list.result.tools.filter(t => names.includes(t.name)).map(t => t.name), names);
           const caps = await call("orchestrator_capabilities", { search: "fixture" });
           assert.equal(caps.parentThreadId, "agent");
@@ -150,6 +235,7 @@ async function exercise(binary) {
           assert.ok(receipt.sequence > 0);
           assert.deepEqual(await rpc("orchestration.dispatchCommand", command), receipt);
           await until(() => db.prepare("SELECT 1 FROM orchestration_v2_projection_subagents WHERE subagent_id='node:delegated-task:browser-review' AND status='completed'").get(), "browser-launched child completed");
+          await createTopLevelThreads(call, rpc, db, task);
           const slow = await call("delegate_task", { task: "Check the build", clientRequestId: "stop" });
           await until(() => db.prepare("SELECT 1 FROM orchestration_v2_projection_provider_turns WHERE thread_id=? AND status='running'").get(slow.childThreadId), "running child");
           assert.deepEqual(await call("task_cancel", { taskId: slow.taskId }), { taskId: slow.taskId, status: "cancel_requested" });
@@ -157,7 +243,7 @@ async function exercise(binary) {
           await writeFile(env.T3GO_FIXTURE_GATE, "done");
           await until(() => db.prepare("SELECT 1 FROM orchestration_v2_projection_runs WHERE run_id=? AND status='interrupted'").get(slow.childRunId), "cancelled child stopped");
           await until(() => readFileSync(env.T3GO_FIXTURE_LOG, "utf8").trim().split("\n").map(JSON.parse).some(([method, p]) => ["turn/steer", "turn/start"].includes(method) && p.input?.some(item => item.text?.includes("Review complete."))), "parent provider received child report");
-          console.log("Delegation launched once and returned its report to the parent:", binary);
+          console.log("Delegation and independent batch conversations passed:", binary);
         } finally {
           c.close();
         }

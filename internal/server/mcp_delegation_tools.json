@@ -1130,5 +1130,219 @@
       "idempotentHint": false,
       "openWorldHint": true
     }
+  },
+  {
+    "name": "create_threads",
+    "title": "Create T3 threads",
+    "description": "Create new top-level threads in this checkout. Not delegation. One thread or its own worktree: `t3_thread_launch`. Project, branch, and worktree inherit.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "threads": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "prompt": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "target": {
+                "type": "object",
+                "properties": {
+                  "providerInstanceId": {
+                    "type": "string"
+                  },
+                  "driverKind": {
+                    "type": "string"
+                  },
+                  "model": {
+                    "type": "string"
+                  },
+                  "options": {
+                    "description": "Ids vary by provider; see `orchestrator_capabilities`. Given values override inherited. [] or {} clears.",
+                    "anyOf": [
+                      {
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "id": {
+                              "type": "string"
+                            },
+                            "value": {
+                              "anyOf": [
+                                {
+                                  "type": "string"
+                                },
+                                {
+                                  "type": "boolean"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "id",
+                            "value"
+                          ]
+                        }
+                      },
+                      {
+                        "type": "object",
+                        "additionalProperties": {
+                          "anyOf": [
+                            {
+                              "type": "string"
+                            },
+                            {
+                              "type": "boolean"
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  },
+                  "environmentId": {
+                    "type": "string"
+                  },
+                  "projectId": {
+                    "type": "string"
+                  }
+                }
+              },
+              "runtimeMode": {
+                "type": "string",
+                "enum": [
+                  "inherit",
+                  "approval-required",
+                  "auto-accept-edits",
+                  "auto",
+                  "full-access"
+                ]
+              },
+              "interactionMode": {
+                "type": "string",
+                "enum": [
+                  "inherit",
+                  "default",
+                  "plan"
+                ]
+              }
+            }
+          },
+          "minItems": 1,
+          "maxItems": 20
+        },
+        "clientRequestId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "threads"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "threads": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "threadId": {
+                "type": "string"
+              },
+              "link": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "runId": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "idle",
+                  "preparing",
+                  "queued",
+                  "starting",
+                  "running",
+                  "waiting",
+                  "completed",
+                  "failed",
+                  "cancelled",
+                  "interrupted",
+                  "rolled_back"
+                ]
+              },
+              "title": {
+                "type": "string"
+              },
+              "createdBy": {
+                "type": "string",
+                "enum": [
+                  "user",
+                  "agent",
+                  "system"
+                ]
+              },
+              "creationSource": {
+                "type": "string",
+                "enum": [
+                  "web",
+                  "mobile",
+                  "mcp",
+                  "provider",
+                  "server"
+                ]
+              },
+              "providerInstanceId": {
+                "type": "string"
+              },
+              "model": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "threadId",
+              "runId",
+              "status",
+              "title",
+              "createdBy",
+              "creationSource",
+              "providerInstanceId",
+              "model"
+            ],
+            "additionalProperties": true
+          }
+        }
+      },
+      "required": [
+        "threads"
+      ],
+      "additionalProperties": true
+    },
+    "annotations": {
+      "title": "Create T3 threads",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
   }
 ]
