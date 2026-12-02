@@ -9,6 +9,7 @@ test "$(git -C "$src" rev-parse HEAD)" = bc0f04da94f64b5e487c598761a43b4cf06b2ac
 (cd "$src" && pnpm --filter @t3tools/web... --filter t3... install --frozen-lockfile)
 (cd "$src/apps/web" && APP_VERSION="$upstream_version" VITE_RELAY_OTLP_TRACES_URL='' VITE_RELAY_OTLP_TRACES_TOKEN='' VITE_RELAY_OTLP_TRACES_DATASET='' pnpm run build)
 node "$root/scripts/build-workflow-sdk.mjs" "$src"
+node "$root/scripts/preview-aria.mjs" "$src"
 git -C "$src" diff --exit-code
 rsync -a --delete --exclude='*.map' "$src/apps/web/dist/" "$root/internal/web/client/"
 date +%s > "$root/internal/web/build-time"

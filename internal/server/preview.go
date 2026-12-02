@@ -23,6 +23,7 @@ type previewCursor struct {
 }
 
 type previewSessions struct {
+	current            map[string]string
 	pages              map[string]*chromePage
 	mu                 sync.Mutex
 	epoch              string
@@ -147,7 +148,7 @@ func (s *Server) previewRequest(tag string, input object) (any, error) {
 	thread, tabID := str(input, "threadId"), str(input, "tabId")
 	at := now()
 	switch tag {
-	case "preview.open":
+	case "preview.open", "preview.openAgent":
 		m.sequence++
 		id := "tab_" + strconv.FormatInt(m.sequence, 36)
 		if input["runtime"] == "server" {
@@ -163,6 +164,9 @@ func (s *Server) previewRequest(tag string, input object) (any, error) {
 		}
 		tab := object{"threadId": thread, "tabId": id, "navStatus": nav, "updatedAt": at, "canGoBack": false, "canGoForward": false, "viewport": object{"_tag": "fill"}}
 		copyPreviewFields(tab, input, "viewport", "profileId", "runtime", "colorScheme", "zoomFactor", "reveal")
+		if tag == "preview.openAgent" {
+			tab["automationOwner"] = input["automationOwner"]
+		}
 		m.tabs = append(m.tabs, tab)
 		m.publish(tab, "opened", at, object{"snapshot": tab})
 		if tab["runtime"] == "server" {
@@ -185,6 +189,11 @@ func (s *Server) previewRequest(tag string, input object) (any, error) {
 			}
 			if p := m.pages[str(tab, "tabId")]; p != nil {
 				delete(m.pages, p.id)
+				for key, v := range m.current {
+					if v == p.id {
+						delete(m.current, key)
+					}
+				}
 				p.stop()
 			}
 			m.publish(tab, "closed", at, nil)

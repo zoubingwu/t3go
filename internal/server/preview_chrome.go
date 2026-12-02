@@ -8,12 +8,15 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/chromedp"
+	"github.com/google/uuid"
 )
 
 type previewChrome struct {
@@ -87,26 +90,33 @@ func (s *Server) openChromeProfile(profile, tab string) (context.Context, func()
 }
 
 type chromePage struct {
-	server                *Server
-	thread, id            string
-	ctx                   context.Context
-	stop                  context.CancelFunc
-	ready                 chan struct{}
-	err                   error // Published by closing ready.
-	mu                    sync.Mutex
-	viewers               map[*chromeViewer]bool
-	controller            *chromeViewer
-	generation            int
-	width, height         int
-	fillWidth, fillHeight int
-	captureChanged        chan struct{}
-	frame                 []byte
-	frameSeq              uint64
-	setting               object
-	commands              chan chromeViewerInput
-	changed               chan struct{}
-	hardReload            bool
-	clear                 string
+	server                          *Server
+	thread, id, owner               string
+	browserCtx                      context.Context // Published with ready and cancelled when the tab closes.
+	automation                      chan struct{}
+	cancelAgent                     context.CancelFunc
+	requests                        map[network.RequestID]object
+	snapshotSeq                     int
+	refPrefix                       string
+	networkLog, consoleLog, actions []object
+	ctx                             context.Context
+	stop                            context.CancelFunc
+	ready                           chan struct{}
+	err                             error // Published by closing ready.
+	mu                              sync.Mutex
+	viewers                         map[*chromeViewer]bool
+	controller                      *chromeViewer
+	generation                      int
+	width, height                   int
+	fillWidth, fillHeight           int
+	captureChanged                  chan struct{}
+	frame                           []byte
+	frameSeq                        uint64
+	setting                         object
+	commands                        chan chromeViewerInput
+	changed                         chan struct{}
+	hardReload                      bool
+	clear                           string
 }
 type chromeViewerInput struct {
 	from       *chromeViewer
@@ -123,7 +133,7 @@ func (s *Server) startChromePageLocked(tab object) {
 	s.jobs.Add(1)
 	s.mu.Unlock()
 	ctx, stop := context.WithCancel(s.ctx)
-	p := &chromePage{server: s, thread: str(tab, "threadId"), id: str(tab, "tabId"), ctx: ctx, stop: stop, ready: make(chan struct{}), commands: make(chan chromeViewerInput, 32), changed: make(chan struct{}, 1), viewers: map[*chromeViewer]bool{}, setting: tab, width: 1280, height: 800, fillWidth: 1280, fillHeight: 800, captureChanged: make(chan struct{}, 1)}
+	p := &chromePage{server: s, thread: str(tab, "threadId"), owner: str(tab, "automationOwner"), refPrefix: uuid.NewString()[:8], id: str(tab, "tabId"), ctx: ctx, stop: stop, ready: make(chan struct{}), automation: make(chan struct{}, 1), commands: make(chan chromeViewerInput, 32), changed: make(chan struct{}, 1), viewers: map[*chromeViewer]bool{}, setting: tab, width: 1280, height: 800, fillWidth: 1280, fillHeight: 800, captureChanged: make(chan struct{}, 1)}
 	m := &s.previews
 	if m.pages == nil {
 		m.pages = map[string]*chromePage{}
@@ -165,6 +175,9 @@ func (p *chromePage) update(fields object, kind string) {
 		if tab["tabId"] != p.id {
 			continue
 		}
+		if kind == "navigated" && fields["navStatus"] != nil && reflect.DeepEqual(tab["navStatus"], fields["navStatus"]) && tab["canGoBack"] == fields["canGoBack"] && tab["canGoForward"] == fields["canGoForward"] {
+			return
+		}
 		next := maps.Clone(tab)
 		maps.Copy(next, fields)
 		at := now()
@@ -177,7 +190,11 @@ func (p *chromePage) update(fields object, kind string) {
 
 func (p *chromePage) run(initial object) {
 	p.update(object{"headless": true}, "resized")
-	ctx, release, err := p.server.openChromeProfile(cmp.Or(str(initial, "profileId"), "default"), p.id)
+	profile := str(initial, "profileId")
+	if profile == "" && p.owner != "" {
+		profile = "incognito"
+	}
+	ctx, release, err := p.server.openChromeProfile(cmp.Or(profile, "default"), p.id)
 	if err != nil {
 		p.err = err
 		close(p.ready)
@@ -191,6 +208,7 @@ func (p *chromePage) run(initial object) {
 	frames := make(chan *page.EventScreencastFrame, 8)
 	state := make(chan struct{}, 1)
 	err = chromedp.Listen(tab, func(event any) {
+		p.recordBrowserEvent(event)
 		switch v := event.(type) {
 		case *page.EventScreencastFrame:
 			// Chromium limits outstanding unacknowledged frames to two.
@@ -219,8 +237,13 @@ func (p *chromePage) run(initial object) {
 		capture = next
 	}
 	if raw := str(asObject(initial["navStatus"]), "url"); err == nil && raw != "" {
-		err = target.Call(tab, "Page.navigate", object{"url": raw}, nil)
+		if p.owner != "" {
+			err = chromedp.Do(tab, chromedp.Navigate(raw))
+		} else {
+			err = target.Call(tab, "Page.navigate", object{"url": raw}, nil)
+		}
 	}
+	p.browserCtx = tab
 	p.err = err
 	close(p.ready)
 	if err != nil {
@@ -271,7 +294,7 @@ func (p *chromePage) refreshNavigation(ctx context.Context) {
 		return
 	}
 	// The fresh target's initial about:blank entry is not a user navigation.
-	back := h.CurrentIndex > 0 && (h.CurrentIndex > 1 || h.Entries[0].URL != "about:blank")
+	back := h.CurrentIndex > 0 && (p.owner != "" || h.CurrentIndex > 1 || h.Entries[0].URL != "about:blank")
 	p.update(object{"navStatus": object{"_tag": "Success", "url": entry.URL, "title": utf16Prefix(title, 512)}, "canGoBack": back, "canGoForward": h.CurrentIndex+1 < int64(len(h.Entries))}, "navigated")
 }
 

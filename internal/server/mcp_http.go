@@ -20,6 +20,7 @@ func mcpBearer(r *http.Request) string {
 }
 
 type mcpCaller struct {
+	browser              bool
 	hookAttempts         int
 	hookDigest           string
 	hookForm             bool

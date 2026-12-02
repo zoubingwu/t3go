@@ -66,7 +66,7 @@ func (m *mcpThreadRegistry) resolve(token string) (mcpCaller, bool) {
 		return mcpCaller{}, false
 	}
 	c.last = now
-	return mcpCaller{thread: c.thread, provider: c.provider, namespace: c.namespace}, true
+	return mcpCaller{browser: c.browser, thread: c.thread, provider: c.provider, namespace: c.namespace}, true
 }
 
 func (m *mcpThreadRegistry) acquire(thread, provider string, browser, device bool) (string, func()) {

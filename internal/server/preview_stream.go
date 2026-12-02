@@ -152,6 +152,9 @@ func (p *chromePage) setControllerLocked(v *chromeViewer) {
 	if p.controller == v {
 		return
 	}
+	if p.cancelAgent != nil {
+		p.cancelAgent()
+	}
 	p.controller = v
 	p.generation++
 	for viewer := range p.viewers {
@@ -164,7 +167,7 @@ func (p *chromePage) addViewer(operate bool, capture previewCapture) *chromeView
 	defer p.mu.Unlock()
 	p.viewers[v] = true
 	p.notifyCapture()
-	if p.controller == nil && operate {
+	if p.controller == nil && p.owner == "" && operate {
 		p.setControllerLocked(v)
 	}
 	v.signal()
@@ -248,6 +251,9 @@ func (v *chromeViewer) write(ctx context.Context, ws *websocket.Conn) {
 		}
 		p.mu.Lock()
 		controller := "unclaimed"
+		if p.owner != "" {
+			controller = "agent"
+		}
 		if p.controller == v {
 			controller = "you"
 		} else if p.controller != nil {
