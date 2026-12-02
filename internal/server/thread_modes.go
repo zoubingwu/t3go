@@ -8,6 +8,8 @@ import (
 	"strings"
 )
 
+const backgroundDetachRefusal = "The current session is still running background agents or commands, and this change would end them. Wait for them to finish, or press Stop, then try again."
+
 const boundSessionsSQL = `SELECT s.payload_json FROM orchestration_v2_projection_provider_session_bindings b JOIN orchestration_v2_projection_provider_sessions s ON s.provider_session_id=b.provider_session_id WHERE b.thread_id=? ORDER BY s.updated_at,s.provider_session_id`
 
 type providerCommand struct {
@@ -65,7 +67,7 @@ func (c sidebarCommand) configureThread(tx *sql.Tx, t, input object, ts string) 
 		// Only a live runtime can report background work. A released session may still
 		// have old work recorded in its projection.
 		if c.provider.server.detachingBackgroundWork(c.thread, detaches) {
-			return nil, "The current session is still running background agents or commands, and this change would end them. Wait for them to finish, or press Stop, then try again.", nil
+			return nil, backgroundDetachRefusal, nil
 		}
 	}
 	t[field], t["updatedAt"] = input[field], ts

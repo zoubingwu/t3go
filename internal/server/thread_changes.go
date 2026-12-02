@@ -8,8 +8,8 @@ type threadChange struct {
 }
 
 func (c sidebarCommand) planChanges(tx *sql.Tx, t, input object, ts string) ([]threadChange, string, error) {
-	if c.continuation != nil {
-		return c.planContinuation(tx, t, input, ts)
+	if c.op == "thread.metadata.update" {
+		return c.planMetadata(tx, t, input, ts)
 	}
 	if c.op == "notification.delivery.accept" {
 		d := threadSettlement{tx: tx, thread: t}

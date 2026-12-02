@@ -180,7 +180,7 @@ func (s *Server) prepareSidebarCommand(input object, caller *queueCaller) sideba
 		if asObject(input["continuation"]) != nil {
 			c.continuation = &metadataContinuation{server: s}
 		}
-		if input["title"] != nil {
+		if _, hasPath := input["worktreePath"]; hasPath || input["title"] != nil {
 			c.provider = &providerCommand{server: s}
 		}
 	case "thread.guest-share.close", "thread.guest-message.dismiss", "thread.guest-share.open", "thread.guest-share.redeem", "thread.guest-message.submit":

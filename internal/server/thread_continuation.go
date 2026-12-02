@@ -31,18 +31,38 @@ func (c sidebarCommand) checkContinuationTarget(s *Server) error {
 	return nil
 }
 
-func (c sidebarCommand) planContinuation(tx *sql.Tx, thread, input object, ts string) ([]threadChange, string, error) {
-	if thread["creationSource"] == "provider" && asObject(thread["lineage"])["relationshipToParent"] == "subagent" {
+func (c sidebarCommand) planMetadata(tx *sql.Tx, thread, input object, ts string) ([]threadChange, string, error) {
+	if c.continuation != nil && thread["creationSource"] == "provider" && asObject(thread["lineage"])["relationshipToParent"] == "subagent" {
 		const detail = "This subagent is run by its provider and cannot take messages. Message the parent thread instead."
 		return nil, "", c.failure(namedCause("OrchestratorSubagentThreadReadOnlyError", detail, nil), detail)
 	}
+	previousPath := thread["worktreePath"]
 	kind, updated, detail, err := c.updateMetadata(tx, thread, input, ts)
 	if err != nil || detail != "" {
 		return nil, detail, err
 	}
+	batch := []threadChange{{kind, ts, updated, changeMeta(nil, nil, updated["providerInstanceId"], nil), updated}}
+	if updated["worktreePath"] != previousPath {
+		sessions, err := storedObjects(tx, "OrchestrationV2ProviderSessionJson", boundSessionsSQL, c.thread)
+		if err != nil {
+			return nil, "", c.providerReadError(err, true)
+		}
+		var detaches []threadChange
+		for _, session := range sessions {
+			if liveSession(session) {
+				detaches = append(detaches, detachSession(session, "Workspace changed.", ts))
+			}
+		}
+		if c.provider.server.detachingBackgroundWork(c.thread, detaches) {
+			return nil, backgroundDetachRefusal, nil
+		}
+		batch = append(batch, detaches...)
+	}
+	if c.continuation == nil {
+		return batch, "", nil
+	}
 	next := asObject(input["continuation"])
 	message := object{"type": "message.dispatch", "commandId": c.id, "threadId": c.thread, "messageId": next["messageId"], "text": next["text"], "attachments": []any{}, "createdBy": "agent", "creationSource": "mcp", "dispatchMode": object{"type": "queue_after_active"}}
-	batch := []threadChange{{kind, ts, updated, changeMeta(nil, nil, updated["providerInstanceId"], nil), updated}}
 	q := queuedSubmission{sidebarCommand: c, input: message, shell: maps.Clone(updated)}
 	q.op = "message.dispatch"
 	if _, err = q.load(tx); err != nil {

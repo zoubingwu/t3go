@@ -56,6 +56,7 @@ async function persisted(binary, dir) {
       });
       for (const id of [
         "modes",
+        "workspace",
         "archived",
         "deleted",
         "owner",
@@ -147,6 +148,16 @@ async function persisted(binary, dir) {
         await call("archived-" + id, op, "archived", extra);
         await call("deleted-" + id, op, "deleted", extra);
       }
+      for (const status of ["ready", "stopped", "error"])
+        bindSession(db, "workspace", "workspace-" + status, status, true);
+      const move = (key, fields) => call(key, "thread.metadata.update", "workspace", fields);
+      await move("branch-only", { branch: "feature" });
+      await move("same-path", { worktreePath: null });
+      await move("new-path", { branch: "feature", worktreePath: "/fixture/checkout" });
+      seen.workspaceEvents = db.prepare(
+        "SELECT command_id, event_type, json_extract(payload_json,'$.reason') AS reason FROM orchestration_events WHERE stream_id='workspace' ORDER BY sequence",
+      ).all();
+      assert.deepEqual(seen.workspaceEvents.filter((row) => row.reason).map((row) => [row.command_id, row.reason]), [["new-path", "Workspace changed."]]);
       await call("owned", runtime, "owner", { runtimeMode: "full-access" });
       await until(
         () =>
