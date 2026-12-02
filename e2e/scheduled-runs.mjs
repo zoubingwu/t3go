@@ -227,6 +227,57 @@ async function manual(binary) {
           result.nextRunAt,
           result.runCount,
         ];
+        await save("binding-write-failed", {
+          projectId,
+          threadMode: "fresh_session",
+        });
+        db.exec(`CREATE TRIGGER refuse_schedule_binding BEFORE UPDATE OF thread_id ON scheduled_tasks
+          WHEN new.task_id='binding-write-failed' BEGIN SELECT RAISE(ABORT,'binding write failed'); END`);
+        const accepted = await run("binding-write-failed");
+        assert.equal(
+          accepted.value.task.lastRunStatus,
+          "succeeded",
+          JSON.stringify(accepted),
+        );
+        assert.equal(accepted.value.task.threadId, null);
+        db.exec("DROP TRIGGER refuse_schedule_binding");
+        results.bindingWriteFailed = [
+          accepted.value.task.runCount,
+          accepted.value.task.lastRunError,
+        ];
+        await save("vanished", { projectId });
+        const race = await connect(client);
+        try {
+          db.exec("BEGIN IMMEDIATE");
+          const runs = [
+            race.call("scheduledTasks.runNow", { id: "vanished" }),
+            race.call("scheduledTasks.runNow", { id: "vanished" }),
+          ];
+          try {
+            const refused = await Promise.race(runs);
+            assert.equal(refused._tag, "Failure");
+            db.prepare("DELETE FROM scheduled_tasks WHERE task_id=?").run(
+              "vanished",
+            );
+            db.exec("COMMIT");
+          } catch (error) {
+            db.exec("ROLLBACK");
+            throw error;
+          }
+          results.deleteDuringRun = (await Promise.all(runs))
+            .map((r) => r.cause[0].error.message)
+            .sort();
+          assert.equal(
+            db
+              .prepare(
+                "SELECT COUNT(*) AS n FROM orchestration_v2_projection_messages WHERE json_extract(payload_json,'$.scheduledTaskId')='vanished'",
+              )
+              .get().n,
+            0,
+          );
+        } finally {
+          race.close();
+        }
         await save("archived", { projectId, threadId: task.threadId });
         db.prepare(
           "UPDATE orchestration_v2_projection_threads SET archived_at=?,payload_json=json_set(payload_json,'$.archivedAt',?) WHERE thread_id=?",

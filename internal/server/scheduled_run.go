@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"time"
 )
 
@@ -35,7 +36,11 @@ func (s *Server) runScheduledTask(ctx context.Context, id, trigger string) (obje
 		}
 	}
 	ts := iso(start)
-	_, err = s.db.ExecContext(ctx, `UPDATE scheduled_tasks SET updated_at=?,last_run_at=?,last_run_status='running',last_run_error=NULL,last_run_webhook_delivery_id=NULL WHERE task_id=?`, ts, ts, id)
+	var marked string
+	err = s.db.QueryRowContext(ctx, `UPDATE scheduled_tasks SET updated_at=?,last_run_at=?,last_run_status='running',last_run_error=NULL,last_run_webhook_delivery_id=NULL WHERE task_id=? RETURNING task_id`, ts, ts, id).Scan(&marked)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, scheduledTaskError(id, "Schedule task not found.", nil)
+	}
 	if err != nil {
 		return nil, scheduledTaskError(id, "Could not mark schedule task as running.", sqliteFailure(err))
 	}
@@ -83,9 +88,8 @@ func (s *Server) dispatchSchedule(ctx context.Context, task object, command, mes
 		}
 		thread = rawString(launched, "threadId")
 		if task["threadMode"] != "new_thread" {
-			_, err = s.db.Exec(`UPDATE scheduled_tasks SET thread_id=? WHERE task_id=? AND created_at=? AND project_id=? AND thread_id IS NULL AND thread_mode!='new_thread'`, thread, id, task["createdAt"], task["projectId"])
-			if err != nil {
-				return thread, err
+			if err := s.bindFirstScheduledThread(ctx, task, thread); err != nil {
+				fmt.Fprintln(os.Stderr, "Could not bind a scheduled task to its first thread.", err)
 			}
 		}
 		return thread, nil
@@ -110,6 +114,19 @@ func (s *Server) dispatchSchedule(ctx context.Context, task object, command, mes
 	}
 	_, err = s.beginTurn(cmd)
 	return thread, err
+}
+
+func (s *Server) bindFirstScheduledThread(ctx context.Context, task object, thread string) error {
+	_, err := s.db.ExecContext(ctx, `UPDATE scheduled_tasks SET thread_id=? WHERE task_id=? AND created_at=? AND project_id=? AND thread_id IS NULL AND thread_mode!='new_thread'`, thread, task["id"], task["createdAt"], task["projectId"])
+	if err != nil {
+		return err
+	}
+	var deleted bool
+	err = s.exportReaders.QueryRowContext(ctx, "SELECT deleted_at IS NOT NULL FROM orchestration_v2_projection_threads WHERE thread_id=?", thread).Scan(&deleted)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && deleted {
+		return s.cleanDeletedThread(thread, "scheduled-tasks.cleanup")
+	}
+	return err
 }
 
 func (s *Server) finishScheduledRun(task object, started string, dispatchErr error) (object, bool, error) {
