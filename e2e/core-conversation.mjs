@@ -72,7 +72,7 @@ async function askQuestion(call, timeline, emit, itemId) {
     options: [{ label: "README.md", description: "Start from the project overview." }],
   };
   await emit({
-    id: "fixture-question",
+    id: itemId.includes("dismiss") ? "fixture-dismiss" : "fixture-question",
     method: "item/tool/requestUserInput",
     params: {
       itemId,
@@ -142,7 +142,7 @@ async function answerQuestion(call, timeline, emit, gate, mcpAuth) {
   });
 }
 
-async function answerAfterRestart(client, call, unanswered, gate, nativeThread) {
+async function answerAfterRestart(client, call, unanswered, dismissible, gate, nativeThread) {
   const projection = () => call("orchestration.getThreadProjection", { threadId });
   const { pending, question, card } = unanswered;
   const before = await projection();
@@ -152,6 +152,27 @@ async function answerAfterRestart(client, call, unanswered, gate, nativeThread) 
   );
   const timeline = client.stream("orchestration.subscribeThread", { threadId });
   await until(() => timeline.list.length > 0, "resumed thread");
+  const dismiss = {
+    type: "thread.user-input.dismiss",
+    commandId: "dismiss-restored",
+    threadId,
+    requestId: dismissible.pending.id,
+  };
+  const dismissed = await call("orchestration.dispatchCommand", dismiss);
+  assert.deepEqual(await call("orchestration.dispatchCommand", dismiss), dismissed);
+  const repeated = await client.call("orchestration.dispatchCommand", {
+    ...dismiss,
+    commandId: "dismiss-already-answered",
+  });
+  assert.equal(repeated._tag, "Failure");
+  assert.match(JSON.stringify(repeated), /This question has already been answered/);
+  const closed = await projection();
+  const request = closed.runtimeRequests.find((r) => r.id === dismiss.requestId);
+  assert.equal(request.status, "resolved");
+  assert.equal(request.decision, "cancel");
+  assert.equal(closed.turnItems.find((it) => it.id === dismissible.card.id).status, "cancelled");
+  assert.equal(closed.runs.length, before.runs.length);
+  assert.equal(closed.messages.length, before.messages.length);
   const text = question.question + "\nREADME.md";
   await writeFile(gate, "");
   const cmd = {
@@ -346,7 +367,7 @@ async function exercise(binary) {
       await writeFile(gate + "-tmp", JSON.stringify(messages));
       await rename(gate + "-tmp", gate + "-notifications");
     }
-    let nativeThread, unanswered;
+    let nativeThread, unanswered, dismissible;
     for (const [i, prompt] of [...prompts, null].entries()) {
       await rm(gate, { force: true });
       await withServer(
@@ -362,7 +383,7 @@ async function exercise(binary) {
           const projection = () => call("orchestration.getThreadProjection", { threadId });
           try {
             if (prompt === null) {
-              await answerAfterRestart(client, call, unanswered, gate, nativeThread);
+              await answerAfterRestart(client, call, unanswered, dismissible, gate, nativeThread);
               return;
             }
             if (i === 0) {
@@ -481,6 +502,15 @@ async function exercise(binary) {
                 dispatchMode: { type: "start_immediately" },
               });
               unanswered = await askQuestion(call, timeline, emit, "choose-source-before-restart");
+              dismissible = await askQuestion(call, timeline, emit, "dismiss-before-restart");
+              const liveDismiss = await client.call("orchestration.dispatchCommand", {
+                type: "thread.user-input.dismiss",
+                commandId: "dismiss-live",
+                threadId,
+                requestId: dismissible.pending.id,
+              });
+              assert.equal(liveDismiss._tag, "Failure");
+              assert.match(JSON.stringify(liveDismiss), /This question needs an answer/);
               env.T3GO_FIXTURE_REPORT = unanswered.question.question + "\nREADME.md";
             }
           } finally {
@@ -500,6 +530,6 @@ for (const path of process.argv.slice(2)) {
   await exercise(resolve(path));
   console.log(
     path +
-      " passed login, project creation, live reply, restart, history, follow-up, terminal, working-tree diff, force stop and answering a pending question after restart.",
+      " passed login, project creation, live reply, restart, history, follow-up, terminal, working-tree diff, force stop and answering and dismissing pending questions after restart.",
   );
 }

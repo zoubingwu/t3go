@@ -110,7 +110,7 @@ func questionAnswers(input object) (object, error) {
 }
 
 func (s *Server) respondToQuestion(cmd object, q *liveQuestion, limits *queueCaller) (object, error) {
-	c := sidebarCommand{thread: rawString(cmd, "threadId"), id: rawString(cmd, "commandId"), op: "runtime-request.respond", mcp: limits}
+	c := sidebarCommand{thread: rawString(cmd, "threadId"), id: rawString(cmd, "commandId"), op: cmp.Or(rawString(cmd, "type"), "runtime-request.respond"), mcp: limits}
 	if q == nil {
 		lock := s.lockQueue(c.thread)
 		defer lock.Unlock()
@@ -131,14 +131,23 @@ func (s *Server) respondToQuestion(cmd object, q *liveQuestion, limits *queueCal
 		}
 		return c.reject(tx, ts, seq, c.dispatchCause(reason), reason)
 	}
-	var status, capability string
+	var status, kind, capability string
 	var payload []byte
-	err = tx.QueryRow("SELECT status,coalesce(json_extract(payload_json,'$.responseCapability.type'),''),payload_json FROM orchestration_v2_projection_runtime_requests WHERE thread_id=? AND runtime_request_id=?", c.thread, id).Scan(&status, &capability, &payload)
+	err = tx.QueryRow("SELECT status,kind,coalesce(json_extract(payload_json,'$.responseCapability.type'),''),payload_json FROM orchestration_v2_projection_runtime_requests WHERE thread_id=? AND runtime_request_id=?", c.thread, id).Scan(&status, &kind, &capability, &payload)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, err
+	}
+	if c.op == "thread.user-input.dismiss" {
+		if status != "pending" {
+			return reject("This question has already been answered.")
+		}
+		if kind != "user_input" || capability != "message" {
+			return reject("This question needs an answer. Answer it or stop the turn.")
+		}
+	}
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return reject("Runtime request " + id + " was not found.")
-	case err != nil:
-		return nil, err
 	case status != "pending":
 		return reject("Runtime request " + id + " is " + status + ".")
 	case capability != "message" && (q == nil || q.item["threadId"] != c.thread):

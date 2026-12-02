@@ -335,6 +335,9 @@ func (s *Server) dispatch(cmd object) (object, error) {
 			return nil, err
 		}
 	}
+	if op == "thread.user-input.dismiss" {
+		return s.respondToQuestion(object{"type": op, "commandId": command, "threadId": id, "requestId": cmd["requestId"], "decision": "cancel"}, nil, nil)
+	}
 	if op == "runtime-request.respond" {
 		return s.answer(cmd)
 	}
