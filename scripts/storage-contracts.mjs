@@ -713,10 +713,15 @@ roots.GitRunStackedActionInput = describe(contracts.GitRunStackedActionInput.ast
 addNullableRpcFields("GitRunStackedActionInput", contracts.GitRunStackedActionInput.ast);
 roots.SourceControlPublishRepositoryInput = describe(contracts.SourceControlPublishRepositoryInput.ast);
 addNullableRpcFields("SourceControlPublishRepositoryInput", contracts.SourceControlPublishRepositoryInput.ast);
-for (const name of ["ProviderSetupInput", "ProviderAuthStartInput", "ProviderAuthCompleteInput", "ProviderAuthCancelInput", "ProviderAuthRespondInput", "ProviderInstallCancelInput"]) {
+for (const name of ["ProviderSetupInput", "ProviderAuthStartInput", "ProviderAuthCompleteInput", "ProviderAuthCancelInput", "ProviderAuthRespondInput", "ProviderInstallCancelInput", "LaunchEditorInput"]) {
   roots[name] = describe(contracts[name].ast);
   addNullableRpcFields(name, contracts[name].ast);
 }
+writeFileSync(
+  new URL("../internal/server/editor_catalog.json", import.meta.url),
+  JSON.stringify(contracts.EDITORS.map(({id,label,commands,baseArgs,launchStyle}) =>
+    ({id,label,commands,baseArgs,launchStyle})), null, 2) + "\n",
+);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

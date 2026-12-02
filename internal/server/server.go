@@ -33,6 +33,7 @@ type Config struct {
 	AutoPort, Browser, Bootstrap, PrivateNetworkOnly, ExplicitBase, Headless bool
 }
 type Server struct {
+	editors         editorCache
 	codexInstall    codexInstaller
 	localOrigin     string
 	hooks           scheduledHooks

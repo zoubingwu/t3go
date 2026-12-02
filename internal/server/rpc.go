@@ -135,6 +135,7 @@ var rpcPayloadShapes = map[string]string{
 	"server.getProviderRuntimeModeLimits": "ProviderRuntimeModeLimitsInput",
 	"server.listTextGeneratorModels":      "ListTextGeneratorModelsInput",
 	"server.refreshProviders":             "ProviderRefreshInput",
+	"shell.openInEditor":                  "LaunchEditorInput",
 	"provider.install.remove":             "ProviderSetupInput",
 	"provider.install.start":              "ProviderSetupInput",
 	"provider.install.cancel":             "ProviderInstallCancelInput",
@@ -606,7 +607,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					topic = "provider-install"
 				case "provider.auth.subscribe":
 					topic = "provider-auth"
-				case "provider.install.remove", "provider.install.start", "provider.install.cancel", "provider.auth.start", "provider.auth.cancel", "provider.auth.complete", "provider.auth.respond", "provider.consumeResetCredit", "worktreeSetup.cancel", "server.refreshProviders", "server.listTextGeneratorModels", "server.checkSecretSource":
+				case "shell.openInEditor", "provider.install.remove", "provider.install.start", "provider.install.cancel", "provider.auth.start", "provider.auth.cancel", "provider.auth.complete", "provider.auth.respond", "provider.consumeResetCredit", "worktreeSetup.cancel", "server.refreshProviders", "server.listTextGeneratorModels", "server.checkSecretSource":
 					topic = "unary"
 				case "git.runStackedAction":
 					topic = "git-action"
@@ -768,7 +769,7 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		scope = "terminal:operate"
 	case "issues.react", "issues.setState", "issues.create", "issues.comment", "issues.update", "pullRequests.setFilesViewed", "pullRequests.requestReviewers", "pullRequests.setLabels", "pullRequests.runAction", "pullRequests.submitReview", "pullRequests.update", "pullRequests.comment", "pullRequests.updateComment", "pullRequests.replyToThread", "pullRequests.setThreadResolution", "pullRequests.setReaction", "sourceControl.star", "projectClone.start", "projectClone.cancel", "projectClone.retry", "sourceControl.publishRepository", "sourceControl.cloneRepository", "git.preparePullRequestThread", "workspace.addTaskFolderRepository", "vcs.createWorktree", "vcs.removeWorktree", "vcs.pull", "vcs.createRef", "vcs.switchRef", "vcs.init":
 		scope = "source-control:write"
-	case "pullRequests.generateReviewGuide":
+	case "shell.openInEditor", "pullRequests.generateReviewGuide":
 		scope = "orchestration:operate"
 	case "assets.createUrl":
 		resource := asObject(f.Payload["resource"])
@@ -874,6 +875,11 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		v, e = c.projectEntries(f.Tag, f.Payload)
 	case "server.reclaimDatabaseSpace":
 		e = c.requestReclaim(ctx)
+	case "shell.openInEditor":
+		if e = c.launchEditor(ctx, f.Payload); e != nil {
+			break
+		}
+		fallthrough
 	case "server.reportClientActivity":
 		c.writeExit(f.ID, object{"_tag": "Success"})
 		return

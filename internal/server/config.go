@@ -5,7 +5,6 @@ import (
 	"errors"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -250,13 +249,7 @@ func (s *Server) config() (object, error) {
 		return nil, e
 	}
 	host, _ := os.Hostname()
-	editors := []string{}
-	for _, pair := range [][2]string{{"code", "vscode"}, {"cursor", "cursor"}, {"zed", "zed"}, {"idea", "idea"}} {
-		if _, e := exec.LookPath(pair[0]); e == nil {
-			editors = append(editors, pair[1])
-		}
-	}
-	editors = append(editors, "file-manager")
+	editors, revealKind := s.availableEditors()
 	s.mu.Lock()
 	providers := s.providers.ordered
 	if providers == nil {
@@ -264,6 +257,9 @@ func (s *Server) config() (object, error) {
 	}
 	s.mu.Unlock()
 	cfg := object{"environment": s.descriptor(), "auth": s.authDescriptor(), "cwd": s.Cwd, "hostname": host, "keybindingsConfigPath": filepath.Join(s.dir, "keybindings.json"), "keybindings": keys.Keys, "issues": keys.Issues, "providers": providers, "availableEditors": editors, "remoteOpenTargets": []any{}, "directEndpoints": []any{}, "observability": object{"logsDirectoryPath": filepath.Join(s.dir, "logs"), "localTracingEnabled": true, "otlpTracesEnabled": false, "otlpMetricsEnabled": false, "otlpLogsEnabled": false, "relayTracingAllowed": false}, "settings": settings, "newProjectsRoot": filepath.Join(s.Base, "projects"), "serverTime": now()}
+	if revealKind != "" {
+		cfg["shellRevealInFileManager"], cfg["shellRevealInFileManagerKind"] = true, revealKind
+	}
 	if s.policy != nil {
 		summary := object{"organization": s.policy.data["organization"], "lockedSettings": []string{}}
 		for _, k := range []string{"supportUrl", "limits"} {
