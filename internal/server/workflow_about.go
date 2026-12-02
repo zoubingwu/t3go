@@ -74,15 +74,16 @@ func (s *Server) workflowRunsAbout(ctx context.Context, input object) (object, e
 
 func workflowQuestions(tx *sql.Tx, filter string, args ...any) ([]object, error) {
 	questions, err := objects(tx, `SELECT json_object('runId',w.run_id,'name',w.name,'askedAt',w.opened_at,
-		'request',json(w.request_json),'thread',json((SELECT json_object('threadId',s.thread_id,'environmentId',s.environment_id)
+		'request',w.request_json,'kind',iif(json_type(w.request_json,'$.kind')='text',json_extract(w.request_json,'$.kind'),NULL),'thread',json((SELECT json_object('threadId',s.thread_id,'environmentId',s.environment_id)
 			FROM workflow_steps s WHERE s.run_id=w.run_id AND s.thread_id IS NOT NULL ORDER BY s.started_at DESC,s.rowid DESC LIMIT 1)))
 		FROM workflow_waits w WHERE w.request_json IS NOT NULL AND w.signalled_at IS NULL `+filter+" ORDER BY w.opened_at,w.rowid", args...)
 	if err != nil {
 		return nil, err
 	}
 	for _, q := range questions {
-		if kind, ok := asObject(q["request"])["kind"].(string); ok {
-			q["kind"] = kind
+		preserveWorkflowJSON(q, "request")
+		if q["kind"] == nil {
+			delete(q, "kind")
 		}
 	}
 	return questions, nil

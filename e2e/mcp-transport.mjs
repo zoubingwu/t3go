@@ -63,6 +63,7 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
           "t3_thread_read",
           "t3_thread_send",
           "t3_queue",
+          "t3_workflow",
           ...linkToolNames,
           "list_thread_pull_requests",
           "pull_request_read",

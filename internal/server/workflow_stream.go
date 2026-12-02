@@ -57,14 +57,7 @@ func (s *Server) workflowSnapshot(ctx context.Context) (object, <-chan struct{},
 		return nil, wake, err
 	}
 	defer tx.Rollback()
-	runs, err := objects(tx, workflowRunSelect+` WHERE run_id IN (
-		SELECT * FROM (SELECT run_id FROM workflow_runs WHERE NOT(status='skipped' AND parent_run_id IS NULL)
-			ORDER BY started_at DESC,rowid DESC LIMIT 500)
-		UNION ALL SELECT * FROM (SELECT run_id FROM workflow_runs WHERE status='skipped' AND parent_run_id IS NULL
-			ORDER BY started_at DESC,rowid DESC LIMIT 500)
-		UNION ALL SELECT run_id FROM workflow_runs WHERE status='paused'
-		UNION ALL SELECT run_id FROM workflow_waits WHERE request_json IS NOT NULL AND signalled_at IS NULL)
-		ORDER BY started_at DESC,run_id`)
+	runs, err := objects(tx, workflowRunSelect+workflowRecentFilter)
 	if err != nil {
 		return nil, wake, err
 	}
@@ -113,3 +106,12 @@ func (c *socket) streamWorkflows(ctx context.Context, f rpcFrame, acks <-chan st
 		}
 	}
 }
+
+const workflowRecentFilter = ` WHERE run_id IN (
+		SELECT * FROM (SELECT run_id FROM workflow_runs WHERE NOT(status='skipped' AND parent_run_id IS NULL)
+			ORDER BY started_at DESC,rowid DESC LIMIT 500)
+		UNION ALL SELECT * FROM (SELECT run_id FROM workflow_runs WHERE status='skipped' AND parent_run_id IS NULL
+			ORDER BY started_at DESC,rowid DESC LIMIT 500)
+		UNION ALL SELECT run_id FROM workflow_runs WHERE status='paused'
+		UNION ALL SELECT run_id FROM workflow_waits WHERE request_json IS NOT NULL AND signalled_at IS NULL)
+		ORDER BY started_at DESC,run_id`

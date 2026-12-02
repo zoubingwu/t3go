@@ -127,6 +127,8 @@ func mcpToolArguments(name string, args object, body []byte) string {
 	keys := []string{"environmentId", "cursor", "limit"}
 	required := ""
 	switch name {
+	case "t3_workflow":
+		keys = workflowFields
 	case "t3_environment_links":
 		keys = nil
 	case "t3_environment_link":
@@ -219,6 +221,9 @@ func mcpToolArguments(name string, args object, body []byte) string {
 			accepted = "none"
 		}
 		return "Unknown " + label + " " + strings.Join(unknown, ", ") + more + ". Accepted arguments: " + accepted + "."
+	}
+	if name == "t3_workflow" {
+		return validateWorkflowArgs(args)
 	}
 	if projectMutation {
 		return decodeMcpProjectArguments(shape, args, body)

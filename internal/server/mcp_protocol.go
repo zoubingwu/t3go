@@ -209,6 +209,8 @@ func (s *Server) mcpPost(w http.ResponseWriter, r *http.Request, caller mcpCalle
 
 func (s *Server) mcpToolAvailable(ctx context.Context, name, threadID string) bool {
 	switch name {
+	case "t3_workflow":
+		return threadID == ""
 	case "t3_environment_links", "t3_environment_link", "t3_environment_unlink":
 		return s.linksEnabled()
 	case "t3_thread_send", "t3_thread_read", "t3_thread_list", "t3_queue", "t3_project_list", "t3_project_read", "t3_project_clone", "t3_project_create", "t3_project_update", "t3_project_delete", "list_thread_pull_requests":
@@ -259,6 +261,10 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 			at := slices.IndexFunc(tools, func(tool object) bool { return tool["name"] == "t3_queue" })
 			tools = slices.Insert(slices.Clone(tools), at, mcpLinkTools()...)
 		}
+		if caller.thread == "" {
+			at := slices.IndexFunc(tools, func(t object) bool { return t["name"] == "t3_queue" })
+			tools = slices.Insert(slices.Clone(tools), at+1, workflowToolSchema())
+		}
 		result["tools"] = mcpCatalogue(tools, stateless)
 	case method == "tools/call":
 		name, ok := params["name"].(string)
@@ -275,6 +281,8 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 			var issue string
 			if invalid := mcpToolArguments(name, args, body); invalid != "" {
 				issue = "Invalid parameters for tool '" + name + "': " + invalid
+			} else if name == "t3_workflow" {
+				result = s.mcpWorkflow(r.Context(), caller, args, body)
 			} else if name == "t3_environment_link" {
 				result = s.mcpEnvironmentLink(r.Context(), caller, args)
 			} else if name == "t3_environment_unlink" {
