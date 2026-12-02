@@ -71,6 +71,49 @@ function ask(tool, id, input) {
     },
   });
 }
+async function readThread(server) {
+  const bearer = server?.headers?.Authorization;
+  if (!bearer?.startsWith("Bearer "))
+    throw Error("missing thread tool registration");
+  const token = bearer.slice(7);
+  if (
+    !token ||
+    [...args, ...Object.values(process.env)].some((value) =>
+      value.includes(token),
+    )
+  )
+    throw Error("thread credential inherited by child processes");
+  const headers = {
+    authorization: bearer,
+    accept: "application/json, text/event-stream",
+    "content-type": "application/json",
+  };
+  const rpc = async (method, params) => {
+    const res = await fetch(server.url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+    });
+    if (!res.ok) throw Error("thread MCP HTTP status " + res.status);
+    return res;
+  };
+  const init = await rpc("initialize", {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "claude-fixture", version: "1" },
+  });
+  headers["mcp-session-id"] = init.headers.get("mcp-session-id");
+  await init.arrayBuffer();
+  const result = await (
+    await rpc("tools/call", {
+      name: "t3_thread_read",
+      arguments: { threadId: "chat", view: "messages" },
+    })
+  ).json();
+  if (result.result?.structuredContent?.thread?.title !== "Chat")
+    throw Error("registered MCP server did not return the current thread");
+}
+let threadServer;
 let pending;
 let onBranch = false;
 let slow = false;
@@ -108,6 +151,8 @@ for await (const line of createInterface({ input: process.stdin })) {
     continue;
   }
   if (frame.type === "control_request") {
+    if (frame.request.subtype === "mcp_set_servers")
+      threadServer = frame.request.servers["t3-code"];
     emit({
       type: "control_response",
       response: {
@@ -170,6 +215,7 @@ for await (const line of createInterface({ input: process.stdin })) {
       typeof content === "string"
         ? content
         : content.map((v) => v.text).join("");
+    if (prompt.includes("first question")) await readThread(threadServer);
     if (resumed && readFileSync(file, "utf8") !== session)
       throw Error("unexpected resume id");
     if (prompt.includes("long operation")) {

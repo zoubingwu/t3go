@@ -18,7 +18,7 @@ import (
 	"github.com/google/uuid"
 )
 
-func (t *turn) claudeProcess(ctx context.Context, sessionArgs []string, credential, privateDir string) (*exec.Cmd, error) {
+func (t *turn) claudeProcess(ctx context.Context, sessionArgs []string, privateDir string) (*exec.Cmd, error) {
 	settings, err := t.s.runtimeSettings()
 	if err != nil {
 		return nil, err
@@ -60,16 +60,41 @@ func (t *turn) claudeProcess(ctx context.Context, sessionArgs []string, credenti
 		args = append(args, "--settings", path)
 	}
 	args = append(args, sessionArgs...)
-	// Claude expands the local bearer credential from the environment at startup.
-	env["T3CODE_THREAD_MCP_TOKEN"] = credential
+	delete(env, "T3CODE_THREAD_MCP_TOKEN")
 	env["T3CODE_THREAD_ID"] = rawString(t.thread, "id")
 	env["CLAUDE_CODE_ENABLE_TELEMETRY"] = "0"
-	mcp := object{"mcpServers": object{"t3-code": object{"type": "http", "url": t.s.mcpEndpoint, "headers": object{"Authorization": "Bearer ${T3CODE_THREAD_MCP_TOKEN}"}}}}
-	args = append(args, "--mcp-config", jsonValue(mcp))
 	cmd := exec.CommandContext(ctx, binary, args...)
 	isolateWorktreeProcess(cmd)
 	cmd.Dir, cmd.Env = t.cwd, processEntries(env)
 	return cmd, cmd.Err
+}
+
+// Register thread tools over the CLI control channel before delivering user input.
+func claudeSetupRequest(lines *bufio.Scanner, send func(object) error, cancel context.CancelFunc, request object, timeout time.Duration) error {
+	id := uuid.NewString()
+	timer := time.AfterFunc(timeout, cancel)
+	defer timer.Stop()
+	if err := send(object{"type": "control_request", "request_id": id, "request": request}); err != nil {
+		return err
+	}
+	for lines.Scan() {
+		var frame object
+		if err := json.Unmarshal(lines.Bytes(), &frame); err != nil {
+			return err
+		}
+		response := asObject(frame["response"])
+		if frame["type"] != "control_response" || response["request_id"] != id {
+			continue
+		}
+		if response["subtype"] != "success" {
+			return fmt.Errorf("Claude rejected %s", request["subtype"])
+		}
+		return nil
+	}
+	if err := lines.Err(); err != nil {
+		return err
+	}
+	return fmt.Errorf("Claude exited while waiting for %s", request["subtype"])
 }
 
 func (t *turn) claudePrompt(input string) ([]object, error) {
@@ -122,7 +147,7 @@ func (t *turn) executeClaude(ctx context.Context, input string, started func()) 
 			sessionArgs = append(sessionArgs, "--resume-session-at", cursor)
 		}
 	}
-	cmd, err := t.claudeProcess(processCtx, sessionArgs, token, dir)
+	cmd, err := t.claudeProcess(processCtx, sessionArgs, dir)
 	if err != nil {
 		return &turnStartFailure{err, "provider-session-open-failure", "Provider session failed to open"}
 	}
@@ -149,12 +174,19 @@ func (t *turn) executeClaude(ctx context.Context, input string, started func()) 
 		defer writeMu.Unlock()
 		return wire.Encode(frame)
 	}
+	lines := bufio.NewScanner(out)
+	lines.Buffer(make([]byte, 65536), 32<<20)
+	servers := object{"t3-code": object{"type": "http", "url": t.s.mcpEndpoint, "headers": object{"Authorization": "Bearer " + token}, "timeout": (65 * time.Minute).Milliseconds()}}
+	if err = claudeSetupRequest(lines, send, cancel, object{"subtype": "initialize"}, 5*time.Minute); err != nil {
+		return &turnStartFailure{err, "provider-session-open-failure", "Provider session failed to open"}
+	}
+	if err = claudeSetupRequest(lines, send, cancel, object{"subtype": "mcp_set_servers", "servers": servers}, 90*time.Second); err != nil {
+		return &turnStartFailure{err, "provider-session-open-failure", "Provider session failed to open"}
+	}
 	if err = send(object{"type": "user", "session_id": native, "uuid": uuid.NewString(), "message": object{"role": "user", "content": content}, "parent_tool_use_id": nil}); err != nil {
 		return err
 	}
 	stream := claudeTextStream{turn: t, tools: make(map[string]object)}
-	lines := bufio.NewScanner(out)
-	lines.Buffer(make([]byte, 65536), 32<<20)
 	for lines.Scan() {
 		var f object
 		if err = json.Unmarshal(lines.Bytes(), &f); err != nil {

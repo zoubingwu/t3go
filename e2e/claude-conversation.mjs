@@ -487,7 +487,7 @@ assert.ok(process.argv.length > 2);
 for (const binary of process.argv.slice(2)) {
   await exercise(resolve(binary));
   console.log(
-    "Claude conversation, workspace edit, interruption, rewind and restart passed for",
+    "Claude conversation, MCP thread read, workspace edit, interruption, rewind and restart passed for",
     binary,
   );
 }
