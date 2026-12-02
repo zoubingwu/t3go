@@ -288,6 +288,11 @@ for await (const line of createInterface({ input: process.stdin })) {
       typeof content === "string"
         ? content
         : content.map((v) => v.text).join("");
+    if (prompt.includes("Repeat the previous label")) {
+      const label = prompt.match(/marker-[a-z]+/)?.[0] ?? "missing context";
+      replyFromTranscript(label + " remembered", frame.uuid ?? randomUUID());
+      continue;
+    }
     const marker = prompt.match(/marker-[a-z]+/g)?.at(-1);
     if (marker) {
       replyFromTranscript(marker, frame.uuid ?? randomUUID());

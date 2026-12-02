@@ -105,8 +105,7 @@ func claudeSetupRequest(lines *bufio.Scanner, send func(object) error, cancel co
 	return fmt.Errorf("Claude exited while waiting for %s", request["subtype"])
 }
 
-func (t *turn) claudePrompt(input string) (any, error) {
-	text := withMessageSender(t.messageOrigin, projectMessageContext(input, t.messageContext))
+func (t *turn) claudePrompt(text string) (any, error) {
 	text = outputPrompt(text, t.run["outputSchema"])
 	if len(t.attachments) == 0 {
 		return text, nil
@@ -124,10 +123,6 @@ func (t *turn) executeClaude(ctx context.Context, input string, started func()) 
  SELECT 1 FROM provider_session_runtime r WHERE r.thread_id=p.thread_id
  AND json_extract(r.resume_cursor_json,'$.resume')=json_extract(p.payload_json,'$.nativeThreadRef.nativeId'))
  FROM orchestration_v2_projection_provider_threads p WHERE p.provider_thread_id=?`, t.run["providerThreadId"]).Scan(&t.providerSessionID, &cursor, &hasHistory); err != nil {
-		return err
-	}
-	content, err := t.claudePrompt(input)
-	if err != nil {
 		return err
 	}
 	native := t.native
@@ -195,6 +190,14 @@ func (t *turn) executeClaude(ctx context.Context, input string, started func()) 
 	if err = claudeSetupRequest(lines, send, cancel, object{"subtype": "mcp_set_servers", "servers": servers}, 90*time.Second); err != nil {
 		return &turnStartFailure{err, "provider-session-open-failure", "Provider session failed to open"}
 	}
+	prompt, delivery, err := t.promptWithHistory(nil, native, input)
+	if err != nil {
+		return err
+	}
+	content, err := t.claudePrompt(prompt)
+	if err != nil {
+		return err
+	}
 	if err = send(object{"type": "user", "session_id": native, "uuid": uuid.NewString(), "message": object{"role": "user", "content": content}, "parent_tool_use_id": nil}); err != nil {
 		return err
 	}
@@ -217,6 +220,11 @@ func (t *turn) executeClaude(ctx context.Context, input string, started func()) 
 				return err
 			}
 			t.fork = nil
+			if delivery != nil {
+				if err = t.saveHandoffDelivery(delivery, native, "inline"); err != nil {
+					return err
+				}
+			}
 			if err = t.acceptProviderTurn(object{"id": "turn:" + rawString(t.run, "activeAttemptId")}); err != nil {
 				return err
 			}

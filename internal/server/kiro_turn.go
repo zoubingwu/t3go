@@ -18,8 +18,8 @@ var acpInstructions string
 //go:embed kiro_runtime_info.txt
 var kiroRuntimeInfo string
 
-func (t *turn) kiroPrompt(input string) ([]object, error) {
-	text := outputPrompt(withMessageSender(t.messageOrigin, projectMessageContext(input, t.messageContext)), t.run["outputSchema"])
+func (t *turn) kiroPrompt(prompt string) ([]object, error) {
+	text := outputPrompt(prompt, t.run["outputSchema"])
 	blocks, err := t.s.attachmentInput("kiro", text, t.attachments)
 	if err != nil {
 		return nil, err
@@ -43,10 +43,6 @@ func (t *turn) executeKiro(ctx context.Context, input string, started func()) er
 		return err
 	}
 	if err = t.s.exportReaders.QueryRowContext(ctx, "SELECT provider_session_id FROM orchestration_v2_projection_provider_threads WHERE provider_thread_id=?", t.run["providerThreadId"]).Scan(&t.providerSessionID); err != nil {
-		return err
-	}
-	prompt, err := t.kiroPrompt(input)
-	if err != nil {
 		return err
 	}
 	instance := rawString(t.selection, "instanceId")
@@ -143,6 +139,14 @@ func (t *turn) executeKiro(ctx context.Context, input string, started func()) er
 	started()
 	tools := make(map[string]object)
 	cli.Event = func(f codex.Frame) error { return t.kiroFrame(processCtx, cli, native, tools, f) }
+	text, delivery, err := t.promptWithHistory(nil, native, input)
+	if err != nil {
+		return err
+	}
+	prompt, err := t.kiroPrompt(text)
+	if err != nil {
+		return err
+	}
 	result, err := cli.Call("session/prompt", object{"sessionId": native, "prompt": prompt})
 	select {
 	case <-t.stopRequested:
@@ -151,6 +155,11 @@ func (t *turn) executeKiro(ctx context.Context, input string, started func()) er
 	}
 	if err != nil {
 		return err
+	}
+	if delivery != nil {
+		if err := t.saveHandoffDelivery(delivery, native, "inline"); err != nil {
+			return err
+		}
 	}
 	switch result["stopReason"] {
 	case "end_turn", "max_tokens", "max_turn_requests":

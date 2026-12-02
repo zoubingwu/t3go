@@ -2,7 +2,6 @@ package server
 
 import (
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"strings"
@@ -53,50 +52,49 @@ func messageThreadChanges(thread, cmd object, ts string) []threadChange {
 	return changes
 }
 
-func (t *turn) startExecution(tx *sql.Tx, cmd string, workspace bool) error {
+func (t *turn) startExecution(tx *sql.Tx, cmd string, workspace bool, settings object) error {
 	r := t.run
 	id := str(t.thread, "id")
 	rid := fmt.Sprintf("run:thread:%s:ordinal:%d", launchIDPart(id), r["ordinal"])
 	r["id"] = rid
 	root := "node:run:" + launchIDPart(rid) + ":root"
 	attempt := "run-attempt:run:" + launchIDPart(rid) + ":attempt:1"
-	pt := rawString(t.thread, "activeProviderThreadId")
+	r["rootNodeId"] = root
 	ts := rawString(r, "requestedAt")
-
-	if pt == "" {
-		pt = "provider-thread:provider:" + t.driver + ":native-thread:" + launchIDPart("pending:"+rid)
-		provider := object{"id": pt, "driver": t.driver, "providerInstanceId": r["providerInstanceId"], "providerSessionId": newProviderSessionID(t.driver, rawString(r, "providerInstanceId"), id), "appThreadId": id, "ownerNodeId": nil, "nativeThreadRef": nil, "nativeConversationHeadRef": nil, "status": "not_loaded", "firstRunOrdinal": r["ordinal"], "lastRunOrdinal": r["ordinal"], "handoffIds": []any{}, "forkedFrom": nil, "createdAt": ts, "updatedAt": ts}
+	provider, handoff, err := t.selectTurnProvider(tx, settings, ts)
+	if err != nil {
+		return err
+	}
+	pt := rawString(provider, "id")
+	t.native = rawString(asObject(provider["nativeThreadRef"]), "nativeId")
+	if !workspace || t.thread["activeProviderThreadId"] != pt {
+		provider["lastRunOrdinal"], provider["updatedAt"] = r["ordinal"], ts
+		if provider["providerSessionId"] == nil {
+			provider["providerSessionId"] = newProviderSessionID(t.driver, rawString(r, "providerInstanceId"), id)
+		}
 		if err := storeProviderThread(tx, provider); err != nil {
 			return err
 		}
 		if _, err := event(tx, id, cmd, "provider-thread.updated", provider, r["providerInstanceId"]); err != nil {
 			return err
 		}
-	} else if !workspace {
-		var raw string
-		if err := tx.QueryRow("SELECT payload_json FROM orchestration_v2_projection_provider_threads WHERE provider_thread_id=?", pt).Scan(&raw); err != nil {
+	}
+	if handoff != nil {
+		c := sidebarCommand{thread: id, id: cmd, op: "message.dispatch"}
+		meta := changeMeta(rid, nil, r["providerInstanceId"], nil)
+		if _, err := c.applyChangeBatch(tx, []threadChange{
+			{"context-transfer.created", ts, handoff.transfer, meta, nil},
+			{"context-handoff.updated", ts, handoff.record, meta, nil},
+		}, ts, 0); err != nil {
 			return err
 		}
-		var provider object
-		if err := json.Unmarshal([]byte(raw), &provider); err != nil {
-			return err
-		}
-		provider["lastRunOrdinal"], provider["updatedAt"] = r["ordinal"], ts
-		if provider["providerSessionId"] == nil {
-			provider["providerSessionId"] = newProviderSessionID(t.driver, rawString(r, "providerInstanceId"), id)
-		}
-		if _, err := tx.Exec("UPDATE orchestration_v2_projection_provider_threads SET last_run_ordinal=?,updated_at=?,provider_session_id=?,payload_json=? WHERE provider_thread_id=?", r["ordinal"], ts, provider["providerSessionId"], jsonValue(provider), pt); err != nil {
-			return err
-		}
-		if _, err := event(tx, id, cmd, "provider-thread.updated", provider, r["providerInstanceId"]); err != nil {
-			return err
-		}
+		r["contextHandoffId"] = handoff.record["id"]
 	}
 	t.thread["activeProviderThreadId"] = pt
 	if _, err := tx.Exec("UPDATE orchestration_v2_projection_threads SET active_provider_thread_id=?,payload_json=? WHERE thread_id=?", pt, jsonValue(t.thread), id); err != nil {
 		return err
 	}
-	r["providerThreadId"], r["rootNodeId"], r["activeAttemptId"], r["queuePosition"] = pt, root, attempt, nil
+	r["providerThreadId"], r["activeAttemptId"], r["queuePosition"] = pt, attempt, nil
 	t.prepared = newPendingExecution(r)
 	state := "starting"
 	if workspace {
@@ -112,7 +110,13 @@ func (t *turn) startExecution(tx *sql.Tx, cmd string, workspace bool) error {
 		return err
 	}
 	if !workspace {
-		return t.openCheckpointScope(tx, cmd, ts)
+		if err := t.openCheckpointScope(tx, cmd, ts); err != nil {
+			return err
+		}
+	}
+	if handoff != nil {
+		_, err := putTurnItem(tx, cmd, handoff.item, r["providerInstanceId"])
+		return err
 	}
 	return nil
 }

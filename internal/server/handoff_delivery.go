@@ -18,9 +18,9 @@ type handoffStartError struct {
 
 func (t *turn) recordHandoffFailure(tx *sql.Tx, failure *handoffStartError) error {
 	ts := now()
-	providerTurn := "provider-turn:provider:codex:native-turn:" + launchIDPart("failed:"+rawString(t.run, "activeAttemptId"))
+	providerTurn := "provider-turn:provider:" + t.driver + ":native-turn:" + launchIDPart("failed:"+rawString(t.run, "activeAttemptId"))
 	item := object{
-		"id":       "turn-item:provider:codex:native-item:" + launchIDPart("terminal-failure:"+providerTurn),
+		"id":       "turn-item:provider:" + t.driver + ":native-item:" + launchIDPart("terminal-failure:"+providerTurn),
 		"threadId": t.thread["id"], "runId": t.run["id"], "nodeId": t.run["rootNodeId"],
 		"providerThreadId": t.run["providerThreadId"], "providerTurnId": providerTurn, "nativeItemRef": nil, "parentItemId": nil,
 		"type": "error", "title": "Provider error", "status": "failed", "startedAt": ts, "updatedAt": ts, "completedAt": ts,
@@ -84,7 +84,19 @@ func (t *turn) saveHandoffDelivery(d *handoffDelivery, native, status string) er
 	return nil
 }
 
+func (t *turn) promptWithHistory(client *codex.Client, native, input string) (string, *handoffDelivery, error) {
+	prompt := withMessageSender(t.messageOrigin, projectMessageContext(input, t.messageContext))
+	delivery, err := t.deliverHistory(client, native, prompt, handoffSlashCommand(input))
+	if delivery != nil {
+		prompt = delivery.inline + "\n\nUser message:\n" + prompt
+	}
+	return prompt, delivery, err
+}
+
 func (t *turn) deliverHistory(client *codex.Client, native, prompt string, slash bool) (*handoffDelivery, error) {
+	if client == nil && slash {
+		return nil, nil
+	}
 	thread := rawString(t.thread, "id")
 	all, err := storedObjects(t.s.exportReaders, "OrchestrationV2ContextHandoffJson", `SELECT h.payload_json FROM orchestration_v2_projection_context_handoffs h
  JOIN orchestration_v2_projection_context_transfers x ON x.context_transfer_id=json_extract(h.payload_json,'$.transferId') AND x.type='provider_handoff'
@@ -174,16 +186,18 @@ func (t *turn) deliverHistory(client *codex.Client, native, prompt string, slash
 	if err = t.saveHandoffDelivery(d, native, "pending"); err != nil {
 		return nil, err
 	}
-	_, err = client.Call("thread/inject_items", object{"threadId": native, "items": d.selected.frames()})
-	if err == nil {
-		return nil, t.saveHandoffDelivery(d, native, "injected")
-	}
-	var failure *codex.RequestError
-	if !errors.As(err, &failure) {
-		return nil, err
-	}
-	if failure.Code != -32601 {
-		return nil, &handoffStartError{err, "The provider could not start this turn. Retry the turn; if it keeps failing, check the provider setup and server logs."}
+	if client != nil {
+		_, err = client.Call("thread/inject_items", object{"threadId": native, "items": d.selected.frames()})
+		if err == nil {
+			return nil, t.saveHandoffDelivery(d, native, "injected")
+		}
+		var failure *codex.RequestError
+		if !errors.As(err, &failure) {
+			return nil, err
+		}
+		if failure.Code != -32601 {
+			return nil, &handoffStartError{err, "The provider could not start this turn. Retry the turn; if it keeps failing, check the provider setup and server logs."}
+		}
 	}
 	if slash {
 		return nil, t.saveHandoffDelivery(d, native, "")

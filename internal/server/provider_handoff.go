@@ -56,7 +56,6 @@ func prepareProviderHandoff(tx *sql.Tx, thread string, run, model, previous, tur
 }
 
 func buildProviderHandoff(tx *sql.Tx, thread string, run, model, previous, provider, turn, msg object, boundary int, ts string, recovery bool) (*providerHandoff, error) {
-	to := rawString(model, "instanceId")
 	end := int(queueNumber(run, "ordinal"))
 	itemQuery := `SELECT i.payload_json FROM orchestration_v2_projection_turn_items i WHERE i.thread_id=?1 AND (?2=0 OR i.run_id IN (SELECT run_id FROM orchestration_v2_projection_runs WHERE thread_id=?1 AND ordinal>=?2))`
 	args := []any{thread, boundary}
@@ -73,6 +72,11 @@ func buildProviderHandoff(tx *sql.Tx, thread string, run, model, previous, provi
 	if err != nil {
 		return nil, err
 	}
+	return composeProviderHandoff(thread, run, model, previous, provider, turn, msg, items, runs, boundary, end, ts, recovery), nil
+}
+
+func composeProviderHandoff(thread string, run, model, previous, provider, turn, msg object, items, runs []object, boundary, end int, ts string, recovery bool) *providerHandoff {
+	to := rawString(model, "instanceId")
 	statuses := map[any]any{}
 	instances := []string{}
 	selections := []object{}
@@ -200,7 +204,7 @@ func buildProviderHandoff(tx *sql.Tx, thread string, run, model, previous, provi
 		}
 		item["fromModelSelections"] = models
 	}
-	return &providerHandoff{provider, h, transfer, item}, nil
+	return &providerHandoff{provider, h, transfer, item}
 }
 
 func (t *turn) prepareResumeRecovery(tx *sql.Tx, ts string) (object, error) {

@@ -437,13 +437,6 @@ func (s *Server) recordTurn(tx *sql.Tx, cmd object, prep *launchWorkspace) (*tur
 		r["outputSchema"] = schema
 	}
 	t := &turn{driver: driver, messageOrigin: messageOrigin(cmd), messageContext: asObject(cmd["context"]), attachments: arrayField(cmd, "attachments"), s: s, thread: thread, selection: model, run: r, cwd: cwd}
-	if native := str(thread, "activeProviderThreadId"); native != "" {
-		var nativeRef sql.NullString
-		if e = tx.QueryRow("SELECT json_extract(payload_json,'$.nativeThreadRef.nativeId') FROM orchestration_v2_projection_provider_threads WHERE thread_id=? AND provider_thread_id=? AND driver=? AND provider_instance_id=?", id, native, driver, instance).Scan(&nativeRef); e != nil {
-			return nil, 0, errors.New("provider thread cannot be resumed")
-		}
-		t.native = nativeRef.String
-	}
 	itemID := "turn-item:message:" + launchIDPart(mid)
 	if prep != nil {
 		r["workspacePreparation"] = prep.strategy
@@ -478,7 +471,7 @@ func (s *Server) recordTurn(tx *sql.Tx, cmd object, prep *launchWorkspace) (*tur
 			return nil, 0, err
 		}
 	}
-	if e = t.startExecution(tx, command, prep != nil); e != nil {
+	if e = t.startExecution(tx, command, prep != nil, raw); e != nil {
 		return nil, 0, e
 	}
 	seq, e := t.userMessage(tx, input, mid, itemID, ts, command)
@@ -931,13 +924,9 @@ func (t *turn) executeAttempt(ctx context.Context, client *codex.Client, native 
 	params["threadId"] = native
 	params["cwd"] = t.cwd
 	params["model"] = t.selection["model"]
-	prompt := withMessageSender(t.messageOrigin, projectMessageContext(input, t.messageContext))
-	delivery, e := t.deliverHistory(client, native, prompt, handoffSlashCommand(input))
+	prompt, delivery, e := t.promptWithHistory(client, native, input)
 	if e != nil {
 		return e
-	}
-	if delivery != nil {
-		prompt = delivery.inline + "\n\nUser message:\n" + prompt
 	}
 	params["input"], e = t.s.codexInput(outputPrompt(prompt, t.run["outputSchema"]), t.attachments)
 	if e != nil {
