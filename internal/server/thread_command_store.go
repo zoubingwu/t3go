@@ -175,7 +175,7 @@ func (s *Server) prepareSidebarCommand(input object, caller *queueCaller) sideba
 		c.control = &runControl{}
 	}
 	switch c.op {
-	case "thread.guest-share.close", "thread.guest-message.dismiss", "thread.guest-share.open", "thread.guest-share.redeem":
+	case "thread.guest-share.close", "thread.guest-message.dismiss", "thread.guest-share.open", "thread.guest-share.redeem", "thread.guest-message.submit":
 		c.guest = &guestShareChange{}
 	case retryPreparation:
 		c.retry = &preparationRetry{}

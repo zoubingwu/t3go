@@ -178,6 +178,7 @@ func (s *Server) routes() (http.Handler, error) {
 	})
 	mux.HandleFunc("GET /.well-known/t3/environment", func(w http.ResponseWriter, r *http.Request) { response(w, 200, s.descriptor()) })
 	mux.HandleFunc("POST /api/guest/redeem", s.guestRedeem)
+	mux.HandleFunc("POST /api/guest/messages", s.guestSubmit)
 	mux.HandleFunc("GET /api/guest/session", s.guestSession)
 	mux.HandleFunc("GET /api/auth/session", s.session)
 	mux.HandleFunc("POST /api/auth/connect-devices/approve", s.deviceAccess)

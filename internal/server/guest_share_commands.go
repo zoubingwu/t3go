@@ -23,16 +23,27 @@ func (g *guestShareChange) apply(t, input object, ts string) (string, object, st
 			}
 		}
 		after = object{"id": input["shareId"], "host": input["host"], "createdAt": ts, "expiresAt": input["expiresAt"], "guestName": nil, "messages": []any{}}
-	case "thread.guest-share.redeem":
+	case "thread.guest-share.redeem", "thread.guest-message.submit":
 		at, _ := time.Parse(time.RFC3339Nano, ts)
 		if before == nil || before["id"] != input["shareId"] || guestShareExpired(before, at) {
 			return "", nil, guestAccessMessages["inactive"], nil
 		}
-		if before["guestName"] != nil {
-			return "", nil, guestAccessMessages["used"], nil
+		if input["type"] == "thread.guest-message.submit" {
+			var detail string
+			after, detail = appendGuestMessage(before, input, ts)
+			if detail != "" {
+				return "", nil, detail, nil
+			}
+			if t["settledOverride"] == "settled" {
+				t["settledOverride"], t["settledAt"], t["unsettledAt"] = nil, nil, ts
+			}
+		} else {
+			if before["guestName"] != nil {
+				return "", nil, guestAccessMessages["used"], nil
+			}
+			after = maps.Clone(before)
+			after["guestName"] = input["guestName"]
 		}
-		after = maps.Clone(before)
-		after["guestName"] = input["guestName"]
 	case "thread.guest-message.dismiss":
 		var detail string
 		after, _, detail = resolveGuestMessage(before, rawString(input, "guestMessageId"), "dismissed")
@@ -61,16 +72,54 @@ func resolveGuestMessage(share object, id, status string) (object, object, strin
 	if idx < 0 || asObject(messages[idx])["status"] != "pending" {
 		return nil, nil, "Guest message " + id + " is not pending."
 	}
+	msg := maps.Clone(asObject(messages[idx]))
+	msg["status"] = status
+	messages = slices.Clone(messages)
+	messages[idx] = msg
 	after := maps.Clone(share)
-	// A share keeps every unanswered message and the newest twenty resolved messages.
+	after["messages"] = trimResolvedGuestMessages(messages)
+	return after, msg, ""
+}
+
+func appendGuestMessage(share, cmd object, ts string) (object, string) {
+	if share["guestName"] == nil {
+		return nil, guestAccessMessages["inactive"]
+	}
+	messages := arrayField(share, "messages")
+	files := arrayField(cmd, "attachments")
+	pending, total := 0, 0
+	for _, v := range messages {
+		m := asObject(v)
+		if m["status"] == "pending" {
+			pending++
+			for _, f := range arrayField(m, "attachments") {
+				total += findInteger(asObject(f), "sizeBytes")
+			}
+		}
+	}
+	if pending >= 3 {
+		return nil, guestAccessMessages["busy"]
+	}
+	for _, f := range files {
+		total += findInteger(asObject(f), "sizeBytes")
+	}
+	if len(files) > 0 && total > 2*guestFileLimit {
+		return nil, guestAccessMessages["files_busy"]
+	}
+	msg := object{"id": cmd["guestMessageId"], "text": cmd["text"], "status": "pending", "submittedAt": ts}
+	if len(files) > 0 {
+		msg["attachments"] = files
+	}
+	after := maps.Clone(share)
+	after["messages"] = trimResolvedGuestMessages(append(slices.Clone(messages), msg))
+	return after, ""
+}
+
+func trimResolvedGuestMessages(messages []any) []any {
 	kept := make([]any, 0, len(messages))
 	resolved := 0
 	for _, v := range slices.Backward(messages) {
 		msg := asObject(v)
-		if msg["id"] == id {
-			msg = maps.Clone(msg)
-			msg["status"] = status
-		}
 		if msg["status"] != "pending" {
 			if resolved == 20 {
 				continue
@@ -80,8 +129,7 @@ func resolveGuestMessage(share object, id, status string) (object, object, strin
 		kept = append(kept, msg)
 	}
 	slices.Reverse(kept)
-	after["messages"] = kept
-	return after, asObject(messages[idx]), ""
+	return kept
 }
 
 func releasedGuestAttachmentIDs(before, after object) []string {

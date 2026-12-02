@@ -22,10 +22,17 @@ const guestTTL = 24 * time.Hour
 const guestCookiePrefix = "t3_guest_"
 
 var guestAccessMessages = map[string]string{
-	"invalid":  "This guest link is not valid.",
-	"inactive": "This guest link is no longer active.",
-	"used":     "This guest link was already used.",
-	"rejected": "The owner's server rejected this request.",
+	"empty":            "Write a message or attach a file.",
+	"busy":             "Wait for the owner to answer your earlier messages.",
+	"files_busy":       "Wait for the owner to answer your earlier messages before you attach more files.",
+	"too_many_files":   "Attach up to 4 files to a message.",
+	"too_large":        "Attached files can total up to 10 MB per message.",
+	"unsupported_file": "This file cannot be attached. Images must be PNG, JPEG, GIF, or WebP.",
+	"stale_page":       "This page is for an older guest link. Reload it to continue.",
+	"invalid":          "This guest link is not valid.",
+	"inactive":         "This guest link is no longer active.",
+	"used":             "This guest link was already used.",
+	"rejected":         "The owner's server rejected this request.",
 }
 var guestNameBreak = regexp.MustCompile(`[\p{Cc}\p{Zl}\p{Zp}\x{061C}\x{200E}\x{200F}\x{202A}-\x{202E}\x{2066}-\x{2069}]`)
 
@@ -151,9 +158,12 @@ func (s *Server) authorizeGuest(ctx context.Context, token string, invite bool) 
 }
 
 func guestError(w http.ResponseWriter, reason string) {
-	status := http.StatusForbidden
-	if reason == "used" || reason == "rejected" {
-		status = http.StatusConflict
+	status := http.StatusConflict
+	switch reason {
+	case "invalid", "inactive", "unavailable":
+		status = http.StatusForbidden
+	case "empty", "too_many_files", "too_large", "unsupported_file":
+		status = http.StatusBadRequest
 	}
 	response(w, status, object{"reason": reason, "message": guestAccessMessages[reason]})
 }
@@ -188,17 +198,7 @@ func (s *Server) guestRedeem(w http.ResponseWriter, r *http.Request) {
 	}
 	cmd := guestCommand("redeem", claims.Thread, claims.Share)
 	cmd["guestName"] = name
-	if _, err := s.changeThreadSidebar(cmd); err != nil {
-		reason = "rejected"
-		var failure *rpcFailure
-		if errors.As(err, &failure) {
-			cause := asObject(failure.value["cause"])["cause"]
-			for _, key := range []string{"used", "inactive"} {
-				if cause == guestAccessMessages[key] {
-					reason = key
-				}
-			}
-		}
+	if reason := s.dispatchGuest(cmd); reason != "" {
 		guestError(w, reason)
 		return
 	}
@@ -217,15 +217,35 @@ func (s *Server) guestRedeem(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(204)
 }
 
-func (s *Server) guestSession(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Cache-Control", "no-store")
-	value := ""
-	if share := r.URL.Query().Get("share"); share != "" {
-		if cookie, err := r.Cookie(guestCookiePrefix + share); err == nil {
-			value = cookie.Value
+func (s *Server) dispatchGuest(cmd object) string {
+	_, err := s.changeThreadSidebar(cmd)
+	if err == nil {
+		return ""
+	}
+	var failure *rpcFailure
+	if errors.As(err, &failure) {
+		cause := rawString(asObject(failure.value["cause"]), "cause")
+		for _, key := range []string{"used", "inactive", "busy", "files_busy"} {
+			if cause == guestAccessMessages[key] {
+				return key
+			}
 		}
 	}
-	if _, reason := s.authorizeGuest(r.Context(), value, false); reason != "" {
+	return "rejected"
+}
+
+func guestSessionToken(r *http.Request) string {
+	if share := r.URL.Query().Get("share"); share != "" {
+		if cookie, err := r.Cookie(guestCookiePrefix + share); err == nil {
+			return cookie.Value
+		}
+	}
+	return ""
+}
+
+func (s *Server) guestSession(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if _, reason := s.authorizeGuest(r.Context(), guestSessionToken(r), false); reason != "" {
 		guestError(w, reason)
 		return
 	}

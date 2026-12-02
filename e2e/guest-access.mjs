@@ -1,13 +1,148 @@
 // Exercise the official connector handshake on loopback, with an isolated key and no cloud account.
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHmac } from "node:crypto";
 import { withServer, connect, firstFrame, until } from "./server-fixture.mjs";
 import { thread, at } from "./thread-fixture.mjs";
 import { set } from "./queue-fixture.mjs";
+
+async function checkProposals({ db, c, base, request, cookie, share, note, fail, dir }) {
+  const route = "messages?share=" + share;
+  const post = (body, headers = {}) =>
+    request(base, route, { method: "POST", headers: { cookie, ...headers }, body });
+  const send = (text, fields = {}) => post(JSON.stringify({ shareId: share, text, ...fields }));
+  const form = (files, text = "") => {
+    const body = new FormData();
+    body.set("shareId", share);
+    body.set("text", text);
+    for (const [name, mime, data] of files)
+      body.append("file", new Blob([data], { type: mime }), name);
+    return body;
+  };
+  const rows = () => {
+    const t = JSON.parse(
+      db
+        .prepare(
+          "SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id='shared'",
+        )
+        .get().payload_json,
+    );
+    return t.guestShare.messages;
+  };
+  const dismiss = async (msg) => {
+    const v = await c.call("orchestration.dispatchCommand", {
+      type: "thread.guest-message.dismiss",
+      commandId: "dismiss-" + msg.id,
+      threadId: "shared",
+      guestMessageId: msg.id,
+    });
+    assert.equal(v._tag, "Success");
+  };
+  fail(
+    "submission before parsing",
+    await request(base, route, { method: "POST", body: "not JSON" }),
+    403,
+    "invalid",
+  );
+  fail("empty proposal", await send("  "), 400, "empty");
+  fail("another share in body", await send("hello", { shareId: "other" }), 400, "invalid");
+  fail("long text", await send("X".repeat(4001)), 400, "invalid");
+  fail("incomplete JSON", await post("{"), 400, "invalid");
+  fail(
+    "invalid multipart",
+    await post("bad", { "Content-Type": "multipart/form-data; boundary=x" }),
+    409,
+    "rejected",
+  );
+  fail(
+    "image content mismatch",
+    await post(form([["x.png", "image/png", "not an image"]])),
+    400,
+    "unsupported_file",
+  );
+  fail("empty upload", await post(form([["x.txt", "text/plain", ""]])), 400, "unsupported_file");
+  const dup = form([], "first");
+  dup.append("text", "second");
+  const dupe = await post(dup);
+  note("duplicate text fields", dupe);
+  if (dupe.code === 204) await dismiss(rows().at(-1));
+  const extras = form([], "limit");
+  for (let i = 0; i < 7; i++) extras.append("other" + i, "x");
+  fail("multipart part limit", await post(extras), 400, "too_many_files");
+  fail(
+    "single upload over limit",
+    await post(
+      form([["large.bin", "application/octet-stream", new Uint8Array(10 * 1024 * 1024 + 1)]]),
+    ),
+    400,
+    "too_large",
+  );
+  const repeated = Array.from({ length: 5 }, () => ["x.txt", "text/plain", "a"]);
+  fail("five uploads", await post(form(repeated)), 400, "too_many_files");
+  set(db, "threads", "thread_id", "shared", { settledOverride: "settled", settledAt: at });
+  const first = await send("  你好  ");
+  assert.equal(first.code, 204);
+  note("text proposal", first);
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]);
+  const files = [
+    ["test.json", "application/json", "{}"],
+    ["inline.png", "image/png", png],
+  ];
+  assert.equal((await post(form(files, "line 1\nline 2"))).code, 204);
+  const attachmentDir = join(dir, "userdata", "attachments");
+  const withFiles = rows().at(-1);
+  const paths = withFiles.attachments.map((f, i) =>
+    join(attachmentDir, f.id + (i ? ".png" : ".json")),
+  );
+  assert.deepEqual(await readFile(paths[0]), Buffer.from("{}"));
+  assert.deepEqual(await readFile(paths[1]), png);
+  note("proposal with files", {
+    text: withFiles.text,
+    status: withFiles.status,
+    attachments: withFiles.attachments.map(({ id, ...f }) => f),
+  });
+  const snapshot = JSON.parse(
+    db
+      .prepare(
+        "SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id='shared'",
+      )
+      .get().payload_json,
+  ).guestShare;
+  const almostFull = structuredClone(snapshot);
+  almostFull.messages.at(-1).attachments[0].sizeBytes = 20 * 1024 * 1024 - 8;
+  set(db, "threads", "thread_id", "shared", { guestShare: almostFull });
+  fail("pending attachment bytes", await post(form(files)), 409, "files_busy");
+  set(db, "threads", "thread_id", "shared", { guestShare: snapshot });
+  const race = await Promise.all([send("third"), send("third")]);
+  assert.ok(race.some((x) => x.code === 204));
+  fail(
+    "only three unanswered proposals",
+    race.find((x) => x.code !== 204),
+    409,
+    "busy",
+  );
+  assert.equal(rows().filter((m) => m.status === "pending").length, 3);
+  fail("full queue with uploads", await post(form(files)), 409, "busy");
+  const count = () => readdirSync(attachmentDir).filter((x) => x.startsWith("shared-")).length;
+  assert.equal(count(), 2);
+  const shell = JSON.parse(
+    db
+      .prepare(
+        "SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id='shared'",
+      )
+      .get().payload_json,
+  );
+  note("proposal reopens settled thread", [
+    shell.settledOverride,
+    shell.settledAt,
+    !!shell.unsettledAt,
+  ]);
+  for (const msg of rows().filter((m) => m.status === "pending")) await dismiss(msg);
+  await until(() => count() === 0, "dismissed files removed");
+}
 
 async function run(binary) {
   const dir = await mkdtemp(join(tmpdir(), "t3-guest-access-")),
@@ -192,6 +327,7 @@ writeFileSync(${JSON.stringify(announced)},"ready");
           await c.call("server.updateSettings", { patch: { guestSharingEnabled: false } });
           fail("disabled after join", await session(auth.base, share, cookie), 403, "inactive");
           await c.call("server.updateSettings", { patch: { guestSharingEnabled: true } });
+          await checkProposals({ db, c, base: auth.base, request, cookie, share, note, fail, dir });
         } finally {
           c.close();
         }
