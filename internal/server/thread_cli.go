@@ -46,11 +46,24 @@ func ThreadCLI(ctx context.Context, args []string, version string) error {
 	if cmd.sub == "show" && id == "" {
 		return fmt.Errorf("'%s' is not a thread id.", cmd.target)
 	}
+	return withCLITools(ctx, opts, cmd.level, "t3 thread cli", func(m *threadToolClient) error {
+		if cmd.sub == "show" {
+			return m.showThread(ctx, id, count, opts.json)
+		}
+		project := "."
+		if cmd.values["--project"] != nil {
+			project = cmd.first("--project")
+		}
+		return m.listThreads(ctx, project, opts.json)
+	})
+}
+
+func withCLITools(ctx context.Context, opts cliAuthOptions, level, label string, use func(*threadToolClient) error) error {
 	var cfg Config
 	if err := cfg.LoadManagedPolicy(); err != nil {
 		return err
 	}
-	quiet := opts.json || slices.Contains([]string{"warn", "warning", "error", "fatal", "none"}, cmd.level)
+	quiet := opts.json || slices.Contains([]string{"warn", "warning", "error", "fatal", "none"}, level)
 	s, err := openCLIAuth(ctx, opts.dir, cfg, quiet)
 	if err != nil {
 		return err
@@ -60,7 +73,7 @@ func ThreadCLI(ctx context.Context, args []string, version string) error {
 	if state == nil {
 		return fmt.Errorf("No running T3 Code server uses %s. Start T3 Code, then retry.", filepath.Dir(opts.dir))
 	}
-	c, err := s.issueMcpSession(ctx, "t3 thread cli", "full-access", false, cliClient{}, time.Now())
+	c, err := s.issueMcpSession(ctx, label, "full-access", false, cliClient{}, time.Now())
 	if err != nil {
 		return err
 	}
@@ -72,14 +85,7 @@ func ThreadCLI(ctx context.Context, args []string, version string) error {
 	if err := m.initialize(ctx); err != nil {
 		return err
 	}
-	if cmd.sub == "show" {
-		return m.showThread(ctx, id, count, opts.json)
-	}
-	project := "."
-	if cmd.values["--project"] != nil {
-		project = cmd.first("--project")
-	}
-	return m.listThreads(ctx, project, opts.json)
+	return use(m)
 }
 
 type cliThreadProject struct{ ID, Title, WorkspaceRoot string }

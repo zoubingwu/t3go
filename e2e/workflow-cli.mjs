@@ -1,0 +1,178 @@
+// Compare workflow CLI output and the outside MCP tool through both running releases.
+import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { withServer } from "./server-fixture.mjs";
+import { mcpClient } from "./peer-mcp-checks.mjs";
+import { outsideCall } from "./mcp-transport.mjs";
+
+const binaries = process.argv.slice(2).map((p) => resolve(p));
+assert.equal(binaries.length, 2);
+const root = await realpath(await mkdtemp(join(tmpdir(), "t3go-workflow-cli-")));
+const bin = join(root, "bin");
+await mkdir(bin);
+await symlink(process.execPath, join(bin, "node"));
+const env = {
+  PATH: bin + ":" + process.env.PATH,
+  DO_NOT_TRACK: "1",
+  T3CODE_TELEMETRY_ENABLED: "false",
+};
+const cases = [];
+async function exercise(binary, dir, reference) {
+  await mkdir(dir);
+  const output = [];
+  function record(label, v) {
+    const cleaned = JSON.stringify(v)
+      .replaceAll(dir, "<home>")
+      .replace(/\bt3go workflow/g, "t3 workflow");
+    if (reference) cases.push([label, cleaned]);
+    else assert.deepEqual([label, cleaned], cases[output.length], label);
+    output.push(label);
+  }
+  function cli(args) {
+    const child = spawnSync(binary, ["workflow", ...args], {
+      encoding: "utf8",
+      cwd: dir,
+      env: { ...process.env, ...env, HOME: dir, T3CODE_HOME: dir },
+    });
+    if (child.error) throw child.error;
+    record(args.join(" "), [child.status, child.stdout, child.stderr]);
+    return child;
+  }
+  for (const sub of [
+    "",
+    "list",
+    "show",
+    "questions",
+    "hooks",
+    "start",
+    "cancel",
+    "resume",
+    "withdraw",
+    "signal",
+    "store",
+    "store list",
+    "store set",
+    "store delete",
+  ]) {
+    cli([...sub.split(" ").filter(Boolean), "--help"]);
+  }
+  for (const args of [
+    ["store", "typo"],
+    ["store", "set"],
+    ["withdraw"],
+    ["start"],
+    ["start", "--input"],
+    ["list", "--status"],
+    ["show"],
+    ["store", "set", "key"],
+    ["start", "name"],
+    ["list", "--status", "bad"],
+    ["signal", "{}"],
+    ["start", "n", "--key", "x", "--input", "?"],
+    ["store", "set", "a", "x"],
+    ["list", "--json"],
+  ])
+    cli(args);
+  const server = (visit) => withServer(binary, dir, visit, env);
+  await server(async (db, get, auth) => {
+    const token = await mcpClient(auth, "full-access");
+    const reader = await mcpClient(auth, "read-only");
+    for (const [p, t, h] of [
+      [{ action: "list" }, reader],
+      [{ action: "hooks" }, reader],
+      [{ action: "store_set", key: "x", value: 1 }, reader],
+      [{ action: "hooks" }, token, { "T3-Mode-Limit": "auto/default" }],
+      [{ action: "store_set", value: null }, token],
+      [{ action: "store", key: " " }, token],
+      [{ action: "list", random: 1 }, token],
+      [{}, token],
+      [{ action: "read", runId: 3 }, token],
+      [{ action: "list", status: "bad" }, token],
+      [{ action: "store", key: null }, token],
+      [{ action: "start", workflow: " " }, token],
+    ]) {
+      const r = await outsideCall(auth.base, t, "t3_workflow", p, h);
+      record("MCP " + JSON.stringify(p), r?.content?.[0]?.text);
+    }
+    for (const args of [
+      ["list"],
+      ["show", "absent", "--json"],
+      ["questions", "--json"],
+      ["hooks", "--json"],
+      ["store", "set", "key", "null"],
+      ["start", "demo", "--key", "try"],
+      ["signal", "null", "--run", "x", "--wait", "y"],
+      ["withdraw", "--run", "x", "--wait", "y"],
+      ["cancel", "x"],
+      ["resume", "x"],
+    ])
+      cli(args);
+    db.exec(`INSERT INTO workflow_runs(run_id,workflow,version,engine_tag,idempotency_key,title,status,started_at,updated_at,ended_at,tags_json,subject_url,result_json)
+       VALUES('r','demo',1,'demo@1','once','Review','completed','2025-01-01','2025-01-02','2025-01-02','["pr"]','https://github.com/acme/repo/pull/1','{"z":2,"a":1}'),
+       ('skip','demo',1,'demo@1','skip','Skip','skipped','2025-02-01','2025-02-01','2025-02-01','[]',NULL,NULL);
+     INSERT INTO workflow_steps(run_id,name,kind,status,attempts,started_at,ended_at,detail,environment_id) VALUES('r','review','agent','completed',2,'2025','2025','ok','other');
+     INSERT INTO workflow_waits(run_id,name,workflow,token,schema_json,request_json,opened_at) VALUES('r','confirm','demo','t','{}','{"kind":"review","title":"Proceed?"}','2025');`);
+  });
+  await mkdir(join(dir, "workflows"), { recursive: true });
+  await writeFile(
+    join(dir, "workflows/demo.mjs"),
+    'T3.workflow("demo", {version:1,payload:Schema.Struct({}),triggers:[T3.webhook("issue.closed")]},()=>Effect.void);',
+  );
+  await writeFile(join(dir, "userdata/settings.json"), JSON.stringify({ workflowsEnabled: true }));
+  await server(async (db, get, auth) => {
+    const token = await mcpClient(auth, "full-access");
+    const hooks = JSON.parse(cliHook(["hooks", "--json"]).stdout);
+    assert.equal(hooks.length, 1);
+    const path = hooks[0].path;
+    assert.match(path, /^\/api\/hooks\/wf-demo\.issue%252Eclosed\/[a-f\d-]{36}$/);
+    record("hook id", path.slice(0, path.lastIndexOf("/")));
+    function cliHook(args) {
+      return spawnSync(binary, ["workflow", ...args], {
+        encoding: "utf8",
+        cwd: dir,
+        env: { ...process.env, ...env, HOME: dir, T3CODE_HOME: dir },
+      });
+    }
+    for (const args of [
+      ["list"],
+      ["list", "--json"],
+      ["list", "--status", "skipped", "--json"],
+      ["list", "--tag", "pr", "--json"],
+      ["list", "--subject", "https://github.com/acme/repo/pull/1"],
+      ["show", "r"],
+      ["show", "r", "--json"],
+      ["show", "missing"],
+      ["questions"],
+      ["questions", "--kind", "review", "--json"],
+      ["resume", "r", "--json"],
+      ["cancel", "r"],
+      ["store", "list", "--json"],
+      ["store", "set", " a% ", '{"z":1,"a":false}'],
+      ["store", "set", " a% 2", "null"],
+      ["store", "list", " a% ", "--json"],
+      ["store", "list"],
+      ["store", "delete", " a% 2"],
+      ["store", "delete", "absent"],
+    ])
+      cli(args);
+    const r = await outsideCall(auth.base, token, "t3_workflow", { action: "store", key: " a% " });
+    record("persisted exact key", r.content[0].text);
+    assert.equal(r.structuredContent.entries.length, 1);
+  });
+  await server(async () => {
+    cli(["store", "list", "--json"]);
+  });
+  return output.length;
+}
+try {
+  await exercise(binaries[0], join(root, "ref"), true);
+  console.log(
+    (await exercise(binaries[1], join(root, "go"), false)) +
+      " workflow CLI and MCP results matched",
+  );
+} finally {
+  await rm(root, { recursive: true, force: true });
+}

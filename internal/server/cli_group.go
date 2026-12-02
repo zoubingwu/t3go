@@ -22,11 +22,15 @@ var cliLogLevels = strings.Fields("all trace debug info warn warning error fatal
 
 type cliArgs struct {
 	sub, target, level string
+	second             string
 	values             map[string][]string
 }
 
 type cliSubcommand struct {
 	argument          string
+	secondArgument    string
+	optionalArgument  bool
+	requiredFlags     []string
 	flags             []string
 	boolean, repeated []string
 	expected          map[string]string
@@ -50,6 +54,13 @@ func parseCLIGroup(args []string, version, group string, helpText map[string]str
 				} else {
 					unknown = word
 					problems = append(problems, fmt.Sprintf("Unknown subcommand %q for %q", word, group))
+				}
+			} else if _, leaf := commands[sub]; !leaf && sub != "" && unknown == "" {
+				if _, nested := helpText[sub+" "+word]; nested {
+					sub += " " + word
+				} else {
+					unknown = word
+					problems = append(problems, fmt.Sprintf("Unknown subcommand %q for %q", word, group+" "+sub))
 				}
 			} else {
 				positional = append(positional, word)
@@ -123,6 +134,9 @@ func parseCLIGroup(args []string, version, group string, helpText map[string]str
 	if commands[sub].argument != "" {
 		count = 1
 	}
+	if commands[sub].secondArgument != "" {
+		count++
+	}
 	if unknown == "" && len(positional) > count {
 		extra := positional[count:]
 		words := make([]string, len(extra))
@@ -134,8 +148,17 @@ func parseCLIGroup(args []string, version, group string, helpText map[string]str
 			label = "Unexpected positional arguments: "
 		}
 		problems = append(problems, label+strings.Join(words, ", "))
-	} else if len(positional) < count {
-		problems = append(problems, "Missing required argument: "+commands[sub].argument)
+	} else if len(problems) == 0 && len(positional) < count && !commands[sub].optionalArgument {
+		fields := []string{commands[sub].argument, commands[sub].secondArgument}
+		problems = append(problems, "Missing required argument: "+fields[len(positional)])
+	}
+	if len(problems) == 0 {
+		for _, name := range commands[sub].requiredFlags {
+			if len(values[name]) == 0 {
+				problems = append(problems, "Missing required flag: "+name)
+				break
+			}
+		}
 	}
 	if len(problems) > 0 {
 		header := "ERROR"
@@ -150,9 +173,12 @@ func parseCLIGroup(args []string, version, group string, helpText map[string]str
 		fmt.Print(helpText[""])
 		return nil, nil
 	}
-	target := ""
-	if count == 1 {
-		target = positional[0]
+	parsed := &cliArgs{sub: sub, level: level, values: values}
+	if len(positional) > 0 {
+		parsed.target = positional[0]
 	}
-	return &cliArgs{sub, target, level, values}, nil
+	if len(positional) > 1 {
+		parsed.second = positional[1]
+	}
+	return parsed, nil
 }

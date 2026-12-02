@@ -39,6 +39,9 @@ func run(ctx context.Context, args []string) error {
 	if e != nil {
 		return e
 	}
+	if len(args) > 0 && args[0] == "workflow" {
+		return server.WorkflowCLI(ctx, args[1:], strings.TrimSpace(version))
+	}
 	if len(args) > 0 && args[0] == "thread" {
 		return server.ThreadCLI(ctx, args[1:], strings.TrimSpace(version))
 	}
@@ -93,7 +96,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	cmd := cli.Args()
 	if *help || len(cmd) > 0 && cmd[0] == "help" {
-		fmt.Println("Usage: t3go [serve] [flags] [cwd]\n       t3go pair [--base-dir DIR]\n       t3go auth pairing create|list|revoke [flags]\n       t3go auth session issue|list|revoke [flags]\n       t3go auth connect-device list|approve|revoke [flags]\n       t3go project add DIR [--title TITLE]\n       t3go project rename PROJECT TITLE\n       t3go project remove PROJECT\n       t3go doctor [--base-dir DIR] [--fix] [--dry-run]\n       t3go policy settings [flags]\n       t3go theme show|set|clear [flags]\n       t3go thread list [--project PROJECT] [--json]\n       t3go thread show THREAD [--messages N] [--json]\n       t3go trace summary [--since WINDOW] [--limit N]")
+		fmt.Println("Usage: t3go [serve] [flags] [cwd]\n       t3go pair [--base-dir DIR]\n       t3go auth pairing create|list|revoke [flags]\n       t3go auth session issue|list|revoke [flags]\n       t3go auth connect-device list|approve|revoke [flags]\n       t3go project add DIR [--title TITLE]\n       t3go project rename PROJECT TITLE\n       t3go project remove PROJECT\n       t3go doctor [--base-dir DIR] [--fix] [--dry-run]\n       t3go policy settings [flags]\n       t3go theme show|set|clear [flags]\n       t3go workflow <subcommand> [flags]\n       t3go thread list [--project PROJECT] [--json]\n       t3go thread show THREAD [--messages N] [--json]\n       t3go trace summary [--since WINDOW] [--limit N]")
 		cli.PrintDefaults()
 		return nil
 	}
