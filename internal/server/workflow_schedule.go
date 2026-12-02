@@ -124,7 +124,7 @@ func (s *Server) sweepWorkflowTriggers(ctx context.Context, good definitionSet, 
 			fmt.Fprintln(os.Stderr, "workflow trigger", trigger.id, err)
 		}
 	}
-	return ctx.Err()
+	return s.pollWorkflowPullWatches(ctx, opened.watches)
 }
 
 func (s *Server) fireWorkflowSchedule(ctx context.Context, trigger workflowSchedule, at time.Time, defs map[string]workflows.Definition) error {

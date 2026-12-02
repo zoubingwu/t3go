@@ -293,7 +293,7 @@ func (s *Server) reloadWorkflowFiles(ctx context.Context, f *workflowFiles) bool
 	}
 	f.reconcile(runs)
 	f.hookStarts = make(map[string][]time.Time)
-	f.opened = &workflowOpenedState{last: map[string]time.Time{}, declined: map[string]bool{}}
+	f.opened = &workflowOpenedState{last: map[string]time.Time{}, declined: map[string]bool{}, watches: map[string]workflowWatchClock{}}
 	if f.hasDefinitions() {
 		f.engineLoaded = true
 		s.expireWorkflowSignals()

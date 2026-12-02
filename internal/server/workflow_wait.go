@@ -257,3 +257,29 @@ func (s *Server) recoverWorkflowWake(ctx context.Context, id, name, token string
 	}
 	return err
 }
+
+// The wait may have closed or reopened while its value was being checked outside the writer.
+func (s *Server) wakeWorkflowToken(ctx context.Context, id, name, token string, value json.RawMessage) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var open bool
+	err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM workflow_waits WHERE run_id=? AND name=? AND token=? AND signalled_at IS NULL)", id, name, token).Scan(&open)
+	if err != nil || !open {
+		return false, err
+	}
+	woke := json.RawMessage(jsonValue(object{"expired": false, "value": value}))
+	claimed, err := claimWorkflowWait(ctx, tx, id, name, "", woke)
+	if err != nil {
+		return false, err
+	}
+	if err = tx.Commit(); err != nil {
+		return false, err
+	}
+	if claimed {
+		s.workflows.wakeRun(id)
+	}
+	return claimed, nil
+}

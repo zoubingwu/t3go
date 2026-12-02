@@ -4,6 +4,7 @@ import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import http from "node:http";
+import { setTimeout as delay } from "node:timers/promises";
 import { DatabaseSync } from "node:sqlite";
 import { join, resolve } from "node:path";
 import { mcpClient } from "./peer-mcp-checks.mjs";
@@ -46,6 +47,57 @@ const review = reviewFixture(),
   actions = actionFixture(),
   writes = [];
 actions.setState({ permission: "WRITE", auto: true, update: true, queue: false, status: "CLEAN" });
+let closeWaits = false;
+const watches = [
+  [801, "checks", "passing"],
+  [802, "checks", "failing"],
+  [803, "checks", "pending"],
+  [804, "checks", "none"],
+  [805, "merged", "passing"],
+  [806, "closed", "passing"],
+  [807, "checks", "none"],
+];
+function watchDetail(repo) {
+  const pr = repo.pullRequest;
+  if (!pr || !watches.some(([number]) => number === pr.number)) return;
+  pr.state = pr.number === 807 || closeWaits ? "CLOSED" : "OPEN";
+  let states = [];
+  if ([801, 805, 806].includes(pr.number))
+    states = [
+      ["SUCCESS", true],
+      ["PENDING", false],
+    ];
+  if (pr.number === 802)
+    states = [
+      ["FAILURE", true],
+      ["SUCCESS", false],
+    ];
+  if (pr.number === 803)
+    states = [
+      ["FAILURE", true],
+      ["PENDING", true],
+    ];
+  const nodes = states.map(([state, isRequired], i) => ({
+    __typename: "StatusContext",
+    context: "job" + i,
+    state,
+    isRequired,
+    targetUrl: null,
+    createdAt: "2025-01-03T12:00:00Z",
+    description: null,
+  }));
+  pr.commits = {
+    nodes: [
+      {
+        commit: {
+          statusCheckRollup: {
+            contexts: { nodes, pageInfo: { hasNextPage: false, endCursor: null } },
+          },
+        },
+      },
+    ],
+  };
+}
 const api = http.createServer(async (req, res) => {
   let raw = "";
   for await (const b of req) raw += b;
@@ -56,7 +108,11 @@ const api = http.createServer(async (req, res) => {
       { operationName, variables } = json;
     if (["AddComment", "ClosePullRequest"].includes(operationName))
       writes.push([operationName, variables]);
-    if (actions.respond(res, json, req.url, req.headers) || review.respond(req, res, json)) return;
+    if (
+      actions.respond(res, json, req.url, req.headers) ||
+      review.respond(req, res, json, watchDetail)
+    )
+      return;
     if (operationName === "PullRequestNodeId")
       reply = { data: { repository: { pullRequest: { id: "node-" + variables.number } } } };
     if (operationName === "AddComment")
@@ -107,6 +163,7 @@ T3.workflow("pr-steps",{version:1,payload:Schema.String},mode=>Effect.gen(functi
  const acted=yield* step("close",T3.pullRequests.act({...ref,title:"Reviewed"},"close").pipe(Effect.map(v=>v===undefined)));
  return {info,posted,acted};
 }));
+T3.workflow("pr-watch",{version:1,payload:Schema.Json},({number,until})=>Effect.map(T3.pullRequests.wait("review",{...ref,number},{until}),Option.getOrThrow));
 T3.workflow("new-pr",{version:1,payload:Schema.Struct({number:Schema.Literals([901,903,904,905]),url:Schema.String}),triggers:[T3.pullRequests.opened({project:"local"})]},pr=>Effect.succeed(pr.number));
 T3.workflow("pr-list",{version:1,payload:Schema.Json},q=>T3.step("list",{returns:Schema.Json},
  T3.pullRequests.list(q).pipe(Effect.map(rows=>rows.map(({observedAt,...row})=>({...row,observed:typeof observedAt==="number"}))),
@@ -114,6 +171,8 @@ T3.workflow("pr-list",{version:1,payload:Schema.Json},q=>T3.step("list",{returns
 `;
 async function exercise(binary, restart, dir) {
   newAtCursor = false;
+  closeWaits = false;
+  const watching = new Map();
   await mkdir(join(dir, "workflows"), { recursive: true });
   await mkdir(join(dir, "userdata"));
   await writeFile(join(dir, "userdata/settings.json"), '{"workflowsEnabled":true}');
@@ -207,6 +266,24 @@ async function exercise(binary, restart, dir) {
         db.prepare("SELECT count(*) n FROM workflow_runs WHERE workflow='new-pr'").get().n,
         0,
       );
+      for (const [number, untilState] of watches) {
+        const { run } = await tool({
+          action: "start",
+          workflow: "pr-watch",
+          idempotencyKey: String(number),
+          input: { number, until: untilState },
+        });
+        watching.set(number, run.runId);
+        await until(
+          () =>
+            db
+              .prepare(
+                "SELECT 1 FROM workflow_waits WHERE run_id=? UNION ALL SELECT 1 FROM workflow_runs WHERE run_id=? AND ended_at IS NOT NULL",
+              )
+              .get(run.runId, run.runId),
+          "register watch " + number,
+        );
+      }
       seen.initial = mark.trigger_id;
       return seen;
     },
@@ -224,6 +301,7 @@ async function exercise(binary, restart, dir) {
     [binary, 3, "same timestamp"],
   ]) {
     newAtCursor = n === 3;
+    closeWaits = n === 3;
     await withServer(
       server,
       dir,
@@ -250,6 +328,39 @@ async function exercise(binary, restart, dir) {
           assert.equal(references.length, 1);
           seen[label].push([run.result, run.runId, row.idempotency_key, references]);
         }
+        for (const [number, , checks] of watches) {
+          const id = watching.get(number);
+          const done = closeWaits || [801, 802, 807].includes(number);
+          await until(
+            () =>
+              db
+                .prepare(
+                  "SELECT 1 FROM workflow_runs r JOIN workflow_run_references f USING(run_id) WHERE r.run_id=? AND r.status=? AND f.state=?",
+                )
+                .get(
+                  id,
+                  done ? "completed" : "waiting",
+                  (closeWaits && ![801, 802].includes(number)) || number === 807
+                    ? "closed"
+                    : "open",
+                ),
+            "read watch " + number + " " + label,
+          ).catch(async (e) => {
+            console.error(
+              server,
+              (await firstFrame(auth, "workflows.get", { runId: id })).value,
+              db.prepare("SELECT watch_json FROM workflow_waits WHERE run_id=?").get(id),
+            );
+            throw e;
+          });
+          const detail = (await firstFrame(auth, "workflows.get", { runId: id })).value;
+          if (done) assert.equal(detail.run.result.checks, checks);
+          seen[label + " watch " + number] = [
+            detail.run.status,
+            detail.run.result,
+            detail.references,
+          ];
+        }
         seen[label + " cursor"] = db
           .prepare("SELECT next_at FROM workflow_triggers WHERE trigger_id=?")
           .get(seen.initial).next_at;
@@ -259,13 +370,67 @@ async function exercise(binary, restart, dir) {
   }
   return seen;
 }
-try {
-  const reference = await exercise(official, official, join(root, "reference"));
-  assert.deepEqual(await exercise(go, go, join(root, "go")), reference);
-  assert.deepEqual(await exercise(official, go, join(root, "takeover")), reference);
-  console.log(
-    Object.keys(reference).length + " workflow GitHub PR listing and trigger comparisons passed",
+async function grace(binary, dir) {
+  await mkdir(join(dir, "workflows"), { recursive: true });
+  await mkdir(join(dir, "userdata"));
+  await writeFile(join(dir, "userdata/settings.json"), '{"workflowsEnabled":true}');
+  await writeFile(join(dir, "workflows/watch.mjs"), source);
+  return withServer(
+    binary,
+    dir,
+    async (db, _, auth) => {
+      const now = new Date().toISOString();
+      db.prepare(
+        "INSERT INTO projection_projects(project_id,title,workspace_root,scripts_json,tracked_folders_json,created_at,updated_at) VALUES('local','Demo',?,'[]','[]',?,?)",
+      ).run(repo, now, now);
+      const token = await mcpClient(auth, "full-access");
+      const r = await outsideCall(auth.base, token, "t3_workflow", {
+        action: "start",
+        workflow: "pr-watch",
+        idempotencyKey: "grace",
+        input: { number: 804, until: "checks" },
+      });
+      const id = r.structuredContent.run.runId;
+      const first = await until(
+        () =>
+          db.prepare("SELECT noted_at FROM workflow_run_references WHERE run_id=?").get(id)
+            ?.noted_at,
+        "first empty check list",
+      );
+      const started = Date.parse(first);
+      for (;;) {
+        const row = db
+          .prepare("SELECT ended_at,status,detail FROM workflow_runs WHERE run_id=?")
+          .get(id);
+        assert.notEqual(row.status, "paused", row.detail);
+        if (row.ended_at) {
+          const elapsed = Date.parse(row.ended_at) - started;
+          // The sweep takes its time before the host read which recorded first.
+          assert.ok(elapsed >= 118000 && elapsed < 180000, "no checks for " + elapsed + "ms");
+          return (await firstFrame(auth, "workflows.get", { runId: id })).value.run.result;
+        }
+        assert.ok(Date.now() - started < 180000, "wait for empty checks did not end");
+        await delay(200);
+      }
+    },
+    env,
   );
+}
+try {
+  if (process.argv.includes("--grace")) {
+    const [release, rewritten] = await Promise.all([
+      grace(official, join(root, "official")),
+      grace(go, join(root, "go")),
+    ]);
+    assert.equal(release.checks, "none");
+    assert.deepEqual(rewritten, release);
+    console.log("Two-minute empty-check wait matched");
+  } else {
+    const reference = await exercise(official, official, join(root, "reference"));
+    assert.deepEqual(await exercise(go, go, join(root, "go")), reference);
+    assert.deepEqual(await exercise(official, go, join(root, "takeover")), reference);
+    console.log(Object.keys(reference).length + " workflow GitHub PR comparisons passed");
+  }
 } finally {
   api.close();
   await once(api, "close");

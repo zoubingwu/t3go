@@ -41,29 +41,7 @@ func (s *Server) workflowStepSignal(ctx context.Context, op workflows.Operation)
 		return objects(tx, `SELECT json_object('runId',run_id,'name',name,'token',token,'schema',schema_json)
 		FROM workflow_waits WHERE key=? AND signalled_at IS NULL AND (? IS NULL OR workflow=?) ORDER BY opened_at,rowid`, args["channel"], args["workflow"], args["workflow"])
 	case "signal.wake":
-		id := rawString(args, "runId")
-		tx, err := s.db.BeginTx(ctx, nil)
-		if err != nil {
-			return nil, err
-		}
-		defer tx.Rollback()
-		var open bool
-		err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM workflow_waits WHERE run_id=? AND name=? AND token=? AND signalled_at IS NULL)", id, op.Name, args["token"]).Scan(&open)
-		if err != nil || !open {
-			return false, err
-		}
-		woke := json.RawMessage(jsonValue(object{"expired": false, "value": rawObjectField(op.Value, "value")}))
-		claimed, err := claimWorkflowWait(ctx, tx, id, op.Name, "", woke)
-		if err != nil {
-			return false, err
-		}
-		if err = tx.Commit(); err != nil {
-			return false, err
-		}
-		if claimed {
-			s.workflows.wakeRun(id)
-		}
-		return claimed, nil
+		return s.wakeWorkflowToken(ctx, rawString(args, "runId"), op.Name, rawString(args, "token"), rawObjectField(op.Value, "value"))
 	default:
 		return nil, fmt.Errorf("unknown workflow signal %q", op.Method)
 	}

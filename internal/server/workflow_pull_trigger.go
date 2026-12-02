@@ -15,6 +15,7 @@ import (
 type workflowOpenedState struct {
 	last     map[string]time.Time
 	declined map[string]bool
+	watches  map[string]workflowWatchClock
 }
 
 type workflowPullTrigger struct {
