@@ -176,6 +176,31 @@ async function run(binary, terminalStatus) {
             method: "item/commandExecution/outputDelta",
             params: { itemId: native, delta },
           });
+          const pendingSearch = {
+            type: "webSearch",
+            id: "search-pending",
+            query: " term ",
+            action: { type: "search", queries: [" term ", "other", ""], query: "term" },
+          };
+          await emit({
+            method: "item/started",
+            params: { startedAtMs: providerStart, item: pendingSearch },
+          });
+          const searchStatus = (id) =>
+            db
+              .prepare(
+                "SELECT status FROM orchestration_v2_projection_turn_items WHERE thread_id=? AND turn_item_id=?",
+              )
+              .get(threadId, "turn-item:provider:codex:native-item:" + id)?.status;
+          const searchDetail = async (id) =>
+            (
+              await call("orchestration.getTurnItem", {
+                threadId,
+                itemId: "turn-item:provider:codex:native-item:" + id,
+              })
+            ).item;
+          await until(() => searchStatus("search-pending") === "running", "running search");
+          assert.deepEqual((await searchDetail("search-pending")).patterns, ["term", "other"]);
           if (terminalStatus) {
             await emit(delta("still running"));
             await until(() => early.list.length === 2, "open command has output");
@@ -201,6 +226,10 @@ async function run(binary, terminalStatus) {
             assert.equal(last.status, terminalStatus);
             const replay = subscribe();
             await until(() => replay.exit(), "terminalized command replayed");
+            await until(
+              () => searchStatus("search-pending") === terminalStatus,
+              "unfinished search " + terminalStatus,
+            );
             return {
               item: project(last),
               frames: early.list,
@@ -293,6 +322,25 @@ async function run(binary, terminalStatus) {
             e.event_type,
             ...Object.keys(JSON.parse(e.metadata_json)).sort(),
           ]);
+          const searches = [];
+          for (const [index, action] of [
+            { type: "other" },
+            { type: "openPage", url: "https://example.com/" },
+            { type: "findInPage", url: "https://example.com/", pattern: " needle " },
+            null,
+          ].entries()) {
+            const id = "search-" + index;
+            await emit({
+              method: "item/completed",
+              params: {
+                completedAtMs: Date.now(),
+                item: { type: "webSearch", id, query: index === 3 ? "  " : "needle", action },
+              },
+            });
+            await until(() => searchStatus(id) === "completed", "completed search " + index);
+            const result = await searchDetail(id);
+            searches.push([result.type, result.status, result.patterns ?? null]);
+          }
           const fileChanges = await checkFileChanges(db, threadId, emit, call);
           const display = [];
           const samples = [
@@ -340,9 +388,14 @@ async function run(binary, terminalStatus) {
             display.push(r.list[0].text);
           }
           await writeFile(gate, "1");
+          await until(
+            () => searchStatus("search-pending") === "cancelled",
+            "successful turn closed its unfinished search",
+          );
           assert.ok(early.list.some((f) => f.kind === "append" && f.text === "0mline\n"));
           assert.equal(replay.list[0].text, "final result\n");
           return {
+            searches,
             fileChanges,
             display,
             rows,
@@ -370,4 +423,6 @@ for (const status of [undefined, "interrupted", "failed"]) {
   const actual = await run(go, status);
   assert.deepEqual(actual, expected);
 }
-console.log("Codex tool cards, live command output, terminal rendering and turn settlement matched.");
+console.log(
+  "Codex tool cards, live command output, terminal rendering and turn settlement matched.",
+);

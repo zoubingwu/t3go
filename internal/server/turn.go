@@ -966,7 +966,7 @@ func (t *turn) executeAttempt(ctx context.Context, client *codex.Client, native 
 			return nil
 		}
 		t.trackCodexWork(f)
-		if f.Method == "item/commandExecution/outputDelta" || (f.Method == "item/started" || f.Method == "item/completed") && slices.Contains([]string{"commandExecution", "fileChange"}, rawString(asObject(f.Params["item"]), "type")) {
+		if f.Method == "item/commandExecution/outputDelta" || (f.Method == "item/started" || f.Method == "item/completed") && slices.Contains([]string{"commandExecution", "fileChange", "webSearch"}, rawString(asObject(f.Params["item"]), "type")) {
 			return t.codexToolNotification(f)
 		}
 		switch f.Method {
@@ -1019,8 +1019,8 @@ func (t *turn) executeAttempt(ctx context.Context, client *codex.Client, native 
 			done = true
 			turn, _ := f.Params["turn"].(map[string]any)
 			status := str(turn, "status")
-			if (status == "interrupted" || status == "failed") && str(turn, "id") == asObject(t.providerTurn["nativeTurnRef"])["nativeId"] {
-				if err := t.endOpenCodexCommands(status); err != nil {
+			if (status == "interrupted" || status == "failed" || status == "completed") && str(turn, "id") == asObject(t.providerTurn["nativeTurnRef"])["nativeId"] {
+				if err := t.endOpenCodexTools(status); err != nil {
 					return err
 				}
 			}

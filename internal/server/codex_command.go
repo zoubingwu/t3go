@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"strings"
 	"time"
 
 	"t3go/internal/codex"
@@ -35,7 +36,9 @@ func (t *turn) codexToolNotification(f codex.Frame) error {
 	if ms, ok := f.Params["startedAtMs"].(float64); f.Method == "item/started" && ok {
 		startedAt = iso(time.UnixMilli(int64(ms)))
 	}
-	if native["type"] == "fileChange" {
+	status := rawString(native, "status")
+	switch native["type"] {
+	case "fileChange":
 		if f.Method == "item/started" {
 			if t.fileChangeStarts == nil {
 				t.fileChangeStarts = make(map[string]string)
@@ -51,7 +54,13 @@ func (t *turn) codexToolNotification(f codex.Frame) error {
 		if details == nil {
 			return nil
 		}
-	} else {
+	case "webSearch":
+		details = codexSearchDetails(native)
+		status = "inProgress"
+		if f.Method == "item/completed" {
+			status = "completed"
+		}
+	case "commandExecution":
 		details = object{"type": "command_execution", "input": native["command"], "completionWake": "always"}
 		if v := native["aggregatedOutput"]; v != nil {
 			details["output"] = v
@@ -60,18 +69,17 @@ func (t *turn) codexToolNotification(f codex.Frame) error {
 			details["exitCode"] = v
 		}
 	}
-	return t.projectCodexTool(native, details, startedAt)
+	return t.projectCodexTool(id, status, details, startedAt)
 }
 
-func (t *turn) projectCodexTool(native, details object, startedAt string) error {
+func (t *turn) projectCodexTool(id, nativeStatus string, details object, startedAt string) error {
 	thread := rawString(t.thread, "id")
-	id := rawString(native, "id")
 	itemID := codexToolItemID(id)
 	nodeID := "node:provider:codex:native-item:" + launchIDPart(id)
 	ts := now()
 	var status string
 	var completed any = ts
-	switch native["status"] {
+	switch nativeStatus {
 	case "inProgress":
 		status = "running"
 		completed = nil
@@ -116,7 +124,7 @@ func (t *turn) projectCodexTool(native, details object, startedAt string) error 
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	if completed != nil && native["type"] == "commandExecution" {
+	if completed != nil && details["type"] == "command_execution" {
 		t.s.finishCommandOutput(thread, itemID)
 	}
 	t.changed()
@@ -133,8 +141,8 @@ func (t *turn) saveCodexTool(tx *sql.Tx, node, item object, ts string) error {
 	return nil
 }
 
-// A failed or interrupted native turn may never send item/completed for its open commands.
-func (t *turn) endOpenCodexCommands(status string) error {
+// Some tools never receive item/completed. Only commands can survive a successful turn.
+func (t *turn) endOpenCodexTools(status string) error {
 	tx, err := t.s.db.Begin()
 	if err != nil {
 		return err
@@ -142,8 +150,8 @@ func (t *turn) endOpenCodexCommands(status string) error {
 	defer tx.Rollback()
 	rows, err := tx.Query(`SELECT n.payload_json,i.payload_json FROM orchestration_v2_projection_turn_items i
  JOIN orchestration_v2_projection_nodes n ON n.thread_id=i.thread_id AND n.node_id=i.node_id
- WHERE i.thread_id=? AND i.run_id=? AND n.provider_turn_id=? AND i.type='command_execution'
- AND i.status='running' AND n.status='running' ORDER BY i.ordinal`, t.thread["id"], t.id, t.providerTurn["id"])
+ WHERE i.thread_id=? AND i.run_id=? AND n.provider_turn_id=? AND (i.type='web_search' OR (i.type='command_execution' AND ? IN ('interrupted','failed')))
+ AND i.status='running' AND n.status='running' ORDER BY CASE WHEN i.type='command_execution' THEN 0 ELSE 1 END,i.ordinal`, t.thread["id"], t.id, t.providerTurn["id"], status)
 	if err != nil {
 		return err
 	}
@@ -170,6 +178,9 @@ func (t *turn) endOpenCodexCommands(status string) error {
 		return nil
 	}
 	ts := now()
+	if status == "completed" {
+		status = "cancelled"
+	}
 	for _, c := range active {
 		for _, p := range []object{c.node, c.item} {
 			p["status"], p["completedAt"] = status, ts
@@ -184,8 +195,39 @@ func (t *turn) endOpenCodexCommands(status string) error {
 		return err
 	}
 	for _, c := range active {
-		t.s.finishCommandOutput(rawString(t.thread, "id"), rawString(c.item, "id"))
+		if c.item["type"] == "command_execution" {
+			t.s.finishCommandOutput(rawString(t.thread, "id"), rawString(c.item, "id"))
+		}
 	}
 	t.changed()
 	return nil
+}
+
+func codexSearchDetails(item object) object {
+	result := object{"type": "web_search"}
+	action := asObject(item["action"])
+	var values []any
+	switch action["type"] {
+	case "search":
+		values = append(values, arrayField(action, "queries")...)
+		values = append(values, action["query"])
+	case "openPage":
+		values = append(values, action["url"])
+	case "findInPage":
+		values = append(values, action["pattern"], action["url"])
+	}
+	seen := make(map[string]bool)
+	var patterns []string
+	for _, value := range append(values, item["query"]) {
+		s, _ := value.(string)
+		s = strings.Trim(s, jsWhitespace)
+		if s != "" && !seen[s] {
+			patterns = append(patterns, s)
+			seen[s] = true
+		}
+	}
+	if len(patterns) > 0 {
+		result["patterns"] = patterns
+	}
+	return result
 }
