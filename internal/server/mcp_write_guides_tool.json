@@ -1,0 +1,106 @@
+{
+  "name": "write_pull_request_guides",
+  "title": "Write pull request guides",
+  "description": "Write review guides for up to 20 PRs (the tour in the PR Guide tab). Returns once runs start. Each run takes minutes in a temporary checkout. A run for the same head is joined. Read with `read_pull_request_guide`. Fails while guides are off.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "environmentId": {
+        "type": "string"
+      },
+      "pullRequests": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string"
+            },
+            "repository": {
+              "type": "string"
+            },
+            "number": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "With `repository`, when no `url`."
+            },
+            "host": {
+              "type": "string"
+            }
+          }
+        },
+        "minItems": 1,
+        "maxItems": 20
+      }
+    },
+    "required": [
+      "pullRequests"
+    ]
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "guides": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "host": {
+              "type": "string"
+            },
+            "repository": {
+              "type": "string"
+            },
+            "number": {
+              "type": "integer",
+              "minimum": -9007199254740991,
+              "maximum": 9007199254740991
+            },
+            "url": {
+              "type": "string"
+            },
+            "outcome": {
+              "type": "string",
+              "enum": [
+                "started",
+                "running",
+                "failed"
+              ],
+              "description": "started: a run began. running: joined a run for this head. failed: see detail."
+            },
+            "detail": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "host",
+            "repository",
+            "number",
+            "url",
+            "outcome",
+            "detail"
+          ],
+          "additionalProperties": true
+        }
+      }
+    },
+    "required": [
+      "guides"
+    ],
+    "additionalProperties": true
+  },
+  "annotations": {
+    "title": "Write pull request guides",
+    "readOnlyHint": false,
+    "destructiveHint": false,
+    "idempotentHint": false,
+    "openWorldHint": true
+  }
+}

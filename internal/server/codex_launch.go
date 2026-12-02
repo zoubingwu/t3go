@@ -34,6 +34,12 @@ func (s *Server) openCodex(ctx context.Context, id string) (*codex.Client, error
 }
 
 func (s *Server) codexCommand(ctx context.Context, id string) (*exec.Cmd, error) {
+	return s.codexProcess(ctx, id, func(args []string) []string {
+		return append([]string{"app-server", "-c", "thread_unload_delay_secs=0"}, args...)
+	})
+}
+
+func (s *Server) codexProcess(ctx context.Context, id string, arguments func([]string) []string) (*exec.Cmd, error) {
 	settings, err := s.runtimeSettings()
 	if err != nil {
 		return nil, err
@@ -87,7 +93,7 @@ func (s *Server) codexCommand(ctx context.Context, id string) (*exec.Cmd, error)
 	if override := env["T3CODE_CODEX_LAUNCH_ARGS"]; strings.Trim(override, jsWhitespace) != "" {
 		line = override
 	}
-	args := append([]string{"app-server", "-c", "thread_unload_delay_secs=0"}, providerArgs(line)...)
+	args := arguments(providerArgs(line))
 	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Dir, cmd.Env = s.Cwd, processEntries(env)
 	return cmd, cmd.Err

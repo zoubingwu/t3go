@@ -665,6 +665,29 @@ roots.PullRequestReviewGuide = describe(contracts.PullRequestReviewGuide.ast);
 const readGuide = PullRequestsToolkit.tools.read_pull_request_guide;
 roots["mcp-input:read_pull_request_guide"] = describe(readGuide.parametersSchema.ast);
 roots["peer-result:read_pull_request_guide"] = describe(readGuide.successSchema.ast);
+const promptBuilder = await import(path.join(source, "packages/provider-core/src/server/textGenerationPrompts.ts"));
+const {toJsonSchemaObject} = await import(path.join(source, "packages/provider-core/src/server/textGenerationUtils.ts"));
+const guideTemplate = promptBuilder.buildReviewGuidePrompt({
+  number: 987654321, baseBranch: "{{baseBranch}}", baseCommit: "{{baseCommit}}",
+  title: "{{title}}", description: "{{description}}", settledReview: "{{settledReview}}",
+});
+roots.ReviewGuideOutput = describe(guideTemplate.outputSchema.ast);
+const guideOptions = promptBuilder.buildReviewGuidePrompt({
+  number: 987654321, baseBranch: "{{baseBranch}}", baseCommit: "{{baseCommit}}",
+  title: "{{title}}", description: "{{description}}", settledReview: "{{settledReview}}",
+  stack: [{number:987654321,title:"first",state:"open"},{number:2,title:"second",state:"open",headSha:null}],
+  instructions: "{{instructions}}",
+}).prompt.slice(guideTemplate.prompt.length);
+const [stack, preferences] = guideOptions.split("\nThe maintainer's preferences for guides:");
+writeFileSync(new URL("../internal/server/review_guide_prompt.json",import.meta.url),JSON.stringify({
+  prompt: guideTemplate.prompt.replace("#987654321", "#{{number}}"),
+  stack: stack.replace(/1\. #987654321.*\n2\. #2[^\n]*/, "{{layers}}").trimEnd(),
+  preferences: "\nThe maintainer's preferences for guides:" + preferences,
+  schema:toJsonSchemaObject(guideTemplate.outputSchema)
+},null,2)+"\n");
+const writeGuides = PullRequestsToolkit.tools.write_pull_request_guides;
+roots["mcp-input:write_pull_request_guides"] = describe(writeGuides.parametersSchema.ast);
+roots["peer-result:write_pull_request_guides"] = describe(writeGuides.successSchema.ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

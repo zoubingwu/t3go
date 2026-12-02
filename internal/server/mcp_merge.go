@@ -36,6 +36,9 @@ var mcpPullRespondSchema []byte
 //go:embed mcp_pull_update_tool.json
 var mcpPullUpdateSchema []byte
 
+//go:embed mcp_write_guides_tool.json
+var mcpWriteGuidesSchema []byte
+
 //go:embed mcp_read_guide_tool.json
 var mcpReadGuideSchema []byte
 
@@ -44,7 +47,7 @@ var mcpPullListSchema []byte
 
 var mcpTools = sync.OnceValue(func() []object {
 	tools := slices.Clone(mcpThreadTools())
-	for _, schema := range [][]byte{mcpReadGuideSchema, mcpPullReadSchema, mcpPullListSchema, mcpPullCreateSchema, mcpPullUpdateSchema, mcpPullRespondSchema, mcpPullReviewSchema, mcpMergeSchema} {
+	for _, schema := range [][]byte{mcpWriteGuidesSchema, mcpReadGuideSchema, mcpPullReadSchema, mcpPullListSchema, mcpPullCreateSchema, mcpPullUpdateSchema, mcpPullRespondSchema, mcpPullReviewSchema, mcpMergeSchema} {
 		var tool object
 		if err := json.Unmarshal(schema, &tool); err != nil {
 			panic(err)
@@ -59,7 +62,7 @@ func mcpForgeTool(name string) bool {
 }
 
 func mcpForgeWriteTool(name string) bool {
-	return isMcpPullLinkWrite(name) || name == "pull_request_create" || name == "pull_request_merge" || name == "pull_request_update" || name == "pull_request_respond" || name == "pull_request_review"
+	return name == "write_pull_request_guides" || isMcpPullLinkWrite(name) || name == "pull_request_create" || name == "pull_request_merge" || name == "pull_request_update" || name == "pull_request_respond" || name == "pull_request_review"
 }
 
 func mcpTextError(message string) object {
@@ -97,6 +100,9 @@ func (s *Server) mcpPullWrite(ctx context.Context, name string, args object, cal
 		if args["reviewThreadId"] == nil && args["resolved"] != nil {
 			return mcpTextError("resolved needs reviewThreadId.")
 		}
+	}
+	if name == "write_pull_request_guides" {
+		return s.mcpWritePullGuides(ctx, thread, args)
 	}
 	if name == "pull_request_review" && args["verdict"] == "approve" && args["expectedHeadSha"] == nil {
 		return mcpTextError("Approving needs expectedHeadSha: the headSha pull_request_read reported for the commits you reviewed.")

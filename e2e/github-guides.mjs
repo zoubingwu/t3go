@@ -1,4 +1,6 @@
 // Exercise the same persisted PR guide through the WebSocket and MCP read paths.
+import { guideGenerationFixture, guideGenerationCases } from "./github-guide-generation.mjs";
+import { activityResponse } from "./github-activity-cases.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
@@ -18,16 +20,25 @@ async function exercise(binary) {
     socket = join(root, "gh.sock");
   const observations = {};
   const { version } = binaryRelease(binary);
-  const head = "abcdef1234567890abcdef1234567890abcdef12",
-    repository = "Org/Repo",
+  let head;
+  const repository = "Org/Repo",
     number = 7371,
     host = "github.com";
   const fake = reviewFixture();
   const api = http.createServer(async (req, res) => {
+    const send = res.end.bind(res);
+    res.end = (chunk, ...args) =>
+      send(
+        typeof chunk === "string"
+          ? chunk.replaceAll("abcdef1234567890abcdef1234567890abcdef12", head)
+          : chunk,
+        ...args,
+      );
     let body = "";
     for await (const b of req) body += b;
     const json = body ? JSON.parse(body) : null;
     if (
+      activityResponse("empty", req, res, json) ||
       detailResponse("detailRich", req, res, json) ||
       fake.respond(req, res, json, (r) => {
         detailCore(r);
@@ -48,10 +59,12 @@ async function exercise(binary) {
       '#!/bin/sh\nif [ "$1 $2" = "config get" ]; then echo "' + socket + '"; else exit 1; fi\n',
       { mode: 0o755 },
     );
+    const fixture = await guideGenerationFixture(root, repo);
+    head = fixture.head;
     api.listen(socket);
     await once(api, "listening");
     const env = {
-      PATH: root + ":/usr/bin:/bin",
+      ...fixture.env,
       GH_CONFIG_DIR: root,
       GH_TOKEN: "fixture",
       GITHUB_TOKEN: "",
@@ -62,9 +75,17 @@ async function exercise(binary) {
       const ref = { projectId: "local", repository, number, host };
       const token = await mcpClient(auth, "read-only");
       const rpc = (name, extra = {}) =>
-        firstFrame(auth, "pullRequests.reviewGuide", { ...ref, ...extra }).then(
-          (v) => (observations[name] = v),
-        );
+        firstFrame(auth, "pullRequests.reviewGuide", { ...ref, ...extra }).then((v) => {
+          if (v.value?.guide && ["restart", "read scope"].includes(name)) {
+            assert.match(v.value.guide.generatedAt, /^\d{4}-.*Z$/);
+            v.value.guide.generatedAt = "<generatedAt>";
+            if (v.value.run) {
+              assert.match(v.value.run.failedAt, /^\d{4}-.*Z$/);
+              v.value.run.failedAt = "<failedAt>";
+            }
+          }
+          return (observations[name] = v);
+        });
       const mcp = (name, args) =>
         outsideCall(auth.base, token, "read_pull_request_guide", args).then((v) => {
           const server = v._meta["io.modelcontextprotocol/serverInfo"];
@@ -157,6 +178,9 @@ async function exercise(binary) {
       save(JSON.stringify({ ...saved, headSha: head }));
       assert.equal((await mcp("matching head", { url })).structuredContent.stale, false);
       await rpc("different number", { number: 12 });
+      await guideGenerationCases(root, base, auth, ref, fixture, observations, token, (sha) => {
+        head = sha;
+      });
       db.prepare("UPDATE projection_projects SET deleted_at=? WHERE project_id=?").run(
         saved.generatedAt,
         "local",
@@ -165,6 +189,18 @@ async function exercise(binary) {
       db.prepare("UPDATE projection_projects SET deleted_at=NULL WHERE project_id=?").run("local");
       db.prepare("UPDATE auth_sessions SET scopes=?").run('["orchestration:read"]');
       assert.equal((await rpc("read scope"))._tag, "Success");
+      const missing = { ...ref, projectId: "absent" };
+      for (const scope of ["source-control:write", "orchestration:operate"]) {
+        db.prepare("UPDATE auth_sessions SET scopes=?").run(JSON.stringify([scope]));
+        const r = await firstFrame(auth, "pullRequests.generateReviewGuide", missing);
+        assert.equal(
+          r.cause[0].error._tag,
+          scope === "orchestration:operate"
+            ? "PullRequestOperationError"
+            : "EnvironmentAuthorizationError",
+        );
+        observations["generate with " + scope] = r;
+      }
       db.prepare("UPDATE auth_sessions SET scopes=?").run("[]");
       assert.equal((await rpc("missing read scope"))._tag, "Failure");
     }
