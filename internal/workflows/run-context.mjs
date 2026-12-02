@@ -9,6 +9,7 @@ import {
   WorkflowNotRegisteredError,
   WorkflowRunNotFoundError,
 } from "t3-workflow-services";
+import { WorkflowForge, WorkflowForgeError, unavailable } from "t3-workflow-forge";
 import { serialize } from "node:v8";
 import { forStep, Runs, Signals, KeyValues } from "t3-step-services";
 import { checkOutput } from "t3-workflow-output";
@@ -110,8 +111,22 @@ export function stepContext(invoke, runId, stepName) {
         return count;
       }),
   };
-  return forStep(undefined, keyValues, { current }, undefined, runId, stepName).pipe(
-    Context.pick(KeyValues, Runs, Signals),
+  const forge = {
+    ...unavailable,
+    pullRequests: {
+      ...unavailable.pullRequests,
+      list: (query) =>
+        Effect.flatMap(
+          Effect.promise(() => invoke({ method: "pulls.list", value: query })),
+          (result) =>
+            result.failure
+              ? Effect.fail(new WorkflowForgeError({ reason: result.failure }))
+              : Effect.succeed(result),
+        ),
+    },
+  };
+  return forStep(undefined, keyValues, { current }, forge, runId, stepName).pipe(
+    Context.pick(KeyValues, Runs, Signals, WorkflowForge),
   );
 }
 
