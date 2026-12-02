@@ -48,7 +48,7 @@ func forkThreadRecord(parent, cmd, run object, ts string) object {
 	}
 	child["id"], child["title"], child["titleRenamed"] = cmd["targetThreadId"], cmp.Or(rawString(cmd, "title"), rawString(parent, "title")+" fork"), false
 	child["pullRequests"], child["createdAt"], child["updatedAt"] = links, ts, ts
-	child["createdBy"], child["creationSource"] = "user", cmp.Or(rawString(cmd, "creationSource"), "web")
+	child["createdBy"], child["creationSource"] = cmp.Or(rawString(cmd, "createdBy"), "user"), cmp.Or(rawString(cmd, "creationSource"), "web")
 	lineage := object{"rootThreadId": asObject(parent["lineage"])["rootThreadId"], "parentThreadId": parent["id"], "relationshipToParent": "fork"}
 	if cmd["sideChat"] == true {
 		lineage["sideChat"] = true
@@ -60,7 +60,7 @@ func forkThreadRecord(parent, cmd, run object, ts string) object {
 	return child
 }
 
-func (s *Server) forkThread(cmd object) (object, error) {
+func (s *Server) forkThread(cmd object, limits *queueCaller) (object, error) {
 	source := rawString(cmd, "sourceThreadId")
 	c := sidebarCommand{thread: rawString(cmd, "targetThreadId"), id: rawString(cmd, "commandId"), op: "thread.fork"}
 	if err := s.ensureLegacyTranscript(source); err != nil {
@@ -77,6 +77,11 @@ func (s *Server) forkThread(cmd object) (object, error) {
 	parent, err := threadRow(tx, source)
 	if err != nil {
 		return nil, err
+	}
+	if limits != nil {
+		if err = limits.permit(parent, true); err != nil {
+			return nil, err
+		}
 	}
 	if err = c.checkMode(s.policy, rawString(parent, "runtimeMode"), false); err != nil {
 		return nil, err

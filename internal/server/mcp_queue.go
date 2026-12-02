@@ -26,7 +26,7 @@ var mcpThreadTools = sync.OnceValue(func() []object {
 	if err := json.Unmarshal(mcpScheduleSchemas, &catalogue); err != nil {
 		panic(err)
 	}
-	for _, schema := range [][]byte{mcpThreadListSchema, mcpThreadReadSchema, mcpThreadSendSchema, mcpThreadWaitSchema, mcpThreadInterruptSchema, mcpScheduledRunSchema, mcpThreadSearchSchema, mcpQueueSchema} {
+	for _, schema := range [][]byte{mcpThreadListSchema, mcpThreadReadSchema, mcpThreadSendSchema, mcpThreadWaitSchema, mcpThreadInterruptSchema, mcpScheduledRunSchema, mcpThreadSearchSchema, mcpThreadTransferSchema, mcpQueueSchema} {
 		var tool object
 		if err := json.Unmarshal(schema, &tool); err != nil {
 			panic(err)

@@ -11,8 +11,9 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { peerProvider } from "./peer-mcp-checks.mjs";
-import { connect, withServer } from "./server-fixture.mjs";
+import { outsideCall } from "./mcp-transport.mjs";
+import { mcpClient, peerProvider } from "./peer-mcp-checks.mjs";
+import { connect, withServer, until } from "./server-fixture.mjs";
 
 async function exercise(firstBinary, secondBinary, provider) {
   const dir = await mkdtemp(join(tmpdir(), "t3-fork-"));
@@ -49,6 +50,7 @@ async function exercise(firstBinary, secondBinary, provider) {
         }),
       );
     }
+    let portableId;
     for (const [phase, binary] of [
       ["fork", firstBinary],
       ["continue", secondBinary],
@@ -67,7 +69,17 @@ async function exercise(firstBinary, secondBinary, provider) {
           const read = (threadId) =>
             call("orchestration.getThreadProjection", { threadId });
           const command = (cmd) => call("orchestration.dispatchCommand", cmd);
-          async function send(threadId, text) {
+          async function callTransfer(token, args) {
+            const reply = await outsideCall(
+              auth.base,
+              token,
+              "t3_thread_transfer",
+              args,
+            );
+            assert.equal(reply?.isError, false, JSON.stringify(reply));
+            return reply.structuredContent;
+          }
+          async function send(threadId, text, duringTurn) {
             await command({
               type: "message.dispatch",
               threadId,
@@ -79,6 +91,7 @@ async function exercise(firstBinary, secondBinary, provider) {
               creationSource: "web",
               dispatchMode: { type: "start_immediately" },
             });
+            if (duringTurn) await duringTurn();
             for (let i = 0; i < 200; i++) {
               const state = await read(threadId);
               const run = state.runs.find((r) => r.userMessageId === text);
@@ -115,7 +128,76 @@ async function exercise(firstBinary, secondBinary, provider) {
                 workspaceStrategy: { type: "root" },
               });
               const first = await send("source", "marker-alpha");
-              const second = await send("source", "marker-beta");
+              const sourcePoint = { type: "run", runId: first.runs[0].id };
+              const createPortable = async (token, threadId) => {
+                const reply = await callTransfer(token, {
+                  action: "fork",
+                  threadId,
+                  sourcePoint,
+                  title: "Model switch",
+                });
+                assert.ok(reply.sequence > 0);
+                assert.match(reply.targetThreadId, /^mcp:[a-f0-9-]+:fork$/);
+                portableId = reply.targetThreadId;
+                const child = await read(portableId);
+                assert.equal(child.thread.createdBy, "agent");
+                assert.equal(child.thread.creationSource, "mcp");
+                assert.equal(child.thread.title, "Model switch");
+                assert.equal(child.runs.length, 0);
+                const { transfers } = await callTransfer(token, {
+                  action: "status",
+                  threadId,
+                });
+                assert.deepEqual(
+                  transfers.find((t) => t.targetThreadId === portableId),
+                  {
+                    id: child.contextTransfers[0].id,
+                    sourceThreadId: "source",
+                    targetThreadId: portableId,
+                    status: "pending",
+                  },
+                );
+              };
+              let duringTurn;
+              if (provider === "codex") {
+                await rm(env.T3GO_FIXTURE_GATE);
+                duringTurn = async () => {
+                  try {
+                    await until(
+                      () =>
+                        db
+                          .prepare(
+                            "SELECT 1 FROM orchestration_v2_projection_provider_turns WHERE status='running'",
+                          )
+                          .get(),
+                      "active calling turn",
+                    );
+                    const frames = (
+                      await readFile(env.T3GO_FIXTURE_LOG, "utf8")
+                    )
+                      .trim()
+                      .split("\n")
+                      .map(JSON.parse);
+                    const cfg = frames.findLast(
+                      ([method, params]) =>
+                        ["thread/start", "thread/resume"].includes(method) &&
+                        params.config?.["mcp_servers.t3-code"],
+                    )[1].config["mcp_servers.t3-code"];
+                    await createPortable(
+                      cfg.http_headers.Authorization.slice(7),
+                      undefined,
+                    );
+                  } finally {
+                    await writeFile(env.T3GO_FIXTURE_GATE, "");
+                  }
+                };
+              } else {
+                await createPortable(
+                  await mcpClient(auth, "full-access"),
+                  "source",
+                );
+              }
+              const second = await send("source", "marker-beta", duringTurn);
               assert.equal(
                 second.messages.at(-1).text,
                 "marker-alpha / marker-beta",
@@ -134,14 +216,9 @@ async function exercise(firstBinary, secondBinary, provider) {
                   ? { instanceId: "claudeAgent", model: "sonnet" }
                   : { instanceId: "codex", model: "fixture" };
               await command({
-                ...fork,
-                commandId: "fork-portable",
-                targetThreadId: "portable",
-              });
-              await command({
                 type: "thread.model-selection.set",
                 commandId: "select-portable",
-                threadId: "portable",
+                threadId: portableId,
                 modelSelection: target,
               });
               const receipt = await command(fork);
@@ -197,7 +274,7 @@ async function exercise(firstBinary, secondBinary, provider) {
                 source.providerThreads[0].nativeThreadRef.nativeId,
               );
               const portable = await send(
-                "portable",
+                portableId,
                 provider === "codex"
                   ? "List the inherited labels"
                   : "marker-new",
@@ -220,7 +297,7 @@ async function exercise(firstBinary, secondBinary, provider) {
                 assert.ok(!JSON.stringify(inject).includes("marker-beta"));
               }
               const transfer = portable.contextTransfers.find(
-                (v) => v.targetThreadId === "portable",
+                (v) => v.targetThreadId === portableId,
               );
               assert.equal(transfer.status, "consumed");
               assert.equal(transfer.resolution.strategy, "portable_context");
@@ -261,7 +338,19 @@ async function exercise(firstBinary, secondBinary, provider) {
                 createdBy: "user",
                 creationSource: "web",
               };
-              await command(merge);
+              if (provider === "codex") {
+                const token = await mcpClient(auth, "full-access");
+                const result = await callTransfer(token, {
+                  action: "merge_back",
+                  threadId: "branch",
+                  targetThreadId: "source",
+                });
+                assert.ok(result.sequence > 0);
+                assert.equal(result.targetThreadId, "source");
+              } else {
+                await command(merge);
+              }
+
               const pending = (await read("source")).contextTransfers.find(
                 (v) => v.type === "merge_back",
               );
@@ -277,6 +366,27 @@ async function exercise(firstBinary, secondBinary, provider) {
                 (v) => v.id === pending.id,
               );
               assert.equal(applied.status, "consumed");
+              if (provider === "codex") {
+                const reader = await mcpClient(auth, "read-only");
+                const { transfers } = await callTransfer(reader, {
+                  action: "status",
+                  threadId: "branch",
+                });
+                assert.equal(
+                  transfers.find((t) => t.id === applied.id).status,
+                  "consumed",
+                );
+                const denied = await outsideCall(
+                  auth.base,
+                  reader,
+                  "t3_thread_transfer",
+                  { action: "fork", threadId: "branch" },
+                );
+                assert.equal(
+                  JSON.parse(denied.content[0].text).code,
+                  "capability_denied",
+                );
+              }
               assert.equal(applied.resolution.strategy, "fork_delta_context");
               const mergedRun = merged.runs.at(-1);
               assert.equal(applied.targetRunId, mergedRun.id);

@@ -10,7 +10,7 @@ import (
 	"github.com/google/uuid"
 )
 
-func (s *Server) mergeBack(cmd object) (object, error) {
+func (s *Server) mergeBack(cmd object, limits *queueCaller) (object, error) {
 	source := rawString(cmd, "sourceThreadId")
 	c := sidebarCommand{thread: rawString(cmd, "targetThreadId"), id: rawString(cmd, "commandId"), op: "thread.merge_back"}
 	tx, err := s.db.Begin()
@@ -30,6 +30,11 @@ func (s *Server) mergeBack(cmd object) (object, error) {
 		return nil, err
 	}
 	for _, t := range []object{target, child} {
+		if limits != nil {
+			if err = limits.permit(t, true); err != nil {
+				return nil, err
+			}
+		}
 		if err = c.checkMode(s.policy, rawString(t, "runtimeMode"), false); err != nil {
 			return nil, err
 		}
