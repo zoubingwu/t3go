@@ -29,6 +29,7 @@ type turn struct {
 
 	created                        string
 	startEffect, providerSessionID string
+	fileChangeStarts               map[string]string
 	providerTurn                   object
 	prepared                       *preparedRun
 	attachments                    []any
@@ -965,8 +966,8 @@ func (t *turn) executeAttempt(ctx context.Context, client *codex.Client, native 
 			return nil
 		}
 		t.trackCodexWork(f)
-		if f.Method == "item/commandExecution/outputDelta" || (f.Method == "item/started" || f.Method == "item/completed") && asObject(f.Params["item"])["type"] == "commandExecution" {
-			return t.codexCommandNotification(f)
+		if f.Method == "item/commandExecution/outputDelta" || (f.Method == "item/started" || f.Method == "item/completed") && slices.Contains([]string{"commandExecution", "fileChange"}, rawString(asObject(f.Params["item"]), "type")) {
+			return t.codexToolNotification(f)
 		}
 		switch f.Method {
 		case "turn/started":

@@ -6,6 +6,73 @@ import { join } from "node:path";
 import { withServer, connect, until } from "./server-fixture.mjs";
 import { peerProvider } from "./peer-mcp-checks.mjs";
 
+async function checkFileChanges(db, threadId, emit, call) {
+  const start = 1782622445000;
+  const change = (type, path, diff, to = null) => ({
+    path,
+    kind: type === "update" ? { type, move_path: to } : { type },
+    diff,
+  });
+  const cases = [
+    ["none", "completed", []],
+    ["single", "completed", [change("add", "single.txt", "a single line")]],
+    [
+      "multiple",
+      "completed",
+      [
+        change("add", 'quote".txt', "<one>\n&two\n"),
+        change("delete", "empty.txt", ""),
+        change("update", "old name", "@@ -1 +1 @@\n-a\n+b", "new name"),
+        change("update", "headers", "--- a/headers\n+++ b/headers\n@@ -1 +1 @@\n-a\n+b"),
+        change("update", "ready", "diff --git a/ready b/ready\n--- a/ready\n+++ b/ready\n"),
+      ],
+    ],
+    ["refused", "declined", [change("update", "doc", "--- a/doc\n+++ b/doc\n")]],
+    ["error", "failed", [change("delete", "file", "some text")]],
+  ];
+  const batch = [];
+  for (const [id, status, changes] of cases) {
+    const item = { id, type: "fileChange", changes };
+    batch.push(
+      {
+        method: "item/started",
+        params: { startedAtMs: start, item: { ...item, status: "inProgress" } },
+      },
+      { method: "item/completed", params: { completedAtMs: start + 1, item: { ...item, status } } },
+    );
+  }
+  await emit(...batch);
+  const key = (id) => "turn-item:provider:codex:native-item:" + id;
+  await until(
+    () =>
+      db
+        .prepare("SELECT 1 FROM orchestration_v2_projection_turn_items WHERE turn_item_id=?")
+        .get(key("error")),
+    "file change batch",
+  );
+  const observed = [];
+  for (const [id] of cases) {
+    const itemId = key(id);
+    const { item } = await call("orchestration.getTurnItem", { threadId, itemId });
+    if (id === "none") {
+      assert.equal(item, null);
+      continue;
+    }
+    assert.equal(item.type, "file_change");
+    assert.equal(item.startedAt, new Date(start).toISOString());
+    const events = db
+      .prepare(
+        "SELECT event_type FROM orchestration_events WHERE stream_id=? AND json_extract(payload_json,'$.id') IN (?,?) ORDER BY sequence",
+      )
+      .all(threadId, itemId, item.nodeId)
+      .map((v) => v.event_type);
+    assert.deepEqual(events, ["node.updated", "turn-item.updated"]);
+    if (id === "multiple") assert.ok(item.diffStr.includes("No newline at end of file"));
+    observed.push([item.fileName, item.diffStr, item.changes, item.status, item.ordinal]);
+  }
+  return observed;
+}
+
 async function run(binary, terminalStatus) {
   const dir = await mkdtemp(join(tmpdir(), "t3-command-stream-"));
   try {
@@ -226,6 +293,7 @@ async function run(binary, terminalStatus) {
             e.event_type,
             ...Object.keys(JSON.parse(e.metadata_json)).sort(),
           ]);
+          const fileChanges = await checkFileChanges(db, threadId, emit, call);
           const display = [];
           const samples = [
             "old progress\r\x1b[2Knew progress\n",
@@ -275,6 +343,7 @@ async function run(binary, terminalStatus) {
           assert.ok(early.list.some((f) => f.kind === "append" && f.text === "0mline\n"));
           assert.equal(replay.list[0].text, "final result\n");
           return {
+            fileChanges,
             display,
             rows,
             events,
@@ -301,4 +370,4 @@ for (const status of [undefined, "interrupted", "failed"]) {
   const actual = await run(go, status);
   assert.deepEqual(actual, expected);
 }
-console.log("Codex command start, two live subscribers, appends, completion and replay matched.");
+console.log("Codex tool cards, live command output, terminal rendering and turn settlement matched.");

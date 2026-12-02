@@ -4,23 +4,24 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"maps"
 	"time"
 
 	"t3go/internal/codex"
 )
 
-func codexCommandItemID(native string) string {
+func codexToolItemID(native string) string {
 	return "turn-item:provider:codex:native-item:" + launchIDPart(native)
 }
 
-func (t *turn) codexCommandNotification(f codex.Frame) error {
+func (t *turn) codexToolNotification(f codex.Frame) error {
 	if rawString(f.Params, "turnId") != asObject(t.providerTurn["nativeTurnRef"])["nativeId"] {
 		return nil
 	}
 	thread := rawString(t.thread, "id")
 	if f.Method == "item/commandExecution/outputDelta" {
 		if native := rawString(f.Params, "itemId"); native != "" {
-			t.s.appendCommandOutput(thread, codexCommandItemID(native), rawString(f.Params, "delta"))
+			t.s.appendCommandOutput(thread, codexToolItemID(native), rawString(f.Params, "delta"))
 		}
 		return nil
 	}
@@ -29,7 +30,43 @@ func (t *turn) codexCommandNotification(f codex.Frame) error {
 	if id == "" {
 		return nil
 	}
-	itemID := codexCommandItemID(id)
+	var details object
+	startedAt := ""
+	if ms, ok := f.Params["startedAtMs"].(float64); f.Method == "item/started" && ok {
+		startedAt = iso(time.UnixMilli(int64(ms)))
+	}
+	if native["type"] == "fileChange" {
+		if f.Method == "item/started" {
+			if t.fileChangeStarts == nil {
+				t.fileChangeStarts = make(map[string]string)
+			}
+			if _, ok := t.fileChangeStarts[id]; !ok {
+				t.fileChangeStarts[id] = startedAt
+			}
+			return nil
+		}
+		startedAt = t.fileChangeStarts[id]
+		delete(t.fileChangeStarts, id)
+		details = codexFileChangeDetails(native)
+		if details == nil {
+			return nil
+		}
+	} else {
+		details = object{"type": "command_execution", "input": native["command"], "completionWake": "always"}
+		if v := native["aggregatedOutput"]; v != nil {
+			details["output"] = v
+		}
+		if v := native["exitCode"]; v != nil {
+			details["exitCode"] = v
+		}
+	}
+	return t.projectCodexTool(native, details, startedAt)
+}
+
+func (t *turn) projectCodexTool(native, details object, startedAt string) error {
+	thread := rawString(t.thread, "id")
+	id := rawString(native, "id")
+	itemID := codexToolItemID(id)
 	nodeID := "node:provider:codex:native-item:" + launchIDPart(id)
 	ts := now()
 	var status string
@@ -62,8 +99,8 @@ func (t *turn) codexCommandNotification(f codex.Frame) error {
 	err = tx.QueryRow("SELECT started_at FROM orchestration_v2_projection_nodes WHERE thread_id=? AND node_id=?", thread, nodeID).Scan(&started)
 	if errors.Is(err, sql.ErrNoRows) {
 		started = ts
-		if ms, ok := f.Params["startedAtMs"].(float64); f.Method == "item/started" && ok {
-			started = iso(time.UnixMilli(int64(ms)))
+		if startedAt != "" {
+			started = startedAt
 		}
 	} else if err != nil {
 		return err
@@ -71,27 +108,22 @@ func (t *turn) codexCommandNotification(f codex.Frame) error {
 	root := t.run["rootNodeId"]
 	ref := object{"driver": "codex", "nativeId": id, "strength": "strong"}
 	node := object{"id": nodeID, "threadId": thread, "runId": t.id, "parentNodeId": root, "rootNodeId": root, "kind": "tool_call", "status": status, "countsForRun": false, "providerThreadId": t.run["providerThreadId"], "providerTurnId": t.providerTurn["id"], "nativeItemRef": ref, "runtimeRequestId": nil, "checkpointScopeId": nil, "startedAt": started, "completedAt": completed}
-	item := object{"id": itemID, "threadId": thread, "runId": t.id, "nodeId": nodeID, "providerThreadId": t.run["providerThreadId"], "providerTurnId": t.providerTurn["id"], "nativeItemRef": ref, "parentItemId": nil, "status": status, "title": nil, "startedAt": started, "completedAt": completed, "updatedAt": ts, "type": "command_execution", "input": native["command"], "completionWake": "always"}
-	if v := native["aggregatedOutput"]; v != nil {
-		item["output"] = v
-	}
-	if v := native["exitCode"]; v != nil {
-		item["exitCode"] = v
-	}
-	if err := t.saveCodexCommand(tx, node, item, ts); err != nil {
+	item := object{"id": itemID, "threadId": thread, "runId": t.id, "nodeId": nodeID, "providerThreadId": t.run["providerThreadId"], "providerTurnId": t.providerTurn["id"], "nativeItemRef": ref, "parentItemId": nil, "status": status, "title": nil, "startedAt": started, "completedAt": completed, "updatedAt": ts}
+	maps.Copy(item, details)
+	if err := t.saveCodexTool(tx, node, item, ts); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	if completed != nil {
+	if completed != nil && native["type"] == "commandExecution" {
 		t.s.finishCommandOutput(thread, itemID)
 	}
 	t.changed()
 	return nil
 }
 
-func (t *turn) saveCodexCommand(tx *sql.Tx, node, item object, ts string) error {
+func (t *turn) saveCodexTool(tx *sql.Tx, node, item object, ts string) error {
 	meta := changeMeta(t.id, node["id"], t.run["providerInstanceId"], "codex")
 	for _, change := range []threadChange{{"node.updated", ts, node, meta, nil}, {"turn-item.updated", ts, item, meta, nil}} {
 		if err := storeSystemThreadChange(tx, rawString(t.thread, "id"), change); err != nil {
@@ -144,7 +176,7 @@ func (t *turn) endOpenCodexCommands(status string) error {
 		}
 		c.item["updatedAt"] = ts
 		delete(c.item, "completionWake")
-		if err := t.saveCodexCommand(tx, c.node, c.item, ts); err != nil {
+		if err := t.saveCodexTool(tx, c.node, c.item, ts); err != nil {
 			return err
 		}
 	}
