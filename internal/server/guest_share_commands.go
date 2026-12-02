@@ -13,7 +13,7 @@ func (g *guestShareChange) apply(t, input object, ts string) (string, object, st
 	var after object
 	if input["type"] == "thread.guest-message.dismiss" {
 		var detail string
-		after, detail = dismissGuestMessage(before, rawString(input, "guestMessageId"))
+		after, _, detail = resolveGuestMessage(before, rawString(input, "guestMessageId"), "dismissed")
 		if detail != "" {
 			return "", nil, detail, nil
 		}
@@ -28,14 +28,14 @@ func (g *guestShareChange) apply(t, input object, ts string) (string, object, st
 	return "thread.guest-share-updated", t, "", nil
 }
 
-func dismissGuestMessage(share object, id string) (object, string) {
+func resolveGuestMessage(share object, id, status string) (object, object, string) {
 	if share == nil {
-		return nil, "This thread has no guest link."
+		return nil, nil, "This thread has no guest link."
 	}
 	messages := arrayField(share, "messages")
 	idx := slices.IndexFunc(messages, func(m any) bool { return asObject(m)["id"] == id })
 	if idx < 0 || asObject(messages[idx])["status"] != "pending" {
-		return nil, "Guest message " + id + " is not pending."
+		return nil, nil, "Guest message " + id + " is not pending."
 	}
 	after := maps.Clone(share)
 	// A share keeps every unanswered message and the newest twenty resolved messages.
@@ -45,7 +45,7 @@ func dismissGuestMessage(share object, id string) (object, string) {
 		msg := asObject(v)
 		if msg["id"] == id {
 			msg = maps.Clone(msg)
-			msg["status"] = "dismissed"
+			msg["status"] = status
 		}
 		if msg["status"] != "pending" {
 			if resolved == 20 {
@@ -57,7 +57,7 @@ func dismissGuestMessage(share object, id string) (object, string) {
 	}
 	slices.Reverse(kept)
 	after["messages"] = kept
-	return after, ""
+	return after, asObject(messages[idx]), ""
 }
 
 func releasedGuestAttachmentIDs(before, after object) []string {
@@ -94,4 +94,34 @@ func (c sidebarCommand) enqueueGuestCleanup(tx *sql.Tx, ids []string, ts string)
 	}
 	req := object{"type": "attachment.cleanup", "attachmentIds": ids}
 	return insertLocalEffect(tx, c, "attachment.cleanup", req, "effect:"+c.id+":guest-attachment.cleanup", ts)
+}
+
+// Resolve against the same transaction that will persist the dispatch. The owner supplies
+// the message ID. Its text, attachments and attribution belong to the pending guest record.
+func planGuestSend(thread, cmd object, ts string) (*threadChange, string) {
+	id := rawString(cmd, "guestMessageId")
+	if id == "" {
+		delete(asObject(cmd["context"]), "guest")
+		return nil, ""
+	}
+	next, msg, detail := resolveGuestMessage(asObject(thread["guestShare"]), id, "sent")
+	if detail != "" {
+		return nil, detail
+	}
+	name := rawString(next, "guestName")
+	if name == "" {
+		name = "Guest"
+	}
+	text := rawString(msg, "text")
+	guest := object{"guestMessageId": id, "shareId": next["id"], "name": name, "text": text}
+	cmd["text"] = "Message from guest " + name + ", sent by the owner:\n\n" + text
+	cmd["context"] = object{"version": 1, "records": []any{}, "guest": guest}
+	items := arrayField(msg, "attachments")
+	if items == nil {
+		items = []any{}
+	}
+	cmd["attachments"] = items
+	thread["guestShare"], thread["updatedAt"] = next, ts
+	snapshot := maps.Clone(thread)
+	return &threadChange{"thread.guest-share-updated", ts, snapshot, changeMeta(nil, nil, thread["providerInstanceId"], nil), snapshot}, ""
 }

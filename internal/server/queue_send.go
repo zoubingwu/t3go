@@ -43,6 +43,11 @@ func (s *Server) enqueueMessage(tx *sql.Tx, input object, limits *queueCaller) (
 	if err != nil {
 		return nil, true, err
 	}
+	guest, detail := planGuestSend(q.shell, input, ts)
+	if detail != "" {
+		result, err := q.reject(tx, ts, seq, q.dispatchCause(detail), detail)
+		return result, true, err
+	}
 	changes, err := q.plan(s, tx, ts)
 	if err != nil {
 		var rejection *rpcFailure
@@ -51,6 +56,9 @@ func (s *Server) enqueueMessage(tx *sql.Tx, input object, limits *queueCaller) (
 			return result, true, err
 		}
 		return nil, true, err
+	}
+	if guest != nil {
+		changes = append([]threadChange{*guest}, changes...)
 	}
 	parent := followupParent(q.shell, input)
 	var followup []threadChange
@@ -393,11 +401,6 @@ func (q queuedSubmission) message(run object, ts string) object {
 		if in[key] != nil {
 			msg[key] = in[key]
 		}
-	}
-	if ctx := asObject(msg["context"]); ctx["guest"] != nil {
-		ctx = maps.Clone(ctx)
-		delete(ctx, "guest")
-		msg["context"] = ctx
 	}
 	if in["modelSelection"] == nil {
 		msg["followsThreadSelection"] = true

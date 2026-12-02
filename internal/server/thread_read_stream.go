@@ -27,14 +27,18 @@ const rewindBatch = `(command_id IS NULL AND (
 
 const sidebarReplayable = `(event_type IN ` + sidebarEventList + ` OR ` + rewindBatch + ` OR (` + queuedSendEvents + `) OR (event_type IN ('thread.deleted','checkpoint.rollback-requested','thread.pull-request-synced','thread.pull-request-link-updated','provider-thread.updated','thread.metadata-updated','run.updated','turn-item.updated','node.updated','runtime-request.updated','run-attempt.updated','subagent.updated','thread.guest-share-updated','provider-session.detached','provider-session.updated','run.background-work-cancelled','message.updated','provider-turn.updated') AND EXISTS (SELECT 1 FROM orchestration_command_receipts receipt WHERE receipt.command_id=events.command_id AND receipt.command_type IN ('thread.delete','thread.archive','thread.guest-message.dismiss','thread.guest-share.close','delegated_task.completion-delivery.acknowledge','delegated_task.completion-delivery.dispose','notification.delivery.accept','checkpoint.rollback','checkpoint.rollback.fail','thread.pull-request.link','thread.pull-request.unlink','thread.pull-request-link.sync','thread.pull-request.sync','thread.settle','thread.auto-settle','provider-runtime.reconcile','queued-message.promote-to-steer','queued-run.reorder','queued-run.edit','queued-run.cancel','queued-run.start','queue.resume','prepared-run.retry','prepared-run.progress','prepared-run.fail','prepared-run.release','thread.stop','subagent.stop','thread.runtime-mode.set','thread.model-selection.set','provider.switch','provider-session.detach','run.interrupt','thread.interrupt.unresponsive','thread.background-work.settle'))))`
 
-func threadSnapshotError(id string, err error) error {
+func threadSnapshotCause(id string, err error) object {
 	cause := threadReadFailureCause(id, err)
 	var invalid *projectionSchemaError
 	if errors.As(err, &invalid) && invalid.schema != "OrchestrationV2AppThreadJson" {
 		read := asObject(cause["cause"])
 		cause["cause"] = namedCause("ProjectionStoreReadError", rawString(read, "message"), read)
 	}
-	return &rpcFailure{object{"_tag": "OrchestrationV2GetThreadProjectionError", "threadId": id, "message": "Failed to load orchestration V2 thread " + id, "cause": cause}}
+	return cause
+}
+
+func threadSnapshotError(id string, err error) error {
+	return &rpcFailure{object{"_tag": "OrchestrationV2GetThreadProjectionError", "threadId": id, "message": "Failed to load orchestration V2 thread " + id, "cause": threadSnapshotCause(id, err)}}
 }
 
 // Read the log and shell rows from one snapshot so a concurrent visit is

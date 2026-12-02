@@ -8,7 +8,10 @@ import (
 	"strings"
 )
 
-type snapshotOptions struct{ deferWork, compactItems, dedupe, compactIDs, legacyProjection bool }
+type snapshotOptions struct {
+	deferWork, compactItems, dedupe, compactIDs, legacyProjection bool
+	rowLimit                                                      int
+}
 
 func activeRun(run object) bool {
 	switch run["status"] {
@@ -63,6 +66,9 @@ func snapshotIndexWindow(rows []object, opts snapshotOptions) []object {
 		if newest > 0 && newest <= 500 {
 			limit = 502
 		}
+	}
+	if opts.rowLimit > 0 {
+		limit = opts.rowLimit
 	}
 	selected = selected[max(0, len(selected)-limit):]
 	if len(rows) > 0 && (len(selected) == 0 || selected[len(selected)-1]["sourceItemId"] != rows[len(rows)-1]["sourceItemId"]) {

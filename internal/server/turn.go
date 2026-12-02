@@ -157,7 +157,16 @@ func (s *Server) beginTurn(cmd object) (object, error) {
 
 func (s *Server) beginTurnAs(cmd object, limits *queueCaller) (object, error) {
 	if cmd["guestMessageId"] != nil {
-		return nil, errors.New("guest message intake is not available")
+		id := rawString(cmd, "threadId")
+		if _, err := s.boundedSnapshot(id, snapshotOptions{rowLimit: 1}); err != nil {
+			cause := threadSnapshotCause(id, err)
+			inner := cause
+			for asObject(inner["cause"]) != nil {
+				inner = asObject(inner["cause"])
+			}
+			return nil, dispatchMessageFailure(cmd, rawString(inner, "message"), namedCause("AttachmentClaimError", "Failed to read the guest message.", cause))
+		}
+		cmd["attachments"] = []any{}
 	}
 	files, err := s.claimAttachments(cmd, arrayField(cmd, "attachments"), false)
 	if err != nil {
@@ -349,11 +358,6 @@ func (s *Server) beginWorkspaceTurn(cmd object, prep *launchWorkspace, claim obj
 
 func (s *Server) recordTurn(tx *sql.Tx, cmd object, prep *launchWorkspace) (*turn, int64, error) {
 	id, command, mid := str(cmd, "threadId"), str(cmd, "commandId"), str(cmd, "messageId")
-	input := rawString(cmd, "text")
-	if id == "" || command == "" || mid == "" || strings.TrimSpace(input) == "" && len(arrayField(cmd, "attachments")) == 0 {
-		return nil, 0, errors.New("text, threadId, messageId and commandId are required")
-	}
-
 	thread, e := threadRow(tx, id)
 	if e != nil {
 		if prep == nil && errors.Is(e, sql.ErrNoRows) {
@@ -363,6 +367,22 @@ func (s *Server) recordTurn(tx *sql.Tx, cmd object, prep *launchWorkspace) (*tur
 		}
 		return nil, 0, e
 	}
+	ts := now()
+	guest, detail := planGuestSend(thread, cmd, ts)
+	if detail != "" {
+		c := sidebarCommand{id: command, thread: id, op: "message.dispatch"}
+		seq, err := threadSequence(tx, id)
+		if err != nil {
+			return nil, 0, err
+		}
+		_, err = c.reject(tx, ts, seq, c.dispatchCause(detail), detail)
+		return nil, 0, err
+	}
+	input := rawString(cmd, "text")
+	if id == "" || command == "" || mid == "" || strings.TrimSpace(input) == "" && len(arrayField(cmd, "attachments")) == 0 {
+		return nil, 0, errors.New("text, threadId, messageId and commandId are required")
+	}
+
 	if thread["archivedAt"] != nil || thread["deletedAt"] != nil {
 		return nil, 0, errors.New("thread is not active")
 	}
@@ -414,7 +434,6 @@ func (s *Server) recordTurn(tx *sql.Tx, cmd object, prep *launchWorkspace) (*tur
 	if cwd, e = turnWorkspace(tx, thread); e != nil {
 		return nil, 0, e
 	}
-	ts := now()
 	rid := uuid.NewString()
 	r := object{"id": rid, "threadId": id, "ordinal": ordinal, "providerInstanceId": instance, "modelSelection": model, "providerThreadId": thread["activeProviderThreadId"], "userMessageId": mid, "rootNodeId": nil, "activeAttemptId": nil, "status": "starting", "requestedAt": ts, "startedAt": nil, "completedAt": nil, "checkpointId": nil, "contextHandoffId": nil}
 	if cmd["freshContext"] == true {
@@ -435,6 +454,12 @@ func (s *Server) recordTurn(tx *sql.Tx, cmd object, prep *launchWorkspace) (*tur
 	itemID := "turn-item:message:" + launchIDPart(mid)
 	if prep != nil {
 		r["workspacePreparation"] = prep.strategy
+	}
+	if guest != nil {
+		c := sidebarCommand{id: command, thread: id, op: "message.dispatch"}
+		if _, e = c.applyChangeBatch(tx, []threadChange{*guest}, ts, 0); e != nil {
+			return nil, 0, e
+		}
 	}
 	if e = t.prepareMessageThread(tx, cmd, ts); e != nil {
 		return nil, 0, e
