@@ -437,8 +437,11 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 						continue
 					}
 					f.Payload[key] = value
-				case "workspace.addTaskFolderRepository", "orchestration.getWorkflowScript":
+				case "workspace.addTaskFolderRepository", "orchestration.getWorkflowScript", "orchestration.subscribeCommandOutput":
 					pathKey := "repositoryPath"
+					if f.Tag == "orchestration.subscribeCommandOutput" {
+						pathKey = "itemId"
+					}
 					if f.Tag == "orchestration.getWorkflowScript" {
 						pathKey = "scriptPath"
 					}
@@ -494,6 +497,8 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					topic = "project-clones"
 				case "subscribeVcsStatus":
 					topic = "git-status"
+				case "orchestration.subscribeCommandOutput":
+					topic = "command-output"
 				case "peerLinks.subscribeThread":
 					topic = "peer-thread"
 				case "orchestration.subscribeThread":
@@ -518,7 +523,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					entry := &liveSubscription{stop: stop}
 					if topic == "access" || topic == "pull-refreshes" || topic == "linked-thread-refreshes" {
 						entry.acks = make(chan struct{}, 1)
-					} else if topic == "worktree-setup" || topic == "peer-thread" || topic == "project-clones" || topic == "thread-find" || topic == "database-storage" || topic == "terminal" || topic == "git-branch" || topic == "git-status" || topic == "config" || topic == "shell" || strings.HasPrefix(topic, "thread/") {
+					} else if topic == "command-output" || topic == "worktree-setup" || topic == "peer-thread" || topic == "project-clones" || topic == "thread-find" || topic == "database-storage" || topic == "terminal" || topic == "git-branch" || topic == "git-status" || topic == "config" || topic == "shell" || strings.HasPrefix(topic, "thread/") {
 						entry.acks = make(chan struct{}, 8)
 					}
 					id := string(f.ID)
@@ -530,7 +535,9 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 							c.unary(sub, f)
 							return
 						}
-						if topic == "worktree-setup" {
+						if topic == "command-output" {
+							c.streamCommandOutput(sub, f, entry.acks)
+						} else if topic == "worktree-setup" {
 							c.streamWorktreeSetup(sub, f, entry.acks)
 						} else if topic == "peer-thread" {
 							c.streamPeerThread(sub, f, entry.acks)

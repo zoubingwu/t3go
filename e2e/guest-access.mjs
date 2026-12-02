@@ -96,12 +96,54 @@ async function checkProposals({ db, c, base, request, cookie, share, note, fail,
       body.append("file", new Blob([data], { type: mime }), name);
     return body;
   };
+  const output = await fetch(base + "/api/guest/command-output?item=cmd&share=" + share, {
+    headers: { cookie },
+  });
+  assert.equal(output.status, 200);
+  const data = await output.text();
+  const finalFrame = JSON.parse(
+    data
+      .split("\n")
+      .find((line) => line.startsWith("data: "))
+      .slice(6),
+  );
+  note("command heartbeat", data.includes(": ping\n\n"));
+  assert.equal(finalFrame.text, "end 1\nline\n");
+  note("guest settled command output", finalFrame);
+  for (const id of ["cmd", "cmd-tail", "cmd-running", "unknown", "reply"]) {
+    const read = c.stream("orchestration.subscribeCommandOutput", {
+      threadId: "shared",
+      itemId: id,
+    });
+    if (id === "cmd-running") {
+      await until(() => read.list.length > 0, "running command frame");
+      assert.equal(read.list[0].running, true);
+      read.stop();
+      await until(() => read.exit(), "command interrupted");
+      note("running command and interruption", [read.list, read.exit().cause[0]._tag]);
+    } else {
+      await until(() => read.exit(), "command stream completion");
+      if (id === "cmd") assert.deepEqual(read.list, [finalFrame]);
+      if (id === "cmd-tail") assert.equal(read.list[0].text, "t".repeat(65000) + "\n");
+      note("owner command " + id, [
+        read.list.map((f) => (id === "cmd-tail" ? { ...f, text: f.text.length } : f)),
+        read.exit(),
+      ]);
+    }
+  }
+  fail(
+    "guest requires a command item",
+    await request(base, "command-output?item=reply&share=" + share, { headers: { cookie } }),
+    403,
+    "unavailable",
+  );
   const get = (route) => request(base, route + "&share=" + share, { headers: { cookie } });
   for (const [route, param] of [
     ["item", "item"],
     ["history", "cursor"],
     ["render", "item"],
     ["attachment", "id"],
+    ["command-output", "item"],
   ]) {
     fail(route + " missing parameter", await get(route + "?x="), 400, "invalid");
     fail(
@@ -460,6 +502,20 @@ writeFileSync(${JSON.stringify(announced)},"ready");
             messageId: "answer",
             text: "shared text",
             streaming: false,
+          });
+          item(db, "shared", "cmd", 61, "command_execution", {
+            input: "build",
+            output: "job 1\rend\r\nlinx\be\n",
+          });
+          item(db, "shared", "cmd-tail", 62, "command_execution", {
+            input: "build",
+            output: "x".repeat(70000) + "\n" + "t".repeat(65000) + "\n",
+          });
+          item(db, "shared", "cmd-running", 63, "command_execution", {
+            input: "build",
+            status: "running",
+            completedAt: null,
+            output: "busy",
           });
           item(db, "archived", "unshared-item", 1, "assistant_message", {
             messageId: "private",

@@ -33,6 +33,10 @@ func (s *Server) guestRead(w http.ResponseWriter, r *http.Request) {
 	case "id":
 		s.guestAttachment(w, r, claims, value)
 	case "item":
+		if r.URL.Path == "/api/guest/command-output" {
+			s.guestCommandOutput(w, r, claims, value)
+			return
+		}
 		item, err := s.guestThreadItem(claims.Thread, value)
 		if err != nil || item == nil {
 			guestError(w, "unavailable")
