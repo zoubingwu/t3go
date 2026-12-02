@@ -9,6 +9,80 @@ import { withServer, connect, firstFrame, until } from "./server-fixture.mjs";
 import { forkThread, runRow, item, thread, at } from "./thread-fixture.mjs";
 import { set } from "./queue-fixture.mjs";
 
+async function openStream(base, cookie, share) {
+  const response = await fetch(base + "/api/guest/stream?share=" + share, {
+    headers: { cookie },
+    signal: AbortSignal.timeout(12000),
+  });
+  assert.equal(response.status, 200);
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  const next = async () => {
+    while (true) {
+      const boundary = buffer.indexOf("\n\n");
+      if (boundary >= 0) {
+        const frame = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        if (frame.startsWith("data: ")) return JSON.parse(frame.slice(6));
+        continue;
+      }
+      const { done, value } = await reader.read();
+      if (done) return null;
+      buffer += value;
+    }
+  };
+  return { next, headers: response.headers, close: () => reader.cancel() };
+}
+
+async function checkGuestStream(base, cookie, share, note) {
+  const stream = await openStream(base, cookie, share);
+  try {
+    const view = await stream.next();
+    assert.equal(view.type, "view");
+    assert.equal(view.view.shareId, share);
+    assert.equal(view.view.guestName, "来访");
+    note("stream view", { ...view.view, shareId: "share", expiresAt: "expiry" });
+    note(
+      "stream headers",
+      ["content-type", "cache-control", "x-accel-buffering"].map((k) => stream.headers.get(k)),
+    );
+    const { type, item } = await stream.next();
+    assert.equal(type, "thread");
+    assert.equal(item.kind, "snapshot");
+    assert.ok(!JSON.stringify(item).includes("hidden-"));
+    const rows = item.projection.visibleTurnItems;
+    assert.ok(rows.some((row) => row.item.id === "parent-cut"));
+    assert.ok(rows.every((row) => row.item.id !== "parent-later"));
+    note("opening snapshot", [
+      Object.keys(item).sort(),
+      Object.keys(item.projection).sort(),
+      rows,
+      item.latestLocalTurnOrdinal,
+    ]);
+    const response = await fetch(base + "/api/guest/messages?share=" + share, {
+      method: "POST",
+      headers: { cookie },
+      body: JSON.stringify({ shareId: share, text: "stream probe" }),
+    });
+    assert.equal(response.status, 204);
+    let received = [];
+    while (received.length < 8) {
+      const frame = await stream.next();
+      if (frame.type === "view") {
+        assert.equal(frame.view.messages.at(-1).text, "stream probe");
+        break;
+      }
+      received.push(frame.item.event.type);
+    }
+    assert.ok(received.includes("thread.guest-share-updated"));
+    note("live proposal and refreshed view", received);
+    return (await fetch(base + "/api/guest/session?share=" + share, { headers: { cookie } }))
+      .status;
+  } finally {
+    await stream.close();
+  }
+}
+
 async function checkProposals({ db, c, base, request, cookie, share, note, fail, dir }) {
   const route = "messages?share=" + share;
   const post = (body, headers = {}) =>
@@ -483,6 +557,26 @@ writeFileSync(${JSON.stringify(announced)},"ready");
           await c.call("server.updateSettings", { patch: { guestSharingEnabled: false } });
           fail("disabled after join", await session(auth.base, share, cookie), 403, "inactive");
           await c.call("server.updateSettings", { patch: { guestSharingEnabled: true } });
+          fail(
+            "stream requires guest",
+            await request(auth.base, "stream?share=" + share),
+            403,
+            "invalid",
+          );
+          assert.equal(await checkGuestStream(auth.base, cookie, share, note), 204);
+          const liveShare = JSON.parse(
+            db
+              .prepare(
+                "SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id='shared'",
+              )
+              .get().payload_json,
+          ).guestShare;
+          await c.call("orchestration.dispatchCommand", {
+            type: "thread.guest-message.dismiss",
+            commandId: "dismiss-stream-probe",
+            threadId: "shared",
+            guestMessageId: liveShare.messages.at(-1).id,
+          });
           await checkProposals({ db, c, base: auth.base, request, cookie, share, note, fail, dir });
         } finally {
           c.close();
@@ -502,7 +596,12 @@ writeFileSync(${JSON.stringify(announced)},"ready");
         note("session after restart", r);
         const c = await connect(auth);
         try {
+          const stream = await openStream(auth.base, cookie, share);
+          await stream.next();
+          await stream.next();
           const opened = await c.call(create, { threadId: "shared" });
+          assert.deepEqual(await stream.next(), { type: "ended" });
+          note("replacing share ends stream", await stream.next());
           assert.equal(opened._tag, "Success");
           fail("replaced session", await session(auth.base, share, cookie), 403, "inactive");
           fail("replaced invite", await redeem(auth.base, link, "visitor"), 403, "invalid");

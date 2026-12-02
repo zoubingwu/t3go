@@ -66,13 +66,24 @@ func (s *Server) threadDelta(id string, cursor int64, resume bool) ([]object, in
 	if err != nil || count > 128 || others != 0 || size > 1<<20 {
 		return nil, cursor, false, err
 	}
+	values, err := storedThreadEvents(tx, id, cursor, resume)
+	if err != nil {
+		return nil, cursor, false, err
+	}
+	if resume && len(jsonValue(values)) > 1<<20 {
+		return nil, cursor, false, nil
+	}
+	return values, head, true, tx.Commit()
+}
+
+func storedThreadEvents(tx *sql.Tx, id string, cursor int64, resume bool) ([]object, error) {
 	const eventColumns = `sequence,stream_id,event_id,event_type,occurred_at,metadata_json,
  CASE WHEN event_type='turn-item.updated' AND json_extract(payload_json,'$.title')='Workspace preparation cancelled'
  THEN EXISTS(SELECT 1 FROM orchestration_command_receipts r WHERE r.command_id=orchestration_events.command_id AND r.command_type='thread.archive')
  ELSE 0 END,`
-	rows, err := tx.Query("SELECT "+eventColumns+restoredEventPayload+" FROM orchestration_events WHERE "+filter+" AND sequence>? ORDER BY sequence", args...)
+	rows, err := tx.Query("SELECT "+eventColumns+restoredEventPayload+" FROM orchestration_events WHERE aggregate_kind='thread' AND application_event_version=2 AND stream_id=? AND sequence>? ORDER BY sequence LIMIT 128", id, cursor)
 	if err != nil {
-		return nil, cursor, false, err
+		return nil, err
 	}
 	var values []object
 	for rows.Next() {
@@ -119,12 +130,9 @@ func (s *Server) threadDelta(id string, cursor int64, resume bool) ([]object, in
 	}
 	rows.Close()
 	if err != nil {
-		return nil, cursor, false, err
+		return nil, err
 	}
-	if resume && len(jsonValue(values)) > 1<<20 {
-		return nil, cursor, false, nil
-	}
-	return values, head, true, tx.Commit()
+	return values, nil
 }
 
 func readShellChange(tx *sql.Tx, id string, seq int64) (object, error) {

@@ -182,6 +182,7 @@ func (s *Server) routes() (http.Handler, error) {
 	}
 	mux.HandleFunc("POST /api/guest/redeem", s.guestRedeem)
 	mux.HandleFunc("POST /api/guest/messages", s.guestSubmit)
+	mux.HandleFunc("GET /api/guest/stream", s.guestStream)
 	mux.HandleFunc("GET /api/guest/session", s.guestSession)
 	mux.HandleFunc("GET /api/auth/session", s.session)
 	mux.HandleFunc("POST /api/auth/connect-devices/approve", s.deviceAccess)
