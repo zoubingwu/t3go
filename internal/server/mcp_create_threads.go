@@ -107,7 +107,8 @@ func (s *Server) createMcpThread(caller mcpCaller, parent, parentRun object, lim
 	if rid != nil {
 		runID = *rid
 	}
-	if err := s.recordCreatedThread(commandID("record-created-thread"), parentRun, thread, runID); err != nil {
+	record := object{"commandId": commandID("record-created-thread"), "parentThreadId": caller.thread, "parentRunId": parentRun["id"], "parentNodeId": parentRun["rootNodeId"], "targetThreadId": id, "targetRunId": runID}
+	if _, err := s.recordCreatedThread(record); err != nil {
 		return nil, mcpToolFailure("orchestration_error", fmt.Sprintf("Unable to record thread %d in the parent timeline: %s", index+1, err))
 	}
 	model = asObject(thread["modelSelection"])
@@ -145,37 +146,4 @@ func (s *Server) startCreatedThread(claim object, replay bool, caller mcpCaller,
 	}
 
 	return nil
-}
-
-func (s *Server) recordCreatedThread(command string, parentRun, target object, targetRun any) error {
-	c := sidebarCommand{id: command, thread: rawString(parentRun, "threadId"), op: "thread.created.record"}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if receipt, err := c.replay(tx); err != nil || receipt != nil {
-		return err
-	}
-	var providerTurn *string
-	err = tx.QueryRow(`SELECT (SELECT provider_turn_id FROM orchestration_v2_projection_provider_turns WHERE thread_id=? AND run_attempt_id=? AND node_id=? ORDER BY ordinal DESC LIMIT 1)`, c.thread, parentRun["activeAttemptId"], parentRun["rootNodeId"]).Scan(&providerTurn)
-	if err != nil {
-		return err
-	}
-	ts := now()
-	model := asObject(target["modelSelection"])
-	item := object{"id": "turn-item:created-thread:" + launchIDPart(command), "threadId": c.thread, "runId": parentRun["id"], "nodeId": parentRun["rootNodeId"],
-		"providerThreadId": parentRun["providerThreadId"], "providerTurnId": providerTurn, "nativeItemRef": nil, "parentItemId": nil,
-		"type": "thread_created", "status": "completed", "title": target["title"], "startedAt": ts, "updatedAt": ts, "completedAt": ts,
-		"targetThreadId": target["id"], "targetRunId": targetRun, "targetProviderInstanceId": model["instanceId"], "targetModel": model["model"]}
-	if err = positionUpdatedItem(tx, c.thread, item); err != nil {
-		return err
-	}
-	meta := changeMeta(parentRun["id"], parentRun["rootNodeId"], parentRun["providerInstanceId"], nil)
-	_, err = c.commitChanges(tx, []threadChange{{"turn-item.updated", ts, item, meta, nil}}, ts, 0)
-	if err == nil {
-		s.notify("thread/" + c.thread)
-		s.notify("shell")
-	}
-	return err
 }

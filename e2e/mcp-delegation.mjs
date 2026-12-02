@@ -92,6 +92,17 @@ async function createTopLevelThreads(call, rpc, db, task) {
     state.messages.map((m) => m.text),
     [task, "Review complete."],
   );
+  const record = {
+    type: "thread.created.record", commandId: "record-started-draft",
+    parentThreadId: "agent", parentRunId: parent.runs[0].id, parentNodeId: parent.runs[0].rootNodeId,
+    targetThreadId: draft.threadId, targetRunId: started.runId,
+  };
+  const receipt = await rpc("orchestration.dispatchCommand", record);
+  assert.deepEqual(await rpc("orchestration.dispatchCommand", record), receipt);
+  const updated = await rpc("orchestration.getThreadProjection", { threadId: "agent" });
+  const recorded = updated.turnItems.filter((t) => t.type === "thread_created" && t.targetThreadId === draft.threadId);
+  assert.deepEqual(recorded.map((t) => t.targetRunId), [null, started.runId]);
+  assert.equal(recorded[1].nodeId, record.parentNodeId);
 }
 
 async function exercise(binary) {
