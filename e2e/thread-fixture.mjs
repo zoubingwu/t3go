@@ -122,8 +122,8 @@ export function item(
   );
 }
 
-export function forkThread(db, source, target, side) {
-  const point = { type: "run", threadId: source, runId: "fork-point" };
+export function forkThread(db, source, target, side, runId = "fork-point") {
+  const point = { type: "run", threadId: source, runId };
   thread(db, target, point, side);
   const transfer = {
     id: "transfer-" + target,

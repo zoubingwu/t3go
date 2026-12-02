@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"database/sql"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -276,15 +277,24 @@ func (c sidebarCommand) interruptOwnedWork(tx *sql.Tx, run object, ts string) ([
 	return changes, nil
 }
 
-// An interrupt committed before Codex accepted the turn owns its final state.
-// Late workspace or provider callbacks must not reactivate that run.
+var errDeletedTurn = errors.New("turn belongs to a deleted thread")
+
+// Read under the writer transaction so a late callback cannot undo a committed stop or deletion.
 func (t *turn) checkStart(tx *sql.Tx) error {
-	var stopped bool
-	err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_runs WHERE run_id=? AND (status='interrupted' OR json_extract(payload_json,'$.activeAttemptId') IS NOT ?))", t.id, t.run["activeAttemptId"]).Scan(&stopped)
-	if err == nil && stopped {
+	var deleted, stopped bool
+	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_threads WHERE thread_id=? AND deleted_at IS NOT NULL),
+	EXISTS(SELECT 1 FROM orchestration_v2_projection_runs WHERE run_id=? AND (status='interrupted' OR json_extract(payload_json,'$.activeAttemptId') IS NOT ?))`,
+		t.thread["id"], t.id, t.run["activeAttemptId"]).Scan(&deleted, &stopped)
+	if err != nil {
+		return err
+	}
+	if deleted {
+		return errDeletedTurn
+	}
+	if stopped {
 		return errTurnInterrupted
 	}
-	return err
+	return nil
 }
 
 // The provider may acknowledge Stop after the command that requested it has returned.

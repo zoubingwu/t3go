@@ -116,7 +116,7 @@ func (s *Server) threadTranscript(ctx context.Context, id string) (object, error
 	if floor > transcriptLimit {
 		return nil, errTranscriptTooLarge
 	}
-	p, err := readThreadProjection(tx, id, map[string]bool{})
+	p, err := readSnapshotProjection(tx, id)
 	if err != nil {
 		return nil, err
 	}

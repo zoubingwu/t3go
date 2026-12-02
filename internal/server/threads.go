@@ -148,7 +148,7 @@ func (s *Server) threadSnapshot(id string) (object, error) {
 		return nil, e
 	}
 	defer tx.Rollback()
-	proj, e := readThreadProjection(tx, id, map[string]bool{})
+	proj, e := readSnapshotProjection(tx, id)
 	if e != nil {
 		return nil, e
 	}
@@ -157,6 +157,15 @@ func (s *Server) threadSnapshot(id string) (object, error) {
 		return nil, e
 	}
 	return object{"snapshotSequence": seq, "projection": proj}, tx.Commit()
+}
+
+// A deleted source can still contribute inherited history to a live fork.
+func readSnapshotProjection(tx *sql.Tx, id string) (object, error) {
+	p, err := readThreadProjection(tx, id, map[string]bool{})
+	if err == nil && asObject(p["thread"])["deletedAt"] != nil {
+		return nil, sql.ErrNoRows
+	}
+	return p, err
 }
 
 func readThreadProjection(tx *sql.Tx, id string, seen map[string]bool) (object, error) {

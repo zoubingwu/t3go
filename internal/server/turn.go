@@ -536,7 +536,21 @@ func (t *turn) finish(state string, problem error) error {
 		return e
 	}
 	defer tx.Rollback()
-	if err := t.checkStart(tx); errors.Is(err, errTurnInterrupted) {
+	if err := t.checkStart(tx); errors.Is(err, errDeletedTurn) {
+		// Native completion can arrive after the run was cancelled or its content was purged.
+		// Only the provider acknowledgement still belongs to this callback.
+		if t.providerTurn == nil {
+			return nil
+		}
+		if e = t.finishProviderTurn(tx, state, now()); e != nil {
+			return e
+		}
+		if e = tx.Commit(); e != nil {
+			return e
+		}
+		t.changed()
+		return nil
+	} else if errors.Is(err, errTurnInterrupted) {
 		return nil
 	} else if err != nil {
 		return err
