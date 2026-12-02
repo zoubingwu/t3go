@@ -32,6 +32,8 @@ type workflowCatalog struct {
 	single            bool
 	settingsChanged   chan struct{}
 	changed           chan struct{}
+	runChanges        chan struct{}
+	runsChanged       chan struct{}
 	active            *workflowFiles
 }
 
@@ -61,6 +63,8 @@ func (s *Server) startWorkflowCatalog() {
 	}
 	w.settingsChanged = make(chan struct{}, 1)
 	w.changed = make(chan struct{})
+	w.runsChanged = make(chan struct{})
+	w.runChanges = make(chan struct{}, 1)
 	s.jobs.Go(s.watchWorkflowFiles)
 }
 
@@ -76,6 +80,9 @@ func (s *Server) watchWorkflowFiles() {
 	timer := time.NewTimer(time.Hour)
 	timer.Stop()
 	defer timer.Stop()
+	publish := time.NewTimer(time.Hour)
+	publish.Stop()
+	defer publish.Stop()
 	retry := time.NewTicker(15 * time.Second)
 	defer retry.Stop()
 	for {
@@ -96,6 +103,15 @@ func (s *Server) watchWorkflowFiles() {
 		select {
 		case <-s.ctx.Done():
 			return
+		case <-w.runChanges:
+			publish.Reset(100 * time.Millisecond)
+			continue
+		case <-publish.C:
+			w.mu.Lock()
+			close(w.runsChanged)
+			w.runsChanged = make(chan struct{})
+			w.mu.Unlock()
+			continue
 		case <-w.settingsChanged:
 			continue
 		case _, ok := <-events:
@@ -121,6 +137,7 @@ func (s *Server) watchWorkflowFiles() {
 			s.reloadWorkflowFiles(s.ctx, f)
 			if sweep && f.hasDefinitions() {
 				s.expireWorkflowSignals()
+				s.recoverWorkflowRuns(f.good.byTag())
 			}
 		}
 		w.mu.Unlock()
@@ -133,6 +150,7 @@ func (s *Server) currentWorkflowFiles() *workflowFiles {
 	settings, _ := readSettingsData(s.settingsPath())
 	if settings["workflowsEnabled"] != true {
 		if w.active != nil {
+			w.runs.Range(func(_, job any) bool { job.(*workflowJob).cancel(); return true })
 			w.active.releaseModules(nil)
 			w.active = nil
 			w.notify()
@@ -153,6 +171,13 @@ func (s *Server) currentWorkflowFiles() *workflowFiles {
 }
 
 // All listeners move to the new catalog after a definition reload or Labs switch.
+func (w *workflowCatalog) runUpdated() {
+	select {
+	case w.runChanges <- struct{}{}:
+	default:
+	}
+}
+
 func (w *workflowCatalog) notify() {
 	close(w.changed)
 	w.changed = make(chan struct{})
@@ -260,6 +285,7 @@ func (s *Server) reloadWorkflowFiles(ctx context.Context, f *workflowFiles) bool
 	if f.hasDefinitions() {
 		f.engineLoaded = true
 		s.expireWorkflowSignals()
+		s.recoverWorkflowRuns(f.good.byTag())
 	}
 	f.report()
 	w.notify()

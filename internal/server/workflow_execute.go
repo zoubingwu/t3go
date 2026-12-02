@@ -56,7 +56,7 @@ func (s *Server) startWorkflow(ctx context.Context, args object, defs map[string
 	}
 	defer tx.Rollback()
 	at := now()
-	_, err = tx.ExecContext(ctx, `INSERT INTO workflow_runs(run_id,workflow,version,engine_tag,idempotency_key,title,status,input_json,started_at,updated_at)
+	inserted, err := tx.ExecContext(ctx, `INSERT INTO workflow_runs(run_id,workflow,version,engine_tag,idempotency_key,title,status,input_json,started_at,updated_at)
 		VALUES(?,?,?,?,?,?,'running',?,?,?) ON CONFLICT DO NOTHING`, prepared.ID, name, latest.Summary.Version, latest.Tag, key, name+" "+key, string(prepared.Input), at, at)
 	if err != nil {
 		return nil, err
@@ -68,6 +68,9 @@ func (s *Server) startWorkflow(ctx context.Context, args object, defs map[string
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
+	if n, _ := inserted.RowsAffected(); n != 0 {
+		s.workflows.runUpdated()
+	}
 	s.launchWorkflow(run, defs[run.tag])
 	return s.workflowRun(ctx, run.id)
 }
@@ -76,14 +79,19 @@ func (s *Server) launchWorkflow(run workflowExecution, d workflows.Definition) {
 	if run.ended || run.status != "running" || run.input == nil || d.Module == nil || !d.Module.Retain() {
 		return
 	}
-	if _, already := s.workflows.runs.LoadOrStore(run.id, struct{}{}); already {
+	ctx, cancel := context.WithCancel(s.ctx)
+	job := &workflowJob{cancel: cancel, done: make(chan struct{})}
+	if _, already := s.workflows.runs.LoadOrStore(run.id, job); already {
+		cancel()
 		d.Module.Release()
 		return
 	}
 	s.jobs.Go(func() {
 		defer d.Module.Release()
+		defer close(job.done)
 		defer s.workflows.runs.Delete(run.id)
-		if err := s.executeWorkflow(s.ctx, run, d); err != nil && s.ctx.Err() == nil {
+		defer cancel()
+		if err := s.executeWorkflow(ctx, run, d); err != nil && ctx.Err() == nil {
 			fmt.Fprintln(os.Stderr, "execute workflow:", err)
 		}
 	})
@@ -110,6 +118,9 @@ func (s *Server) executeWorkflow(ctx context.Context, run workflowExecution, d w
 	} else {
 		_, err = s.db.ExecContext(ctx, `UPDATE workflow_runs SET status=?,detail=?,result_json=?,pauses=0,updated_at=?,ended_at=?,
 		input_json=CASE WHEN ?='skipped' AND parent_run_id IS NULL THEN NULL ELSE input_json END WHERE run_id=? AND ended_at IS NULL`, result.Status, result.Reason, string(result.Value), at, at, result.Status, run.id)
+	}
+	if err == nil {
+		s.workflows.runUpdated()
 	}
 	return err
 }

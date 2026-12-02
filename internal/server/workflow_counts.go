@@ -8,19 +8,20 @@ type workflowCounts struct {
 	Total    int64 `json:"total"`
 }
 
-func (s *Server) workflowCounts(ctx context.Context) (workflowCounts, <-chan struct{}, error) {
+func (s *Server) workflowCounts(ctx context.Context) (workflowCounts, workflowWake, error) {
 	w := &s.workflows
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	var counts workflowCounts
 	f := s.currentWorkflowFiles()
+	wake := workflowWake{w.changed, w.runsChanged}
 	if f == nil || !f.engineLoaded {
-		return counts, w.changed, nil
+		return counts, wake, nil
 	}
 	err := s.exportReaders.QueryRowContext(ctx, `SELECT
 		(SELECT count(*) FROM workflow_waits WHERE request_json IS NOT NULL AND signalled_at IS NULL)
 			+ (SELECT count(*) FROM workflow_runs WHERE status='paused'),
 		(SELECT count(*) FROM workflow_runs WHERE ended_at IS NULL),
 		(SELECT count(*) FROM workflow_runs)`).Scan(&counts.NeedsYou, &counts.Active, &counts.Total)
-	return counts, w.changed, err
+	return counts, wake, err
 }

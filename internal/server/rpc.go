@@ -458,10 +458,16 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 						continue
 					}
 
-				case "workflows.get":
+				case "workflows.resume", "workflows.cancel", "workflows.get":
 					if _, err := inputString(f.Payload, "runId", false, false, 0); err != nil {
 						c.fail(f.ID, object{"_tag": "Die", "defect": err.Error()})
 						continue
+					}
+					if reason := f.Payload["reason"]; reason != nil && f.Tag == "workflows.cancel" {
+						if _, ok := reason.(string); !ok {
+							c.fail(f.ID, object{"_tag": "Die", "defect": "Expected string | null\n  at [\"reason\"]"})
+							continue
+						}
 					}
 				case "workflows.saveDefinition", "workflows.deleteDefinition":
 					keys := []string{"name"}
@@ -499,7 +505,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 				}
 				topic := ""
 				switch f.Tag {
-				case "workflows.about", "workflows.get", "workflows.getDefinition", "workflows.saveDefinition", "workflows.deleteDefinition", "guestShare.create", "cloud.getRelayClientStatus", "peerLinks.list", "peerLinks.link", "peerLinks.unlink", "peerLinks.answerRequest", "peerLinks.pairClient", "peerLinks.pairLink", "peerLinks.threadHistoryPage", "peerLinks.threadItem":
+				case "workflows.resume", "workflows.cancel", "workflows.about", "workflows.get", "workflows.getDefinition", "workflows.saveDefinition", "workflows.deleteDefinition", "guestShare.create", "cloud.getRelayClientStatus", "peerLinks.list", "peerLinks.link", "peerLinks.unlink", "peerLinks.answerRequest", "peerLinks.pairClient", "peerLinks.pairLink", "peerLinks.threadHistoryPage", "peerLinks.threadItem":
 					topic = "unary"
 				case "orchestration.searchThreadStream":
 					topic = "thread-find"
@@ -661,7 +667,7 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 				scope = "filesystem:read"
 			}
 		}
-	case "worktreeSetup.cancel", "assets.persistChatAttachments", "attachments.createUploadUrl", "attachments.delete", "projects.ensureScratch", "projects.createNew", "projects.createFromThread", "projects.mutate", "orchestration.dispatchCommand", "orchestration.launchThread":
+	case "workflows.resume", "workflows.cancel", "worktreeSetup.cancel", "assets.persistChatAttachments", "attachments.createUploadUrl", "attachments.delete", "projects.ensureScratch", "projects.createNew", "projects.createFromThread", "projects.mutate", "orchestration.dispatchCommand", "orchestration.launchThread":
 		scope = "orchestration:operate"
 	case "sourceControl.signInStart", "sourceControl.signInWait", "sourceControl.signInCancel", "server.upsertKeybinding", "server.removeKeybinding":
 		scope = "settings:write"
@@ -686,6 +692,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		return
 	}
 	switch f.Tag {
+	case "workflows.resume", "workflows.cancel":
+		e = c.workflowRPCControl(ctx, strings.TrimPrefix(f.Tag, "workflows."), f.Payload)
 	case "workflows.about":
 		v, e = c.workflowRunsAbout(ctx, f.Payload)
 	case "workflows.get":

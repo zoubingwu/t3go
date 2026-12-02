@@ -20,36 +20,31 @@ func (s *Server) workflowControl(ctx context.Context, action string, args object
 	if action == "start" {
 		return s.startWorkflow(ctx, args, defs)
 	}
-	if action == "resume" || action == "cancel" || action == "withdraw" {
-		var tag string
-		var ended bool
-		err := s.exportReaders.QueryRowContext(ctx, "SELECT engine_tag,ended_at IS NOT NULL FROM workflow_runs WHERE run_id=?", id).Scan(&tag, &ended)
-		if errors.Is(err, sql.ErrNoRows) {
+	if action == "resume" || action == "cancel" {
+		if err := s.changeWorkflowRun(ctx, action, args, defs); err != nil {
+			return nil, err
+		}
+		return s.workflowRun(ctx, id)
+	}
+	if action == "withdraw" {
+		var exists bool
+		if err := s.exportReaders.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM workflow_runs WHERE run_id=?)", id).Scan(&exists); err != nil {
+			return nil, err
+		}
+		if !exists {
 			return nil, workflowError("Workflow run " + id + " was not found.")
 		}
+		var open bool
+		err := s.exportReaders.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM workflow_waits WHERE run_id=? AND name=? AND signalled_at IS NULL AND request_json IS NOT NULL)", id, rawString(args, "wait")).Scan(&open)
 		if err != nil {
 			return nil, err
 		}
-		if action == "resume" {
-			if _, ok := defs[tag]; !ok {
-				return nil, workflowError("No workflow named " + tag + " is registered.")
+		if !open {
+			result, err := s.workflowRun(ctx, id)
+			if err == nil {
+				result["withdrawal"] = "not_open"
 			}
-		}
-		if action == "withdraw" {
-			var open bool
-			err := s.exportReaders.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM workflow_waits WHERE run_id=? AND name=? AND signalled_at IS NULL AND request_json IS NOT NULL)", id, rawString(args, "wait")).Scan(&open)
-			if err != nil {
-				return nil, err
-			}
-			if !open {
-				result, err := s.workflowRun(ctx, id)
-				if err == nil {
-					result["withdrawal"] = "not_open"
-				}
-				return result, err
-			}
-		} else if ended {
-			return s.workflowRun(ctx, id)
+			return result, err
 		}
 	}
 	return nil, errWorkflowExecution

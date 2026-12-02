@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"maps"
+	"reflect"
 	"slices"
 
 	"golang.org/x/text/collate"
@@ -33,11 +34,15 @@ func (files definitionSet) summaries() []workflows.Summary {
 	return latest
 }
 
-func (s *Server) workflowSnapshot(ctx context.Context) (object, <-chan struct{}, error) {
+type workflowWake struct {
+	catalog, runs <-chan struct{}
+}
+
+func (s *Server) workflowSnapshot(ctx context.Context) (object, workflowWake, error) {
 	w := &s.workflows
 	w.mu.Lock()
 	f := s.currentWorkflowFiles()
-	wake := w.changed
+	wake := workflowWake{w.changed, w.runsChanged}
 	snapshot := object{"workflows": []workflows.Summary{}, "runs": []object{}, "questions": []object{}}
 	if f == nil {
 		w.mu.Unlock()
@@ -76,14 +81,28 @@ func (c *socket) streamWorkflows(ctx context.Context, f rpcFrame, acks <-chan st
 	if !c.allowed(f.ID, "orchestration:read") {
 		return
 	}
+	var previous object
+	var lastCounts workflowCounts
+	var lastCatalog <-chan struct{}
 	for ctx.Err() == nil {
 		var frame any
-		var wake <-chan struct{}
+		var wake workflowWake
+		send := true
 		var err error
 		if f.Tag == "workflows.counts" {
-			frame, wake, err = c.workflowCounts(ctx)
+			var counts workflowCounts
+			counts, wake, err = c.workflowCounts(ctx)
+			send = lastCatalog != wake.catalog || counts != lastCounts
+			lastCounts = counts
+			frame = counts
 		} else {
-			frame, wake, err = c.workflowSnapshot(ctx)
+			var next object
+			next, wake, err = c.workflowSnapshot(ctx)
+			frame = next
+			if err == nil && f.Payload["changes"] == true && previous != nil && lastCatalog == wake.catalog {
+				frame = workflowDelta(previous, next)
+			}
+			previous = next
 		}
 		if err != nil {
 			if ctx.Err() == nil {
@@ -91,20 +110,56 @@ func (c *socket) streamWorkflows(ctx context.Context, f rpcFrame, acks <-chan st
 			}
 			return
 		}
-		if c.write(object{"_tag": "Chunk", "requestId": f.ID, "values": []any{frame}}) != nil {
-			return
+		lastCatalog = wake.catalog
+		if send {
+			if c.write(object{"_tag": "Chunk", "requestId": f.ID, "values": []any{frame}}) != nil {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-acks:
+			}
 		}
 		select {
 		case <-ctx.Done():
 			return
-		case <-acks:
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-wake:
+		case <-wake.catalog:
+		case <-wake.runs:
 		}
 	}
+}
+
+func workflowDelta(before, after object) object {
+	change := object{"_tag": "changed", "removed": []string{}, "closed": []object{}}
+	for _, field := range []string{"runs", "questions"} {
+		key := func(r object) [2]string { return [2]string{rawString(r, "runId"), rawString(r, "name")} }
+		prev := make(map[[2]string]object)
+		for _, r := range before[field].([]object) {
+			prev[key(r)] = r
+		}
+		diff := []object{}
+		for _, r := range after[field].([]object) {
+			k := key(r)
+			if !reflect.DeepEqual(prev[k], r) {
+				diff = append(diff, r)
+			}
+			delete(prev, k)
+		}
+		change[field] = diff
+		for _, r := range before[field].([]object) {
+			k := key(r)
+			if _, ok := prev[k]; !ok {
+				continue
+			}
+			if field == "runs" {
+				change["removed"] = append(change["removed"].([]string), k[0])
+			} else {
+				change["closed"] = append(change["closed"].([]object), object{"runId": k[0], "name": k[1]})
+			}
+		}
+	}
+	return change
 }
 
 const workflowRecentFilter = ` WHERE run_id IN (

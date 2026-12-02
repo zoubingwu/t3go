@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { until, withServer } from "./server-fixture.mjs";
+import { connect, firstFrame, until, withServer } from "./server-fixture.mjs";
 import { mcpClient } from "./peer-mcp-checks.mjs";
 import { outsideCall } from "./mcp-transport.mjs";
 
@@ -231,9 +231,16 @@ async function exercise(binary, dir, reference) {
   await writeFile(
     join(dir, "workflows/body.mjs"),
     `
+    import { existsSync } from "node:fs";
     let runs = 0;
+    let retry = 0;
     T3.workflow("body", {version:1,payload:Schema.Struct({})}, () => Effect.succeed("old"));
     T3.workflow("body", {version:2,payload:Schema.Struct({mode:Schema.String}),resumeAfter:[]}, ({mode},{id}) => Effect.gen(function*(){
+      if(mode==="restart") return existsSync(new URL("./ready",import.meta.url)) ? "after restart" : yield* Effect.never;
+      if(mode==="resume") {
+        if(retry++===0) return yield* Effect.fail(new Error("first pass"));
+        return "second pass";
+      }
       if(mode==="stop") return yield* T3.stop("finished early");
       if(mode==="skip") return yield* T3.skip("not applicable");
       if(mode==="pause") return yield* Effect.fail(new Error("try again"));
@@ -293,6 +300,115 @@ async function exercise(binary, dir, reference) {
       if (run.endedAt)
         record("retry ended " + mode, (await start(key, null)).structuredContent.run.runId);
     }
+    for (const method of ["workflows.resume", "workflows.cancel"]) {
+      for (const args of [{}, { runId: 1 }, { runId: "missing" }, { runId: "r" }]) {
+        record(method + JSON.stringify(args), await firstFrame(auth, method, args));
+      }
+    }
+    record(
+      "invalid cancel reason",
+      await firstFrame(auth, "workflows.cancel", { runId: "r", reason: 1 }),
+    );
+    const resumeId = (await start("resume", { mode: "resume" })).structuredContent.run.runId;
+    await until(
+      () =>
+        db.prepare("SELECT 1 FROM workflow_runs WHERE run_id=? AND status='paused'").get(resumeId),
+      "pause before resume",
+    );
+    record("RPC resume", await firstFrame(auth, "workflows.resume", { runId: resumeId }));
+    const retried = await until(
+      () =>
+        db
+          .prepare(
+            "SELECT status,result_json,pauses FROM workflow_runs WHERE run_id=? AND ended_at IS NOT NULL",
+          )
+          .get(resumeId),
+      "resumed completion",
+    );
+    assert.equal(retried.status, "completed");
+    record("resumed body", retried);
+    const ws = await connect(auth);
+    try {
+      const snapshots = ws.stream("workflows.subscribe", {});
+      const changes = ws.stream("workflows.subscribe", { changes: true }, false);
+      const counts = ws.stream("workflows.counts", {});
+      await until(
+        () => snapshots.list[0] && changes.list[0] && counts.list[0],
+        "initial workflow streams",
+      );
+      const cancelId = (await start("cancel", { mode: "restart" })).structuredContent.run.runId;
+      const active = await until(
+        () => counts.list.find((v) => v.active === counts.list[0].active + 1),
+        "started count",
+      );
+      record("started count", active);
+      record(
+        "RPC cancel",
+        await firstFrame(auth, "workflows.cancel", { runId: cancelId, reason: "by owner" }),
+      );
+      record(
+        "cancelled body",
+        db
+          .prepare("SELECT status,detail,result_json FROM workflow_runs WHERE run_id=?")
+          .get(cancelId),
+      );
+      const cancelled = await until(
+        () =>
+          snapshots.list.find((frame) =>
+            frame.runs.some((r) => r.runId === cancelId && r.status === "cancelled"),
+          ),
+        "cancelled snapshot",
+      );
+      record(
+        "whole-list workflow transition",
+        cancelled.runs.find((r) => r.runId === cancelId).status,
+      );
+      let acknowledged = 0;
+      const seen = await until(() => {
+        for (const frame of changes.list.slice(1)) {
+          if (frame.runs.some((r) => r.runId === cancelId && r.status === "cancelled"))
+            return frame;
+        }
+        if (changes.list.length > acknowledged) {
+          acknowledged = changes.list.length;
+          changes.ack();
+        }
+      }, "cancelled delta");
+      record("changed workflow transition", [
+        seen._tag,
+        seen.removed,
+        seen.closed,
+        seen.questions,
+        seen.runs.find((r) => r.runId === cancelId).status,
+      ]);
+      const totals = await until(
+        () =>
+          counts.list.find(
+            (v) => v.total === counts.list[0].total + 1 && v.active === counts.list[0].active,
+          ),
+        "updated counts",
+      );
+      record("updated counts", totals);
+    } finally {
+      ws.close();
+    }
+    const pending = await start("restart", { mode: "restart" });
+    assert.equal(pending.structuredContent.run.status, "running");
+    process.kill(auth.pid, "SIGKILL");
+  });
+  await writeFile(join(dir, "workflows/ready"), "ready");
+  await server(async (db) => {
+    const row = await until(
+      () =>
+        db
+          .prepare(
+            "SELECT status,result_json FROM workflow_runs WHERE idempotency_key='restart' AND ended_at IS NOT NULL",
+          )
+          .get(),
+      "restarted body",
+    );
+    assert.equal(row.result_json, '"after restart"');
+    record("process restart", row);
   });
   // The released engine must be able to recover a signal saved by either backend.
   await writeFile(
