@@ -115,16 +115,8 @@ func (m *mcpThreadRegistry) acquire(thread, provider string, browser, device boo
 }
 
 func (s *Server) codexMcpConfig(thread object, instance string, stdio object) (object, func()) {
-	settings, _ := s.settings()
-	overrides := asObject(asObject(settings[projectOverrides])[rawString(thread, "projectId")])
-	flag := func(key string) bool {
-		if v, ok := overrides[key].(bool); ok {
-			return v
-		}
-		return settings[key] == true
-	}
 	id := rawString(thread, "id")
-	token, release := s.mcpThreads.acquire(id, instance, flag("enableAgentBrowserAccess"), settings["enableDeviceSupport"] == true && flag("enableAgentDeviceAccess"))
+	token, release := s.threadMcpCredential(thread, instance)
 	direct := []string{"t3_thread_wait", "delegate_task"}
 	regular := object{"url": s.mcpEndpoint, "tool_timeout_sec": 3900, "http_headers": object{"Authorization": "Bearer " + token}}
 	blocking := maps.Clone(regular)
@@ -139,4 +131,17 @@ func (s *Server) codexMcpConfig(thread object, instance string, stdio object) (o
 		}
 	}
 	return config, release
+}
+
+func (s *Server) threadMcpCredential(thread object, instance string) (string, func()) {
+	settings, _ := s.settings()
+	overrides := asObject(asObject(settings[projectOverrides])[rawString(thread, "projectId")])
+	flag := func(key string) bool {
+		if v, ok := overrides[key].(bool); ok {
+			return v
+		}
+		return settings[key] == true
+	}
+	id := rawString(thread, "id")
+	return s.mcpThreads.acquire(id, instance, flag("enableAgentBrowserAccess"), settings["enableDeviceSupport"] == true && flag("enableAgentDeviceAccess"))
 }

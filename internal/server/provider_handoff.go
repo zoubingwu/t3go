@@ -220,7 +220,7 @@ func (t *turn) prepareResumeRecovery(tx *sql.Tx, ts string) (object, error) {
 			return nil, err
 		}
 	}
-	session, _, err := t.readCodexSession(tx, ts)
+	session, _, err := t.readProviderSession(tx, ts)
 	if err != nil {
 		return nil, err
 	}

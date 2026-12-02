@@ -1,0 +1,195 @@
+package server
+
+import (
+	"bufio"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+func (t *turn) claudeProcess(ctx context.Context, native, credential, privateDir string) (*exec.Cmd, error) {
+	settings, err := t.s.runtimeSettings()
+	if err != nil {
+		return nil, err
+	}
+	instance := asObject(asObject(settings["providerInstances"])[rawString(t.selection, "instanceId")])
+	cfg := asObject(instance["config"])
+	env, _, err := claudeEnvironment(t.cwd, cfg, instance)
+	if err != nil {
+		return nil, err
+	}
+	binary := expandHome(cmp.Or(str(cfg, "binaryPath"), "claude"))
+	if runtime.GOOS != "windows" {
+		var found bool
+		if binary, found = terminalShellPath(binary, t.s.Cwd, env["PATH"]); !found {
+			return nil, errors.New("Claude CLI (`claude`) is required but not available on PATH.")
+		}
+	}
+	mode := map[string]string{"approval-required": "default", "auto": "auto", "auto-accept-edits": "acceptEdits", "full-access": "bypassPermissions"}[rawString(t.thread, "runtimeMode")]
+	if t.thread["interactionMode"] == "plan" {
+		mode = "plan"
+	}
+	modelSettings, err := claudeLaunchSettings(cfg, t.cwd)
+	if err != nil {
+		return nil, err
+	}
+	if modelSettings == nil {
+		modelSettings = object{}
+	}
+	model, effort := t.s.claudeGuideModelOptions(t.selection, cfg, modelSettings)
+	args := []string{"-p", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--permission-prompt-tool", "stdio", "--permission-mode", cmp.Or(mode, "default"), "--model", model}
+	if effort != "" {
+		args = append(args, "--effort", effort)
+	}
+	if len(modelSettings) > 0 {
+		path := filepath.Join(privateDir, "settings.json")
+		if err := os.WriteFile(path, []byte(jsonValue(modelSettings)), 0600); err != nil {
+			return nil, err
+		}
+		args = append(args, "--settings", path)
+	}
+	if t.native != "" {
+		args = append(args, "--resume", native)
+	} else {
+		args = append(args, "--session-id", native)
+	}
+	// Claude expands the local bearer credential from the environment at startup.
+	env["T3CODE_THREAD_MCP_TOKEN"] = credential
+	env["T3CODE_THREAD_ID"] = rawString(t.thread, "id")
+	env["CLAUDE_CODE_ENABLE_TELEMETRY"] = "0"
+	mcp := object{"mcpServers": object{"t3-code": object{"type": "http", "url": t.s.mcpEndpoint, "headers": object{"Authorization": "Bearer ${T3CODE_THREAD_MCP_TOKEN}"}}}}
+	args = append(args, "--mcp-config", jsonValue(mcp))
+	cmd := exec.CommandContext(ctx, binary, args...)
+	isolateWorktreeProcess(cmd)
+	cmd.Dir, cmd.Env = t.cwd, processEntries(env)
+	return cmd, cmd.Err
+}
+
+func (t *turn) claudePrompt(input string) ([]object, error) {
+	prompt := withMessageSender(t.messageOrigin, projectMessageContext(input, t.messageContext))
+	blocks, err := t.s.codexInput(outputPrompt(prompt, t.run["outputSchema"]), t.attachments)
+	if err != nil {
+		return nil, err
+	}
+	for i, block := range blocks {
+		if block["type"] != "image" {
+			continue
+		}
+		mime, data, _ := strings.Cut(strings.TrimPrefix(rawString(block, "url"), "data:"), ";base64,")
+		blocks[i] = object{"type": "image", "source": object{"type": "base64", "media_type": mime, "data": data}}
+	}
+	return blocks, nil
+}
+
+func (t *turn) executeClaude(ctx context.Context, input string, started func()) error {
+	if err := t.s.exportReaders.QueryRowContext(ctx, "SELECT provider_session_id FROM orchestration_v2_projection_provider_threads WHERE provider_thread_id=?", t.run["providerThreadId"]).Scan(&t.providerSessionID); err != nil {
+		return err
+	}
+	content, err := t.claudePrompt(input)
+	if err != nil {
+		return err
+	}
+	native := t.native
+	if native == "" {
+		native = uuid.NewString()
+	}
+	token, release := t.s.threadMcpCredential(t.thread, rawString(t.selection, "instanceId"))
+	defer release()
+	processCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	dir, err := os.MkdirTemp("", "t3go-claude-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	cmd, err := t.claudeProcess(processCtx, native, token, dir)
+	if err != nil {
+		return &turnStartFailure{err, "provider-session-open-failure", "Provider session failed to open"}
+	}
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := cmd.StdoutPipe()
+	if err != nil {
+		return err
+	}
+	if err = cmd.Start(); err != nil {
+		return &turnStartFailure{err, "provider-session-open-failure", "Provider session failed to open"}
+	}
+	defer func() { cancel(); _ = cmd.Wait() }()
+	if err = t.publishProviderSession(sessionAttach); err != nil {
+		return err
+	}
+	wire := json.NewEncoder(in)
+	if err = wire.Encode(object{"type": "user", "session_id": native, "uuid": uuid.NewString(), "message": object{"role": "user", "content": content}, "parent_tool_use_id": nil}); err != nil {
+		return err
+	}
+	stream := claudeTextStream{turn: t}
+	lines := bufio.NewScanner(out)
+	lines.Buffer(make([]byte, 65536), 32<<20)
+	for lines.Scan() {
+		var f object
+		if err = json.Unmarshal(lines.Bytes(), &f); err != nil {
+			return fmt.Errorf("Claude stream: %w", err)
+		}
+		if f["type"] == "control_request" {
+			if err = t.claudeControl(ctx, wire, f); err != nil {
+				return err
+			}
+			continue
+		}
+		if f["session_id"] == native && f["parent_tool_use_id"] != nil {
+			stream.hasSubagents = true
+			continue
+		}
+		if f["session_id"] != native {
+			continue
+		}
+		if t.providerTurn == nil {
+			if err = t.bindNative(native, false); err != nil {
+				return err
+			}
+			if err = t.acceptProviderTurn(object{"id": "turn:" + rawString(t.run, "activeAttemptId")}); err != nil {
+				return err
+			}
+			t.s.mu.Lock()
+			t.interrupt = func() error { t.cancel(); return nil }
+			t.s.mu.Unlock()
+			started()
+		}
+		if f["type"] == "result" {
+			if err = stream.result(f); err != nil {
+				return err
+			}
+			// Closing the input lets the CLI persist the session before the next resume.
+			_ = in.Close()
+			timer := time.AfterFunc(3*time.Second, cancel)
+			for lines.Scan() {
+			}
+			timer.Stop()
+			return ctx.Err()
+		}
+		if err = stream.consume(f); err != nil {
+			return err
+		}
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err = lines.Err(); err != nil {
+		return err
+	}
+	return errors.New("Claude exited before completing the turn")
+}

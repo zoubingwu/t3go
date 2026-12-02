@@ -8,7 +8,7 @@ import (
 	"t3go/internal/codex"
 )
 
-type codexReply struct {
+type assistantReply struct {
 	native, phase, delivery, text, started string
 	lastFlush                              time.Time
 }
@@ -25,10 +25,10 @@ func (t *turn) codexReplyNotification(f codex.Frame) error {
 	if id == "" {
 		return nil
 	}
-	i := slices.IndexFunc(t.replies, func(v *codexReply) bool { return v.native == id })
+	i := slices.IndexFunc(t.replies, func(v *assistantReply) bool { return v.native == id })
 	if i < 0 {
 		i = len(t.replies)
-		t.replies = append(t.replies, &codexReply{native: id})
+		t.replies = append(t.replies, &assistantReply{native: id})
 	}
 	r := t.replies[i]
 	if phase := rawString(item, "phase"); phase == "commentary" || phase == "final_answer" {
@@ -51,20 +51,23 @@ func (t *turn) codexReplyNotification(f codex.Frame) error {
 		}
 	}
 
-	completed := f.Method == "item/completed"
+	return t.flushReply(r, f.Method == "item/completed")
+}
+
+func (t *turn) flushReply(r *assistantReply, completed bool) error {
 	tx, err := t.s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if err = t.writeCodexReply(tx, r, completed); err != nil {
+	if err = t.writeProviderReply(tx, r, completed); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
 	if completed {
-		t.replies = slices.Delete(t.replies, i, i+1)
+		t.replies = slices.DeleteFunc(t.replies, func(v *assistantReply) bool { return v == r })
 	} else {
 		r.lastFlush = time.Now()
 	}
@@ -72,21 +75,21 @@ func (t *turn) codexReplyNotification(f codex.Frame) error {
 	return nil
 }
 
-func (t *turn) writeCodexReply(tx *sql.Tx, r *codexReply, completed bool) error {
+func (t *turn) writeProviderReply(tx *sql.Tx, r *assistantReply, completed bool) error {
 	thread, ts := rawString(t.thread, "id"), now()
 	if r.started == "" {
 		r.started = ts
 	}
-	suffix := ":provider:codex:native-item:" + launchIDPart(r.native)
+	suffix := ":provider:" + t.driver + ":native-item:" + launchIDPart(r.native)
 	nodeID, messageID := "node"+suffix, "message"+suffix
 	root, providerThread, run := t.run["rootNodeId"], t.run["providerThreadId"], t.run["id"]
-	ref := object{"driver": "codex", "nativeId": r.native, "strength": "strong"}
+	ref := object{"driver": t.driver, "nativeId": r.native, "strength": "strong"}
 	status := "running"
 	var ended any
 	if completed {
 		status, ended = "completed", ts
 	}
-	meta := changeMeta(run, nodeID, t.run["providerInstanceId"], "codex")
+	meta := changeMeta(run, nodeID, t.run["providerInstanceId"], t.driver)
 	save := func(kind string, payload object) error {
 		return storeSystemThreadChange(tx, thread, threadChange{kind, ts, payload, meta, nil})
 	}

@@ -36,7 +36,11 @@ func (t *turn) acceptProviderTurn(native object) error {
 	if seconds, ok := native["startedAt"].(float64); ok {
 		started = iso(time.UnixMilli(int64(seconds * 1000)))
 	}
-	p := object{"id": "provider-turn:provider:codex:native-turn:" + launchIDPart(id), "providerThreadId": t.run["providerThreadId"], "nodeId": t.run["rootNodeId"], "runAttemptId": t.run["activeAttemptId"], "nativeTurnRef": object{"driver": "codex", "nativeId": id, "strength": "strong"}, "ordinal": ordinal, "status": "running", "startedAt": started, "completedAt": nil}
+	strength := "strong"
+	if t.driver == "claudeAgent" {
+		strength = "weak"
+	}
+	p := object{"id": "provider-turn:provider:" + t.driver + ":native-turn:" + launchIDPart(id), "providerThreadId": t.run["providerThreadId"], "nodeId": t.run["rootNodeId"], "runAttemptId": t.run["activeAttemptId"], "nativeTurnRef": object{"driver": t.driver, "nativeId": id, "strength": strength}, "ordinal": ordinal, "status": "running", "startedAt": started, "completedAt": nil}
 	if err = t.writeProviderTurn(tx, p, ts); err != nil {
 		return err
 	}
@@ -59,7 +63,7 @@ func (t *turn) finishProviderTurn(tx *sql.Tx, state, ts string) error {
 		if r.text == "" {
 			continue
 		}
-		if err := t.writeCodexReply(tx, r, true); err != nil {
+		if err := t.writeProviderReply(tx, r, true); err != nil {
 			return err
 		}
 	}
@@ -68,12 +72,14 @@ func (t *turn) finishProviderTurn(tx *sql.Tx, state, ts string) error {
 		return nil
 	}
 	p["status"], p["completedAt"] = state, ts
-	p["turnTokenUsage"] = object{"usageScope": "main_agent", "hasSubagents": false, "usageStatus": "unavailable"}
+	if p["turnTokenUsage"] == nil {
+		p["turnTokenUsage"] = object{"usageScope": "main_agent", "hasSubagents": false, "usageStatus": "unavailable"}
+	}
 	return t.writeProviderTurn(tx, p, ts)
 }
 
 func (t *turn) writeProviderTurn(tx *sql.Tx, p object, ts string) error {
-	return storeSystemThreadChange(tx, rawString(t.thread, "id"), threadChange{"provider-turn.updated", ts, p, changeMeta(t.run["id"], p["nodeId"], t.run["providerInstanceId"], "codex"), nil})
+	return storeSystemThreadChange(tx, rawString(t.thread, "id"), threadChange{"provider-turn.updated", ts, p, changeMeta(t.run["id"], p["nodeId"], t.run["providerInstanceId"], t.driver), nil})
 }
 
 func storeProviderTurn(tx *sql.Tx, thread string, p object) error {

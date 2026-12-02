@@ -24,8 +24,8 @@ type turn struct {
 	s                      *Server
 	thread, run, selection object
 	cwd                    string
-	native                 string
-	replies                []*codexReply
+	native, driver         string
+	replies                []*assistantReply
 
 	startEffect, providerSessionID string
 	fileChangeStarts               map[string]string
@@ -410,7 +410,8 @@ func (s *Server) recordTurn(tx *sql.Tx, cmd object, prep *launchWorkspace) (*tur
 	if e != nil {
 		return nil, 0, e
 	}
-	if !projectProviderEnabled(raw, rawString(thread, "projectId"), instance) || configuredProvider(raw, instance).driver != "codex" {
+	driver := configuredProvider(raw, instance).driver
+	if !projectProviderEnabled(raw, rawString(thread, "projectId"), instance) || (driver != "codex" && driver != "claudeAgent") {
 		return nil, 0, errors.New("unsupported provider instance")
 	}
 	var active, ordinal int
@@ -433,10 +434,10 @@ func (s *Server) recordTurn(tx *sql.Tx, cmd object, prep *launchWorkspace) (*tur
 	if schema := cmd["outputSchema"]; schema != nil {
 		r["outputSchema"] = schema
 	}
-	t := &turn{messageOrigin: messageOrigin(cmd), messageContext: asObject(cmd["context"]), attachments: arrayField(cmd, "attachments"), s: s, thread: thread, selection: model, run: r, cwd: cwd}
+	t := &turn{driver: driver, messageOrigin: messageOrigin(cmd), messageContext: asObject(cmd["context"]), attachments: arrayField(cmd, "attachments"), s: s, thread: thread, selection: model, run: r, cwd: cwd}
 	if native := str(thread, "activeProviderThreadId"); native != "" {
 		var nativeRef sql.NullString
-		if e = tx.QueryRow("SELECT json_extract(payload_json,'$.nativeThreadRef.nativeId') FROM orchestration_v2_projection_provider_threads WHERE thread_id=? AND provider_thread_id=? AND driver='codex' AND provider_instance_id=?", id, native, instance).Scan(&nativeRef); e != nil {
+		if e = tx.QueryRow("SELECT json_extract(payload_json,'$.nativeThreadRef.nativeId') FROM orchestration_v2_projection_provider_threads WHERE thread_id=? AND provider_thread_id=? AND driver=? AND provider_instance_id=?", id, native, driver, instance).Scan(&nativeRef); e != nil {
 			return nil, 0, errors.New("provider thread cannot be resumed")
 		}
 		t.native = nativeRef.String
@@ -536,7 +537,7 @@ func (s *Server) startTurn(t *turn, input string, prep *launchWorkspace) {
 			}
 		}
 		if finishErr := t.finish(state, err); finishErr != nil {
-			fmt.Fprintln(os.Stderr, "persist Codex turn:", finishErr)
+			fmt.Fprintln(os.Stderr, "persist provider turn:", finishErr)
 		} else if s.ctx.Err() == nil {
 			lock := s.lockQueue(id)
 			defer lock.Unlock()
@@ -603,7 +604,7 @@ func (t *turn) finish(state string, problem error) error {
 		}
 	}
 	if problem != nil && state == "failed" {
-		fmt.Fprintln(os.Stderr, "Codex turn:", problem)
+		fmt.Fprintln(os.Stderr, t.driver+" turn:", problem)
 	}
 	if handoffErr != nil {
 		if e = t.completeStartEffect(tx, now()); e != nil {
@@ -707,7 +708,7 @@ func (t *turn) bindNative(native string, recoverHistory bool) error {
 		p["contextUsage"], p["nativeConversationHeadRef"] = nil, nil
 	}
 	codexThreadEventFields(p)
-	p["nativeThreadRef"] = object{"driver": "codex", "nativeId": native, "strength": "strong"}
+	p["nativeThreadRef"] = object{"driver": t.driver, "nativeId": native, "strength": "strong"}
 	p["status"], p["updatedAt"], p["lastRunOrdinal"] = "active", ts, t.run["ordinal"]
 	if _, ok := p["contextUsage"]; !ok {
 		p["contextUsage"] = nil
@@ -776,6 +777,9 @@ func (t *turn) startInWorkspace(ctx context.Context, input string) error {
 }
 
 func (t *turn) execute(ctx context.Context, input string, started func()) error {
+	if t.driver == "claudeAgent" {
+		return t.executeClaude(ctx, input, started)
+	}
 	for {
 		next, reopen, err := t.executeSession(ctx, input, started)
 		if !reopen {
@@ -821,7 +825,7 @@ func (t *turn) executeSession(ctx context.Context, input string, started func())
 	if t.native != "" {
 		opening, opened = sessionResume, sessionResumed
 	}
-	if e = t.publishCodexSession(opening); e != nil {
+	if e = t.publishProviderSession(opening); e != nil {
 		return "", false, e
 	}
 	config, _ := client.Call("config/read", object{"cwd": t.cwd, "includeLayers": false})
@@ -830,7 +834,7 @@ func (t *turn) executeSession(ctx context.Context, input string, started func())
 	defer releaseMcp()
 	result, e := client.Call(method, p)
 	if !uncertain && (e == nil || opened == sessionResumed) {
-		if sessionErr := t.publishCodexSession(opened); sessionErr != nil && e == nil {
+		if sessionErr := t.publishProviderSession(opened); sessionErr != nil && e == nil {
 			return "", false, sessionErr
 		}
 	}
@@ -907,7 +911,7 @@ func (t *turn) executeAttempt(ctx context.Context, client *codex.Client, native 
 		}
 		t.s.mu.Unlock()
 		if t.native != "" && t.providerTurn == nil {
-			if err := t.publishCodexSession(sessionTurnReady); err != nil {
+			if err := t.publishProviderSession(sessionTurnReady); err != nil {
 				return err
 			}
 		}

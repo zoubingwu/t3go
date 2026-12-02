@@ -64,8 +64,8 @@ func (t *turn) startExecution(tx *sql.Tx, cmd string, workspace bool) error {
 	ts := rawString(r, "requestedAt")
 
 	if pt == "" {
-		pt = "provider-thread:provider:codex:native-thread:" + launchIDPart("pending:"+rid)
-		provider := object{"id": pt, "driver": "codex", "providerInstanceId": r["providerInstanceId"], "providerSessionId": codexSessionID(rawString(r, "providerInstanceId")), "appThreadId": id, "ownerNodeId": nil, "nativeThreadRef": nil, "nativeConversationHeadRef": nil, "status": "not_loaded", "firstRunOrdinal": r["ordinal"], "lastRunOrdinal": r["ordinal"], "handoffIds": []any{}, "forkedFrom": nil, "createdAt": ts, "updatedAt": ts}
+		pt = "provider-thread:provider:" + t.driver + ":native-thread:" + launchIDPart("pending:"+rid)
+		provider := object{"id": pt, "driver": t.driver, "providerInstanceId": r["providerInstanceId"], "providerSessionId": newProviderSessionID(t.driver, rawString(r, "providerInstanceId"), id), "appThreadId": id, "ownerNodeId": nil, "nativeThreadRef": nil, "nativeConversationHeadRef": nil, "status": "not_loaded", "firstRunOrdinal": r["ordinal"], "lastRunOrdinal": r["ordinal"], "handoffIds": []any{}, "forkedFrom": nil, "createdAt": ts, "updatedAt": ts}
 		if err := storeProviderThread(tx, provider); err != nil {
 			return err
 		}
@@ -83,7 +83,7 @@ func (t *turn) startExecution(tx *sql.Tx, cmd string, workspace bool) error {
 		}
 		provider["lastRunOrdinal"], provider["updatedAt"] = r["ordinal"], ts
 		if provider["providerSessionId"] == nil {
-			provider["providerSessionId"] = codexSessionID(rawString(r, "providerInstanceId"))
+			provider["providerSessionId"] = newProviderSessionID(t.driver, rawString(r, "providerInstanceId"), id)
 		}
 		if _, err := tx.Exec("UPDATE orchestration_v2_projection_provider_threads SET last_run_ordinal=?,updated_at=?,provider_session_id=?,payload_json=? WHERE provider_thread_id=?", r["ordinal"], ts, provider["providerSessionId"], jsonValue(provider), pt); err != nil {
 			return err
@@ -101,7 +101,7 @@ func (t *turn) startExecution(tx *sql.Tx, cmd string, workspace bool) error {
 	state := "starting"
 	if workspace {
 		state = "preparing"
-		t.prepared.item = object{"id": "turn-item:provider:codex:native-item:" + launchIDPart("workspace-preparation:"+rid), "threadId": id, "runId": rid, "nodeId": root, "providerThreadId": pt, "providerTurnId": nil, "nativeItemRef": nil, "parentItemId": nil, "status": "running", "title": "Preparing workspace", "startedAt": ts, "updatedAt": ts, "completedAt": nil, "type": "command_execution", "input": "Preparing workspace"}
+		t.prepared.item = object{"id": "turn-item:provider:" + t.driver + ":native-item:" + launchIDPart("workspace-preparation:"+rid), "threadId": id, "runId": rid, "nodeId": root, "providerThreadId": pt, "providerTurnId": nil, "nativeItemRef": nil, "parentItemId": nil, "status": "running", "title": "Preparing workspace", "startedAt": ts, "updatedAt": ts, "completedAt": nil, "type": "command_execution", "input": "Preparing workspace"}
 	} else {
 		t.prepared.node["checkpointScopeId"] = "checkpoint-scope:thread:" + launchIDPart(id) + ":name:root"
 	}
@@ -251,7 +251,7 @@ func (t *turn) recordPreparation(command, stage string, failure error) error {
 		delete(errorItem, "input")
 		delete(errorItem, "exitCode")
 		delete(errorItem, "output")
-		errorItem["id"] = "turn-item:provider:codex:native-item:" + launchIDPart("workspace-preparation-failure:"+str(t.run, "id"))
+		errorItem["id"] = "turn-item:provider:" + t.driver + ":native-item:" + launchIDPart("workspace-preparation-failure:"+str(t.run, "id"))
 		errorItem["type"], errorItem["startedAt"] = "error", ts
 		errorItem["failure"] = object{"class": "validation_error", "message": it["output"], "code": "workspace_preparation_failed", "retryable": false}
 		if _, err = putTurnItem(tx, cmd, errorItem, t.run["providerInstanceId"]); err != nil {

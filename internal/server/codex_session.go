@@ -12,6 +12,9 @@ import (
 //go:embed codex_capabilities.json
 var codexCapabilities json.RawMessage
 
+//go:embed claude_capabilities.json
+var claudeCapabilities json.RawMessage
+
 func storeProviderSession(tx *sql.Tx, thread string, p object, attach bool) error {
 	stored := maps.Clone(p)
 	if _, ok := stored["extensionStatuses"]; !ok {
@@ -32,7 +35,7 @@ type codexSessionState struct {
 	open map[string]bool
 }
 
-func (t *turn) readCodexSession(tx *sql.Tx, ts string) (object, bool, error) {
+func (t *turn) readProviderSession(tx *sql.Tx, ts string) (object, bool, error) {
 	id := t.providerSessionID
 	var raw string
 	err := tx.QueryRow("SELECT payload_json FROM orchestration_v2_projection_provider_sessions WHERE provider_session_id=?", id).Scan(&raw)
@@ -46,7 +49,11 @@ func (t *turn) readCodexSession(tx *sql.Tx, ts string) (object, bool, error) {
 	}
 	fresh := !t.s.codexSession.open[id] || len(p) == 0 || !liveSession(p)
 	if fresh {
-		p = object{"id": id, "driver": "codex", "providerInstanceId": t.selection["instanceId"], "status": "ready", "cwd": t.cwd, "model": t.selection["model"], "createdAt": ts, "updatedAt": ts, "lastError": nil, "capabilities": codexCapabilities}
+		caps := codexCapabilities
+		if t.driver == "claudeAgent" {
+			caps = claudeCapabilities
+		}
+		p = object{"id": id, "driver": t.driver, "providerInstanceId": t.selection["instanceId"], "status": "ready", "cwd": t.cwd, "model": t.selection["model"], "createdAt": ts, "updatedAt": ts, "lastError": nil, "capabilities": caps}
 	}
 	if len(arrayField(p, "extensionStatuses")) == 0 {
 		delete(p, "extensionStatuses")
@@ -82,7 +89,7 @@ const (
 
 // Resume progress belongs to the shared session. A turn's initial status is
 // published only on the thread starting that turn.
-func (t *turn) publishCodexSession(stage sessionStage) error {
+func (t *turn) publishProviderSession(stage sessionStage) error {
 	state := &t.s.codexSession
 	state.mu.Lock()
 	defer state.mu.Unlock()
@@ -95,13 +102,13 @@ func (t *turn) publishCodexSession(stage sessionStage) error {
 		return err
 	}
 	ts := now()
-	p, fresh, err := t.readCodexSession(tx, ts)
+	p, fresh, err := t.readProviderSession(tx, ts)
 	if err != nil {
 		return err
 	}
 	thread := rawString(t.thread, "id")
 	id := rawString(p, "id")
-	meta := changeMeta(nil, nil, p["providerInstanceId"], "codex")
+	meta := changeMeta(nil, nil, p["providerInstanceId"], t.driver)
 	var bound bool
 	if err = tx.QueryRow("SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_provider_session_bindings WHERE provider_session_id=? AND thread_id=?)", id, thread).Scan(&bound); err != nil {
 		return err

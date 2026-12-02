@@ -12,8 +12,8 @@ import (
 )
 
 type approvalAnswer struct {
-	decision, cmd string
-	done          chan error
+	decision, cmd, feedback string
+	done                    chan error
 }
 type approval struct {
 	thread  string
@@ -32,7 +32,7 @@ func (s *Server) answer(cmd object) (object, error) {
 	if a == nil || a.thread != thread {
 		return nil, errors.New("approval is no longer pending")
 	}
-	reply := approvalAnswer{decision: decision, cmd: command, done: make(chan error, 1)}
+	reply := approvalAnswer{decision: decision, cmd: command, feedback: rawString(cmd, "feedback"), done: make(chan error, 1)}
 	select {
 	case a.answers <- reply:
 	case <-a.closed:
@@ -83,7 +83,7 @@ func (t *turn) approval(ctx context.Context, client *codex.Client, f codex.Frame
 		item["prompt"], item["pushHooks"] = hook.message, hook.hooks
 		item["options"] = []object{{"decision": "cancel", "label": "Cancel"}, {"decision": "decline", "label": "Decline"}, {"decision": "accept", "label": "Approve"}}
 	}
-	reply := func(decision string) error {
+	reply := func(decision, _ string) error {
 		if !elicit {
 			return client.Reply(f, object{"decision": decision})
 		}
@@ -94,6 +94,12 @@ func (t *turn) approval(ctx context.Context, client *codex.Client, f codex.Frame
 		}
 		return client.Reply(f, object{"action": decision})
 	}
+	return t.awaitApproval(ctx, req, item, reply)
+}
+
+func (t *turn) awaitApproval(ctx context.Context, req, item object, reply func(string, string) error) error {
+	thread, id := rawString(t.thread, "id"), rawString(req, "id")
+	kind, node, ts := req["kind"], req["nodeId"], req["createdAt"]
 	a := &approval{thread: thread, answers: make(chan approvalAnswer), closed: make(chan struct{})}
 	t.s.mu.Lock()
 	t.s.approvals[id] = a
@@ -136,7 +142,7 @@ func (t *turn) approval(ctx context.Context, client *codex.Client, f codex.Frame
 		if err := save("cancelled", ""); err != nil {
 			return err
 		}
-		return reply("cancel")
+		return reply("cancel", "")
 	case <-ctx.Done():
 		req["resolvedAt"] = now()
 		item["status"] = "cancelled"
@@ -152,7 +158,7 @@ func (t *turn) approval(ctx context.Context, client *codex.Client, f codex.Frame
 		item["updatedAt"] = req["resolvedAt"]
 		e := save("resolved", response.cmd)
 		if e == nil {
-			e = reply(response.decision)
+			e = reply(response.decision, response.feedback)
 		}
 		response.done <- e
 		return e

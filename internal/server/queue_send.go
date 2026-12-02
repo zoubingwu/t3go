@@ -293,7 +293,7 @@ func (q *queuedSubmission) plan(s *Server, tx *sql.Tx, ts string) ([]threadChang
 	}
 	if q.startsImmediately() {
 		if pt["providerSessionId"] == nil {
-			pt["providerSessionId"] = codexSessionID(instance)
+			pt["providerSessionId"] = newProviderSessionID(rawString(pt, "driver"), instance, id)
 		}
 		if pt["firstRunOrdinal"] == nil {
 			pt["firstRunOrdinal"] = q.ordinal

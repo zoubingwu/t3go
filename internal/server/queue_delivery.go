@@ -95,7 +95,7 @@ func (s *Server) deliverQueuedTurn(id string, start queueStart) error {
 		}
 		return err
 	}
-	if configuredProvider(settings, instance).driver != "codex" {
+	if driver := configuredProvider(settings, instance).driver; driver != "codex" && driver != "claudeAgent" {
 		return nil
 	}
 	execution, provider, err := queuedExecution(tx, id, next)
@@ -161,7 +161,7 @@ func (s *Server) prepareQueueDelivery(tx *sql.Tx, thread, run, msg, model object
 	if provider["providerInstanceId"] != model["instanceId"] {
 		return fmt.Errorf("queued run %s requires a provider handoff", rid)
 	}
-	if provider["driver"] != "codex" {
+	if provider["driver"] != "codex" && provider["driver"] != "claudeAgent" {
 		return fmt.Errorf("queued run %s requires driver %s", rid, provider["driver"])
 	}
 	if err = advanceQueuedOrdinal(tx, id, run); err != nil {
@@ -196,7 +196,7 @@ func (s *Server) prepareQueueDelivery(tx *sql.Tx, thread, run, msg, model object
 		provider["status"] = "not_loaded"
 	}
 	if provider["providerSessionId"] == nil {
-		provider["providerSessionId"] = codexSessionID(rawString(model, "instanceId"))
+		provider["providerSessionId"] = newProviderSessionID(rawString(provider, "driver"), rawString(model, "instanceId"), id)
 	}
 	changes = append(changes, threadChange{"provider-thread.updated", ts, provider, changeMeta(nil, nil, model["instanceId"], nil), nil})
 	item, err := queuedTurnItem(tx, id, run, msg, pID, ts)
@@ -268,7 +268,7 @@ func (s *Server) startQueuedEffect(id, threadID, runID string) (bool, error) {
 func (s *Server) restoreTurn(thread, run, provider, msg object, execution *preparedRun, cwd string) *turn {
 	model := asObject(run["modelSelection"])
 	thread["activeProviderThreadId"] = provider["id"]
-	t := &turn{s: s, thread: thread, selection: model, run: run, cwd: cwd, messageOrigin: messageOrigin(msg), messageContext: asObject(msg["context"]), attachments: arrayField(msg, "attachments"), native: rawString(asObject(provider["nativeThreadRef"]), "nativeId"), prepared: execution}
+	t := &turn{driver: rawString(provider, "driver"), s: s, thread: thread, selection: model, run: run, cwd: cwd, messageOrigin: messageOrigin(msg), messageContext: asObject(msg["context"]), attachments: arrayField(msg, "attachments"), native: rawString(asObject(provider["nativeThreadRef"]), "nativeId"), prepared: execution}
 	if run["freshContext"] == true {
 		t.native = ""
 	}

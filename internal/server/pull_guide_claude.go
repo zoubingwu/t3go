@@ -37,7 +37,7 @@ func mergeClaudeSettings(base, patch object) object {
 	return result
 }
 
-func guideClaudeSettings(config object, cwd string, user object) (object, error) {
+func claudeLaunchSettings(config object, cwd string) (object, error) {
 	var launch object
 	if value, supplied := claudeSettingsArg(str(config, "launchArgs")); supplied {
 		location := ""
@@ -51,6 +51,14 @@ func guideClaudeSettings(config object, cwd string, user object) (object, error)
 		if launch == nil {
 			return nil, fmt.Errorf("Claude could not read the --settings launch argument%s as a JSON object. Fix it in the Claude launch arguments, then send the message again.", location)
 		}
+	}
+	return launch, nil
+}
+
+func guideClaudeSettings(config object, cwd string, user object) (object, error) {
+	launch, err := claudeLaunchSettings(config, cwd)
+	if err != nil {
+		return nil, err
 	}
 	settings := mergeClaudeSettings(user, launch)
 	delete(settings, "permissions")
@@ -133,7 +141,7 @@ func claudeGuideFailure(stdout, stderr string, exit int) error {
 	return fmt.Errorf("Claude CLI command failed with code %d.", exit)
 }
 
-func claudeGuideEnvironment(cwd string, cfg, instance object) (map[string]string, object, error) {
+func claudeEnvironment(cwd string, cfg, instance object) (map[string]string, object, error) {
 	env := hostProviderEnvironment(map[string]string{})
 	for _, key := range strings.Fields("CLAUDECODE CLAUDE_CODE_SESSION_ID CLAUDE_CODE_HOST_SESSION_ID CLAUDE_CODE_CHILD_SESSION CLAUDE_CODE_SESSION_ATTENDED CLAUDE_CODE_MESSAGING_SOCKET CLAUDE_CODE_MESSAGING_TOKEN CLAUDE_CODE_EXECPATH CLAUDE_CODE_DESKTOP_APP_VERSION CLAUDE_EFFORT CLAUDE_PID CLAUDE_AGENT_SDK_VERSION ELECTRON_RUN_AS_NODE") {
 		delete(env, key)
@@ -163,7 +171,7 @@ func (s *Server) generateClaudeText(ctx context.Context, cwd, project, prompt, s
 	id := str(model, "instanceId")
 	instance := asObject(asObject(settings["providerInstances"])[id])
 	cfg := asObject(instance["config"])
-	env, user, err := claudeGuideEnvironment(cwd, cfg, instance)
+	env, user, err := claudeEnvironment(cwd, cfg, instance)
 	if err != nil {
 		return nil, err
 	}

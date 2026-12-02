@@ -6,12 +6,21 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"t3go/internal/codex"
 	"time"
+
+	"github.com/google/uuid"
+	"t3go/internal/codex"
 )
 
 func codexSessionID(instance string) string {
 	return "provider-session:provider-instance:" + launchIDPart(instance) + ":shared"
+}
+
+func newProviderSessionID(driver, instance, thread string) string {
+	if driver == "claudeAgent" {
+		return "provider-session:provider-instance:" + launchIDPart(instance) + ":thread:" + launchIDPart(thread) + ":" + uuid.NewString()
+	}
+	return codexSessionID(instance)
 }
 
 type liveCodexControl struct {
