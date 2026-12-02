@@ -24,7 +24,25 @@ T3.workflow("waits",{version:1,payload:Schema.Struct({mode:Schema.String})},({mo
     ? T3.wait("gate",{returns:Schema.String,channel:"gate",...(mode==="timeout"?{timeout:"1 second"}:{})})
     : T3.ask("gate",{title:"Ship?",choices:["yes",{value:"no",requireReason:true}]});
    return Option.getOrElse(yield* waiting,()=>"closed");
- }));`;
+ }));
+const channel="team / alerts";
+for(const name of ["listener","other-listener"]){
+ T3.workflow(name,{version:1,payload:Schema.String},mode=>Effect.map(
+  T3.wait("news",{channel,returns:mode==="number"?Schema.Number:Schema.String}),Option.getOrThrow));
+}
+T3.workflow("sender",{version:1,payload:Schema.String},mode=>T3.step("post",{returns:Schema.Json},Effect.gen(function*(){
+ const address={workflow:"listener",channel};
+ if(mode==="buffer"){
+  return [yield* T3.signal(address,"expired",{ttl:"0 millis"}),yield* T3.signal(address,"first",{ttl:"10 minutes"}),yield* T3.signal(address,"second")];
+ }
+ const invalid=yield* T3.signal(address,{}, {id:"invalid"}).pipe(Effect.catchTag("WorkflowInputError",e=>Effect.succeed(e.problem)));
+ const strings=yield* T3.signalAll(address,"only matching listeners");
+ const others=yield* T3.signalAll({channel},"across workflows");
+ const numbers=yield* T3.signalAll({channel},23);
+ const none=yield* T3.signalAll({channel},0);
+ return {invalid,strings,others,numbers,none};
+})));
+`;
 const outcomes = new Map();
 async function exercise(first, second, dir, reference, switched) {
   await mkdir(join(dir, "workflows"), { recursive: true });
@@ -99,6 +117,45 @@ async function exercise(first, second, dir, reference, switched) {
   }
   await serve(first, async ({ tool, start, status, result, auth, db }) => {
     if (!switched) {
+      const launch = async (workflow, key, input) => {
+        ids[key] = (
+          await tool({ action: "start", workflow, idempotencyKey: key, input })
+        ).run.runId;
+      };
+      await launch("sender", "buffer", "buffer");
+      await result("buffer");
+      const mail = db
+        .prepare("SELECT signal_id,expires_at,sender_json FROM workflow_mail ORDER BY rowid")
+        .all();
+      const kept = mail.filter((row) => row.signal_id.startsWith(ids.buffer + "/"));
+      record(
+        "authored signal ids",
+        kept.filter((row) => !row.signal_id.endsWith("/0")).map((row) => row.signal_id),
+      );
+      const tenMinutes = kept.find((row) => row.signal_id.endsWith("/1"));
+      assert.ok(
+        Math.abs(
+          Date.parse(tenMinutes.expires_at) -
+            Date.parse(JSON.parse(tenMinutes.sender_json).answeredAt) -
+            600000,
+        ) < 1500,
+      );
+      for (const key of ["early-one", "early-two"]) {
+        await launch("listener", key, "text");
+        await result(key);
+      }
+      for (const [workflow, key, payload] of [
+        ["listener", "first-text", "text"],
+        ["listener", "num", "number"],
+        ["listener", "second-text", "text"],
+        ["other-listener", "across", "text"],
+      ]) {
+        await launch(workflow, key, payload);
+        await status(key, "waiting");
+      }
+      await launch("sender", "broadcast", "broadcast");
+      await result("broadcast");
+      for (const key of ["first-text", "second-text", "across", "num"]) await result(key);
       const keyed = { action: "signal", workflow: "waits", channel: "gate" };
       for (const [signalId, value] of [
         ["bad", 32],

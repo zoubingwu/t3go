@@ -76,6 +76,7 @@ type workflowSignal struct {
 	value  json.RawMessage
 	sender object
 	answer bool
+	ttlMs  *int64
 }
 type workflowSignalWait struct {
 	Run, Name, Tag, Token, Schema string
@@ -193,8 +194,12 @@ func (s *Server) routeWorkflowSignal(ctx context.Context, id string, sig workflo
 		s.workflows.wakeRun(w.Run)
 		return "delivered", nil, nil
 	}
+	expires := time.Now().Add(7 * 24 * time.Hour)
+	if sig.ttlMs != nil {
+		expires = time.UnixMilli(time.Now().UnixMilli() + *sig.ttlMs)
+	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO workflow_mail(signal_id,address,value_json,expires_at,sender_json) VALUES(?,?,?,?,?)
- ON CONFLICT(signal_id) DO NOTHING`, id, jsJSON(address), string(sig.value), iso(time.Now().Add(7*24*time.Hour)), stamp)
+ ON CONFLICT(signal_id) DO NOTHING`, id, jsJSON(address), string(sig.value), iso(expires), stamp)
 	if err != nil {
 		return "", nil, err
 	}

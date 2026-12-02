@@ -193,7 +193,7 @@ async function perform(
     await runEffect(
       Effect.suspend(() =>
         d.onEnd(payload, { id: runId, outcome: "cancelled", reason: reason ?? undefined }),
-      ).pipe(Effect.provideContext(stepContext(invoke, runId))),
+      ).pipe(Effect.provideContext(stepContext(invoke, runId, "onEnd"))),
       signal,
     );
     return null;

@@ -10,7 +10,9 @@ import {
   WorkflowRunNotFoundError,
 } from "t3-workflow-services";
 import { serialize } from "node:v8";
-import { Runs, KeyValues } from "t3-step-services";
+import { forStep, Runs, Signals, KeyValues } from "t3-step-services";
+import { checkOutput } from "t3-workflow-output";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { Workflow, WorkflowEngine } from "effect/workflow";
 import { claim, END_RETRY, END_STEP, engineWorkflow, RunContext, stepAs } from "t3-workflow-error";
@@ -29,7 +31,7 @@ const transactionId = Context.Reference("t3go/workflow-store/transaction", {
   defaultValue: () => 0,
 });
 
-export function stepContext(invoke, runId) {
+export function stepContext(invoke, runId, stepName) {
   const query = (method, name, value) =>
     Effect.flatMap(transactionId, (transaction) =>
       Effect.promise(() => invoke({ method: "store." + method, transaction, name, value })),
@@ -45,7 +47,7 @@ export function stepContext(invoke, runId) {
         return Effect.fail(new WorkflowInputError({ problem: result.failure }));
       },
     );
-  return Context.make(KeyValues, {
+  const keyValues = {
     get: (key) => Effect.map(query("get", key), (value) => value ?? undefined),
     set: (key, value) => query("set", key, value),
     delete: (key) => query("delete", key),
@@ -61,17 +63,55 @@ export function stepContext(invoke, runId) {
             id,
           ),
       ),
-  }).pipe(
-    Context.add(Runs, {
-      start: (workflow, input, options) =>
-        action("start", workflow, { ...options, serialized: serialize(input).toString("base64") }),
-      cancel: (target, reason) =>
-        target === runId
-          ? Effect.die(new Error("A run cannot cancel itself. End it from its body with `stop`."))
-          : action("cancel", target, { reason }),
-      withdraw: (target, wait, reason) => action("withdraw", target, { wait, reason }),
-      list: (filter) => action("list", "", filter),
-    }),
+  };
+  const current = {
+    start: (workflow, input, options) =>
+      action("start", workflow, { ...options, serialized: serialize(input).toString("base64") }),
+    cancel: (target, reason) => action("cancel", target, { reason }),
+    withdraw: (target, wait, { reason }) => action("withdraw", target, { wait, reason }),
+    list: (filter) => action("list", "", filter),
+    signal: (address, value, options) =>
+      Effect.gen(function* () {
+        const result = yield* Effect.promise(() =>
+          invoke({
+            method: "signal.send",
+            value: {
+              ...address,
+              value,
+              signalId: options.id,
+              ttlMs:
+                options.ttl === undefined
+                  ? undefined
+                  : Duration.toMillis(Duration.fromInputUnsafe(options.ttl)),
+            },
+          }),
+        );
+        if (result.failure) return yield* new WorkflowInputError({ problem: result.failure });
+        return result.delivery;
+      }),
+    signalAll: (address, value) =>
+      Effect.gen(function* () {
+        const waits = yield* Effect.promise(() =>
+          invoke({ method: "signal.waits", value: address }),
+        );
+        const encoded = JSON.stringify(value);
+        let count = 0;
+        for (const wait of waits) {
+          if (Result.isFailure(yield* checkOutput(JSON.parse(wait.schema), encoded))) continue;
+          const claimed = yield* Effect.promise(() =>
+            invoke({
+              method: "signal.wake",
+              name: wait.name,
+              value: { runId: wait.runId, token: wait.token, value },
+            }),
+          );
+          if (claimed) count++;
+        }
+        return count;
+      }),
+  };
+  return forStep(undefined, keyValues, { current }, undefined, runId, stepName).pipe(
+    Context.pick(KeyValues, Runs, Signals),
   );
 }
 
@@ -118,7 +158,7 @@ export function executionContext(definition, runId, invoke) {
     workflow: definition.name,
     store,
     names: new Set(),
-    forStep: () => stepContext(invoke, runId),
+    forStep: (name) => stepContext(invoke, runId, name),
     inFlight: { track: (_, effect) => Effect.uninterruptible(effect) },
     placeAsked: (name, pool, size) => call("pool.ask", name, { pool, size }),
     placeLeft: (name) => call("pool.leave", name),
