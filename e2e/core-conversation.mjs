@@ -63,8 +63,8 @@ async function pendingQuestionClient(auth, requestId, question, answers) {
   return receipt;
 }
 
-async function answerQuestion(call, timeline, emit, gate, mcpAuth) {
-  await rm(gate + "-question-answer", { force: true });
+async function askQuestion(call, timeline, emit, itemId) {
+  const from = timeline.list.length;
   const question = {
     id: "source",
     header: "Project",
@@ -75,7 +75,7 @@ async function answerQuestion(call, timeline, emit, gate, mcpAuth) {
     id: "fixture-question",
     method: "item/tool/requestUserInput",
     params: {
-      itemId: mcpAuth ? "choose-source-mcp" : "choose-source",
+      itemId,
       questions: [{ ...question, isOther: true, isSecret: false }],
       isBlocking: true,
       autoResolutionMs: null,
@@ -83,12 +83,14 @@ async function answerQuestion(call, timeline, emit, gate, mcpAuth) {
   });
   const pending = await until(
     () =>
-      timeline.list.find(
-        (v) =>
-          v.event?.type === "runtime-request.updated" &&
-          v.event.payload.kind === "user_input" &&
-          v.event.payload.status === "pending",
-      )?.event.payload,
+      timeline.list
+        .slice(from)
+        .find(
+          (v) =>
+            v.event?.type === "runtime-request.updated" &&
+            v.event.payload.kind === "user_input" &&
+            v.event.payload.status === "pending",
+        )?.event.payload,
     "user input request",
   );
   const projection = () => call("orchestration.getThreadProjection", { threadId });
@@ -99,6 +101,17 @@ async function answerQuestion(call, timeline, emit, gate, mcpAuth) {
   assert.equal(card.type, "user_input_request");
   assert.equal(state.nodes.find((n) => n.id === card.nodeId).kind, "user_input_request");
   assert.equal(pending.responseCapability.type, "live");
+  return { question, pending, card };
+}
+
+async function answerQuestion(call, timeline, emit, gate, mcpAuth) {
+  await rm(gate + "-question-answer", { force: true });
+  const { question, pending, card } = await askQuestion(
+    call,
+    timeline,
+    emit,
+    mcpAuth ? "choose-source-mcp" : "choose-source",
+  );
   const answers = { source: "README.md" };
   const cmd = {
     type: "runtime-request.respond",
@@ -115,7 +128,7 @@ async function answerQuestion(call, timeline, emit, gate, mcpAuth) {
   const delivered = JSON.parse(await readFile(gate + "-question-answer", "utf8"));
   assert.deepEqual(delivered.result, { answers: { source: { answers: ["README.md"] } } });
   if (!mcpAuth) assert.deepEqual(await call("orchestration.dispatchCommand", cmd), receipt);
-  const after = await projection();
+  const after = await call("orchestration.getThreadProjection", { threadId });
   const resolved = after.runtimeRequests.find((r) => r.id === pending.id);
   assert.equal(resolved.status, "resolved");
   assert.deepEqual(resolved.answers, answers);
@@ -127,6 +140,51 @@ async function answerQuestion(call, timeline, emit, gate, mcpAuth) {
     attachmentsByQuestionId: {},
     questionTextById: { source: question.question },
   });
+}
+
+async function answerAfterRestart(client, call, unanswered, gate, nativeThread) {
+  const projection = () => call("orchestration.getThreadProjection", { threadId });
+  const { pending, question, card } = unanswered;
+  const before = await projection();
+  assert.equal(
+    before.runtimeRequests.find((r) => r.id === pending.id).responseCapability.type,
+    "message",
+  );
+  const timeline = client.stream("orchestration.subscribeThread", { threadId });
+  await until(() => timeline.list.length > 0, "resumed thread");
+  const text = question.question + "\nREADME.md";
+  await writeFile(gate, "");
+  const cmd = {
+    type: "runtime-request.respond",
+    threadId,
+    commandId: "answer-after-restart",
+    requestId: pending.id,
+    answers: { source: "README.md" },
+  };
+  const receipt = await call("orchestration.dispatchCommand", cmd);
+  assert.deepEqual(await call("orchestration.dispatchCommand", cmd), receipt);
+  const mid = "async-answer:" + pending.id;
+  await until(
+    () =>
+      timeline.list.some(
+        (v) =>
+          v.event?.type === "run.updated" &&
+          v.event.payload.userMessageId === mid &&
+          v.event.payload.status === "completed",
+      ),
+    "reply to restored question",
+  );
+  const state = await projection();
+  assert.equal(state.runtimeRequests.find((r) => r.id === pending.id).status, "resolved");
+  assert.deepEqual(
+    state.turnItems.find((it) => it.id === card.id).questionAnswer.answers,
+    cmd.answers,
+  );
+  const reply = state.messages.find((m) => m.id === mid);
+  assert.equal(reply.text, text);
+  assert.equal(reply.creationSource, "server");
+  assert.equal(state.messages.at(-1).text, "Review complete.");
+  assert.equal(state.providerThreads.at(-1).nativeThreadRef.nativeId, nativeThread);
 }
 
 async function forceStopAndContinue(client, call, gate, timeline) {
@@ -288,8 +346,8 @@ async function exercise(binary) {
       await writeFile(gate + "-tmp", JSON.stringify(messages));
       await rename(gate + "-tmp", gate + "-notifications");
     }
-    let nativeThread;
-    for (const [i, prompt] of prompts.entries()) {
+    let nativeThread, unanswered;
+    for (const [i, prompt] of [...prompts, null].entries()) {
       await rm(gate, { force: true });
       await withServer(
         binary,
@@ -303,6 +361,10 @@ async function exercise(binary) {
           };
           const projection = () => call("orchestration.getThreadProjection", { threadId });
           try {
+            if (prompt === null) {
+              await answerAfterRestart(client, call, unanswered, gate, nativeThread);
+              return;
+            }
             if (i === 0) {
               assert.ok((await call("server.getConfig", {})).environment.serverVersion);
               await call("projects.mutate", {
@@ -406,6 +468,20 @@ async function exercise(binary) {
             if (i === 1) {
               await reviewFromTerminal(client, call, workspaceRoot);
               await forceStopAndContinue(client, call, gate, timeline);
+              await rm(gate, { force: true });
+              await call("orchestration.dispatchCommand", {
+                type: "message.dispatch",
+                commandId: "ask-before-restart",
+                messageId: "before-restart",
+                threadId,
+                text: "Which file?",
+                attachments: [],
+                createdBy: "user",
+                creationSource: "web",
+                dispatchMode: { type: "start_immediately" },
+              });
+              unanswered = await askQuestion(call, timeline, emit, "choose-source-before-restart");
+              env.T3GO_FIXTURE_REPORT = unanswered.question.question + "\nREADME.md";
             }
           } finally {
             client.close();
@@ -424,6 +500,6 @@ for (const path of process.argv.slice(2)) {
   await exercise(resolve(path));
   console.log(
     path +
-      " passed login, project creation, live reply, restart, history, follow-up, terminal, working-tree diff, force stop and follow-up.",
+      " passed login, project creation, live reply, restart, history, follow-up, terminal, working-tree diff, force stop and answering a pending question after restart.",
   );
 }

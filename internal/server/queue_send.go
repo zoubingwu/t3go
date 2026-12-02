@@ -24,12 +24,12 @@ type queuedSubmission struct {
 	serverNotice                      bool
 }
 
-func (s *Server) enqueueMessage(tx *sql.Tx, input object, limits *queueCaller) (object, bool, error) {
+func (s *Server) enqueueMessage(tx *sql.Tx, input object, owner sidebarCommand, preceding []threadChange) (object, bool, error) {
 	mode := rawString(asObject(input["dispatchMode"]), "type")
 	if mode != "queue_after_active" && mode != "start_immediately" && mode != "steer_active" && mode != "restart_active" {
 		return nil, false, nil
 	}
-	q := queuedSubmission{sidebarCommand: sidebarCommand{mcp: limits, id: rawString(input, "commandId"), op: "message.dispatch", thread: rawString(input, "threadId")}, input: input}
+	q := queuedSubmission{sidebarCommand: owner, input: input}
 	loaded, err := q.load(tx)
 	if err != nil || !loaded {
 		return nil, false, err
@@ -67,7 +67,7 @@ func (s *Server) enqueueMessage(tx *sql.Tx, input object, limits *queueCaller) (
 	if err := q.checkPlannedModes(tx, s.policy, changes); err != nil {
 		return nil, true, err
 	}
-	result, err := q.commitChanges(tx, changes, ts, seq)
+	result, err := q.commitChanges(tx, append(preceding, changes...), ts, seq)
 	if err == nil && parent != "" {
 		s.signalStream("thread/"+parent, false)
 	}

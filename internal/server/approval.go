@@ -33,6 +33,16 @@ func (s *Server) answer(cmd object) (object, error) {
 	s.mu.Lock()
 	a := s.approvals[id]
 	s.mu.Unlock()
+	if a == nil {
+		var question bool
+		err := s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_runtime_requests WHERE thread_id=? AND runtime_request_id=? AND kind='user_input')", thread, id).Scan(&question)
+		if err != nil {
+			return nil, err
+		}
+		if question {
+			return s.respondToQuestion(cmd, nil, nil)
+		}
+	}
 	if a == nil || a.thread != thread {
 		return nil, errors.New("approval is no longer pending")
 	}

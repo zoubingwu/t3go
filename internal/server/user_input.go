@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -110,6 +111,10 @@ func questionAnswers(input object) (object, error) {
 
 func (s *Server) respondToQuestion(cmd object, q *liveQuestion, limits *queueCaller) (object, error) {
 	c := sidebarCommand{thread: rawString(cmd, "threadId"), id: rawString(cmd, "commandId"), op: "runtime-request.respond", mcp: limits}
+	if q == nil {
+		lock := s.lockQueue(c.thread)
+		defer lock.Unlock()
+	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
@@ -126,8 +131,9 @@ func (s *Server) respondToQuestion(cmd object, q *liveQuestion, limits *queueCal
 		}
 		return c.reject(tx, ts, seq, c.dispatchCause(reason), reason)
 	}
-	var status string
-	err = tx.QueryRow("SELECT status FROM orchestration_v2_projection_runtime_requests WHERE thread_id=? AND runtime_request_id=?", c.thread, id).Scan(&status)
+	var status, capability string
+	var payload []byte
+	err = tx.QueryRow("SELECT status,coalesce(json_extract(payload_json,'$.responseCapability.type'),''),payload_json FROM orchestration_v2_projection_runtime_requests WHERE thread_id=? AND runtime_request_id=?", c.thread, id).Scan(&status, &capability, &payload)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return reject("Runtime request " + id + " was not found.")
@@ -135,7 +141,7 @@ func (s *Server) respondToQuestion(cmd object, q *liveQuestion, limits *queueCal
 		return nil, err
 	case status != "pending":
 		return reject("Runtime request " + id + " is " + status + ".")
-	case q == nil || q.item["threadId"] != c.thread:
+	case capability != "message" && (q == nil || q.item["threadId"] != c.thread):
 		return reject("The provider is no longer waiting for this answer.")
 	case cmd["feedback"] != nil:
 		return reject("Feedback requires a live approval that supports it and a decline decision.")
@@ -144,31 +150,26 @@ func (s *Server) respondToQuestion(cmd object, q *liveQuestion, limits *queueCal
 	if err != nil {
 		return reject(err.Error())
 	}
-	req, item, node := maps.Clone(q.request), maps.Clone(q.item), maps.Clone(q.node)
-	state := "completed"
-	if d := cmd["decision"]; d != nil {
-		req["decision"] = d
-		if d == "cancel" || d == "decline" {
-			state = "cancelled"
+	var req, item, node object
+	if capability == "message" {
+		if err = json.Unmarshal(payload, &req); err != nil {
+			return nil, err
 		}
+		if req["kind"] != "user_input" {
+			return reject("The question for this request was not found.")
+		}
+		item, node, err = restoredQuestion(tx, c.thread, id, req["nodeId"])
+		if err != nil {
+			return nil, err
+		}
+	} else {
+		req, item, node = maps.Clone(q.request), maps.Clone(q.item), maps.Clone(q.node)
 	}
-	req["status"], req["resolvedAt"] = "resolved", ts
-	node["status"], node["completedAt"] = state, ts
-	item["status"], item["completedAt"], item["updatedAt"] = state, ts, ts
-	if answers != nil {
-		req["answers"] = answers
-		texts := object{}
-		for _, question := range providerRows(item["questions"]) {
-			texts[rawString(question, "id")] = question["question"]
-		}
-		files := asObject(cmd["attachmentsByQuestionId"])
-		if files == nil {
-			files = object{}
-		}
-		item["questionAnswer"] = object{"requestId": id, "answers": answers, "attachmentsByQuestionId": files, "questionTextById": texts}
+	var live *liveQuestion
+	if capability == "live" {
+		live = q
 	}
-	meta := changeMeta(node["runId"], node["id"], q.instance, "codex")
-	changes := []threadChange{{"runtime-request.updated", ts, req, meta, nil}, {"node.updated", ts, node, meta, nil}, {"turn-item.updated", ts, item, meta, nil}}
+	changes, state := resolveQuestion(cmd, req, node, item, answers, live, ts)
 	thread, err := threadRow(tx, c.thread)
 	if err != nil {
 		return nil, err
@@ -177,6 +178,8 @@ func (s *Server) respondToQuestion(cmd object, q *liveQuestion, limits *queueCal
 		if err = limits.permit(thread, true); err != nil {
 			return nil, err
 		}
+	}
+	if limits != nil && capability == "live" {
 		attempts, err := objects(tx, `SELECT a.payload_json FROM orchestration_v2_projection_run_attempts a JOIN orchestration_v2_projection_runs r ON a.attempt_id=json_extract(r.payload_json,'$.activeAttemptId') WHERE r.thread_id=? AND r.run_id=?`, c.thread, node["runId"])
 		if err != nil {
 			return nil, err
@@ -188,6 +191,27 @@ func (s *Server) respondToQuestion(cmd object, q *liveQuestion, limits *queueCal
 		if err = c.permitSteeredAttempt(thread, attempt); err != nil {
 			return nil, err
 		}
+	}
+	if capability == "message" {
+		if state == "cancelled" {
+			result, err := c.commitChanges(tx, changes, ts, 0)
+			if err == nil {
+				s.notify("thread/" + c.thread)
+				s.notify("shell")
+			}
+			return result, err
+		}
+		if item == nil {
+			return reject("The question for this request was not found.")
+		}
+		if !s.launchProviderEnabled(rawString(thread, "projectId"), rawString(thread, "providerInstanceId")) {
+			return reject("The provider for this project is disabled.")
+		}
+		input, detail := restoredAnswerMessage(c, id, item, answers, asObject(cmd["attachmentsByQuestionId"]))
+		if detail != "" {
+			return reject(detail)
+		}
+		return s.sendRestoredAnswer(tx, c, input, changes, ts)
 	}
 	if state == "completed" && thread["snoozedUntil"] != nil {
 		thread["snoozedUntil"], thread["snoozedAt"], thread["updatedAt"] = nil, nil, ts
@@ -212,6 +236,50 @@ func (s *Server) respondToQuestion(cmd object, q *liveQuestion, limits *queueCal
 	s.notify("thread/" + c.thread)
 	s.notify("shell")
 	return result, err
+}
+
+func resolveQuestion(cmd, req, node, item, answers object, live *liveQuestion, ts string) ([]threadChange, string) {
+	id := rawString(req, "id")
+	state := "completed"
+	if d := cmd["decision"]; d != nil {
+		req["decision"] = d
+		if d == "cancel" || d == "decline" {
+			state = "cancelled"
+		}
+	}
+	req["status"], req["resolvedAt"] = "resolved", ts
+	if node != nil {
+		node["status"], node["completedAt"] = state, ts
+	}
+	if item != nil {
+		item["status"], item["completedAt"], item["updatedAt"] = state, ts, ts
+	}
+	if answers != nil {
+		req["answers"] = answers
+	}
+	if answers != nil && item != nil {
+		texts := object{}
+		for _, question := range providerRows(item["questions"]) {
+			texts[rawString(question, "id")] = question["question"]
+		}
+		files := asObject(cmd["attachmentsByQuestionId"])
+		if files == nil {
+			files = object{}
+		}
+		item["questionAnswer"] = object{"requestId": id, "answers": answers, "attachmentsByQuestionId": files, "questionTextById": texts}
+	}
+	meta := changeMeta(node["runId"], req["nodeId"], nil, nil)
+	if live != nil {
+		meta = changeMeta(node["runId"], req["nodeId"], live.instance, "codex")
+	}
+	changes := []threadChange{{"runtime-request.updated", ts, req, meta, nil}}
+	if node != nil {
+		changes = append(changes, threadChange{"node.updated", ts, node, meta, nil})
+	}
+	if item != nil {
+		changes = append(changes, threadChange{"turn-item.updated", ts, item, meta, nil})
+	}
+	return changes, state
 }
 
 // A pipe error cannot tell whether the agent read its answer. Record the outcome once.

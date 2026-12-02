@@ -261,7 +261,7 @@ func (s *Server) beginWorkspaceTurn(cmd object, prep *launchWorkspace, claim obj
 				return c.reject(tx, now(), seq, c.dispatchCause(detail), detail)
 			}
 		}
-		result, handled, err := s.enqueueMessage(tx, cmd, limits)
+		result, handled, err := s.enqueueMessage(tx, cmd, sidebarCommand{id: command, thread: id, op: receiptType, mcp: limits}, nil)
 		if handled || err != nil {
 			if err == nil {
 				if files != nil {
@@ -305,23 +305,9 @@ func (s *Server) beginWorkspaceTurn(cmd object, prep *launchWorkspace, claim obj
 		parent = followupParent(t.thread, cmd)
 	}
 	if parent != "" {
-		ts := rawString(t.run, "requestedAt")
-		changes, err := followupChanges(tx, parent, t.thread, cmd, t.run, ts)
-		if err != nil {
-			return nil, err
-		}
-		c := sidebarCommand{id: command, thread: id, op: receiptType}
-		seq, err = c.applyChangeBatch(tx, changes, ts, seq)
-		if err != nil {
-			return nil, err
-		}
-		for _, change := range changes {
-			if change.kind == "run.updated" && change.payload["id"] == t.run["id"] {
-				t.run["delegatedTaskId"] = change.payload["delegatedTaskId"]
-			}
-		}
-		if len(changes) == 0 {
-			parent = ""
+		seq, e = t.recordParentFollowup(tx, cmd, parent, seq)
+		if e != nil {
+			return nil, e
 		}
 	}
 	if claim != nil {
@@ -345,7 +331,23 @@ func (s *Server) beginWorkspaceTurn(cmd object, prep *launchWorkspace, claim obj
 	return object{"sequence": seq}, nil
 }
 
-func (s *Server) recordTurn(tx *sql.Tx, cmd object, prep *launchWorkspace) (*turn, int64, error) {
+func (t *turn) recordParentFollowup(tx *sql.Tx, cmd object, parent string, seq int64) (int64, error) {
+	ts := rawString(t.run, "requestedAt")
+	changes, err := followupChanges(tx, parent, t.thread, cmd, t.run, ts)
+	if err != nil || len(changes) == 0 {
+		return seq, err
+	}
+	c := sidebarCommand{id: rawString(cmd, "commandId"), thread: rawString(cmd, "threadId"), op: "message.dispatch"}
+	seq, err = c.applyChangeBatch(tx, changes, ts, seq)
+	for _, change := range changes {
+		if change.kind == "run.updated" && change.payload["id"] == t.run["id"] {
+			t.run["delegatedTaskId"] = change.payload["delegatedTaskId"]
+		}
+	}
+	return seq, err
+}
+
+func (s *Server) recordTurn(tx *sql.Tx, cmd object, prep *launchWorkspace, preceding ...threadChange) (*turn, int64, error) {
 	id, command, mid := str(cmd, "threadId"), str(cmd, "commandId"), str(cmd, "messageId")
 	thread, e := threadRow(tx, id)
 	if e != nil {
@@ -442,8 +444,11 @@ func (s *Server) recordTurn(tx *sql.Tx, cmd object, prep *launchWorkspace) (*tur
 		r["workspacePreparation"] = prep.strategy
 	}
 	if guest != nil {
+		preceding = append(preceding, *guest)
+	}
+	if len(preceding) != 0 {
 		c := sidebarCommand{id: command, thread: id, op: "message.dispatch"}
-		if _, e = c.applyChangeBatch(tx, []threadChange{*guest}, ts, 0); e != nil {
+		if _, e = c.applyChangeBatch(tx, preceding, ts, 0); e != nil {
 			return nil, 0, e
 		}
 	}
