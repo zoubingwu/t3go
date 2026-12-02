@@ -14,6 +14,19 @@ func (s *Server) issueWrite(ctx context.Context, method string, in object) (any,
 	if !writable {
 		return nil, &rpcFailure{object{"_tag": "IssueOperationError", "operation": method, "reason": "read-only", "detail": "This issue belongs to a repository outside the selected project and cannot be changed from here."}}
 	}
+	op := method
+	if method == "react" {
+		op = "setReaction"
+	}
+	if !validIssueRepository(r.route.repository) {
+		return nil, issueTrackerError(method, op, "failed", "A repository was named that GitHub cannot address.", nil, 0)
+	}
+	switch method {
+	case "react":
+		return nil, r.reactToIssue(ctx, in)
+	case "setState":
+		return nil, r.setIssueState(ctx, in)
+	}
 	body := object{}
 	for _, k := range []string{"title", "body", "labels", "assignees"} {
 		if v, ok := in[k]; ok {
@@ -25,9 +38,6 @@ func (s *Server) issueWrite(ctx context.Context, method string, in object) (any,
 	}
 	if method == "comment" && strings.Trim(rawString(body, "body"), jsWhitespace) == "" {
 		return nil, &rpcFailure{object{"_tag": "IssueOperationError", "operation": method, "detail": "A comment needs some text."}}
-	}
-	if !validIssueRepository(r.route.repository) {
-		return nil, issueTrackerError(method, method, "failed", "A repository was named that GitHub cannot address.", nil, 0)
 	}
 	var retry float64
 	opts := githubHTTPOptions{quota: githubQuotaReserve, retryAt: &retry, method: "POST"}
@@ -80,20 +90,21 @@ func unreadableIssueCreate(cause object) error {
 }
 
 func (r githubDiscussionRequest) verifyIssue(ctx context.Context, method, key string) (object, error) {
-	n, valid := issueNumber(key)
-	if !valid {
-		return nil, missingGitHubIssue(method, method)
+	op := method
+	if method == "react" {
+		op = "setReaction"
 	}
-	vars := r.repositoryVariables()
-	vars["number"] = n
-	var retry float64
-	reply, f := r.issueGraphRead(ctx, "IssueNodeId", vars, githubHTTPOptions{quota: githubQuotaReserve, retryAt: &retry})
-	if f != nil {
-		return nil, issueGitHubError(method, method, f, retry)
+	vars, err := r.issueVariables(method, op, key)
+	if err != nil {
+		return nil, err
+	}
+	reply, err := r.issueGraphWrite(ctx, method, op, "IssueNodeId", vars)
+	if err != nil {
+		return nil, err
 	}
 	item := asObject(asObject(reply["repository"])["issue"])
 	if item == nil {
-		return nil, missingGitHubIssue(method, method)
+		return nil, missingGitHubIssue(method, op)
 	}
 	return item, nil
 }

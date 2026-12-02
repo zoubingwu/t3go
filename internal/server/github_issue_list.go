@@ -106,7 +106,7 @@ func (r githubDiscussionRequest) searchIssues(ctx context.Context, in object, vi
 		name = "IssueSearchWithStatus"
 	}
 	page, f := r.issueGraph(ctx, name, vars)
-	if f != nil && name == "IssueSearchWithStatus" && f.cause["name"] == "GitHubApiResponseError" && issueStatusRefused.MatchString(f.detail) {
+	if name == "IssueSearchWithStatus" && issueStatusesRefused(f) {
 		page, f = r.issueGraph(ctx, "IssueSearch", vars)
 	}
 	if f != nil {
@@ -180,4 +180,8 @@ func githubIssueSummary(row object) object {
 	count, _ := asObject(row["comments"])["totalCount"].(float64)
 	return object{"key": key, "displayKey": "#" + key, "title": row["title"], "url": row["url"], "state": githubIssueState(row), "author": githubIssueActor(asObject(row["author"])),
 		"createdAt": row["createdAt"], "updatedAt": row["updatedAt"], "closedAt": githubText(row, "closedAt"), "assignees": actors, "labels": labels, "commentCount": max(0, count)}
+}
+
+func issueStatusesRefused(f *githubFailure) bool {
+	return f != nil && f.cause["name"] == "GitHubApiResponseError" && issueStatusRefused.MatchString(f.detail)
 }

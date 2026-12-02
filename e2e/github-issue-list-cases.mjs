@@ -200,7 +200,7 @@ export async function issueListCases(db, auth, repo, calls) {
   await issueWriteCases(auth, calls, seen);
   await issueReadCases(auth, calls, seen);
   db.exec("UPDATE auth_sessions SET scopes='[\"orchestration:read\"]'");
-  for (const method of ["create", "comment", "update"]) {
+  for (const method of ["create", "comment", "update", "react", "setState"]) {
     calls.length = 0;
     seen["read-only " + method] = [
       await firstFrame(auth, "issues." + method, {
@@ -209,6 +209,9 @@ export async function issueListCases(db, auth, repo, calls) {
         tracker: "github",
         key: "13",
         title: "x",
+        state: "Open",
+        reacted: true,
+        content: "heart",
         body: "x",
         labels: [],
         assignees: [],

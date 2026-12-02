@@ -493,6 +493,14 @@ roots.GitHubIssueMetadata = describe(S.Struct({
   labels: S.Array(S.Union([S.String, S.Struct({ name: S.String })])),
   assignees: S.Array(S.Struct({ login: S.String })),
 }).ast);
+for (const name of ["IssueSetStateInput", "IssueReactionInput"]) {
+  roots[name] = describe(contracts[name].ast);
+  addNullableRpcFields(name, contracts[name].ast);
+}
+for (const op of [issueQueries.IssueStatuses, issueQueries.SetIssueStatus, issueQueries.IssueCommentScope]) {
+  roots["GitHub" + op.name] = describe(op.result.ast);
+  graphDocuments[op.name] = op.document;
+}
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),
