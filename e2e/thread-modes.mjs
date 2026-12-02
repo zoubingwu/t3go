@@ -972,9 +972,11 @@ async function retryUncertainHistory(db, c, frames, command) {
   );
   const [error] = payloads("turn_items", "WHERE type='error'");
   const [pending] = payloads("context_handoffs");
-  const [outbox] = rows(
+  const restartEffect = db.prepare(
     "SELECT status,last_error,attempt_count FROM orchestration_v2_effect_outbox WHERE effect_type='provider-turn.restart'",
   );
+  await until(() => restartEffect.get()?.status === "succeeded", "restart effect acknowledged");
+  const outbox = restartEffect.get();
   assert.equal(outbox.status, "succeeded");
   assert.equal(pending.delivery.status, "pending");
   assert.equal(frames().filter(([m]) => m === "turn/start").length, 0);
