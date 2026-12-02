@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { outsideCall } from "./mcp-transport.mjs";
 import { mcpClient, peerProvider } from "./peer-mcp-checks.mjs";
-import { connect, until, withServer } from "./server-fixture.mjs";
+import { connect, firstFrame, until, withServer } from "./server-fixture.mjs";
 
 async function exercise(binary) {
   const dir = await mkdtemp(join(tmpdir(), "t3-title-"));
@@ -48,6 +48,7 @@ async function exercise(binary) {
                 commandId: "launch",
                 projectId: "p",
                 title: "First title",
+                generateTitle: true,
                 runtimeMode: "auto",
                 interactionMode: "default",
                 modelSelection: { instanceId: "codex", model: "fixture" },
@@ -62,6 +63,19 @@ async function exercise(binary) {
                     )
                     .get(threadId),
                 "finished conversation",
+              );
+              await until(
+                () =>
+                  db
+                    .prepare(
+                      "SELECT 1 FROM orchestration_v2_projection_threads WHERE thread_id=? AND title=?",
+                    )
+                    .get(threadId, generated),
+                "first message title",
+              );
+              assert.equal(
+                (await rpc("orchestration.getThreadProjection", { threadId })).thread.title,
+                generated,
               );
               await rpc("orchestration.dispatchCommand", {
                 threadId,
@@ -108,13 +122,17 @@ async function exercise(binary) {
                 .trim()
                 .split("\n")
                 .map(JSON.parse);
-              const text = history.find(([name]) => name === "title")[1];
+              const prompts = history.filter(([name]) => name === "title").map(([, text]) => text);
+              assert.ok(prompts.some((text) => text.includes("User message:\n" + prompt)));
+              const text = prompts.find((text) => text.includes("Thread contents:\n"));
               assert.ok(
                 text.includes("USER:\n" + prompt) &&
                   text.includes("ASSISTANT:\nReview complete.") &&
                   text.includes(rename.title),
               );
             }
+            const sidebar = await firstFrame(auth, "orchestration.subscribeShell", {});
+            assert.equal(sidebar.snapshot.threads.find((t) => t.id === threadId)?.title, generated);
             assert.equal(
               (await rpc("orchestration.getThreadProjection", { threadId })).thread.title,
               generated,

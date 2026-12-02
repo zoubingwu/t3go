@@ -160,7 +160,7 @@ func (s *Server) mcpThreadLaunch(ctx context.Context, caller mcpCaller, args obj
 		origin.delegatedFrom = asObject(args["delegatedFrom"])
 		origin.workflow = asObject(args["workflowRun"])
 	}
-	p := object{"commandId": id, "threadId": id, "projectId": projectID, "creationSource": "mcp", "title": args["title"], "runtimeMode": mode, "interactionMode": interaction, "workspaceStrategy": strategy, "modelSelection": model}
+	p := object{"commandId": id, "threadId": id, "projectId": projectID, "creationSource": "mcp", "generateTitle": args["generateTitle"], "title": args["title"], "runtimeMode": mode, "interactionMode": interaction, "workspaceStrategy": strategy, "modelSelection": model}
 	if args["message"] != nil || len(arrayField(args, "attachments")) > 0 {
 		p["initialMessage"] = object{"text": rawString(args, "message"), "attachments": args["attachments"], "messageId": id, "outputSchema": args["outputSchema"]}
 	}

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"fmt"
 	"maps"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -22,7 +23,39 @@ func (t *turn) prepareMessageThread(tx *sql.Tx, cmd object, ts string) error {
 			return err
 		}
 	}
-	return nil
+	return t.seedConversationTitle(tx, cmd, ts)
+}
+
+var placeholderTitle = regexp.MustCompile(` thread [0-9]+$`)
+
+func (t *turn) seedConversationTitle(tx *sql.Tx, cmd object, ts string) error {
+	seed, ok := cmd["titleSeed"].(string)
+	if !ok || t.thread["titleRenamed"] == true || maintenanceMessage(cmd) {
+		return nil
+	}
+	title := strings.TrimSpace(rawString(t.thread, "title"))
+	chosen := title != "" && title != "New thread" && title != strings.TrimSpace(seed) && !placeholderTitle.MatchString(title)
+	if chosen && t.thread["forkedFrom"] == nil && asObject(t.thread["lineage"])["sideChat"] != true {
+		return nil
+	}
+	id, command := rawString(t.thread, "id"), rawString(cmd, "commandId")
+	var hasMessages bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_messages WHERE thread_id=?)", id).Scan(&hasMessages); err != nil || hasMessages {
+		return err
+	}
+	t.thread["title"], t.thread["titleRegeneration"], t.thread["updatedAt"] = seed, object{"requestId": command, "startedAt": ts}, ts
+	c := sidebarCommand{thread: id, id: command, op: "message.dispatch"}
+	change := threadChange{"thread.metadata-updated", ts, t.thread, changeMeta(nil, nil, t.thread["providerInstanceId"], nil), t.thread}
+	if _, err := c.applyChangeBatch(tx, []threadChange{change}, ts, 0); err != nil {
+		return err
+	}
+	effect := object{"type": "thread-title.generate", "kind": object{"type": "initial", "messageId": cmd["messageId"]}}
+	return enqueueLocalEffect(tx, c, "thread-title.generate", effect, "", ts)
+}
+
+func maintenanceMessage(cmd object) bool {
+	text := strings.ToLower(strings.TrimSpace(rawString(cmd, "text")))
+	return len(arrayField(cmd, "attachments")) == 0 && (text == "/compact" || text == "/logout")
 }
 
 func messageThreadChanges(thread, cmd object, ts string) []threadChange {
@@ -31,9 +64,7 @@ func messageThreadChanges(thread, cmd object, ts string) []threadChange {
 		snapshot := maps.Clone(thread)
 		changes = append(changes, threadChange{kind, ts, snapshot, changeMeta(nil, nil, thread["providerInstanceId"], nil), snapshot})
 	}
-	text := strings.ToLower(strings.TrimSpace(rawString(cmd, "text")))
-	maintenance := len(arrayField(cmd, "attachments")) == 0 && (text == "/compact" || text == "/logout")
-	if thread["lastVisitedAt"] == nil && !maintenance {
+	if thread["lastVisitedAt"] == nil && !maintenanceMessage(cmd) {
 		timestamp, _ := time.Parse(time.RFC3339Nano, ts)
 		thread["lastVisitedAt"] = iso(timestamp.Add(-time.Millisecond))
 		emit("thread.metadata-updated")
