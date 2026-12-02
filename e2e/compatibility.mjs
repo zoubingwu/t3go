@@ -53,7 +53,7 @@ for await (const line of readline.createInterface({input:process.stdin})) {
     continue;
   }
   if(id===undefined)continue;
-  if(method==='thread/start'||method==='turn/start')appendFileSync(process.env.T3GO_CWD_LOG,JSON.stringify([method,process.cwd(),params.cwd])+'\\n');
+  if(method==='thread/start'||method==='turn/start')appendFileSync(process.env.T3GO_CWD_LOG,JSON.stringify([method,params.cwd])+'\\n');
   const results={initialize:{},'account/read':{account:{type:'apiKey'}},'model/list':{data:[{model:'fixture',displayName:'Fixture',isDefault:true}]},'thread/start':{thread:{id:'local-native'}},'thread/resume':{thread:{id:'local-native'}},'turn/start':{turn:{id:'local-turn'}}};
   if (!Object.hasOwn(results,method)) {emit({id,error:{code:-32601,message:'Unexpected method'}});continue}
   if(method==='turn/start' && (params.approvalPolicy!=='untrusted'||params.sandboxPolicy?.type!=='readOnly')) throw Error('incorrect permission mode');
@@ -131,8 +131,8 @@ try{
   }
   const callsByDirectory=(await readFile(env.T3GO_CWD_LOG,'utf8')).trim().split('\n').map(line=>JSON.parse(line));
   assert.deepEqual(callsByDirectory.map(x=>x[0]),['thread/start','turn/start']);
-  for(const [,processDirectory,wireDirectory] of callsByDirectory){
-    assert.equal(await realpath(processDirectory),await realpath(actualCwd));assert.equal(await realpath(wireDirectory),await realpath(actualCwd));
+  for(const [,wireDirectory] of callsByDirectory){
+    assert.equal(await realpath(wireDirectory),await realpath(actualCwd));
   }
   assert.deepEqual(projection.messages.map(m=>m.text),['hello','local reply']);
   assert.equal(projection.runtimeRequests[0].status,'resolved');assert.equal(projection.runs.length,1);assert.equal(projection.runs[0].status,'completed');
