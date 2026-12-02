@@ -34,6 +34,7 @@ type workflowCatalog struct {
 	target, directory string
 	single            bool
 	settingsChanged   chan struct{}
+	triggerChanges    chan struct{}
 	changed           chan struct{}
 	runChanges        chan struct{}
 	runsChanged       chan struct{}
@@ -69,6 +70,8 @@ func (s *Server) startWorkflowCatalog() {
 	w.changed = make(chan struct{})
 	w.runsChanged = make(chan struct{})
 	w.runChanges = make(chan struct{}, 1)
+	w.triggerChanges = make(chan struct{}, 1)
+	s.jobs.Go(s.watchWorkflowSchedules)
 	s.jobs.Go(s.watchWorkflowFiles)
 }
 
@@ -140,6 +143,7 @@ func (s *Server) watchWorkflowFiles() {
 		if f := s.currentWorkflowFiles(); f != nil {
 			s.reloadWorkflowFiles(s.ctx, f)
 			if sweep && f.hasDefinitions() {
+				w.checkTriggers()
 				s.expireWorkflowSignals()
 				s.recoverWorkflowRuns(f.good.byTag())
 			}
@@ -183,6 +187,7 @@ func (w *workflowCatalog) runUpdated() {
 }
 
 func (w *workflowCatalog) notify() {
+	w.checkTriggers()
 	close(w.changed)
 	w.changed = make(chan struct{})
 }

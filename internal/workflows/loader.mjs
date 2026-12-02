@@ -97,6 +97,9 @@ async function read() {
     definitions.push({
       tag: item.name + "@" + item.version,
       hasCleanup: item.onEnd !== undefined,
+      triggers: item.triggers
+        .filter((t) => t.kind !== "webhook")
+        .map((t) => ({ id: t.id, schedule: t.schedule })),
       summary: {
         name: item.name,
         version: item.version,

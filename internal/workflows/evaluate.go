@@ -32,7 +32,20 @@ type Summary struct {
 	} `json:"asks,omitempty"`
 }
 
+type Trigger struct {
+	ID       string    `json:"id"`
+	Schedule *Schedule `json:"schedule"`
+}
+
+type Schedule struct {
+	Type      string  `json:"type"`
+	EveryMS   float64 `json:"everyMs"`
+	TimeOfDay string  `json:"timeOfDay"`
+	Weekdays  []int   `json:"weekdays"`
+}
+
 type Definition struct {
+	Triggers    []Trigger  `json:"triggers"`
 	HasCleanup  bool       `json:"hasCleanup"`
 	Module      *Module    `json:"-"`
 	Summary     Summary    `json:"summary"`
