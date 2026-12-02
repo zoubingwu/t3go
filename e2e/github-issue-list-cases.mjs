@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { firstFrame } from "./server-fixture.mjs";
 
+import { issueWriteCases } from "./github-issue-write-cases.mjs";
 import { issueReadCases, issueReadResponse } from "./github-issue-read-cases.mjs";
 
 export function issueFixture() {
@@ -196,7 +197,25 @@ export async function issueListCases(db, auth, repo, calls) {
   ];
   assert.equal(seen.enterprise[0].value?.entries?.length, 2, JSON.stringify(seen.enterprise));
   assert.equal(calls[0][0], "IssueSearch");
+  await issueWriteCases(auth, calls, seen);
   await issueReadCases(auth, calls, seen);
+  db.exec("UPDATE auth_sessions SET scopes='[\"orchestration:read\"]'");
+  for (const method of ["create", "comment", "update"]) {
+    calls.length = 0;
+    seen["read-only " + method] = [
+      await firstFrame(auth, "issues." + method, {
+        projectId: "local",
+        scope: "Org/Repo",
+        tracker: "github",
+        key: "13",
+        title: "x",
+        body: "x",
+        labels: [],
+        assignees: [],
+      }),
+      [...calls],
+    ];
+  }
   db.exec("UPDATE auth_sessions SET scopes='[]'");
   calls.length = 0;
   seen.deniedScope = [await firstFrame(auth, "issues.list", { state: "all" }), [...calls]];

@@ -76,8 +76,8 @@ func (s *Server) issueReadRPC(ctx context.Context, method string, in object) (ob
 	vars := request.repositoryVariables()
 	if method == "comments" {
 		key := rawString(in, "key")
-		n, err := strconv.ParseInt(key, 10, 32)
-		if err != nil || n <= 0 || strconv.FormatInt(n, 10) != key {
+		n, ok := issueNumber(key)
+		if !ok {
 			return nil, missingGitHubIssue(method, op)
 		}
 		vars["number"], vars["cursor"] = n, in["cursor"]
@@ -135,4 +135,9 @@ func githubIssueComments(comments object, viewer string) object {
 		next = info["startCursor"]
 	}
 	return object{"comments": rows, "nextCursor": next}
+}
+
+func issueNumber(key string) (int64, bool) {
+	n, err := strconv.ParseInt(key, 10, 32)
+	return n, err == nil && n > 0 && strconv.FormatInt(n, 10) == key
 }

@@ -16,6 +16,8 @@ import { listResponse } from "./github-list-cases.mjs";
 
 import { issueFixture, issueListCases } from "./github-issue-list-cases.mjs";
 
+import { issueWriteResponse } from "./github-issue-write-cases.mjs";
+
 const issues = issueFixture();
 const [official, go] = process.argv.slice(2).map((p) => resolve(p));
 const root = await realpath(await mkdtemp("/tmp/t3-wf-pr-"));
@@ -106,6 +108,7 @@ function watchDetail(repo) {
 const api = http.createServer(async (req, res) => {
   let raw = "";
   for await (const b of req) raw += b;
+  if (issueWriteResponse(req, res, raw && JSON.parse(raw), issues.calls)) return;
   let reply;
   if (req.url === "/user") reply = { login: "personal", id: 1 };
   else if (req.url === "/graphql" || req.url === "/api/graphql") {

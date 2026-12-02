@@ -482,6 +482,17 @@ for (const op of [issueQueries.IssueComments, issueQueries.IssueCandidates]) {
   roots["GitHub" + op.name] = describe(op.result.ast);
   graphDocuments[op.name] = op.document;
 }
+for (const name of ["IssueCreateInput", "IssueCommentInput", "IssueUpdateInput"]) {
+  roots[name] = describe(contracts[name].ast);
+  addNullableRpcFields(name, contracts[name].ast);
+}
+roots.GitHubIssueNodeId = describe(issueQueries.IssueNodeId.result.ast);
+graphDocuments.IssueNodeId = issueQueries.IssueNodeId.document;
+roots.GitHubCreatedIssue = describe(S.Struct({ number: S.Int, html_url: contracts.TrimmedNonEmptyString }).ast);
+roots.GitHubIssueMetadata = describe(S.Struct({
+  labels: S.Array(S.Union([S.String, S.Struct({ name: S.String })])),
+  assignees: S.Array(S.Struct({ login: S.String })),
+}).ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),
