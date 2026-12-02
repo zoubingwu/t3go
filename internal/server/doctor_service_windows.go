@@ -217,3 +217,16 @@ func withDoctorServiceStopped(ctx context.Context, base string, operation func()
 	}
 	return operation()
 }
+
+func serviceProblems(ctx context.Context, base string) []string {
+	var problems []string
+	task := "t3code-" + os.Getenv("USERDOMAIN") + "-" + os.Getenv("USERNAME")
+	definition, ok := serviceProbe(ctx, filepath.Join(serviceSystemRoot(), "System32", "schtasks.exe"), "/Query", "/TN", task, "/XML")
+	if !ok || strings.Contains(scheduledTaskSettings.FindString(definition), "<Enabled>false</Enabled>") {
+		problems = append(problems, "service-disabled")
+	}
+	if active, _ := taskLauncherActive(ctx, filepath.Join(base, "runtime", "service-launcher.lock")); !active {
+		problems = append(problems, "service-stopped")
+	}
+	return problems
+}

@@ -1,0 +1,26 @@
+[Unit]
+Description=T3 Code server
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=%h
+Environment=T3CODE_HOME=@BASE@
+Environment=T3CODE_INSTALL_BIN_DIR=@BIN@
+Environment=T3_BOOT_SERVICE_UNIT=t3code.service
+ExecStart=@ENTRY@ __service-launcher
+KillMode=mixed
+OOMPolicy=continue
+Restart=always
+RestartSec=5
+CPUWeight=1000
+IOWeight=1000
+MemoryLow=1536M
+OOMScoreAdjust=100
+ManagedOOMPreference=avoid
+StandardOutput=append:@LOG@
+StandardError=append:@LOG@
+
+[Install]
+WantedBy=default.target

@@ -9,9 +9,12 @@ import (
 	"regexp"
 	"runtime"
 	"strings"
+
+	"golang.org/x/mod/semver"
 )
 
 type installedService struct {
+	raw              []byte
 	Supported        bool    `json:"supported"`
 	Installed        bool    `json:"installed"`
 	InstalledVersion *string `json:"installedVersion"`
@@ -31,10 +34,10 @@ type machineSetup struct {
 	} `json:"lan"`
 }
 
-const serviceVersionNumber = `(0|[1-9][0-9]*)`
-const servicePrerelease = `(` + serviceVersionNumber + `|[0-9]*[A-Za-z-][0-9A-Za-z-]*)`
-
-var serviceVersion = regexp.MustCompile(`^` + serviceVersionNumber + `\.` + serviceVersionNumber + `\.` + serviceVersionNumber + `(-` + servicePrerelease + `(\.` + servicePrerelease + `)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$`)
+func validServiceVersion(v string) bool {
+	version := "v" + v
+	return semver.IsValid(version) && semver.Canonical(version)+semver.Build(version) == version
+}
 
 func readInstalledService(base, unit string) (installedService, error) {
 	s := installedService{Supported: unit != ""}
@@ -49,13 +52,14 @@ func readInstalledService(base, unit string) (installedService, error) {
 		return s, err
 	}
 	s.Installed = true
+	s.raw = raw
 	target := serviceUnitHome(raw)
 	if target != "" && realOrClean(absDir(target)) != realOrClean(base) {
 		s.OtherBaseDir = &target
 	}
 	var state struct{ ActiveVersion string }
 	raw, err = os.ReadFile(filepath.Join(base, "runtime", "service-state.json"))
-	if err == nil && json.Unmarshal(raw, &state) == nil && serviceVersion.MatchString(state.ActiveVersion) {
+	if err == nil && json.Unmarshal(raw, &state) == nil && validServiceVersion(state.ActiveVersion) {
 		s.InstalledVersion = &state.ActiveVersion
 	}
 	return s, nil
