@@ -1,0 +1,255 @@
+// Exercise the official connector handshake on loopback, with an isolated key and no cloud account.
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, writeFile, readFile, rm } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createHmac } from "node:crypto";
+import { withServer, connect, firstFrame, until } from "./server-fixture.mjs";
+import { thread, at } from "./thread-fixture.mjs";
+import { set } from "./queue-fixture.mjs";
+
+async function run(binary) {
+  const dir = await mkdtemp(join(tmpdir(), "t3-guest-access-")),
+    results = [];
+  const client = join(dir, "fixture.mjs"),
+    secret = join(dir, "userdata", "secrets"),
+    announced = join(dir, "announced"),
+    ingress = join(dir, "hostname");
+  const env = { T3CODE_CLOUDFLARED_PATH: client };
+  const config = {
+    providerKind: "cloudflare_tunnel",
+    connectorToken: "fixture-connector",
+    tunnelId: "fixture",
+  };
+  const fixture =
+    "#!" +
+    process.execPath +
+    "\n" +
+    `
+import http from "node:http";
+import {readFileSync,writeFileSync} from "node:fs";
+if(process.argv[2]==="version"){console.log("cloudflared version 2026.10.4");process.exit(0)}
+if(process.env.TUNNEL_TOKEN!=="fixture-connector"||process.argv.at(-1)!=="run")process.exit(2);
+const httpd=http.createServer((req,res)=>{
+res.setHeader("Content-Type","application/json");
+res.end(JSON.stringify(req.url==="/ready"?{readyConnections:1}:{config:{ingress:[{hostname:readFileSync(${JSON.stringify(ingress)},"utf8"),service:"http://127.0.0.1"}]}}));
+});
+httpd.listen(0,"127.0.0.1",()=>{
+console.log("INF Starting metrics server on 127.0.0.1:"+httpd.address().port+"/metrics");
+writeFileSync(${JSON.stringify(announced)},"ready");
+});
+`;
+  const note = (label, v) => results.push([label, v]);
+  const host = "fixture.example",
+    create = "guestShare.create";
+  let port, link, cookie, share;
+  const request = async (base, route, options = {}) => {
+    const res = await fetch(base + "/api/guest/" + route, options),
+      text = await res.text();
+    assert.equal(res.headers.get("cache-control"), "no-store", route);
+    return {
+      code: res.status,
+      body: text ? JSON.parse(text) : null,
+      cookie: res.headers.get("set-cookie"),
+    };
+  };
+  const redeem = (base, credential, name) =>
+    request(base, "redeem", { method: "POST", body: JSON.stringify({ credential, name }) });
+  const session = (base, share, cookie) =>
+    request(base, "session?share=" + share, { headers: cookie ? { cookie } : {} });
+  const fail = (label, r, status, reason) => {
+    assert.equal(r.code, status, label);
+    assert.equal(r.body.reason, reason, label);
+    note(label, r);
+  };
+  try {
+    await writeFile(client, fixture, { mode: 0o755 });
+    await writeFile(ingress, host);
+    await withServer(
+      binary,
+      dir,
+      async (db, get, auth) => {
+        port = +new URL(auth.base).port;
+        const c = await connect(auth);
+        try {
+          const disabled = await c.call(create, { threadId: "x" });
+          assert.equal(disabled.cause[0].error.reason, "disabled");
+          note("disabled", disabled);
+          note("missing threadId", await c.call(create, {}));
+          const settings = await c.call("server.updateSettings", {
+            patch: { guestSharingEnabled: true },
+          });
+          assert.equal(settings._tag, "Success");
+          const missing = await c.call(create, { threadId: "x" });
+          assert.equal(missing.cause[0].error.reason, "connect_unavailable");
+          note("no connector", missing);
+          const scopes = db.prepare("SELECT scopes FROM auth_sessions").get().scopes;
+          for (const scope of ["orchestration:read", "access:write"]) {
+            db.prepare("UPDATE auth_sessions SET scopes=?").run(JSON.stringify([scope]));
+            note("only " + scope, await firstFrame(auth, create, { threadId: "x" }));
+          }
+          db.prepare("UPDATE auth_sessions SET scopes=?").run(scopes);
+          for (const name of ["bad\nname", "bad\u2066name", "😀".repeat(21), false])
+            fail(
+              "bad guest " + String(name),
+              await redeem(auth.base, "unused", name),
+              400,
+              "invalid",
+            );
+          fail("invalid token", await redeem(auth.base, "unused", "ok"), 403, "invalid");
+          fail("oversize JSON", await redeem(auth.base, "x".repeat(65536), "ok"), 400, "invalid");
+          fail("no cookie", await session(auth.base, "missing"), 403, "invalid");
+          thread(db, "shared");
+          thread(db, "archived");
+          set(db, "threads", "thread_id", "archived", { archivedAt: at });
+        } finally {
+          c.close();
+        }
+      },
+      env,
+    );
+    await mkdir(secret, { recursive: true });
+    const put = (name, value) => writeFile(join(secret, name + ".bin"), JSON.stringify(value));
+    const marker = (p) =>
+      put("cloud-endpoint-confirmed-origin", {
+        config,
+        origin: { localHttpHost: "127.0.0.1", localHttpPort: p },
+      });
+    await put("cloud-endpoint-runtime-config", config);
+    await marker(port === 65535 ? port - 1 : port + 1);
+    await withServer(
+      binary,
+      dir,
+      async (db, get, auth) => {
+        note("different confirmed port", await firstFrame(auth, create, { threadId: "shared" }));
+        assert.equal(existsSync(announced), false);
+      },
+      env,
+      port,
+    );
+    await marker(port);
+    await withServer(
+      binary,
+      dir,
+      async (db, get, auth) => {
+        await until(() => existsSync(announced), "connector started");
+        const c = await connect(auth);
+        try {
+          for (const id of ["missing", "archived"]) {
+            const res = await c.call(create, { threadId: id });
+            assert.equal(res.cause[0].error.reason, "thread_unavailable");
+            note("unshareable " + id, res);
+          }
+          const created = await c.call(create, { threadId: "shared" });
+          assert.equal(created._tag, "Success", JSON.stringify(created));
+          const { url, share: state } = created.value;
+          const u = new URL(url);
+          assert.equal(u.origin, "https://" + host);
+          assert.equal(u.pathname, "/guest");
+          share = state.id;
+          link = u.hash.slice(1);
+          assert.match(share, /^[\w-]{22}$/);
+          assert.ok(
+            Math.abs(Date.parse(state.expiresAt) - Date.parse(state.createdAt) - 86400000) < 3000,
+          );
+          const key = await readFile(join(secret, "guest-share-signing-key.bin"));
+          assert.equal(
+            link,
+            share +
+              "." +
+              createHmac("sha256", key)
+                .update("guest-invite:" + share)
+                .digest()
+                .subarray(0, 16)
+                .toString("base64url"),
+          );
+          note("share state", { ...state, id: "id", createdAt: "now", expiresAt: "tomorrow" });
+          const joined = await Promise.all([
+            redeem(auth.base, link, "  来访  "),
+            redeem(auth.base, link, "  来访  "),
+          ]);
+          const win = joined.find((r) => r.code === 204);
+          assert.ok(win, JSON.stringify(joined));
+          const lost = joined.find((r) => r.code === 409);
+          fail("invite redeemed once", lost, 409, "used");
+          const fields = win.cookie.split(/;\s*/);
+          cookie = fields.shift();
+          assert.ok(cookie.startsWith("t3_guest_" + share + "="));
+          const [claims, sig] = cookie.slice(cookie.indexOf("=") + 1).split(".");
+          assert.deepEqual(JSON.parse(Buffer.from(claims, "base64url")), {
+            kind: "session",
+            threadId: "shared",
+            shareId: share,
+          });
+          assert.equal(sig, createHmac("sha256", key).update(claims).digest("base64url"));
+          note("cookie flags", fields.map((x) => x.toLowerCase()).sort());
+          assert.equal((await session(auth.base, share, cookie)).code, 204);
+          fail("another share cookie", await session(auth.base, "other", cookie), 403, "invalid");
+          await writeFile(ingress, "another.example");
+          fail("hostname changed", await session(auth.base, share, cookie), 403, "inactive");
+          await writeFile(ingress, host);
+          await c.call("server.updateSettings", { patch: { guestSharingEnabled: false } });
+          fail("disabled after join", await session(auth.base, share, cookie), 403, "inactive");
+          await c.call("server.updateSettings", { patch: { guestSharingEnabled: true } });
+        } finally {
+          c.close();
+        }
+      },
+      env,
+      port,
+    );
+    await rm(announced, { force: true });
+    await withServer(
+      binary,
+      dir,
+      async (db, get, auth) => {
+        await until(() => existsSync(announced), "connector restarted");
+        const r = await session(auth.base, share, cookie);
+        assert.equal(r.code, 204);
+        note("session after restart", r);
+        const c = await connect(auth);
+        try {
+          const opened = await c.call(create, { threadId: "shared" });
+          assert.equal(opened._tag, "Success");
+          fail("replaced session", await session(auth.base, share, cookie), 403, "inactive");
+          fail("replaced invite", await redeem(auth.base, link, "visitor"), 403, "invalid");
+          const next = opened.value;
+          const response = await redeem(auth.base, new URL(next.url).hash.slice(1), "visitor");
+          assert.equal(response.code, 204);
+          const current = next.share.id,
+            token = response.cookie.split(";")[0];
+          const after = {
+            ...next.share,
+            guestName: "visitor",
+            messages: [{ id: "proposal", text: "pending", status: "pending", submittedAt: at }],
+          };
+          set(db, "threads", "thread_id", "shared", { guestShare: after });
+          note("replacement with pending message", await c.call(create, { threadId: "shared" }));
+          set(db, "threads", "thread_id", "shared", {
+            guestShare: { ...after, expiresAt: "2000-01-01T00:00:00.000Z" },
+          });
+          fail("expired", await session(auth.base, current, token), 403, "inactive");
+          await c.call("orchestration.dispatchCommand", {
+            type: "thread.guest-share.close",
+            threadId: "shared",
+            commandId: "close",
+          });
+          fail("closed session", await session(auth.base, current, token), 403, "inactive");
+        } finally {
+          c.close();
+        }
+      },
+      env,
+      port,
+    );
+    return results;
+  } finally {
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+const [ref, go] = process.argv.slice(2);
+const expected = await run(ref),
+  actual = await run(go);
+assert.deepEqual(actual, expected);
+console.log(actual.length + " guest link, session and connector observations matched.");

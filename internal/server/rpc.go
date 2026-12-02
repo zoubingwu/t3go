@@ -404,9 +404,9 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 						c.fail(f.ID, object{"_tag": "Die", "defect": e.Error()})
 						continue
 					}
-				case "projects.createNew", "projects.createFromThread", "orchestration.getThreadFamily", "orchestration.getNativeChildWork", "orchestration.getWorktreeThreadIds", "subscribeWorktreeSetup", "worktreeSetup.cancel":
+				case "guestShare.create", "projects.createNew", "projects.createFromThread", "orchestration.getThreadFamily", "orchestration.getNativeChildWork", "orchestration.getWorktreeThreadIds", "subscribeWorktreeSetup", "worktreeSetup.cancel":
 					key, limit := "name", 200
-					if f.Tag == "projects.createFromThread" || f.Tag == "orchestration.getThreadFamily" || f.Tag == "orchestration.getNativeChildWork" || f.Tag == "subscribeWorktreeSetup" || f.Tag == "worktreeSetup.cancel" {
+					if f.Tag == "guestShare.create" || f.Tag == "projects.createFromThread" || f.Tag == "orchestration.getThreadFamily" || f.Tag == "orchestration.getNativeChildWork" || f.Tag == "subscribeWorktreeSetup" || f.Tag == "worktreeSetup.cancel" {
 						key, limit = "threadId", 0
 					} else if f.Tag == "orchestration.getWorktreeThreadIds" {
 						key, limit = "worktreePath", 0
@@ -474,7 +474,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 				}
 				topic := ""
 				switch f.Tag {
-				case "cloud.getRelayClientStatus", "peerLinks.list", "peerLinks.link", "peerLinks.unlink", "peerLinks.answerRequest", "peerLinks.pairClient", "peerLinks.pairLink", "peerLinks.threadHistoryPage", "peerLinks.threadItem":
+				case "guestShare.create", "cloud.getRelayClientStatus", "peerLinks.list", "peerLinks.link", "peerLinks.unlink", "peerLinks.answerRequest", "peerLinks.pairClient", "peerLinks.pairLink", "peerLinks.threadHistoryPage", "peerLinks.threadItem":
 					topic = "unary"
 				case "orchestration.searchThreadStream":
 					topic = "thread-find"
@@ -603,6 +603,11 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 	var e error
 	scope := "orchestration:read"
 	switch f.Tag {
+	case "guestShare.create":
+		if !c.allowed(f.ID, "access:write") {
+			return
+		}
+		scope = "orchestration:read"
 	case "cloud.getRelayClientStatus":
 		scope = "relay:read"
 	case "peerLinks.list":
@@ -729,6 +734,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		e = c.answerLinkRequest(ctx, f.Payload)
 	case "peerLinks.unlink":
 		v, e = c.unlinkPeer(ctx, rawString(f.Payload, "environmentId"))
+	case "guestShare.create":
+		v, e = c.createGuestShare(ctx, rawString(f.Payload, "threadId"))
 	case "cloud.getRelayClientStatus":
 		v = c.relayClientStatus(ctx)
 	case "server.probe":

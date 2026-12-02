@@ -33,6 +33,8 @@ type Config struct {
 	AutoPort, Browser, Bootstrap, PrivateNetworkOnly, ExplicitBase, Headless bool
 }
 type Server struct {
+	guestKey          cachedSigningSecret
+	connector         atomic.Pointer[liveConnector]
 	relayProbes       pullReadMemoryCache[relayProbeKey, relayVersion]
 	discoveryEnv      discoveryEnv
 	githubAppClientID string
@@ -175,6 +177,8 @@ func (s *Server) routes() (http.Handler, error) {
 		fmt.Fprint(w, desktopMAC(*s.Desktop.DesktopReadinessSecret, "t3-desktop-readiness:"+challenge))
 	})
 	mux.HandleFunc("GET /.well-known/t3/environment", func(w http.ResponseWriter, r *http.Request) { response(w, 200, s.descriptor()) })
+	mux.HandleFunc("POST /api/guest/redeem", s.guestRedeem)
+	mux.HandleFunc("GET /api/guest/session", s.guestSession)
 	mux.HandleFunc("GET /api/auth/session", s.session)
 	mux.HandleFunc("POST /api/auth/connect-devices/approve", s.deviceAccess)
 	mux.HandleFunc("POST /api/auth/connect-devices/revoke", s.deviceAccess)
@@ -473,6 +477,7 @@ func Serve(ctx context.Context, c Config) error {
 	s.jobs.Go(s.syncReportedPulls)
 	s.jobs.Go(s.prunePullCache)
 	s.jobs.Go(s.clearDetachedBranchPulls)
+	s.startConfirmedConnector(mcpHost)
 	s.jobs.Go(s.autoPullProjectsAtStartup)
 	s.jobs.Go(s.importLegacyTranscripts)
 	s.jobs.Go(s.drainLocalEffects)

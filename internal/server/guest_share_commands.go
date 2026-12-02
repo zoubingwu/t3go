@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"maps"
 	"slices"
+	"time"
 )
 
 type guestShareChange struct{ released []string }
@@ -11,14 +12,37 @@ type guestShareChange struct{ released []string }
 func (g *guestShareChange) apply(t, input object, ts string) (string, object, string, error) {
 	before := asObject(t["guestShare"])
 	var after object
-	if input["type"] == "thread.guest-message.dismiss" {
+	switch input["type"] {
+	case "thread.guest-share.open":
+		if t["archivedAt"] != nil {
+			return "", nil, "Archived threads cannot be shared.", nil
+		}
+		for _, msg := range arrayField(before, "messages") {
+			if asObject(msg)["status"] == "pending" {
+				return "", nil, "Answer or dismiss waiting guest messages before replacing this link.", nil
+			}
+		}
+		after = object{"id": input["shareId"], "host": input["host"], "createdAt": ts, "expiresAt": input["expiresAt"], "guestName": nil, "messages": []any{}}
+	case "thread.guest-share.redeem":
+		at, _ := time.Parse(time.RFC3339Nano, ts)
+		if before == nil || before["id"] != input["shareId"] || guestShareExpired(before, at) {
+			return "", nil, guestAccessMessages["inactive"], nil
+		}
+		if before["guestName"] != nil {
+			return "", nil, guestAccessMessages["used"], nil
+		}
+		after = maps.Clone(before)
+		after["guestName"] = input["guestName"]
+	case "thread.guest-message.dismiss":
 		var detail string
 		after, _, detail = resolveGuestMessage(before, rawString(input, "guestMessageId"), "dismissed")
 		if detail != "" {
 			return "", nil, detail, nil
 		}
-	} else if before == nil {
-		return "", nil, "", nil
+	case "thread.guest-share.close":
+		if before == nil {
+			return "", nil, "", nil
+		}
 	}
 	g.released = releasedGuestAttachmentIDs(before, after)
 	t["guestShare"], t["updatedAt"] = nil, ts

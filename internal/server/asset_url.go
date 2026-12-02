@@ -18,8 +18,7 @@ import (
 )
 
 type assetState struct {
-	keyMu    sync.Mutex
-	key      []byte
+	key      cachedSigningSecret
 	favicons faviconCache
 	uploads  uploadState
 }
@@ -34,18 +33,26 @@ type faviconClaims struct {
 	Expires  int64           `json:"expiresAt"`
 }
 
-func (s *Server) assetKey() ([]byte, error) {
-	a := &s.assets
-	a.keyMu.Lock()
-	defer a.keyMu.Unlock()
-	if a.key != nil {
-		return a.key, nil
+type cachedSigningSecret struct {
+	mu  sync.Mutex
+	key []byte
+}
+
+func (secret *cachedSigningSecret) load(path string) ([]byte, error) {
+	secret.mu.Lock()
+	defer secret.mu.Unlock()
+	if secret.key != nil {
+		return secret.key, nil
 	}
-	b, err := loadSigningSecret(filepath.Join(s.dir, "secrets", "asset-access-signing-key.bin"))
+	key, err := loadSigningSecret(path)
 	if err == nil {
-		a.key = b
+		secret.key = key
 	}
-	return b, err
+	return key, err
+}
+
+func (s *Server) assetKey() ([]byte, error) {
+	return s.assets.key.load(filepath.Join(s.dir, "secrets", "asset-access-signing-key.bin"))
 }
 
 func loadSigningSecret(path string) ([]byte, error) {
