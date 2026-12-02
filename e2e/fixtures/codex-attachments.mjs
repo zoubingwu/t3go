@@ -2,7 +2,9 @@ import readline from "node:readline";
 import { appendFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
 import { randomUUID } from "node:crypto";
-const version = process.env.T3GO_FIXTURE_VERSION ?? "0.156.1";
+const version = process.env.T3GO_FIXTURE_VERSION_FILE
+  ? readFileSync(process.env.T3GO_FIXTURE_VERSION_FILE, "utf8").trim()
+  : process.env.T3GO_FIXTURE_VERSION ?? "0.156.1";
 if (process.argv.includes("--version")) {
   console.log("codex-cli " + version);
   process.exit(0);

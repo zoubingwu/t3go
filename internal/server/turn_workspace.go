@@ -5,7 +5,7 @@ import (
 	"database/sql"
 )
 
-type turnWorkspaceError struct {
+type turnStartFailure struct {
 	error
 	signal, title string
 }
@@ -20,7 +20,7 @@ func (t *turn) acquireRestoredWorkspace(ctx context.Context) (func(), error) {
 		restored, err := t.s.restoreThreadWorkspace(ctx, t.thread, work)
 		if err != nil {
 			done()
-			return nil, &turnWorkspaceError{err, "worktree-recreate-failure", "Couldn't recreate thread workspace"}
+			return nil, &turnStartFailure{err, "worktree-recreate-failure", "Couldn't recreate thread workspace"}
 		}
 		if pending, ok := t.s.recreatedWorktrees.LoadAndDelete(t.thread["id"]); ok && restored == nil {
 			if previous := pending.(*restoredWorktree); previous.path == work {
@@ -32,12 +32,12 @@ func (t *turn) acquireRestoredWorkspace(ctx context.Context) (func(), error) {
 		}
 		done()
 		if err := t.s.runRestoredSetup(ctx, t.thread, restored); err != nil {
-			return nil, &turnWorkspaceError{err, "worktree-setup-failure", "Couldn't set up restored workspace"}
+			return nil, &turnStartFailure{err, "worktree-setup-failure", "Couldn't set up restored workspace"}
 		}
 	}
 }
 
-func (t *turn) recordWorkspaceFailure(tx *sql.Tx, failure *turnWorkspaceError) error {
+func (t *turn) recordStartFailure(tx *sql.Tx, failure *turnStartFailure) error {
 	id, ts := rawString(t.thread, "id"), now()
 	run, node, attempt := t.run, t.prepared.node, t.prepared.attempt
 	meta := changeMeta(run["id"], node["id"], run["providerInstanceId"], nil)

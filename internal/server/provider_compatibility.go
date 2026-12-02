@@ -123,7 +123,13 @@ func providerCompatibility(driver, version, release string) object {
 				}
 			}
 		}
-		out := object{"status": status, "message": nil, "recommendedVersion": p.RecommendedVersion, "recommendedRange": p.RecommendedRange}
+		out := object{"status": status, "message": nil, "recommendedVersion": nil, "recommendedRange": nil}
+		if p.RecommendedVersion != nil {
+			out["recommendedVersion"] = *p.RecommendedVersion
+		}
+		if p.RecommendedRange != nil {
+			out["recommendedRange"] = *p.RecommendedRange
+		}
 		msg := map[string]string{
 			"broken":      "This provider version is known to be incompatible with this T3 Code release.",
 			"unsupported": "This provider version is outside the supported range for this T3 Code release.",

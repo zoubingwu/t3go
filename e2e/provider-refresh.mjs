@@ -42,6 +42,8 @@ async function observe(binary, dir) {
     oldestSupported: ["0.156.0", "supported"],
     prerelease: ["0.159.0-preview.1", "unknown"],
   };
+  const versionFile = join(dir, "installed-version");
+  await writeFile(versionFile, versions.broken[0]);
   const settings = {
     enableProviderUpdateChecks: false,
     providerInstances: {
@@ -52,7 +54,10 @@ async function observe(binary, dir) {
           {
             driver: "codex",
             enabled: true,
-            environment: [{ name: "T3GO_FIXTURE_VERSION", value: version }],
+            environment:
+              id === "broken"
+                ? [{ name: "T3GO_FIXTURE_VERSION_FILE", value: versionFile }]
+                : [{ name: "T3GO_FIXTURE_VERSION", value: version }],
           },
         ]),
       ),
@@ -186,6 +191,62 @@ async function observe(binary, dir) {
         } finally {
           db.prepare("UPDATE auth_sessions SET scopes=?").run(scopes);
         }
+        const created = await c.call("projects.mutate", {
+          type: "project.create",
+          commandId: "p",
+          projectId: "p",
+          title: "Versions",
+          workspaceRoot: cwd,
+        });
+        assert.equal(created._tag, "Success");
+        const launch = (threadId) =>
+          c.call("orchestration.launchThread", {
+            commandId: "launch-" + threadId,
+            threadId,
+            projectId: "p",
+            title: "Old CLI",
+            modelSelection: { instanceId: "broken", model: "fixture" },
+            runtimeMode: "auto",
+            interactionMode: "default",
+            workspaceStrategy: { type: "root" },
+            initialMessage: { messageId: "msg-" + threadId, text: "hello", attachments: [] },
+          });
+        const run = await launch("broken-runtime");
+        assert.equal(run._tag, "Success", JSON.stringify(run));
+        const record = await until(
+          () =>
+            db
+              .prepare(
+                "SELECT payload_json FROM orchestration_v2_projection_runs WHERE thread_id=? AND status='failed'",
+              )
+              .get("broken-runtime"),
+          "incompatible runtime failed",
+        );
+        out.brokenRuntime = { status: JSON.parse(record.payload_json).status };
+        const signal = db
+          .prepare(
+            "SELECT payload_json FROM orchestration_events WHERE stream_id=? AND event_type='turn-item.updated' AND json_extract(payload_json,'$.title')='Provider session failed to open'",
+          )
+          .get("broken-runtime");
+        const item = JSON.parse(signal.payload_json);
+        assert.match(item.failure.message, /Codex 0\.148\.99 does not work/);
+        for (const key of ["startedAt", "completedAt", "updatedAt"]) {
+          assert.ok(Number.isFinite(Date.parse(item[key])));
+          item[key] = "clock";
+        }
+        out.brokenRuntime.item = item;
+        await writeFile(versionFile, "0.159.0");
+        const fixed = await launch("updated-runtime");
+        assert.equal(fixed._tag, "Success");
+        out.afterUpgrade = await until(
+          () =>
+            db
+              .prepare(
+                "SELECT status FROM orchestration_v2_projection_provider_turns WHERE thread_id=? AND status='running'",
+              )
+              .get("updated-runtime")?.status,
+          "updated CLI received the next turn",
+        );
         return out;
       } finally {
         c.close();

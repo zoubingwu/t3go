@@ -64,7 +64,7 @@ func WorkspaceSkills(ctx context.Context, version string, command func(context.C
 	if err != nil {
 		return nil, err
 	}
-	client, err := Open(cmd, version)
+	client, err := Open(cmd, version, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -153,15 +153,15 @@ func Discover(parent context.Context, version string, command func(context.Conte
 		v["message"] = err.Error()
 		return v
 	}
-	client, err := Open(cmd, version)
+	client, err := Open(cmd, version, nil)
 	if err != nil {
 		v["message"] = err.Error()
 		return v
 	}
 	defer client.Close()
 	v["installed"] = true
-	if _, ver, ok := strings.Cut(stringField(client.Initialization, "userAgent"), "/"); ok && len(strings.Fields(ver)) > 0 {
-		v["version"] = strings.Fields(ver)[0]
+	if ver := client.Version(); ver != "" {
+		v["version"] = ver
 	}
 	account, err := client.Call("account/read", Object{})
 	if err != nil {

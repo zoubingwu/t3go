@@ -594,9 +594,9 @@ func (t *turn) finish(state string, problem error) error {
 	if state == "failed" {
 		errors.As(problem, &handoffErr)
 	}
-	var workspaceErr *turnWorkspaceError
-	if state == "failed" && errors.As(problem, &workspaceErr) && t.prepared != nil {
-		if e = t.recordWorkspaceFailure(tx, workspaceErr); e != nil {
+	var startFailure *turnStartFailure
+	if state == "failed" && errors.As(problem, &startFailure) && t.prepared != nil {
+		if e = t.recordStartFailure(tx, startFailure); e != nil {
 			return e
 		}
 	} else if e = t.finishExecution(tx, state, handoffErr); e != nil {
@@ -627,7 +627,7 @@ func (t *turn) finish(state string, problem error) error {
 		if e = t.completeStartEffect(tx, now()); e != nil {
 			return e
 		}
-	} else if t.startEffect != "" && problem != nil && workspaceErr == nil {
+	} else if t.startEffect != "" && problem != nil && startFailure == nil {
 		if _, e = tx.Exec("UPDATE orchestration_v2_effect_outbox SET status='failed',lease_owner=NULL,last_error=?,updated_at=?,completed_at=? WHERE effect_id=? AND status='running'", problem.Error(), now(), now(), t.startEffect); e != nil {
 			return e
 		}
@@ -808,7 +808,7 @@ func (t *turn) executeSession(ctx context.Context, input string, started func())
 	}
 	client, e := t.s.openCodex(ctx, instance)
 	if e != nil {
-		return "", false, e
+		return "", false, &turnStartFailure{e, "provider-session-open-failure", "Provider session failed to open"}
 	}
 	defer client.Close()
 	params, e := codex.Mode(str(t.thread, "runtimeMode"))

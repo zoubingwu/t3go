@@ -42,7 +42,7 @@ type Client struct {
 	closed          chan struct{}
 }
 
-func Open(cmd *exec.Cmd, version string) (*Client, error) {
+func Open(cmd *exec.Cmd, version string, checkVersion func(string) error) (*Client, error) {
 	stdout, e := cmd.StdoutPipe()
 	if e != nil {
 		return nil, e
@@ -58,6 +58,9 @@ func Open(cmd *exec.Cmd, version string) (*Client, error) {
 	reader.Buffer(make([]byte, 65536), 32<<20)
 	c := &Client{cmd: cmd, in: stdin, out: reader, controls: make(map[string]chan error), closed: make(chan struct{})}
 	c.Initialization, e = c.Call("initialize", Object{"clientInfo": Object{"name": "T3 Code", "title": "T3 Code", "version": version}, "capabilities": Object{"experimentalApi": true}})
+	if e == nil && checkVersion != nil {
+		e = checkVersion(c.Version())
+	}
 	if e == nil {
 		e = c.send(Object{"method": "initialized"})
 	}
@@ -67,6 +70,15 @@ func Open(cmd *exec.Cmd, version string) (*Client, error) {
 	}
 	return c, nil
 }
+func (c *Client) Version() string {
+	userAgent := stringField(c.Initialization, "userAgent")
+	_, suffix, ok := strings.Cut(userAgent, "/")
+	if fields := strings.Fields(suffix); ok && len(fields) > 0 {
+		return fields[0]
+	}
+	return ""
+}
+
 func (c *Client) Close() { close(c.closed); c.in.Close(); _ = c.cmd.Process.Kill(); _ = c.cmd.Wait() }
 func (c *Client) send(v Object) error {
 	c.mu.Lock()

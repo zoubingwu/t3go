@@ -17,7 +17,20 @@ func (s *Server) openCodex(ctx context.Context, id string) (*codex.Client, error
 	if err != nil {
 		return nil, err
 	}
-	return codex.Open(cmd, s.UpstreamVersion)
+	return codex.Open(cmd, s.UpstreamVersion, func(version string) error {
+		advisory := providerCompatibility("codex", version, s.UpstreamVersion)
+		if advisory["status"] != "broken" {
+			return nil
+		}
+		recommendation := "a newer version"
+		for _, key := range []string{"recommendedVersion", "recommendedRange"} {
+			if value, ok := advisory[key].(string); ok {
+				recommendation = value
+				break
+			}
+		}
+		return fmt.Errorf("Codex %s does not work with this T3 Code release. Update Codex to %s, then retry.", version, recommendation)
+	})
 }
 
 func (s *Server) codexCommand(ctx context.Context, id string) (*exec.Cmd, error) {
