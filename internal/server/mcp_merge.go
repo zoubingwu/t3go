@@ -45,6 +45,9 @@ var mcpReadGuideSchema []byte
 //go:embed mcp_pull_list_tool.json
 var mcpPullListSchema []byte
 
+//go:embed mcp_ci_tools.json
+var mcpCISchema []byte
+
 var mcpTools = sync.OnceValue(func() []object {
 	tools := slices.Clone(mcpThreadTools())
 	for _, schema := range [][]byte{mcpWriteGuidesSchema, mcpReadGuideSchema, mcpPullReadSchema, mcpPullListSchema, mcpPullCreateSchema, mcpPullUpdateSchema, mcpPullRespondSchema, mcpPullReviewSchema, mcpMergeSchema} {
@@ -54,15 +57,19 @@ var mcpTools = sync.OnceValue(func() []object {
 		}
 		tools = append(tools, tool)
 	}
-	return tools
+	var ci []object
+	if err := json.Unmarshal(mcpCISchema, &ci); err != nil {
+		panic(err)
+	}
+	return append(tools, ci...)
 })
 
 func mcpForgeTool(name string) bool {
-	return name == "read_pull_request_guide" || name == "list_thread_pull_requests" || mcpForgeWriteTool(name) || name == "pull_request_list" || name == "pull_request_read"
+	return name == "ci_logs" || name == "read_pull_request_guide" || name == "list_thread_pull_requests" || mcpForgeWriteTool(name) || name == "pull_request_list" || name == "pull_request_read"
 }
 
 func mcpForgeWriteTool(name string) bool {
-	return name == "write_pull_request_guides" || isMcpPullLinkWrite(name) || name == "pull_request_create" || name == "pull_request_merge" || name == "pull_request_update" || name == "pull_request_respond" || name == "pull_request_review"
+	return name == "ci_rerun" || name == "write_pull_request_guides" || isMcpPullLinkWrite(name) || name == "pull_request_create" || name == "pull_request_merge" || name == "pull_request_update" || name == "pull_request_respond" || name == "pull_request_review"
 }
 
 func mcpTextError(message string) object {
@@ -119,6 +126,9 @@ func (s *Server) mcpPullWrite(ctx context.Context, name string, args object, cal
 	target, failure := s.mcpLocatedPull(ctx, thread, args)
 	if failure != nil {
 		return failure
+	}
+	if name == "ci_rerun" {
+		return s.mcpRerunChecks(ctx, thread, target, args)
 	}
 	if name == "pull_request_review" {
 		return s.mcpReviewPull(ctx, target, args)

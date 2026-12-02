@@ -1,0 +1,206 @@
+[
+  {
+    "name": "ci_logs",
+    "title": "Read CI logs",
+    "description": "Read the tail of a PR's failing check logs, or one named check's.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "environmentId": {
+          "type": "string"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Default: the branch's PR."
+        },
+        "repository": {
+          "type": "string"
+        },
+        "check": {
+          "type": "string"
+        },
+        "tailLines": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2000,
+          "description": "Default: 200."
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "url": {
+          "type": "string"
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "url": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "log": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "truncated": {
+                "type": "boolean"
+              },
+              "detail": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "url",
+              "log",
+              "truncated",
+              "detail"
+            ],
+            "additionalProperties": true
+          }
+        }
+      },
+      "required": [
+        "host",
+        "repository",
+        "number",
+        "url",
+        "checks"
+      ],
+      "additionalProperties": true
+    },
+    "annotations": {
+      "title": "Read CI logs",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "ci_rerun",
+    "title": "Re-run CI",
+    "description": "Re-run a PR's failing checks, or one named check.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "environmentId": {
+          "type": "string"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Default: the branch's PR."
+        },
+        "repository": {
+          "type": "string"
+        },
+        "check": {
+          "type": "string"
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        },
+        "number": {
+          "type": "integer",
+          "minimum": -9007199254740991,
+          "maximum": 9007199254740991
+        },
+        "url": {
+          "type": "string"
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "rerun": {
+                "type": "boolean"
+              },
+              "detail": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "rerun",
+              "detail"
+            ],
+            "additionalProperties": true
+          }
+        }
+      },
+      "required": [
+        "host",
+        "repository",
+        "number",
+        "url",
+        "checks"
+      ],
+      "additionalProperties": true
+    },
+    "annotations": {
+      "title": "Re-run CI",
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  }
+]

@@ -349,6 +349,8 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 				result = s.mcpQueue(r.Context(), args, caller)
 			} else if name == "read_pull_request_guide" {
 				result = s.mcpReadPullGuide(r.Context(), caller, args)
+			} else if name == "ci_logs" {
+				result = s.mcpCheckLogs(r.Context(), caller, args)
 			} else if name == "pull_request_read" {
 				result = s.mcpPullRead(r.Context(), args, caller)
 			} else if isMcpPullLinkWrite(name) {

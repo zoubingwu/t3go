@@ -108,11 +108,29 @@ func removeThreadPullLink(links []any, index int, key threadPullKey) []any {
 	return links
 }
 
+const reopenWatchChecks = "thread.pull-request-watch.checks-reopen"
+
+func hasChecksAnswer(thread object) bool {
+	return slices.ContainsFunc(storedPullLinks(thread), func(v any) bool {
+		_, ok := asObject(asObject(v)["watch"])["checksPending"]
+		return ok
+	})
+}
+
 func threadPullChange(thread, input object, ts string) (string, object, string, error) {
 	key := storedPullKey(input)
 	links := storedPullLinks(thread)
 	index := pullLinkIndex(links, key)
 	switch input["type"] {
+	case reopenWatchChecks:
+		if !hasChecksAnswer(thread) {
+			return "", nil, "", nil
+		}
+		for _, entry := range links {
+			delete(asObject(asObject(entry)["watch"]), "checksPending")
+		}
+		thread["pullRequests"] = links
+		return "thread.pull-request-synced", thread, "", nil
 	case "thread.pull-request-link.sync":
 		if index < 0 {
 			return "", nil, "Command produced no domain events.", nil
