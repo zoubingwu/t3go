@@ -310,6 +310,9 @@ func (s *Server) threadHTTP(w http.ResponseWriter, r *http.Request) {
 }
 func (s *Server) dispatch(cmd object) (object, error) {
 	id, command, op := str(cmd, "threadId"), str(cmd, "commandId"), str(cmd, "type")
+	if op == "delegated_task.request" {
+		return s.requestDelegation(s.ctx, cmd, nil)
+	}
 	if op == "thread.delete" || op == "thread.archive" || op == "thread.unarchive" {
 		return s.dispatchThreadCascade(cmd)
 	}

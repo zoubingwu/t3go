@@ -228,13 +228,25 @@ func (d *threadSettlement) addResultTransfer(task, run object, report childRepor
 		targetProvider = owner["providerInstanceId"]
 	}
 	id := fmt.Sprintf("context-transfer:type:subagent_result:source-thread:%s:target-thread:%s:%s", launchIDPart(child), launchIDPart(parent), uuid.NewString())
-	points, err := objects(d.tx, `SELECT json_object('threadId',?1,'runId',?2,'checkpointId',?3,'turnItemId',?4,
+	point, err := transferSourcePoint(d.tx, run, report.item)
+	if err != nil {
+		return err
+	}
+	transfer := object{"id": id, "type": "subagent_result", "sourceThreadId": child, "targetThreadId": parent, "sourcePoint": point, "basePoint": nil,
+		"sourceProviderInstanceId": run["providerInstanceId"], "targetProviderInstanceId": targetProvider, "targetRunId": owner["id"], "status": "consumed",
+		"resolution": nil, "createdBy": "system", "error": nil, "createdAt": ts, "updatedAt": ts, "consumedAt": ts}
+	d.add("context-transfer.created", ts, transfer, changeMeta(owner["id"], nil, run["providerInstanceId"], nil))
+	return nil
+}
+
+func transferSourcePoint(tx *sql.Tx, run object, item any) (object, error) {
+	points, err := objects(tx, `SELECT json_object('threadId',?1,'runId',?2,'checkpointId',?3,'turnItemId',?4,
  'providerThreadRef',json((SELECT json_extract(payload_json,'$.nativeThreadRef') FROM orchestration_v2_projection_provider_threads WHERE thread_id=?1 AND provider_thread_id=?5)),
  'providerTurnRef',json((SELECT json_extract(payload_json,'$.nativeTurnRef') FROM orchestration_v2_projection_provider_turns WHERE thread_id=?1 AND
  (run_attempt_id=?6 OR provider_turn_id=(SELECT provider_turn_id FROM orchestration_v2_projection_run_attempts WHERE attempt_id=?6))
- ORDER BY run_attempt_id=?6 DESC,ordinal DESC LIMIT 1)))`, child, run["id"], run["checkpointId"], report.item, run["providerThreadId"], run["activeAttemptId"])
+ ORDER BY run_attempt_id=?6 DESC,ordinal DESC LIMIT 1)))`, run["threadId"], run["id"], run["checkpointId"], item, run["providerThreadId"], run["activeAttemptId"])
 	if err != nil {
-		return err
+		return nil, err
 	}
 	point := points[0]
 	for k, v := range point {
@@ -242,9 +254,5 @@ func (d *threadSettlement) addResultTransfer(task, run object, report childRepor
 			delete(point, k)
 		}
 	}
-	transfer := object{"id": id, "type": "subagent_result", "sourceThreadId": child, "targetThreadId": parent, "sourcePoint": point, "basePoint": nil,
-		"sourceProviderInstanceId": run["providerInstanceId"], "targetProviderInstanceId": targetProvider, "targetRunId": owner["id"], "status": "consumed",
-		"resolution": nil, "createdBy": "system", "error": nil, "createdAt": ts, "updatedAt": ts, "consumedAt": ts}
-	d.add("context-transfer.created", ts, transfer, changeMeta(owner["id"], nil, run["providerInstanceId"], nil))
-	return nil
+	return point, nil
 }
