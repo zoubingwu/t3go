@@ -3,7 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,23 +15,11 @@ import (
 	weburl "github.com/nationallibraryofnorway/whatwg-url/url"
 )
 
-//go:embed auth_pairing_help.json
-var pairingHelpJSON []byte
-var pairingHelp = cliHelpText(pairingHelpJSON)
+var pairingHelp = cliGroupHelp("auth pairing")
 var authGroupHelp = map[string]map[string]string{
 	"pairing": pairingHelp, "session": sessionHelp, "connect-device": deviceHelp,
 }
-var authHelp = func() map[string]string {
-	help := map[string]string{"": pairingHelp["auth"]}
-	for group, entries := range authGroupHelp {
-		for action, text := range entries {
-			if action != "auth" {
-				help[strings.TrimSpace(group+" "+action)] = text
-			}
-		}
-	}
-	return help
-}()
+var authHelp = cliGroupHelp("auth")
 var grantScopes = strings.Fields("orchestration:read orchestration:operate settings:write providers:manage environment:maintain preview:operate diagnostics:read terminal:read terminal:operate filesystem:read filesystem:write source-control:write access:read access:write relay:read relay:write relay:configure")
 
 type cliAuthOptions struct {

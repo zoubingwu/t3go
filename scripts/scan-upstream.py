@@ -19,6 +19,7 @@ parser.add_argument("checkout", type=Path)
 parser.add_argument(
     "--cli", required=True, help="Path to the released executable, not its version-manager launcher"
 )
+parser.add_argument("--write-cli-help", action="store_true", help="Refresh the embedded help pages for the pinned release")
 args = parser.parse_args()
 up = args.checkout.resolve()
 
@@ -66,7 +67,7 @@ def cli_help():
             text = result.stdout
             children = re.findall(r"^  ([\w-]+)\s", extract("SUBCOMMANDS", text), re.MULTILINE)
             flags = re.findall(r"(?<!\S)(--[\w-]+)", extract("FLAGS", text))
-            return " ".join(parts), (extract("USAGE", text).strip(), flags, children)
+            return " ".join(parts), (extract("USAGE", text).strip(), flags, children, text)
 
         pages, pending = {}, [()]
         with ThreadPoolExecutor(max_workers=4) as pool:
@@ -75,11 +76,16 @@ def cli_help():
                 pages.update(batch)
                 pending = [
                     (*path.split(), c)
-                    for path, (_, _, children) in batch.items()
+                    for path, (_, _, children, _) in batch.items()
                     for c in children
-                    if c != "help"
                 ]
-        return pages
+        if args.write_cli_help:
+            rendered = {
+                name: re.sub(r"(?<![\w.-])t3(?![\w.-])", "t3go", fields[3]) for name, fields in sorted(pages.items())
+            }
+            target = ROOT / "internal/server/cli_help.json"
+            target.write_text(json.dumps(rendered, ensure_ascii=False, indent=2) + "\n")
+        return {name: fields[:3] for name, fields in pages.items()}
 
 
 def matches(path, pattern):
@@ -265,6 +271,7 @@ def command_source(command):
 for name, (usage, flags, _) in sorted(pages.items()):
     present = name in (
         "",
+        "help",
         "serve",
         "pair",
         "auth",
@@ -307,7 +314,7 @@ for name, (usage, flags, _) in sorted(pages.items()):
         command_source(name),
         "`" + usage.replace("t3 ", "t3go ", 1) + "` " + " ".join(dict.fromkeys(flags)),
     )
-add("发布版 CLI", "help", PARTIAL, command_source("help"))
+
 hidden = [
     "start",
     "service update",

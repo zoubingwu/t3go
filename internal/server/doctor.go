@@ -3,7 +3,6 @@ package server
 import (
 	"bufio"
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,8 +16,7 @@ import (
 	"golang.org/x/term"
 )
 
-//go:embed doctor_help.txt
-var doctorHelp string
+var doctorHelp = releaseHelp["doctor"]
 
 type doctorOptions struct {
 	base     string

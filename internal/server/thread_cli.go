@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -14,11 +13,8 @@ import (
 	"time"
 )
 
-//go:embed thread_cli_help.json
-var threadCLIHelpJSON []byte
-
 func ThreadCLI(ctx context.Context, args []string, version string) error {
-	help := cliHelpText(threadCLIHelpJSON)
+	help := cliGroupHelp("thread")
 	cmd, err := parseCLIGroup(args, version, "t3go thread", help, map[string]cliSubcommand{
 		"send":  {argument: "thread", secondArgument: "message", flags: strings.Fields("--base-dir --output-schema --wait --json"), boolean: strings.Fields("--wait --json")},
 		"start": {argument: "project", secondArgument: "message", flags: strings.Fields("--base-dir --title --generate-title --provider --model --option --worktree --branch --output-schema --wait --json"), boolean: strings.Fields("--generate-title --wait --json"), repeated: []string{"--option"}},

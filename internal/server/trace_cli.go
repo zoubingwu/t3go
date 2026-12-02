@@ -1,7 +1,6 @@
 package server
 
 import (
-	_ "embed"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -9,9 +8,7 @@ import (
 	"time"
 )
 
-//go:embed trace_help.json
-var traceHelpJSON []byte
-var traceHelp = cliHelpText(traceHelpJSON)
+var traceHelp = cliGroupHelp("trace")
 
 func traceArgumentError(name, value, reason string) error {
 	fmt.Print(traceHelp["summary"])

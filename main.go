@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -30,7 +31,28 @@ func env(name, fallback string) string {
 	return fallback
 }
 func truth(key string) bool { b, _ := strconv.ParseBool(os.Getenv(key)); return b }
+
+// Group handlers share the root log level even when it precedes the command name.
+func dispatchArgs(args []string) []string {
+	rest := args
+	for len(rest) > 0 {
+		switch {
+		case strings.HasPrefix(rest[0], "--log-level="):
+			rest = rest[1:]
+		case rest[0] == "--log-level" && len(rest) > 1 && !strings.HasPrefix(rest[1], "-"):
+			rest = rest[2:]
+		default:
+			if len(rest) < len(args) && slices.Contains([]string{"auth", "doctor", "help", "policy", "theme", "thread", "trace", "workflow"}, rest[0]) {
+				return slices.Concat(rest[:1], args[:len(args)-len(rest)], rest[1:])
+			}
+			return args
+		}
+	}
+	return args
+}
+
 func run(ctx context.Context, args []string) error {
+	args = dispatchArgs(args)
 	home, e := os.UserHomeDir()
 	if e != nil {
 		return e
@@ -60,6 +82,9 @@ func run(ctx context.Context, args []string) error {
 	if len(args) != 0 && args[0] == "theme" {
 		return server.ThemeCLI(args[1:], strings.TrimSpace(version))
 	}
+	if handled, err := server.StartupCLIInfo(args, strings.TrimSpace(version)); handled {
+		return err
+	}
 	if len(args) != 0 && args[0] == "pair" {
 		return server.PairCLI(ctx, cwd, env("T3CODE_HOME", filepath.Join(home, ".t3")), args[1:])
 	}
@@ -85,21 +110,10 @@ func run(ctx context.Context, args []string) error {
 	noBrowser := cli.Bool("no-browser", truth("T3CODE_NO_BROWSER"), "disable browser opening")
 	bootstrap := cli.Bool("auto-bootstrap-project-from-cwd", truth("T3CODE_AUTO_BOOTSTRAP_PROJECT_FROM_CWD"), "add current project on startup")
 	lan := cli.Bool("lan", truth("T3CODE_LAN"), "listen on the local network")
-	showVersion := cli.BoolP("version", "v", false, "show version")
-	help := cli.BoolP("help", "h", false, "show help")
 	if e = cli.Parse(args); e != nil {
 		return e
 	}
-	if *showVersion {
-		fmt.Printf("t3go v%s\n", c.Version)
-		return nil
-	}
 	cmd := cli.Args()
-	if *help || len(cmd) > 0 && cmd[0] == "help" {
-		fmt.Println("Usage: t3go [serve] [flags] [cwd]\n       t3go pair [--base-dir DIR]\n       t3go auth pairing create|list|revoke [flags]\n       t3go auth session issue|list|revoke [flags]\n       t3go auth connect-device list|approve|revoke [flags]\n       t3go project add DIR [--title TITLE]\n       t3go project rename PROJECT TITLE\n       t3go project remove PROJECT\n       t3go doctor [--base-dir DIR] [--fix] [--dry-run]\n       t3go policy settings [flags]\n       t3go theme show|set|clear [flags]\n       t3go workflow <subcommand> [flags]\n       t3go thread start PROJECT MESSAGE [--wait] [--json]\n       t3go thread send THREAD MESSAGE [--wait] [--json]\n       t3go thread list [--project PROJECT] [--json]\n       t3go thread show THREAD [--messages N] [--json]\n       t3go trace summary [--since WINDOW] [--limit N]")
-		cli.PrintDefaults()
-		return nil
-	}
 	if *lan && !cli.Changed("host") && os.Getenv("T3CODE_HOST") == "" {
 		c.Host = "0.0.0.0"
 		c.PrivateNetworkOnly = true

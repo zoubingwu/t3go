@@ -2,7 +2,6 @@ package server
 
 import (
 	"bytes"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,9 +15,7 @@ import (
 	"github.com/google/uuid"
 )
 
-//go:embed theme_help.json
-var themeHelpJSON []byte
-var themeHelp = cliHelpText(themeHelpJSON)
+var themeHelp = cliGroupHelp("theme")
 
 var ErrCLIReported = errors.New("command reported its error")
 

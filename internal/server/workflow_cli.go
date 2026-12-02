@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,11 +10,8 @@ import (
 	"strings"
 )
 
-//go:embed workflow_cli_help.json
-var workflowCLIHelpJSON []byte
-
 func WorkflowCLI(ctx context.Context, args []string, version string) error {
-	help := cliHelpText(workflowCLIHelpJSON)
+	help := cliGroupHelp("workflow")
 	spec := func(argument, flags string, jsonFlag bool) cliSubcommand {
 		cmd := cliSubcommand{argument: argument, flags: strings.Fields("--base-dir " + flags)}
 		if jsonFlag {

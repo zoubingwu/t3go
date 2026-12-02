@@ -3,7 +3,6 @@ package server
 import (
 	"cmp"
 	"context"
-	_ "embed"
 	"errors"
 	"fmt"
 	"math"
@@ -14,9 +13,7 @@ import (
 	"github.com/google/uuid"
 )
 
-//go:embed auth_session_help.json
-var sessionHelpJSON []byte
-var sessionHelp = cliHelpText(sessionHelpJSON)
+var sessionHelp = cliGroupHelp("auth session")
 
 type cliClient struct {
 	Label     string `json:"label,omitempty"`

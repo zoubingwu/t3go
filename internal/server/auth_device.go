@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	_ "embed"
 	"fmt"
 	"net/http"
 	"strings"
@@ -12,9 +11,7 @@ import (
 	"golang.org/x/text/language"
 )
 
-//go:embed auth_device_help.json
-var deviceHelpJSON []byte
-var deviceHelp = cliHelpText(deviceHelpJSON)
+var deviceHelp = cliGroupHelp("auth connect-device")
 
 const approveDevicePath = "/api/auth/connect-devices/approve"
 const revokeDevicePath = "/api/auth/connect-devices/revoke"

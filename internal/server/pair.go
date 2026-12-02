@@ -250,9 +250,7 @@ func PairCLI(ctx context.Context, cwd, base string, args []string) error {
 		return err
 	}
 	if *help {
-		fmt.Println("Usage: t3go pair [flags]\n\nMint a pairing token for a running T3 Code server and print it as a QR code.")
-		flags.SetOutput(os.Stdout)
-		flags.PrintDefaults()
+		fmt.Print(releaseHelp["pair"])
 		return nil
 	}
 	if flags.NArg() != 0 {

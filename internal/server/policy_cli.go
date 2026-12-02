@@ -8,13 +8,10 @@ import (
 	"time"
 )
 
-//go:embed policy_help.json
-var policyHelpJSON []byte
-
 //go:embed policy_settings.txt
 var policySettings string
 
-var policyHelp = cliHelpText(policyHelpJSON)
+var policyHelp = cliGroupHelp("policy")
 
 func PolicyCLI(args []string, version string) error {
 	cmd, err := parseCLIGroup(args, version, "t3go policy", policyHelp, map[string]cliSubcommand{
