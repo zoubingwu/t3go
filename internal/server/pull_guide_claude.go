@@ -72,7 +72,7 @@ func guideClaudeSettings(config object, cwd string, user object) (object, error)
 	return settings, nil
 }
 
-func readClaudeGuide(stdout string) (object, error) {
+func readClaudeText(stdout, shape string) (object, error) {
 	var value any
 	if json.Unmarshal([]byte(stdout), &value) != nil {
 		return nil, errors.New("Claude CLI returned unexpected output format.")
@@ -94,7 +94,7 @@ func readClaudeGuide(stdout string) (object, error) {
 			}
 		}
 	}
-	if guide, ok := decodeStoredShape(storageContracts.Roots["ReviewGuideOutput"], output, ""); ok {
+	if guide, ok := decodeStoredShape(storageContracts.Roots[shape], output, ""); ok {
 		return asObject(guide), nil
 	}
 	return nil, errors.New("Claude returned invalid structured output.")
@@ -155,7 +155,7 @@ func claudeGuideEnvironment(cwd string, cfg, instance object) (map[string]string
 	return env, user, nil
 }
 
-func (s *Server) generateClaudeGuide(ctx context.Context, cwd, project, prompt string, model object) (object, error) {
+func (s *Server) generateClaudeText(ctx context.Context, cwd, project, prompt, shape string, schema json.RawMessage, model object) (object, error) {
 	settings, err := s.runtimeSettings()
 	if err != nil {
 		return nil, err
@@ -181,11 +181,17 @@ func (s *Server) generateClaudeGuide(ctx context.Context, cwd, project, prompt s
 	if closeErr := file.Close(); writeErr != nil || closeErr != nil {
 		return nil, errors.New("Failed to write Claude CLI settings")
 	}
-	args := []string{"-p", "--output-format", "json", "--json-schema", string(guideTemplate.Schema), "--model", slug}
+	args := []string{"-p", "--output-format", "json", "--json-schema", string(schema), "--model", slug}
 	if effort != "" {
 		args = append(args, "--effort", effort)
 	}
-	args = append(args, "--settings", file.Name(), "--tools", "Read,Grep,Glob,Bash", "--allowedTools", "Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*)", "--disallowedTools", "Bash(git * --output*),Bash(git * -o *)", "--setting-sources", "", "--disable-slash-commands")
+	args = append(args, "--settings", file.Name())
+	if shape == "ReviewGuideOutput" {
+		args = append(args, "--tools", "Read,Grep,Glob,Bash", "--allowedTools", "Read,Grep,Glob,Bash(git diff:*),Bash(git log:*),Bash(git show:*)", "--disallowedTools", "Bash(git * --output*),Bash(git * -o *)")
+	} else {
+		args = append(args, "--tools", "")
+	}
+	args = append(args, "--setting-sources", "", "--disable-slash-commands")
 	_, managedErr := os.Stat(filepath.Join(claudeManagedConfigDir(), "managed-mcp.json"))
 	binary := expandHome(cmp.Or(str(cfg, "binaryPath"), "claude"))
 	if runtime.GOOS != "windows" {
@@ -194,10 +200,10 @@ func (s *Server) generateClaudeGuide(ctx context.Context, cwd, project, prompt s
 			return nil, errors.New("Claude CLI (`claude`) is required but not available on PATH.")
 		}
 	}
-	return runClaudeGuide(ctx, binary, args, managedErr == nil, cwd, processEntries(env), prompt)
+	return runClaudeGuide(ctx, binary, args, managedErr == nil, cwd, processEntries(env), prompt, shape)
 }
 
-func runClaudeGuide(ctx context.Context, binary string, args []string, managed bool, cwd string, env []string, prompt string) (object, error) {
+func runClaudeGuide(ctx context.Context, binary string, args []string, managed bool, cwd string, env []string, prompt, shape string) (object, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
 	for persistFlag := true; ; persistFlag = false {
@@ -215,7 +221,7 @@ func runClaudeGuide(ctx context.Context, binary string, args []string, managed b
 		cmd.Stdout, cmd.Stderr = &stdout, &stderr
 		err := cmd.Run()
 		if err == nil {
-			return readClaudeGuide(stdout.String())
+			return readClaudeText(stdout.String(), shape)
 		}
 		if ctx.Err() == context.DeadlineExceeded {
 			return nil, errors.New("Claude CLI request timed out.")

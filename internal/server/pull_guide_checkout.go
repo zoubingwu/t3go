@@ -215,7 +215,7 @@ func (s *Server) writePullGuide(ctx context.Context, ref, project, locator, deta
 		return nil, err
 	}
 	prompt := buildGuidePrompt(detail, activity, baseSHA, layers, str(settings, "reviewGuideInstructions"))
-	generated, err := s.generateGuideText(ctx, checkout, root, prompt, runner, settings)
+	generated, err := s.generateStructuredText(ctx, checkout, root, prompt, "ReviewGuideOutput", guideTemplate.Schema, runner, settings)
 	if err != nil {
 		return nil, err
 	}

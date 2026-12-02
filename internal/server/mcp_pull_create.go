@@ -99,6 +99,14 @@ func (c *createPullCheckout) create(ctx context.Context, args object, head forge
 	if explicit := strings.Trim(rawString(args, "base"), jsWhitespace); explicit != "" {
 		base = explicit
 	}
+	if f := c.postPull(ctx, args, head, base); f != nil {
+		return nil, false, createHostError("createChangeRequest", f)
+	}
+	pr, _ = c.open(ctx, head)
+	return pr, true, nil
+}
+
+func (c *createPullCheckout) postPull(ctx context.Context, args object, head forgeStatusHead, base string) *githubFailure {
 	selector := head.branch
 	if head.cross && head.owner != "" {
 		selector = head.owner + ":" + head.branch
@@ -108,11 +116,7 @@ func (c *createPullCheckout) create(ctx context.Context, args object, head forge
 		data["draft"] = true
 	}
 	_, f := c.s.githubSend(ctx, c.repo.host, c.token, c.repoPath()+"/pulls", data, githubHTTPOptions{method: "POST", quota: githubQuotaReserve})
-	if f != nil {
-		return nil, false, createHostError("createChangeRequest", f)
-	}
-	pr, _ = c.open(ctx, head)
-	return pr, true, nil
+	return f
 }
 
 func (s *Server) mcpCreatePull(ctx context.Context, caller mcpCaller, thread, args object) object {
@@ -153,7 +157,7 @@ func (s *Server) mcpCreatePull(ctx context.Context, caller mcpCaller, thread, ar
 	}
 	repo.owner, repo.name = strings.ToLower(repo.owner), strings.ToLower(repo.name)
 	c := createPullCheckout{s: s, cwd: cwd, branch: branch, repo: repo}
-	pub := c.publication(ctx)
+	pub := c.publication(ctx, false)
 	skipped := false
 	if pub.push {
 		if !pub.head.cross && c.base(ctx, pub.head, pub.upstream) == pub.head.branch {

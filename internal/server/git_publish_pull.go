@@ -15,7 +15,7 @@ type pullPublication struct {
 	push, track           bool
 }
 
-func (c *createPullCheckout) publication(ctx context.Context) pullPublication {
+func (c *createPullCheckout) publication(ctx context.Context, usePushTarget bool) pullPublication {
 	read := func(args ...string) string { return gitRead(ctx, c.cwd, args...) }
 	tracking, upref := forgeStatusUpstream(ctx, c.cwd, c.branch)
 	upstream := strings.TrimPrefix(upref, "refs/remotes/"+tracking+"/")
@@ -54,7 +54,7 @@ func (c *createPullCheckout) publication(ctx context.Context) pullPublication {
 		ahead, _ = strconv.Atoi(read("rev-list", "--count", "--end-of-options", upref+"..HEAD"))
 	}
 	push := !hasUpstream || ahead > 0 || alias && configured != "" && configured != tracking
-	if !push {
+	if !push && !usePushTarget {
 		remote = tracking
 		dest = upstream
 	}
@@ -119,17 +119,6 @@ func (c *createPullCheckout) publish(ctx context.Context, p pullPublication, cal
 			return false, failure
 		}
 	}
-	configKey := "branch." + c.branch + "."
-	if p.track && p.upstream != "" && p.upstream != c.branch && gitRead(ctx, c.cwd, "config", "--get", configKey+"t3-merge-base") == "" && gitRead(ctx, c.cwd, "config", "--get", configKey+"gh-merge-base") == "" {
-		if out := gitRun(ctx, c.cwd, 0, "config", configKey+"t3-merge-base", p.upstream); out.code != 0 {
-			return false, mcpTextError(createGitError("createPullRequest", pushFailure(out)).Error())
-		}
-		if gitRead(ctx, c.cwd, "config", "--get", configKey+"t3-merge-base-ref") == "" {
-			if out := gitRun(ctx, c.cwd, 0, "config", configKey+"t3-merge-base-ref", p.upstreamRef); out.code != 0 {
-				return false, mcpTextError(createGitError("createPullRequest", pushFailure(out)).Error())
-			}
-		}
-	}
 	if restricted {
 		hooks, failure := inspect()
 		if failure != nil {
@@ -145,6 +134,24 @@ func (c *createPullCheckout) publish(ctx context.Context, p pullPublication, cal
 			configs = approved
 		}
 	}
+	if err := c.pushBranch(ctx, p, configs, opts); err != nil {
+		return false, mcpTextError(createGitError("createPullRequest", rawString(err.value, "detail")).Error())
+	}
+	return skipped, nil
+}
+
+func (c *createPullCheckout) pushBranch(ctx context.Context, p pullPublication, configs [][2]string, opts gitOptions) *rpcFailure {
+	configKey := "branch." + c.branch + "."
+	if p.track && p.upstream != "" && p.upstream != c.branch && gitRead(ctx, c.cwd, "config", "--get", configKey+"t3-merge-base") == "" && gitRead(ctx, c.cwd, "config", "--get", configKey+"gh-merge-base") == "" {
+		if out := gitRun(ctx, c.cwd, 0, "config", configKey+"t3-merge-base", p.upstream); out.code != 0 {
+			return out.failure("GitVcsDriver.writeConfigValue", c.cwd, pushFailure(out), 3)
+		}
+		if gitRead(ctx, c.cwd, "config", "--get", configKey+"t3-merge-base-ref") == "" {
+			if out := gitRun(ctx, c.cwd, 0, "config", configKey+"t3-merge-base-ref", p.upstreamRef); out.code != 0 {
+				return out.failure("GitVcsDriver.writeConfigValue", c.cwd, pushFailure(out), 3)
+			}
+		}
+	}
 	var push []string
 	for _, setting := range configs {
 		push = append(push, "-c", setting[0]+"="+setting[1])
@@ -155,7 +162,7 @@ func (c *createPullCheckout) publish(ctx context.Context, p pullPublication, cal
 	}
 	out := gitExec(ctx, c.cwd, 0, opts, push...)
 	if out.code != 0 {
-		return false, mcpTextError(createGitError("createPullRequest", fmt.Sprintf("Could not push %s: %s", c.branch, pushFailure(out))).Error())
+		return out.failure("GitVcsDriver.pushCurrentBranch.pushWithUpstream", c.cwd, fmt.Sprintf("Could not push %s: %s", c.branch, pushFailure(out)), len(push))
 	}
 	if p.track {
 		record := func(k, v string) bool { return gitRun(ctx, c.cwd, 0, "config", configKey+k, v).code == 0 }
@@ -164,8 +171,8 @@ func (c *createPullCheckout) publish(ctx context.Context, p pullPublication, cal
 			ok = record("rebase", "true")
 		}
 		if !ok {
-			return false, mcpTextError(createGitError("createPullRequest", "Pushed "+c.branch+" to "+p.head.remote+"/"+p.head.branch+", but could not record it as the branch's upstream. Set the upstream, then try again.").Error())
+			return &rpcFailure{object{"_tag": "GitCommandError", "operation": "GitVcsDriver.pushCurrentBranch", "command": "git", "cwd": c.cwd, "detail": "Pushed " + c.branch + " to " + p.head.remote + "/" + p.head.branch + ", but could not record it as the branch's upstream. Set the upstream, then try again."}}
 		}
 	}
-	return skipped, nil
+	return nil
 }

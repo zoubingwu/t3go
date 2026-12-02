@@ -698,6 +698,19 @@ for (const member of redemption.types) addNullableRpcFields("ProviderConsumeRese
 const hubShapes = ["AuthFiles", "ApiResponse"];
 const hubSchemas = await extractServerSchemas("usage/cliproxyApi.ts", hubShapes);
 for (const name of hubShapes) roots["Cliproxy"+name] = describe(hubSchemas[name].ast);
+const gitWriterTemplates = {};
+const commitFields = {branch:"{{branch}}", stagedSummary:"{{summary}}", stagedPatch:"{{patch}}"};
+for (const [name, template] of Object.entries({
+  GitCommitText: promptBuilder.buildCommitMessagePrompt(commitFields),
+  GitBranchCommitText: promptBuilder.buildCommitMessagePrompt({...commitFields,includeBranch:true}),
+  GitPullText: promptBuilder.buildPrContentPrompt({baseBranch:"{{base}}",headBranch:"{{branch}}",commitSummary:"{{commits}}",diffSummary:"{{summary}}",diffPatch:"{{patch}}"}),
+})) {
+  roots[name] = describe(template.outputSchema.ast);
+  gitWriterTemplates[name] = {prompt:template.prompt,schema:toJsonSchemaObject(template.outputSchema)};
+}
+writeFileSync(new URL("../internal/server/git_writer_prompts.json",import.meta.url),JSON.stringify(gitWriterTemplates,null,2)+"\n");
+roots.GitRunStackedActionInput = describe(contracts.GitRunStackedActionInput.ast);
+addNullableRpcFields("GitRunStackedActionInput", contracts.GitRunStackedActionInput.ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

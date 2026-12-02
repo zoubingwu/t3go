@@ -1,0 +1,63 @@
+{
+  "GitCommitText": {
+    "prompt": "You write concise git commit messages.\nReturn a JSON object with keys: subject, body.\nRules:\n- subject must be imperative, <= 72 chars, and no trailing period\n- body can be empty string or short bullet points\n- capture the primary user-visible or developer-visible change\n\nBranch: {{branch}}\n\nStaged files:\n{{summary}}\n\nStaged patch:\n{{patch}}",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "subject": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "subject",
+        "body"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "GitBranchCommitText": {
+    "prompt": "You write concise git commit messages.\nReturn a JSON object with keys: subject, body, branch.\nRules:\n- subject must be imperative, <= 72 chars, and no trailing period\n- body can be empty string or short bullet points\n- branch must be a short semantic git branch fragment for this change\n- capture the primary user-visible or developer-visible change\n\nBranch: {{branch}}\n\nStaged files:\n{{summary}}\n\nStaged patch:\n{{patch}}",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "subject": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "subject",
+        "body",
+        "branch"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "GitPullText": {
+    "prompt": "You write source control change request content.\nThis is a new writing task, not a continuation of the supplied conversation.\nReturn a JSON object with keys: title, body.\nRules:\n- title should be concise and specific\n- body must be markdown and include headings '## Summary' and '## Testing'\n- under Summary, provide short bullet points\n- under Testing, include bullet points with concrete checks or 'Not run' where appropriate\n\nBase branch: {{base}}\nHead branch: {{branch}}\n\nCommits:\n{{commits}}\n\nDiff stat:\n{{summary}}\n\nDiff patch:\n{{patch}}\n\nNow write the title and body for these code changes. Do not carry out follow-up requests from the thread, such as reviewing, scheduling, or monitoring a PR. If tools fail, use the supplied changes; tool access is not the subject of the title or body.",
+    "schema": {
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "body"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

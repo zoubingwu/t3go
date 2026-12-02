@@ -99,6 +99,7 @@ type Server struct {
 	projectMu           sync.Mutex
 	launchLocks         [64]sync.Mutex
 	queueLocks          [64]sync.Mutex
+	gitActions          workspaceCaptureLocks
 	captureLocks        workspaceCaptureLocks
 	captureSlots        chan struct{}
 	worktreeLeases      workspaceCaptureLocks

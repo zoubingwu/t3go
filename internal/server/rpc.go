@@ -130,6 +130,7 @@ var rpcPayloadShapes = map[string]string{
 	"sourceControl.lookupRepository":      "SourceControlRepositoryLookupInput",
 	"git.preparePullRequestThread":        "GitPreparePullRequestThreadInput",
 	"git.resolvePullRequest":              "GitPullRequestRefInput",
+	"git.runStackedAction":                "GitRunStackedActionInput",
 	"server.getProviderRuntimeModeLimits": "ProviderRuntimeModeLimitsInput",
 	"server.listTextGeneratorModels":      "ListTextGeneratorModelsInput",
 	"server.refreshProviders":             "ProviderRefreshInput",
@@ -593,6 +594,8 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					topic = "linked-thread-refreshes"
 				case "provider.consumeResetCredit", "worktreeSetup.cancel", "server.refreshProviders", "server.listTextGeneratorModels", "server.checkSecretSource":
 					topic = "unary"
+				case "git.runStackedAction":
+					topic = "git-action"
 				case "subscribeWorktreeSetup":
 					topic = "worktree-setup"
 				case "subscribeProjectClones":
@@ -641,7 +644,9 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 							c.unary(sub, f)
 							return
 						}
-						if topic == "workflows.counts" || topic == "workflows.subscribe" {
+						if topic == "git-action" {
+							c.streamGitAction(sub, f)
+						} else if topic == "workflows.counts" || topic == "workflows.subscribe" {
 							c.streamWorkflows(sub, f, entry.acks)
 						} else if topic == "scheduledTasks" {
 							c.streamScheduledTasks(sub, f, entry.acks)

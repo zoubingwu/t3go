@@ -189,14 +189,14 @@ func (s *Server) guideCodexServers(ctx context.Context, id, cwd string) []string
 	return names
 }
 
-func (s *Server) generateGuideText(ctx context.Context, cwd, projectRoot, prompt string, model, settings object) (object, error) {
+func (s *Server) generateStructuredText(ctx context.Context, cwd, projectRoot, prompt, shape string, schema json.RawMessage, model, settings object) (object, error) {
 	id := str(model, "instanceId")
 	driver := instanceDriver(asObject(settings["providerInstances"]), id)
 	if !s.policy.driverAllowed(driver) {
 		return nil, errors.New("The selected provider is disabled by machine policy.")
 	}
 	if driver == "claudeAgent" {
-		return s.generateClaudeGuide(ctx, cwd, projectRoot, prompt, model)
+		return s.generateClaudeText(ctx, cwd, projectRoot, prompt, shape, schema, model)
 	}
 	if driver != "codex" {
 		return nil, unsupportedGuideDriver(driver, id)
@@ -207,7 +207,7 @@ func (s *Server) generateGuideText(ctx context.Context, cwd, projectRoot, prompt
 	}
 	defer os.RemoveAll(temp)
 	schemaPath, output := filepath.Join(temp, "schema.json"), filepath.Join(temp, "output.json")
-	if err = os.WriteFile(schemaPath, guideTemplate.Schema, 0600); err != nil {
+	if err = os.WriteFile(schemaPath, schema, 0600); err != nil {
 		return nil, err
 	}
 	if err = os.WriteFile(output, nil, 0600); err != nil {
@@ -277,7 +277,7 @@ func (s *Server) generateGuideText(ctx context.Context, cwd, projectRoot, prompt
 	}
 	var value any
 	if json.Unmarshal(raw, &value) == nil {
-		if v, ok := decodeStoredShape(storageContracts.Roots["ReviewGuideOutput"], value, ""); ok {
+		if v, ok := decodeStoredShape(storageContracts.Roots[shape], value, ""); ok {
 			return asObject(v), nil
 		}
 	}
