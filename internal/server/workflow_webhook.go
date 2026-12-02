@@ -40,7 +40,7 @@ func (s *Server) receiveWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	id := r.PathValue("hookId")
-	if strings.HasPrefix(id, "wf-") && s.policy != nil && asObject(s.policy.data["limits"])["webhookTasks"] == false {
+	if s.policy != nil && asObject(s.policy.data["limits"])["webhookTasks"] == false {
 		failure(403, "blocked_by_policy", "blocked_by_policy")
 		return
 	}

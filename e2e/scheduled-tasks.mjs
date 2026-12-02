@@ -498,6 +498,61 @@ async function run(binary) {
     await rm(home, { recursive: true, force: true });
   }
 }
+async function restricted(binary) {
+  const home = await mkdtemp(join(tmpdir(), "task-policy-"));
+  try {
+    return await withServer(binary, home, async (db, _, client) => {
+      const frame = (m, p) => firstFrame(client, m, p);
+      seed(db);
+      const base = {
+        projectId: "p",
+        schedule: { type: "webhook" },
+        title: "test",
+        prompt: "run",
+        enabled: true,
+        workspaceStrategy: { type: "root" },
+        modelSelection: { instanceId: "codex", model: "local" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+      };
+      const block = (await frame(list, {})).tasks.find(
+        (t) => t.id === hook,
+      ).blockedByPolicy;
+      assert.equal(block, "Task Lab's policy does not allow webhook tasks.");
+      const responses = [
+        await frame(toggle, { id: hook, enabled: true }),
+        await frame("scheduledTasks.upsert", base),
+        await frame("scheduledTasks.upsert", { ...base, id: "explicit" }),
+      ];
+      for (const reply of responses) assert.equal(reply._tag, "Failure");
+      const saved = await frame("scheduledTasks.upsert", {
+        ...base,
+        id: "disabled",
+        enabled: false,
+      });
+      assert.equal(saved.value.task.blockedByPolicy, block);
+      for (const name of ["wf-unknown", hook, "missing"]) {
+        const response = await fetch(
+          client.base + "/api/hooks/" + encodeURIComponent(name) + "/any",
+          { method: "POST" },
+        );
+        assert.equal(response.status, 403);
+        assert.deepEqual(await response.json(), { error: "blocked_by_policy" });
+      }
+      return responses;
+    });
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+}
+
+if (process.env.T3GO_SCHEDULE_POLICY === "1") {
+  assert.deepEqual(await restricted(native), await restricted(official));
+  console.log(
+    "Scheduled task policy refusals, HTTP hooks and disabled edits matched.",
+  );
+  process.exit(0);
+}
 const want = await run(official),
   got = await run(native);
 for (const label of ["brokenList", "brokenGet"]) {
