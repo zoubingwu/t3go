@@ -149,6 +149,18 @@ func (t chatTokenResponse) earliest() any {
 	}
 	return nil
 }
+func matchesChatRegistration(profile, record object, redirect string) bool {
+	if subject := str(profile, "subject"); subject != "" && record["subject"] != subject {
+		return false
+	}
+	if saved := str(profile, "redirectUri"); saved != "" {
+		before, e1 := url.Parse(saved)
+		after, e2 := url.Parse(redirect)
+		return e1 == nil && e2 == nil && before.Scheme == after.Scheme && before.Hostname() == after.Hostname() && before.Path == after.Path
+	}
+	return true
+}
+
 func chatExchange(ctx context.Context, endpoint string, form url.Values) (chatTokenResponse, error) {
 	var t chatTokenResponse
 	status, err := chatRequest(ctx, endpoint, form, &t)

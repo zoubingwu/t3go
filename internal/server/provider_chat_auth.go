@@ -282,6 +282,9 @@ func (c *chatController) authorize(ctx context.Context, s *Server, f *chatSignIn
 	}
 	c.Unlock()
 	record, err := chatFinish(ctx, d, q, f, profile)
+	if err == nil && !matchesChatRegistration(accounts.profile(str(record, "clientId")), record, redirect) {
+		err = errors.New("ChatGPT returned a conflicting account registration. Start again.")
+	}
 	if err == nil {
 		c.Lock()
 		if c.active != f || ctx.Err() != nil {
