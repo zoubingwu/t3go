@@ -83,6 +83,12 @@ func (s *Server) scanScheduledTask(row interface{ Scan(...any) error }, relay st
 		if !ok {
 			return nil, &scheduledTaskDecodeError{id, settingShapeError(fieldShape, v, "").Error()}
 		}
+		if field.name == "schedule" {
+			schedule := asObject(value)
+			if schedule["type"] == "once" && !validTaskOnce(rawString(schedule, "runAt")) {
+				return nil, &scheduledTaskDecodeError{id, "Expected an ISO date and time with an offset.\n  at [\"runAt\"]"}
+			}
+		}
 		task[field.name] = value
 	}
 	task["enabled"] = task["enabled"] == float64(1)

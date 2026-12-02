@@ -10,6 +10,7 @@ import {
   withServer,
 } from "./server-fixture.mjs";
 
+import { thread } from "./thread-fixture.mjs";
 const [official, native] = process.argv.slice(2);
 const list = "scheduledTasks.subscribe",
   remove = "scheduledTasks.delete",
@@ -116,6 +117,223 @@ async function checkToggles(db, frame, result) {
     result["toggle-invalid-" + i] = await frame(toggle, input);
 }
 
+async function checkSaves(db, frame, home, result) {
+  const upsert = "scheduledTasks.upsert";
+  const cmd = "save-command",
+    projectId = "save-project",
+    id = "scheduled-task:" + cmd;
+  const base = {
+    commandId: cmd,
+    title: " Build ",
+    prompt: " Start ",
+    enabled: false,
+    schedule: { type: "interval", everyMs: 60000 },
+    projectId,
+    workspaceStrategy: { type: "root" },
+    modelSelection: { instanceId: "codex", model: "local" },
+    runtimeMode: "full-access",
+    interactionMode: "default",
+  };
+  const save = (changes) => frame(upsert, { ...base, ...changes });
+  const tokens = new Map();
+  function stable(reply) {
+    if (reply._tag !== "Success") return reply;
+    const { createdAt, updatedAt, ...task } = reply.value.task;
+    assert.ok(
+      Number.isFinite(Date.parse(createdAt)) &&
+        Date.parse(updatedAt) >= Date.parse(createdAt),
+    );
+    if (task.webhook) {
+      const token = task.webhook.path.split("/").at(-1);
+      assert.match(token, /^[\w-]{43}$/);
+      if (!tokens.has(token)) tokens.set(token, "token-" + tokens.size);
+      task.webhook = {
+        ...task.webhook,
+        path: task.webhook.path.replace(token, tokens.get(token)),
+        url: task.webhook.url?.replace(token, tokens.get(token)) ?? null,
+      };
+    }
+    return task;
+  }
+  const initial = await save({});
+  assert.equal(initial.value?.task.id, id, JSON.stringify(initial));
+  result.save = stable(initial);
+  const createdAt = initial.value.task.createdAt;
+  db.prepare(
+    "UPDATE scheduled_tasks SET last_run_status='succeeded',run_count=2,last_run_at=? WHERE task_id=?",
+  ).run(clock, id);
+  for (const r of await Promise.all(
+    Array.from({ length: 4 }, () => save({ title: "Replay" })),
+  )) {
+    assert.equal(r.value.task.createdAt, createdAt);
+    assert.equal(r.value.task.runCount, 2);
+    result.replay = stable(r);
+  }
+  const sig = { header: "X-Signature", encoding: "hex", prefix: "sha256=" };
+  const filters = [{ path: "headers.x-event", op: "equals", value: "build" }];
+  result.withoutSigningSecret = await save({
+    schedule: { type: "webhook", signature: sig },
+  });
+  result.signed = stable(
+    await save({
+      schedule: {
+        type: "webhook",
+        signature: { ...sig, secret: "test value" },
+        filters,
+        dedupe: { coalesceWindowSeconds: 15 },
+      },
+    }),
+  );
+  result.legacyEdit = stable(
+    await save({ schedule: { type: "webhook", signature: sig } }),
+  );
+  result.clearFilters = stable(
+    await save({ schedule: { type: "webhook", signature: null, filters: [] } }),
+  );
+  const file = join(
+    home,
+    "userdata",
+    "secrets",
+    "secret-request-" + "a".repeat(32) + ".bin",
+  );
+  const ref = "secret-ref:" + "a".repeat(32);
+  const fromRef = (changes = {}) =>
+    save({
+      schedule: {
+        type: "webhook",
+        signature: { ...sig, secretRef: ref, secret: "ignored" },
+      },
+      ...changes,
+    });
+  result.missingSecret = await fromRef();
+  await writeFile(
+    file,
+    JSON.stringify({
+      value: "local",
+      projectId: "different",
+      savedAt: Date.now(),
+    }),
+  );
+  result.wrongSecretProject = await fromRef();
+  await writeFile(
+    file,
+    JSON.stringify({ value: "local", projectId, savedAt: 0 }),
+  );
+  result.expiredSecret = await fromRef();
+  await writeFile(
+    file,
+    JSON.stringify({ value: "local", projectId, savedAt: Date.now() }),
+  );
+  result.consumeSecret = stable(await fromRef());
+  result.replaySecret = stable(await fromRef());
+  const saved = db
+    .prepare(
+      "SELECT webhook_secret AS value FROM scheduled_tasks WHERE task_id=?",
+    )
+    .get(id);
+  assert.equal(saved.value, "local");
+  result.missingThread = await save({ threadId: "missing" });
+  result.ignoreThread = stable(
+    await save({ threadMode: "new_thread", threadId: "missing" }),
+  );
+  result.requireExisting = await save({ id: "absent", requireExisting: true });
+  result.pastSave = await save({
+    enabled: true,
+    schedule: { type: "once", runAt: "2020-01-01T00:00Z" },
+  });
+  result.invalidDate = await save({
+    schedule: { type: "once", runAt: "2030-02-30T00:00Z" },
+  });
+  result.tooFrequent = await save({
+    schedule: { type: "interval", everyMs: 6000 },
+  });
+  result.futureOnce = stable(
+    await save({
+      enabled: true,
+      schedule: { type: "once", runAt: "2033-12-31T23:11:22.12345+05:00" },
+    }),
+  );
+  const next = "2034-01-01T09:09:00.000Z";
+  db.prepare("UPDATE scheduled_tasks SET next_run_at=? WHERE task_id=?").run(
+    next,
+    id,
+  );
+  result.keepClock = stable(
+    await save({
+      title: "Edited",
+      enabled: true,
+      schedule: { type: "once", runAt: "2033-12-31T18:11:22.123Z" },
+    }),
+  );
+  assert.equal(result.keepClock.nextRunAt, next);
+  thread(db, "bound");
+  result.wrongThreadProject = await save({ threadId: "bound" });
+  result.bind = stable(await save({ projectId: "p", threadId: "bound" }));
+  assert.equal(result.bind.threadMode, "continue");
+  result.keepThread = stable(
+    await save({ projectId: "p", threadId: null, threadMode: "fresh_session" }),
+  );
+  assert.equal(result.keepThread.threadId, "bound");
+  result.moveOff = stable(await save({ projectId }));
+  assert.equal(result.moveOff.threadId, null);
+  await save({ projectId: "p", threadId: "bound" });
+  result.unbind = stable(await save({ projectId: "p", unbindThread: true }));
+  const patchThread = (field) =>
+    db
+      .prepare(
+        "UPDATE orchestration_v2_projection_threads SET " +
+          field +
+          "_at=?,payload_json=json_set(payload_json,?,?) WHERE thread_id='bound'",
+      )
+      .run(clock, "$." + field + "At", clock);
+  patchThread("archived");
+  result.archivedThread = await save({ projectId: "p", threadId: "bound" });
+  patchThread("deleted");
+  result.deletedThread = await save({ projectId: "p", threadId: "bound" });
+  const scratch = await frame("projects.ensureScratch", {});
+  assert.equal(scratch._tag, "Success");
+  const scratchSave = await save({
+    projectId: scratch.value.projectId,
+    workspaceStrategy: { type: "worktree", baseRef: "main" },
+  });
+  assert.equal(scratchSave._tag, "Success", JSON.stringify(scratchSave));
+  result.scratchWorkspace = scratchSave.value.task.workspaceStrategy;
+  result.unknownWorkspace = stable(
+    await save({ workspaceStrategy: { type: "worktree", baseRef: "main" } }),
+  );
+  for (const [key, input] of [
+    [
+      "optionalWebhook",
+      {
+        schedule: {
+          type: "webhook",
+          signature: null,
+          filters: null,
+          dedupe: null,
+        },
+      },
+    ],
+    [
+      "optionalWorkspace",
+      { workspaceStrategy: { type: "root", branch: null } },
+    ],
+    [
+      "optionalModel",
+      {
+        modelSelection: { instanceId: "codex", model: "local", options: null },
+      },
+    ],
+  ])
+    result[key] = stable(await save(input));
+  const generated = await save({ commandId: null });
+  assert.match(
+    generated.value?.task.id ?? "",
+    /^scheduled-task:[0-9a-f-]{36}$/,
+  );
+  await frame(remove, { id: generated.value.task.id });
+  await frame(remove, { id });
+}
+
 async function run(binary) {
   const home = await mkdtemp(join(tmpdir(), "t3-tasks-"));
   const result = {};
@@ -126,6 +344,7 @@ async function run(binary) {
       async (db, _, client) => {
         const frame = (m, p = {}) => firstFrame(client, m, p);
         result.empty = await frame(list);
+        await checkSaves(db, frame, home, result);
         seed(db);
         result.sorted = await frame(list);
         assert.ok(result.sorted.tasks, JSON.stringify(result.sorted));

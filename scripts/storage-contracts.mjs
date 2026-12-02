@@ -583,6 +583,8 @@ for (const name of ["ScheduledTaskListInput", "ScheduledTaskDeleteInput", "Sched
 const relayConfig = await import(path.join(source, "packages/contracts/src/relay.ts"));
 roots.RelayManagedEndpointRuntimeConfig = describe(relayConfig.RelayManagedEndpointRuntimeConfig.ast);
 roots.ScheduledTaskSetEnabledInput = describe(contracts.ScheduledTaskSetEnabledInput.ast);
+roots.ScheduledTaskUpsertInput = describe(contracts.ScheduledTaskUpsertInput.ast);
+addNullableRpcFields("ScheduledTaskUpsertInput", contracts.ScheduledTaskUpsertInput.ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

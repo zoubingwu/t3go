@@ -103,6 +103,7 @@ type socket struct {
 }
 
 var rpcPayloadShapes = map[string]string{
+	"scheduledTasks.upsert":                "ScheduledTaskUpsertInput",
 	"scheduledTasks.setEnabled":            "ScheduledTaskSetEnabledInput",
 	"scheduledTasks.subscribe":             "ScheduledTaskListInput",
 	"scheduledTasks.delete":                "ScheduledTaskDeleteInput",
@@ -348,6 +349,9 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					return
 				}
 				name := rpcPayloadShapes[f.Tag]
+				if f.Tag == "scheduledTasks.upsert" {
+					normalizeScheduleSaveInput(f.Payload)
+				}
 				if f.Tag == "orchestration.searchThread" || f.Tag == "orchestration.searchThreadStream" {
 					name = "OrchestrationV2SearchThreadInput"
 					for _, v := range arrayField(f.Payload, "skills") {
@@ -373,6 +377,13 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 						continue
 					}
 					f.Payload = value.(object)
+					if f.Tag == "scheduledTasks.upsert" {
+						schedule := asObject(f.Payload["schedule"])
+						if schedule["type"] == "once" && !validTaskOnce(rawString(schedule, "runAt")) {
+							c.fail(f.ID, object{"_tag": "Die", "defect": "Expected an ISO date and time with an offset.\n  at [\"schedule\"][\"runAt\"]"})
+							continue
+						}
+					}
 					if f.Tag == "orchestration.getTurnDiff" && findInteger(f.Payload, "fromTurnCount") > findInteger(f.Payload, "toTurnCount") {
 						c.fail(f.ID, object{"_tag": "Die", "defect": "fromTurnCount must be less than or equal to toTurnCount"})
 						continue
@@ -537,7 +548,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 				}
 				topic := ""
 				switch f.Tag {
-				case "scheduledTasks.setEnabled", "scheduledTasks.delete", "scheduledTasks.rotateWebhookToken", "scheduledTasks.listWebhookDeliveries", "scheduledTasks.getWebhookDelivery", "workflows.answer", "workflows.resume", "workflows.cancel", "workflows.about", "workflows.get", "workflows.getDefinition", "workflows.saveDefinition", "workflows.deleteDefinition", "guestShare.create", "cloud.getRelayClientStatus", "peerLinks.list", "peerLinks.link", "peerLinks.unlink", "peerLinks.answerRequest", "peerLinks.pairClient", "peerLinks.pairLink", "peerLinks.threadHistoryPage", "peerLinks.threadItem":
+				case "scheduledTasks.upsert", "scheduledTasks.setEnabled", "scheduledTasks.delete", "scheduledTasks.rotateWebhookToken", "scheduledTasks.listWebhookDeliveries", "scheduledTasks.getWebhookDelivery", "workflows.answer", "workflows.resume", "workflows.cancel", "workflows.about", "workflows.get", "workflows.getDefinition", "workflows.saveDefinition", "workflows.deleteDefinition", "guestShare.create", "cloud.getRelayClientStatus", "peerLinks.list", "peerLinks.link", "peerLinks.unlink", "peerLinks.answerRequest", "peerLinks.pairClient", "peerLinks.pairLink", "peerLinks.threadHistoryPage", "peerLinks.threadItem":
 					topic = "unary"
 				case "orchestration.searchThreadStream":
 					topic = "thread-find"
@@ -703,7 +714,7 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 				scope = "filesystem:read"
 			}
 		}
-	case "scheduledTasks.setEnabled", "scheduledTasks.delete", "scheduledTasks.rotateWebhookToken", "scheduledTasks.listWebhookDeliveries", "scheduledTasks.getWebhookDelivery", "workflows.answer", "workflows.resume", "workflows.cancel", "worktreeSetup.cancel", "assets.persistChatAttachments", "attachments.createUploadUrl", "attachments.delete", "projects.ensureScratch", "projects.createNew", "projects.createFromThread", "projects.mutate", "orchestration.dispatchCommand", "orchestration.launchThread":
+	case "scheduledTasks.upsert", "scheduledTasks.setEnabled", "scheduledTasks.delete", "scheduledTasks.rotateWebhookToken", "scheduledTasks.listWebhookDeliveries", "scheduledTasks.getWebhookDelivery", "workflows.answer", "workflows.resume", "workflows.cancel", "worktreeSetup.cancel", "assets.persistChatAttachments", "attachments.createUploadUrl", "attachments.delete", "projects.ensureScratch", "projects.createNew", "projects.createFromThread", "projects.mutate", "orchestration.dispatchCommand", "orchestration.launchThread":
 		scope = "orchestration:operate"
 	case "sourceControl.signInStart", "sourceControl.signInWait", "sourceControl.signInCancel", "server.upsertKeybinding", "server.removeKeybinding":
 		scope = "settings:write"
@@ -970,6 +981,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		v, e = c.persistChatAttachments(ctx, f.Payload)
 	case "assets.createUrl":
 		v, e = c.issueAssetURL(asObject(f.Payload["resource"]))
+	case "scheduledTasks.upsert":
+		v, e = c.saveScheduledTask(ctx, f.Payload)
 	case "scheduledTasks.setEnabled":
 		v, e = c.setScheduledTaskEnabled(ctx, rawString(f.Payload, "id"), f.Payload["enabled"] == true)
 	case "scheduledTasks.delete":

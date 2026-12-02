@@ -6,7 +6,10 @@ import (
 )
 
 func scheduledTaskError(id, message string, cause object) error {
-	failure := object{"_tag": "ScheduledTaskError", "message": message, "taskId": id}
+	failure := object{"_tag": "ScheduledTaskError", "message": message}
+	if id != "" {
+		failure["taskId"] = id
+	}
 	if cause != nil {
 		failure["cause"] = cause
 	}
