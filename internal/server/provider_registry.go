@@ -267,6 +267,8 @@ func (s *Server) probeInstance(ctx context.Context, id string, entry object, sel
 			}
 
 		}
+	} else if driver == "kiro" {
+		s.probeKiro(ctx, entry, base)
 	} else {
 		probeOtherInstance(ctx, base, cfg)
 	}

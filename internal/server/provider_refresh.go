@@ -19,7 +19,7 @@ import (
 // Native provider drivers supply their own health protocol once their executable is installed.
 func probeOtherInstance(ctx context.Context, row, cfg object) {
 	driver := rawString(row, "driver")
-	executables := map[string]string{"claudeAgent": "claude", "cursor": "cursor-agent", "grok": "grok", "opencode": "opencode", "antigravity": "antigravity", "fx": "fx", "kiro": "kiro-cli", "muse": "muse", "pi": "pi"}
+	executables := map[string]string{"claudeAgent": "claude", "cursor": "cursor-agent", "grok": "grok", "opencode": "opencode", "antigravity": "antigravity", "fx": "fx", "muse": "muse", "pi": "pi"}
 	binary := cmp.Or(rawString(cfg, "binaryPath"), executables[driver])
 	row["status"] = "error"
 	switch driver {
@@ -32,8 +32,6 @@ func probeOtherInstance(ctx context.Context, row, cfg object) {
 		row["usageLimits"] = object{"checkedAt": row["checkedAt"], "windows": []object{}, "unavailable": object{"reason": "probeFailed", "message": "OpenCode could not read workspace usage."}}
 	case "fx":
 		row["message"] = "fx is not installed or not on PATH."
-	case "kiro":
-		row["message"] = "Kiro CLI (`" + binary + "`) is not installed or not on PATH."
 	case "muse":
 		row["message"] = "Muse Code CLI (`" + binary + "`) was not found. Install Muse Code and run `muse login` on this T3 server host."
 	case "pi":
