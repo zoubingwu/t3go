@@ -1,4 +1,5 @@
 // Exercise the local callback URLs returned by the public workflow tool.
+import { generateKeyPairSync, sign } from "node:crypto";
 import assert from "node:assert/strict";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -59,12 +60,18 @@ async function exercise(binary, dir, official) {
             text ? JSON.parse(text) : null,
           ];
         }
-        await fn({ db, tool, send });
+        await fn({
+          db,
+          tool,
+          send,
+          environment: async () =>
+            (await (await fetch(auth.base + "/.well-known/t3/environment")).json()).environmentId,
+        });
       },
       env,
     );
   }
-  await serve(async ({ db, tool, send }) => {
+  await serve(async ({ db, tool, send, environment }) => {
     const { hooks } = await tool({ action: "hooks" });
     path = hooks.find((h) => h.name === "issue.opened").path;
     const bad = path.slice(0, -1) + (path.endsWith("f") ? "a" : "f");
@@ -108,6 +115,61 @@ async function exercise(binary, dir, official) {
         .idempotency_key,
       "hook:wf-callbacks.issue%2Eopened:custom",
     );
+    const issuer = "https://relay.test.invalid";
+    const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+    const secrets = join(dir, "userdata", "secrets");
+    await writeFile(
+      join(secrets, "cloud-mint-ed25519-public-key.bin"),
+      publicKey.export({ type: "spki", format: "pem" }),
+    );
+    await writeFile(join(secrets, "cloud-relay-issuer.bin"), issuer + "/");
+    const environmentId = await environment();
+    const receivedAt = new Date().toISOString();
+    const seconds = Math.floor(Date.now() / 1000);
+    const envelope = {
+      iss: issuer,
+      aud: "t3-env:" + environmentId,
+      jti: "notification",
+      sub: "relay",
+      iat: seconds,
+      exp: seconds + 300,
+      environmentId,
+      hookId: "wf-callbacks.issue%2Eopened",
+      receivedAt,
+      deliveryId: "forwarded",
+    };
+    const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+    async function relay(patch) {
+      const unsigned =
+        encode({ alg: "EdDSA", typ: "t3-relay-hook-delivery+jwt" }) +
+        "." +
+        encode({ ...envelope, ...patch });
+      const proof =
+        unsigned + "." + sign(null, Buffer.from(unsigned), privateKey).toString("base64url");
+      return await send(path, "POST", "relay", {
+        "x-t3-relay-delivery": proof,
+        "x-t3-relay-delivery-id": "forwarded",
+        "x-t3-relay-received-at": receivedAt,
+      });
+    }
+    const signed = await relay({});
+    record("signed", signed);
+    assert.equal(
+      db.prepare("SELECT idempotency_key FROM workflow_runs WHERE run_id=?").get(signed[4].runId)
+        .idempotency_key,
+      "hook:wf-callbacks.issue%2Eopened:relay:forwarded",
+    );
+    record("signed retry", await relay({}));
+    for (const [key, patch] of Object.entries({
+      expired: { exp: seconds - 121 },
+      old: { iat: seconds - 27 * 3600 },
+      otherHook: { hookId: "wf-other" },
+      otherAudience: { aud: "t3-env:other" },
+    })) {
+      const other = await relay(patch);
+      assert.equal(other[0], 202);
+      record(key, other[4].runId !== signed[4].runId);
+    }
     const second = hooks.find((h) => h.name === "another").path;
     for (let i = 0; i < 60; i++)
       assert.equal((await send(second, "GET", undefined, { "webhook-id": String(i) }))[0], 202);

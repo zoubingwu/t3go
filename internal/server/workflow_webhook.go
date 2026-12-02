@@ -68,7 +68,7 @@ func (s *Server) receiveWebhook(w http.ResponseWriter, r *http.Request) {
 		failure(500, "error", "internal_error")
 		return
 	}
-	keyText := "hook:" + id + ":" + workflowDeliveryKey(key.Key, r.Header)
+	keyText := "hook:" + id + ":" + s.workflowDeliveryKey(key.Key, r.Header, id)
 	allowed, err := s.admitWorkflowHook(r.Context(), hook, id, keyText)
 	if err != nil {
 		failure(500, "error", "internal_error")
@@ -110,7 +110,7 @@ func webhookInput(r *http.Request, raw []byte) object {
 
 }
 
-func workflowDeliveryKey(authored *string, headers http.Header) string {
+func (s *Server) workflowDeliveryKey(authored *string, headers http.Header, hookID string) string {
 	if authored != nil {
 		return *authored
 	}
@@ -118,6 +118,9 @@ func workflowDeliveryKey(authored *string, headers http.Header) string {
 		if value := strings.Join(headers.Values(name), ", "); value != "" {
 			return name + ":" + value
 		}
+	}
+	if relay := s.relayDeliveryID(headers, hookID); relay != "" {
+		return "relay:" + relay
 	}
 	return uuid.NewString()
 }
