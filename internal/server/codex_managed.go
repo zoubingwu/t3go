@@ -109,10 +109,26 @@ func localCodexInstallation(ctx context.Context, supported func(string) bool) co
 }
 
 func (s *Server) managedCodexCommand(ctx context.Context, id string, instance object, arguments func([]string) []string) (*exec.Cmd, error) {
+	i := &s.codexInstall
+	i.Lock()
 	installation := s.managedInstallation(ctx)
 	if installation.path == "" {
+		i.Unlock()
 		return nil, errors.New("Set up managed Codex before starting a session.")
 	}
+	i.leases++
+	i.Unlock()
+	release := func() { i.Lock(); i.leases--; i.Unlock() }
+	cmd, err := s.prepareManagedCodexCommand(ctx, id, instance, arguments, installation.path)
+	if err != nil {
+		release()
+		return nil, err
+	}
+	context.AfterFunc(ctx, release)
+	return cmd, nil
+}
+
+func (s *Server) prepareManagedCodexCommand(ctx context.Context, id string, instance object, arguments func([]string) []string, binary string) (*exec.Cmd, error) {
 	endpoint, err := s.brokerEndpoint()
 	if err != nil {
 		return nil, err
@@ -147,7 +163,7 @@ func (s *Server) managedCodexCommand(ctx context.Context, id string, instance ob
 	helperArgs := []string{"__managed-chatgpt-token", endpoint, id, s.id, chatProfile(r)}
 	provider := `model_providers.openai_token_sharing={name="OpenAI Token Sharing",base_url="https://api.openai.com/v1",model_catalog_url="https://api.openai.com/v1/models",wire_api="responses",requires_openai_auth=false,supports_websockets=false,auth={command=` + jsonValue(self) + `,args=` + jsonValue(helperArgs) + `,timeout_ms=80000,refresh_interval_ms=0}}`
 	args := []string{"-c", `model_provider="openai_token_sharing"`, "-c", provider, "-c", "features.api_key_model_discovery=true", "-c", "features.multi_agent=false", "-c", "features.multi_agent_v2=false"}
-	cmd := exec.CommandContext(ctx, installation.path, arguments(args)...)
+	cmd := exec.CommandContext(ctx, binary, arguments(args)...)
 	cmd.Dir, cmd.Env = s.Cwd, processEntries(env)
 	return cmd, cmd.Err
 }

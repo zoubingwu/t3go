@@ -75,6 +75,16 @@ async function exercise(binary, download) {
         assert.equal(first.source, "local");
         assert.equal(first.installedVersion, "0.156.1");
       }
+      if (download) {
+        const started = await c.call("provider.install.start", payload);
+        assert.equal(started._tag, "Success");
+        const cancelled = await c.call("provider.install.cancel", {
+          ...payload,
+          operationId: started.value.operationId,
+        });
+        assert.equal(cancelled._tag, "Success", JSON.stringify(cancelled));
+        assert.equal(cancelled.value.phase, "cancelled");
+      }
       const reply = await c.call("provider.install.start", payload, 20000);
       assert.equal(reply._tag, "Success", JSON.stringify(reply));
       if (!download) {
@@ -124,11 +134,18 @@ async function exercise(binary, download) {
         );
         assert.equal(row.installed, true);
         assert.equal(row.message, "Sign in with ChatGPT to use Codex.");
+        const removed = await c.call("provider.install.remove", payload, 20000);
+        assert.equal(removed._tag, "Success", JSON.stringify(removed));
+        assert.equal(removed.value.phase, "idle");
+        assert.equal(removed.value.canRemove, false);
+        await assert.rejects(readFile(first.executablePath), {
+          code: "ENOENT",
+        });
       });
     console.log(
       binary,
       download
-        ? "download, verify, activate, restart and prompt for sign-in passed"
+        ? "cancel, download, verify, activate, restart, prompt for sign-in and remove passed"
         : "local Codex setup passed",
     );
   } finally {

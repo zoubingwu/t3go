@@ -21,6 +21,7 @@ type installEvent struct {
 }
 
 type codexInstaller struct {
+	leases int
 	sync.Mutex
 	event  *installEvent
 	cancel context.CancelFunc

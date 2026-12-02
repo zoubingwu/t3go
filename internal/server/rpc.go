@@ -135,6 +135,7 @@ var rpcPayloadShapes = map[string]string{
 	"server.getProviderRuntimeModeLimits": "ProviderRuntimeModeLimitsInput",
 	"server.listTextGeneratorModels":      "ListTextGeneratorModelsInput",
 	"server.refreshProviders":             "ProviderRefreshInput",
+	"provider.install.remove":             "ProviderSetupInput",
 	"provider.install.start":              "ProviderSetupInput",
 	"provider.install.cancel":             "ProviderInstallCancelInput",
 	"provider.install.subscribe":          "ProviderSetupInput",
@@ -605,7 +606,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					topic = "provider-install"
 				case "provider.auth.subscribe":
 					topic = "provider-auth"
-				case "provider.install.start", "provider.install.cancel", "provider.auth.start", "provider.auth.cancel", "provider.auth.complete", "provider.auth.respond", "provider.consumeResetCredit", "worktreeSetup.cancel", "server.refreshProviders", "server.listTextGeneratorModels", "server.checkSecretSource":
+				case "provider.install.remove", "provider.install.start", "provider.install.cancel", "provider.auth.start", "provider.auth.cancel", "provider.auth.complete", "provider.auth.respond", "provider.consumeResetCredit", "worktreeSetup.cancel", "server.refreshProviders", "server.listTextGeneratorModels", "server.checkSecretSource":
 					topic = "unary"
 				case "git.runStackedAction":
 					topic = "git-action"
@@ -742,7 +743,7 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 	var e error
 	scope := "orchestration:read"
 	switch f.Tag {
-	case "provider.install.start", "provider.install.cancel", "provider.auth.start", "provider.auth.cancel", "provider.auth.complete", "provider.auth.respond", "provider.consumeResetCredit":
+	case "provider.install.remove", "provider.install.start", "provider.install.cancel", "provider.auth.start", "provider.auth.cancel", "provider.auth.complete", "provider.auth.respond", "provider.consumeResetCredit":
 		scope = "providers:manage"
 	case "server.listTextGeneratorModels":
 		if !c.allowed(f.ID, "settings:write") {
@@ -911,6 +912,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		v, e = c.providerAuth(f.Tag, f.Payload)
 	case "provider.install.start":
 		v, e = c.startCodexInstall(ctx, str(f.Payload, "instanceId"))
+	case "provider.install.remove":
+		v, e = c.removeCodexInstall(ctx, str(f.Payload, "instanceId"))
 	case "provider.install.cancel":
 		v, e = c.cancelCodexInstall(ctx, str(f.Payload, "instanceId"), str(f.Payload, "operationId"))
 	case "provider.consumeResetCredit":
