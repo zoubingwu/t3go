@@ -540,6 +540,58 @@ async function checkMcp(db, client, result, home) {
     title: "New title",
   });
   assert.equal(edited.structuredContent.webhookUrl, undefined);
+  const secret = "fixture signing value";
+  const refKey = "b".repeat(32);
+  await writeFile(
+    join(home, "userdata", "secrets", "secret-request-" + refKey + ".bin"),
+    JSON.stringify({ projectId, value: secret, savedAt: Date.now() }),
+  );
+  const signature = {
+    header: "X-Signature",
+    encoding: "hex",
+    prefix: "sha256=",
+    secretRef: "secret-ref:" + refKey,
+  };
+  const signedArgs = {
+    ...create,
+    schedule: {
+      type: "webhook",
+      signature,
+      filters: [{ path: "body.event", op: "equals", value: "build" }],
+      dedupe: { coalesceWindowSeconds: 12 },
+    },
+  };
+  const signed = await call("signed webhook", tool, signedArgs);
+  assert.equal(
+    signed.structuredContent?.webhookSignature,
+    "set",
+    JSON.stringify(signed),
+  );
+  assert.equal(signed.structuredContent.webhookUrl, url);
+  assert.ok(!JSON.stringify(signed).includes(secret));
+  assert.equal(
+    db
+      .prepare("SELECT webhook_secret v FROM scheduled_tasks WHERE task_id=?")
+      .get(id).v,
+    secret,
+  );
+  const signedRetry = await call("signed webhook replay", tool, signedArgs);
+  assert.deepEqual(signed.structuredContent, signedRetry.structuredContent);
+  const keepSigning = await call("partial signed webhook edit", tool, {
+    ...edit,
+    enabled: false,
+  });
+  assert.equal(
+    keepSigning.structuredContent?.webhookSignature,
+    "set",
+    JSON.stringify(keepSigning),
+  );
+  assert.equal(keepSigning.structuredContent.webhookUrl, undefined);
+  const badRef = await call("edit with spent webhook secret", tool, {
+    ...edit,
+    schedule: signedArgs.schedule,
+  });
+  assert.equal(badRef.isError, true);
   const persisted = db
     .prepare(
       "SELECT project_id,thread_mode,runtime_mode,interaction_mode,created_by,creation_source FROM scheduled_tasks WHERE task_id=?",

@@ -319,6 +319,20 @@ async function exercise(client, remote) {
             });
             observations["missing saved peer"] = missing;
             assert.equal(missing.cause[0].error.reason, "unknown_link");
+            const constrained = await paired("limited writer pairing", "auto");
+            const constrainedToken = await readFile(constrained.key, "utf8");
+            for (const [action, name, args] of [
+              ["create", "schedule_task", {}],
+              ["edit", "schedule_task", { scheduledTaskId: "absent" }],
+              ["delete", "delete_scheduled_task", { scheduledTaskId: "absent" }],
+              ["run", "run_scheduled_task_now", { taskId: "absent" }],
+            ]) {
+              const refused = await outsideCall(peer.base, constrainedToken, name, args);
+              assert.equal(refused.isError, true);
+              const detail = JSON.parse(refused.content[0].text);
+              assert.equal(detail.code, "capability_denied");
+              observations["limited writer cannot " + action + " scheduled tasks"] = detail;
+            }
             const renewed = await paired("renewed pairing", "full-access");
             const managingClient = await peerMcpChecks(
               auth,
