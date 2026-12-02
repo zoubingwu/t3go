@@ -691,10 +691,8 @@ async function restartAcrossInstances(
       const get = (sql) => db.prepare(sql).get();
       const frames = (id) => {
         try {
-          return readFileSync(log(id), "utf8")
-            .trim()
-            .split("\n")
-            .map(JSON.parse);
+          // The provider can still be appending its last JSON line.
+          return readFileSync(log(id), "utf8").split("\n").slice(0, -1).map(JSON.parse);
         } catch (err) {
           if (err.code === "ENOENT") return [];
           throw err;
