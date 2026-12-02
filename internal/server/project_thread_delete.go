@@ -184,10 +184,17 @@ func (s *Server) cleanDeletedThread(thread, kind string) error {
 		if _, err = tx.Exec("DELETE FROM scheduled_task_webhook_deliveries WHERE task_id IN (SELECT task_id FROM scheduled_tasks WHERE thread_id=?)", thread); err != nil {
 			return err
 		}
-		if _, err = tx.Exec("DELETE FROM scheduled_tasks WHERE thread_id=?", thread); err != nil {
+		result, err := tx.Exec("DELETE FROM scheduled_tasks WHERE thread_id=?", thread)
+		if err != nil {
 			return err
 		}
-		return tx.Commit()
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		if n, _ := result.RowsAffected(); n > 0 {
+			s.notify("scheduledTasks")
+		}
+		return nil
 	case "terminal.cleanup":
 		s.terminals.mu.Lock()
 		defer s.terminals.mu.Unlock()

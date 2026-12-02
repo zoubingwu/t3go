@@ -5,10 +5,10 @@ import (
 	"database/sql"
 )
 
-func scheduledTaskError(id, message string, err error) error {
+func scheduledTaskError(id, message string, cause object) error {
 	failure := object{"_tag": "ScheduledTaskError", "message": message, "taskId": id}
-	if err != nil {
-		failure["cause"] = sqliteReadFailure(err)
+	if cause != nil {
+		failure["cause"] = cause
 	}
 	return &rpcFailure{failure}
 }
@@ -33,14 +33,14 @@ func (s *Server) webhookDeliveries(ctx context.Context, input object, detail boo
 	}
 	rows, err := s.exportReaders.QueryContext(ctx, "SELECT "+columns+" FROM scheduled_task_webhook_deliveries d"+filter+" ORDER BY d.received_at DESC, d.rowid DESC", args...)
 	if err != nil {
-		return nil, scheduledTaskError(id, message, err)
+		return nil, scheduledTaskError(id, message, sqliteReadFailure(err))
 	}
 	defer rows.Close()
 	list := []object{}
 	for rows.Next() {
 		item, err := scanWebhookDelivery(rows, detail)
 		if err != nil {
-			return nil, scheduledTaskError(id, message, err)
+			return nil, scheduledTaskError(id, message, sqliteReadFailure(err))
 		}
 		if detail {
 			return object{"delivery": item}, nil
@@ -48,7 +48,7 @@ func (s *Server) webhookDeliveries(ctx context.Context, input object, detail boo
 		list = append(list, item)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, scheduledTaskError(id, message, err)
+		return nil, scheduledTaskError(id, message, sqliteReadFailure(err))
 	}
 	if detail {
 		return nil, scheduledTaskError(id, "Webhook delivery not found.", nil)

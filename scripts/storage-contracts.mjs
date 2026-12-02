@@ -577,6 +577,11 @@ for (const name of ["ScheduledTaskListWebhookDeliveriesInput", "ScheduledTaskGet
 const deliveryFields = contracts.ScheduledTaskWebhookDelivery.fields;
 roots.WebhookDeliveryHeaders = describe(deliveryFields.headers.ast);
 roots.WebhookDeliveryMissingFields = describe(deliveryFields.missingFields.ast);
+for (const name of ["ScheduledTaskListInput", "ScheduledTaskDeleteInput", "ScheduledTaskRotateWebhookTokenInput", "ScheduledTask"]) {
+  roots[name] = describe(contracts[name].ast);
+}
+const relayConfig = await import(path.join(source, "packages/contracts/src/relay.ts"));
+roots.RelayManagedEndpointRuntimeConfig = describe(relayConfig.RelayManagedEndpointRuntimeConfig.ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),
