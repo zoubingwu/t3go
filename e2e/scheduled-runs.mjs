@@ -144,6 +144,10 @@ async function manual(binary) {
           }
           const both = await Promise.all(calls);
           assert.equal(rejected._tag, "Failure", JSON.stringify(both));
+          assert.equal(
+            rejected.cause[0].error.message,
+            "Schedule task is already running.",
+          );
           assert.equal(both.filter((x) => x._tag === "Success").length, 1);
           results.concurrent = rejected;
         } finally {
@@ -264,38 +268,24 @@ async function manual(binary) {
           accepted.value.task.lastRunError,
         ];
         await save("vanished", { projectId });
-        const race = await connect(client);
-        try {
-          db.exec("BEGIN IMMEDIATE");
-          const runs = [
-            race.call("scheduledTasks.runNow", { id: "vanished" }),
-            race.call("scheduledTasks.runNow", { id: "vanished" }),
-          ];
-          try {
-            const refused = await Promise.race(runs);
-            assert.equal(refused._tag, "Failure");
-            db.prepare("DELETE FROM scheduled_tasks WHERE task_id=?").run(
-              "vanished",
-            );
-            db.exec("COMMIT");
-          } catch (error) {
-            db.exec("ROLLBACK");
-            throw error;
-          }
-          results.deleteDuringRun = (await Promise.all(runs))
-            .map((r) => r.cause[0].error.message)
-            .sort();
-          assert.equal(
-            db
-              .prepare(
-                "SELECT COUNT(*) AS n FROM orchestration_v2_projection_messages WHERE json_extract(payload_json,'$.scheduledTaskId')='vanished'",
-              )
-              .get().n,
-            0,
-          );
-        } finally {
-          race.close();
-        }
+        db.exec(`CREATE TRIGGER delete_before_run BEFORE UPDATE OF last_run_at ON scheduled_tasks
+          WHEN old.task_id='vanished' BEGIN DELETE FROM scheduled_tasks WHERE task_id=old.task_id; SELECT RAISE(IGNORE); END`);
+        const vanished = await run("vanished");
+        assert.equal(vanished._tag, "Failure", JSON.stringify(vanished));
+        results.deleteDuringRun = vanished.cause[0].error;
+        assert.equal(
+          results.deleteDuringRun.message,
+          "Schedule task not found.",
+        );
+        assert.equal(
+          db
+            .prepare(
+              "SELECT COUNT(*) AS n FROM orchestration_v2_projection_messages WHERE json_extract(payload_json,'$.scheduledTaskId')='vanished'",
+            )
+            .get().n,
+          0,
+        );
+        db.exec("DROP TRIGGER delete_before_run");
         await save("archived", { projectId, threadId: task.threadId });
         db.prepare(
           "UPDATE orchestration_v2_projection_threads SET archived_at=?,payload_json=json_set(payload_json,'$.archivedAt',?) WHERE thread_id=?",

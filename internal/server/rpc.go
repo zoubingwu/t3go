@@ -346,7 +346,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 			case "Request":
 				interrupt(f.ID, nil)
 				var live bool
-				if e = s.db.QueryRow("SELECT EXISTS(SELECT 1 FROM auth_sessions WHERE session_id=? AND revoked_at IS NULL AND expires_at>?)", session.ID, now()).Scan(&live); e != nil || !live {
+				if e = s.exportReaders.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM auth_sessions WHERE session_id=? AND revoked_at IS NULL AND expires_at>?)", session.ID, now()).Scan(&live); e != nil || !live {
 					return
 				}
 				name := rpcPayloadShapes[f.Tag]
