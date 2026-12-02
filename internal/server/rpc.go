@@ -103,6 +103,7 @@ type socket struct {
 }
 
 var rpcPayloadShapes = map[string]string{
+	"workflows.subscribe":                 "WorkflowRunsSubscribeInput",
 	"workflows.about":                     "WorkflowRunsAboutInput",
 	"peerLinks.subscribeThread":           "PeerLinkThreadInput",
 	"peerLinks.threadHistoryPage":         "PeerLinkThreadHistoryInput",
@@ -530,8 +531,8 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					topic = "git-branch"
 				case "server.getDatabaseStorage":
 					topic = "database-storage"
-				case "workflows.counts":
-					topic = "workflow-counts"
+				case "workflows.counts", "workflows.subscribe":
+					topic = f.Tag
 				case "subscribeAuthAccess":
 					topic = "access"
 				case "subscribeServerConfig":
@@ -544,7 +545,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 				if topic != "" {
 					sub, stop := context.WithCancelCause(ctx)
 					entry := &liveSubscription{stop: stop}
-					if topic == "workflow-counts" || topic == "access" || topic == "pull-refreshes" || topic == "linked-thread-refreshes" {
+					if topic == "workflows.counts" || topic == "workflows.subscribe" || topic == "access" || topic == "pull-refreshes" || topic == "linked-thread-refreshes" {
 						entry.acks = make(chan struct{}, 1)
 					} else if topic == "command-output" || topic == "worktree-setup" || topic == "peer-thread" || topic == "project-clones" || topic == "thread-find" || topic == "database-storage" || topic == "terminal" || topic == "git-branch" || topic == "git-status" || topic == "config" || topic == "shell" || strings.HasPrefix(topic, "thread/") {
 						entry.acks = make(chan struct{}, 8)
@@ -558,8 +559,8 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 							c.unary(sub, f)
 							return
 						}
-						if topic == "workflow-counts" {
-							c.streamWorkflowCounts(sub, f, entry.acks)
+						if topic == "workflows.counts" || topic == "workflows.subscribe" {
+							c.streamWorkflows(sub, f, entry.acks)
 						} else if topic == "command-output" {
 							c.streamCommandOutput(sub, f, entry.acks)
 						} else if topic == "worktree-setup" {

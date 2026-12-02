@@ -22,7 +22,18 @@ type Problem struct {
 	Line    int    `json:"line,omitempty"`
 }
 
+type Summary struct {
+	Name     string   `json:"name"`
+	Version  float64  `json:"version"`
+	Triggers []string `json:"triggers"`
+	Asks     []struct {
+		Kind  string `json:"kind"`
+		Label string `json:"label"`
+	} `json:"asks,omitempty"`
+}
+
 type Definition struct {
+	Summary     Summary    `json:"summary"`
 	Tag         string     `json:"tag"`
 	ResumeAfter []*float64 `json:"resumeAfter"`
 }

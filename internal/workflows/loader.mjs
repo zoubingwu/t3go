@@ -36,6 +36,23 @@ function isDefinition(value) {
     typeof value.asks === "object"
   );
 }
+function triggerText(trigger) {
+  if (trigger.kind === "webhook") return "webhook " + trigger.name;
+  if (trigger.kind !== "schedule")
+    return (
+      "new " + (trigger.kind === "issues" ? "issues" : "pull requests") + " in " + trigger.project
+    );
+  const schedule = trigger.schedule;
+  if (schedule.type === "interval")
+    return "every " + Duration.format(Duration.millis(schedule.everyMs));
+  const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  return (
+    "daily at " +
+    schedule.timeOfDay +
+    (schedule.weekdays ? " on " + schedule.weekdays.map((day) => days[day] ?? day).join(", ") : "")
+  );
+}
+
 async function read() {
   const loaded = await import(pathToFileURL(filename).href + "?" + generation);
   let value = loaded.default;
@@ -64,6 +81,12 @@ async function read() {
       );
     definitions.push({
       tag: item.name + "@" + item.version,
+      summary: {
+        name: item.name,
+        version: item.version,
+        triggers: item.triggers.map(triggerText),
+        asks: Object.entries(item.asks).map(([kind, label]) => ({ kind, label })),
+      },
       resumeAfter: item.resumeAfter.map((delay) => {
         const duration = Duration.fromInput(delay);
         return Option.isSome(duration) ? Duration.toMillis(duration.value) : null;

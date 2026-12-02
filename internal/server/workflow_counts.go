@@ -24,31 +24,3 @@ func (s *Server) workflowCounts(ctx context.Context) (workflowCounts, <-chan str
 		(SELECT count(*) FROM workflow_runs)`).Scan(&counts.NeedsYou, &counts.Active, &counts.Total)
 	return counts, w.changed, err
 }
-
-func (c *socket) streamWorkflowCounts(ctx context.Context, f rpcFrame, acks <-chan struct{}) {
-	if !c.allowed(f.ID, "orchestration:read") {
-		return
-	}
-	for ctx.Err() == nil {
-		counts, wake, err := c.workflowCounts(ctx)
-		if err != nil {
-			if ctx.Err() == nil {
-				c.fail(f.ID, object{"_tag": "Die", "defect": err.Error()})
-			}
-			return
-		}
-		if c.write(object{"_tag": "Chunk", "requestId": f.ID, "values": []workflowCounts{counts}}) != nil {
-			return
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-acks:
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-wake:
-		}
-	}
-}

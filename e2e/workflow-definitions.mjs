@@ -21,7 +21,7 @@ const bin = path.join(root, "bin");
 mkdirSync(bin);
 symlinkSync(process.execPath, path.join(bin, "node"));
 const code =
-  'import { prefix } from "./.helper.mjs";\nconst v: number = 2;\nexport default T3.workflow(prefix + "-review", { version: v, payload: Schema.Struct({ id: Schema.String }) }, () => Effect.void);\n';
+  'import { prefix } from "./.helper.mjs";\nconst v: number = 2;\nexport default T3.workflow(prefix + "-review", { version: v, payload: Schema.Struct({ id: Schema.String }), asks: { approve: "Approve review?" }, triggers: [T3.webhook("review")] }, () => Effect.void);\n';
 const name = "review.mts";
 async function scenario(binary, dir) {
   mkdirSync(dir);
@@ -59,6 +59,7 @@ async function scenario(binary, dir) {
   }
   await stage(async ({ call, db, session }) => {
     record("off read", await call("get"));
+    record("off snapshot", await firstFrame(session, "workflows.subscribe", {}));
     record("off about", await firstFrame(session, "workflows.about", { subject: "go" }));
     record("off run", await firstFrame(session, "workflows.get", { runId: "fixture" }));
     record("off counts", await firstFrame(session, "workflows.counts", {}));
@@ -76,6 +77,7 @@ async function scenario(binary, dir) {
       assert.equal(denied._tag, "Failure");
       record("deny " + tag, denied);
     }
+    record("denied snapshot", await firstFrame(session, "workflows.subscribe", {}));
     record("denied about", await firstFrame(session, "workflows.about", { subject: "go" }));
     record("denied run", await firstFrame(session, "workflows.get", { runId: "fixture" }));
     record("denied counts", await firstFrame(session, "workflows.counts", {}));
@@ -154,6 +156,12 @@ async function scenario(binary, dir) {
         ('elsewhere','another','else','token','{}','{}','2026-01-02');
       INSERT INTO workflow_runs(run_id,workflow,version,engine_tag,idempotency_key,title,status,started_at,updated_at,ended_at,subject_kind,subject_key)
       VALUES ('pull','review',1,'review@1','pull','PR','completed','2026-03-03','2026-03-03','2026-03-03','pullRequest','["github.com","owner/repo",9]')`);
+    const listing = rpc.stream("workflows.subscribe", { changes: true });
+    const initialList = await until(() => listing.list[0], "workflow snapshot");
+    assert.equal(initialList.workflows[0].name, "pr-review");
+    record("initial list", initialList);
+    record("whole list", await firstFrame(session, "workflows.subscribe", {}));
+    record("malformed listing", await rpc.call("workflows.subscribe", { changes: 99 }));
     for (const [label, p, expected] of [
       ["url", { subject: url }, ["fixture"]],
       ["issue", { subject: "alias", issue }, ["fixture"]],
@@ -178,6 +186,23 @@ async function scenario(binary, dir) {
       }),
     );
     db.exec("DELETE FROM workflow_waits; DELETE FROM workflow_runs WHERE run_id='pull'");
+    db.exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1004)
+      INSERT INTO workflow_runs(run_id,workflow,version,engine_tag,idempotency_key,title,status,started_at,updated_at,ended_at,subject_url)
+      SELECT printf('s%04d',i),'sort',1,'sort@1',printf('s%04d',i),'Sort',iif(i%2=0,'completed','skipped'),
+        printf('2099-%04d',i/7),'2026','2026','many' FROM n`);
+    const page = await rpc.call("workflows.about", { subject: "many" });
+    assert.equal(page.value.runs.length, 500);
+    record(
+      "bounded about order",
+      page.value.runs.map((r) => r.runId),
+    );
+    const bounded = await firstFrame(session, "workflows.subscribe", { changes: true });
+    record(
+      "bounded listing order",
+      bounded.runs.map((r) => r.runId),
+    );
+    assert.equal(bounded.runs.length, 1001);
+    db.exec("DELETE FROM workflow_runs WHERE workflow='sort'");
     const detail = await rpc.call("workflows.get", { runId: "fixture" });
     assert.equal(detail._tag, "Success", JSON.stringify(detail));
     assert.equal(detail.value.run.resumesAt, "2099-02-01T00:05:00.000Z");
@@ -217,6 +242,16 @@ async function scenario(binary, dir) {
       "counts after reload",
     );
     record("counts after reload", refreshed);
+    record(
+      "reloaded listing",
+      await until(
+        () => listing.list.find((v) => v.definition?.problem?.includes("external edit")),
+        "list after reload",
+      ),
+    );
+    listing.stop();
+    await until(() => listing.exit(), "list subscription interrupt");
+    assert.equal(listing.exit()._tag, "Failure");
     counts.stop();
     await until(() => counts.exit(), "count subscription interrupt");
     assert.equal(counts.exit()._tag, "Failure");
@@ -248,6 +283,7 @@ async function scenario(binary, dir) {
       const historical = await firstFrame(session, "workflows.counts", {});
       assert.deepEqual(historical, { needsYou: 0, active: 0, total: 1 });
       record("historical counts", historical);
+      record("historical listing", await firstFrame(session, "workflows.subscribe", {}));
       record("ended run", await firstFrame(session, "workflows.get", { runId: "ended" }));
       record("single read", await call("get"));
       record("single save", await call("save", { name, source: code }));
