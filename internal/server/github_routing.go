@@ -231,12 +231,7 @@ func pullProjectsError(err error, projectID string) error {
 	if projectID != "" {
 		storeOp, detail = "get", "Project operation 'read-project' failed for "+projectID+"."
 	}
-	dbCause := sqliteFailure(err)
-	// The upstream read-only client reports execution even for a missing table.
-	if dbCause["message"] == "Failed to prepare statement" {
-		dbCause["message"] = "Failed to execute statement"
-		asObject(dbCause["cause"])["message"] = dbCause["message"]
-	}
+	dbCause := sqliteReadFailure(err)
 	storeCause := namedCause("ProjectStoreV2Error", "Project store operation '"+storeOp+"' failed.", dbCause)
 	cause := namedCause("ProjectOperationError", detail, storeCause)
 	return &rpcFailure{object{"_tag": "PullRequestOperationError", "operation": "listProjects", "detail": "The project list could not be read.", "cause": cause}}

@@ -82,6 +82,16 @@ func sqliteFailure(err error) object {
 	return namedCause(name, stage, namedCause(name+"/"+kind, stage, namedCause("Error", detail, nil)))
 }
 
+func sqliteReadFailure(err error) object {
+	dbCause := sqliteFailure(err)
+	// The upstream read-only client reports execution even for a missing table.
+	if dbCause["message"] == "Failed to prepare statement" {
+		dbCause["message"] = "Failed to execute statement"
+		asObject(dbCause["cause"])["message"] = dbCause["message"]
+	}
+	return dbCause
+}
+
 func persistenceSQLCause(operation string, err error) object {
 	message := "SQL error in " + operation
 	var dbErr *sqlite.Error

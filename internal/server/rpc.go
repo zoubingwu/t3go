@@ -103,6 +103,9 @@ type socket struct {
 }
 
 var rpcPayloadShapes = map[string]string{
+	"scheduledTasks.listWebhookDeliveries": "ScheduledTaskListWebhookDeliveriesInput",
+	"scheduledTasks.getWebhookDelivery":    "ScheduledTaskGetWebhookDeliveryInput",
+
 	"workflows.subscribe":                 "WorkflowRunsSubscribeInput",
 	"workflows.about":                     "WorkflowRunsAboutInput",
 	"peerLinks.subscribeThread":           "PeerLinkThreadInput",
@@ -530,7 +533,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 				}
 				topic := ""
 				switch f.Tag {
-				case "workflows.answer", "workflows.resume", "workflows.cancel", "workflows.about", "workflows.get", "workflows.getDefinition", "workflows.saveDefinition", "workflows.deleteDefinition", "guestShare.create", "cloud.getRelayClientStatus", "peerLinks.list", "peerLinks.link", "peerLinks.unlink", "peerLinks.answerRequest", "peerLinks.pairClient", "peerLinks.pairLink", "peerLinks.threadHistoryPage", "peerLinks.threadItem":
+				case "scheduledTasks.listWebhookDeliveries", "scheduledTasks.getWebhookDelivery", "workflows.answer", "workflows.resume", "workflows.cancel", "workflows.about", "workflows.get", "workflows.getDefinition", "workflows.saveDefinition", "workflows.deleteDefinition", "guestShare.create", "cloud.getRelayClientStatus", "peerLinks.list", "peerLinks.link", "peerLinks.unlink", "peerLinks.answerRequest", "peerLinks.pairClient", "peerLinks.pairLink", "peerLinks.threadHistoryPage", "peerLinks.threadItem":
 					topic = "unary"
 				case "orchestration.searchThreadStream":
 					topic = "thread-find"
@@ -692,7 +695,7 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 				scope = "filesystem:read"
 			}
 		}
-	case "workflows.answer", "workflows.resume", "workflows.cancel", "worktreeSetup.cancel", "assets.persistChatAttachments", "attachments.createUploadUrl", "attachments.delete", "projects.ensureScratch", "projects.createNew", "projects.createFromThread", "projects.mutate", "orchestration.dispatchCommand", "orchestration.launchThread":
+	case "scheduledTasks.listWebhookDeliveries", "scheduledTasks.getWebhookDelivery", "workflows.answer", "workflows.resume", "workflows.cancel", "worktreeSetup.cancel", "assets.persistChatAttachments", "attachments.createUploadUrl", "attachments.delete", "projects.ensureScratch", "projects.createNew", "projects.createFromThread", "projects.mutate", "orchestration.dispatchCommand", "orchestration.launchThread":
 		scope = "orchestration:operate"
 	case "sourceControl.signInStart", "sourceControl.signInWait", "sourceControl.signInCancel", "server.upsertKeybinding", "server.removeKeybinding":
 		scope = "settings:write"
@@ -959,6 +962,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		v, e = c.persistChatAttachments(ctx, f.Payload)
 	case "assets.createUrl":
 		v, e = c.issueAssetURL(asObject(f.Payload["resource"]))
+	case "scheduledTasks.listWebhookDeliveries", "scheduledTasks.getWebhookDelivery":
+		v, e = c.webhookDeliveries(ctx, f.Payload, f.Tag == "scheduledTasks.getWebhookDelivery")
 	case "projects.createFromThread":
 		v, e = c.promoteScratch(ctx, rawString(f.Payload, "threadId"))
 	case "projects.createNew":

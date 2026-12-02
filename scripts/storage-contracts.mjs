@@ -568,6 +568,15 @@ roots.ProjectSnapshot = describe(contracts.ProjectSnapshot.ast);
 for (const name of ["EnvironmentAuthInvalidError", "EnvironmentScopeRequiredError", "EnvironmentInternalError", "EnvironmentRequestInvalidError"]) {
   roots[name] = describe(S.Struct(contracts[name].fields).ast);
 }
+for (const name of ["ScheduledTaskListWebhookDeliveriesInput", "ScheduledTaskGetWebhookDeliveryInput"]) {
+  roots[name] = describe(S.Struct({
+    ...contracts[name].fields,
+    acceptAnyOutcome: S.optional(S.NullOr(S.Boolean)),
+  }).ast);
+}
+const deliveryFields = contracts.ScheduledTaskWebhookDelivery.fields;
+roots.WebhookDeliveryHeaders = describe(deliveryFields.headers.ast);
+roots.WebhookDeliveryMissingFields = describe(deliveryFields.missingFields.ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),
