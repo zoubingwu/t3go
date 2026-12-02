@@ -7,12 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"strings"
 	"time"
 )
 
 type hookJob struct {
+	started             bool
 	id, created, prompt string
 	persisted           bool
 }
@@ -106,6 +108,9 @@ func (s *Server) drainHookJobs(id string, w *hookWindow) {
 }
 
 func (s *Server) pollHookWindows(ctx context.Context, at time.Time) error {
+	s.hooks.mu.Lock()
+	maps.DeleteFunc(s.hooks.tasks, func(_ string, w *hookWindow) bool { return !w.working && at.Sub(w.lastUse) >= time.Minute })
+	s.hooks.mu.Unlock()
 	ms := at.UnixMilli()
 	ids, err := queryIDs(ctx, s.exportReaders, `SELECT DISTINCT task_id FROM scheduled_task_webhook_pending WHERE state!='pending' OR due_at<=?`, ms)
 	if err != nil || len(ids) == 0 {
@@ -158,7 +163,17 @@ func (s *Server) drainPersistedHooks(id string) error {
 		default:
 			var req hookExpressions
 			var snapshot object
-			if json.Unmarshal(raw, &snapshot) != nil || json.Unmarshal(payload, &req.hookPayload) != nil || rawString(snapshot, "createdAt") == "" {
+			var fields map[string]json.RawMessage
+			validRequest := json.Unmarshal(payload, &fields) == nil && json.Unmarshal(payload, &req.hookPayload) == nil
+			for _, key := range []string{"method", "path", "query", "headers", "bodyText"} {
+				if v := fields[key]; len(v) == 0 || string(v) == "null" {
+					validRequest = false
+				}
+			}
+			if json.Unmarshal(raw, &snapshot) != nil {
+				snapshot = nil
+			}
+			if _, valid := decodeStoredShape(storageContracts.Roots["ScheduledTask"], snapshot, ""); !valid || !validRequest {
 				failure = "The pending webhook payload could not be prepared."
 				break
 			}
@@ -177,12 +192,12 @@ func (s *Server) drainPersistedHooks(id string) error {
 			}
 			var missing []string
 			j.prompt, missing = req.render(rawString(snapshot, "prompt"), hex.EncodeToString(peerRandom(6)))
-			if _, err = s.db.ExecContext(s.ctx, "UPDATE scheduled_task_webhook_deliveries SET rendered_prompt=?,missing_fields_json=? WHERE delivery_id=?", utf16Prefix(j.prompt, 65536), jsJSON(missing), j.id); err != nil {
-				return err
-			}
 			if jsLength(strings.Trim(j.prompt, jsWhitespace)) > 120000 {
 				failure = hookTooLong
 				break
+			}
+			if _, err = s.db.ExecContext(s.ctx, "UPDATE scheduled_task_webhook_deliveries SET outcome='accepted',error=NULL,rendered_prompt=?,missing_fields_json=? WHERE delivery_id=?", utf16Prefix(j.prompt, 65536), jsJSON(missing), j.id); err != nil {
+				return err
 			}
 			if err := s.executeHook(id, j); err != nil {
 				return err
@@ -202,6 +217,12 @@ func (s *Server) executeHook(id string, j hookJob) error {
 		return s.ctx.Err()
 	}
 	failure := ""
+	if err != nil && j.started {
+		const message = "The run started, but completion could not be recorded."
+		_, logErr := s.db.ExecContext(s.ctx, "UPDATE scheduled_task_webhook_deliveries SET outcome='dispatch_failed',error=? WHERE delivery_id=?", message, j.id)
+		// Keep the replay key. A persisted delivery retries bookkeeping with its original command ID on the next tick.
+		return errors.Join(err, logErr)
+	}
 	if err != nil {
 		failure = err.Error()
 		switch failure {
@@ -227,8 +248,26 @@ func (s *Server) settleHook(j hookJob, failure string) error {
 	}
 	defer tx.Rollback()
 	if failure != "" {
-		if _, err = tx.Exec("UPDATE scheduled_task_webhook_deliveries SET outcome='dispatch_failed',error=? WHERE delivery_id=?", failure, j.id); err != nil {
+		var taskID string
+		err = tx.QueryRow("UPDATE scheduled_task_webhook_deliveries SET outcome='dispatch_failed',error=? WHERE delivery_id=? RETURNING task_id", failure, j.id).Scan(&taskID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
+		}
+		if taskID != "" {
+			if err := pruneHookLog(tx, taskID, "dispatch_failed", &failure); err != nil {
+				return err
+			}
+			if j.persisted {
+				res, err := tx.Exec("UPDATE scheduled_task_webhook_pending SET state='failed' WHERE delivery_id=? AND state='running'", j.id)
+				if err != nil {
+					return err
+				}
+				if n, _ := res.RowsAffected(); n > 0 {
+					if _, err := tx.Exec("UPDATE scheduled_tasks SET run_count=run_count+1 WHERE task_id=? AND created_at=?", taskID, j.created); err != nil {
+						return err
+					}
+				}
+			}
 		}
 		if _, err = tx.Exec("DELETE FROM scheduled_task_webhook_replay_keys WHERE delivery_id=?", j.id); err != nil {
 			return err

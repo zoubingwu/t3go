@@ -57,10 +57,13 @@ func (s *Server) runScheduled(ctx context.Context, id, trigger string, job *hook
 	}
 	message := "scheduled-task-message:" + fire
 	thread, dispatchErr := s.dispatchSchedule(ctx, task, "scheduled-task:"+fire, message)
+	if job != nil {
+		job.started = dispatchErr == nil
+	}
 	recorded, written, err := s.finishScheduledRun(task, ts, dispatchErr, job)
 	if err != nil {
 		completed := time.Now()
-		_, _ = s.db.Exec(`UPDATE scheduled_tasks SET last_run_status='failed',last_run_error=?,next_run_at=?,updated_at=?,run_count=run_count+1
+		_, _ = s.db.Exec(`UPDATE scheduled_tasks SET last_run_status='failed',last_run_error=?,next_run_at=?,updated_at=?,run_count=run_count+CASE WHEN EXISTS(SELECT 1 FROM scheduled_task_webhook_pending WHERE delivery_id=scheduled_tasks.last_run_webhook_delivery_id AND state='running') THEN 0 ELSE 1 END
 			WHERE task_id=? AND last_run_status='running' AND last_run_at=?`, err.Error(), nextTaskAfterRun(task, ts, completed), iso(completed), id, ts)
 		s.notify("scheduledTasks")
 		return nil, err

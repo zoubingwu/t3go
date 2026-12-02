@@ -352,3 +352,208 @@ console.log(
   Object.keys(baseline).length +
     " scheduled webhook observations matched across four server and restart combinations.",
 );
+
+async function limits(binary) {
+  const dir = await mkdtemp(join(tmpdir(), "t3-hook-limits-"));
+  try {
+    const env = await peerProvider(dir);
+    return await withServer(
+      binary,
+      dir,
+      async (db, _, client) => {
+        const projectId = (
+          await firstFrame(client, "projects.ensureScratch", {})
+        ).value.projectId;
+        async function create(id, schedule = {}, overrides = {}) {
+          const r = await firstFrame(client, "scheduledTasks.upsert", {
+            id,
+            title: "Test",
+            prompt: "Process {{body}}",
+            enabled: true,
+            projectId,
+            workspaceStrategy: { type: "root" },
+            modelSelection: { instanceId: "codex", model: "fixture" },
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            schedule: { type: "webhook", ...schedule },
+            ...overrides,
+          });
+          assert.equal(r._tag, "Success", JSON.stringify(r));
+          return client.base + r.value.task.webhook.path;
+        }
+        async function send(url, body = "") {
+          const res = await fetch(url, { method: "POST", body });
+          return [
+            res.status,
+            res.headers.get("x-t3-hook-outcome"),
+            await res.json(),
+          ];
+        }
+        const count = (taskId, outcome) =>
+          db
+            .prepare(
+              "SELECT COUNT(*) AS n FROM scheduled_task_webhook_deliveries WHERE task_id=? AND outcome=?",
+            )
+            .get(taskId, outcome).n;
+        const paused = await create("paused", {}, { enabled: false });
+        for (let i = 0; i < 62; i++) {
+          const [status, outcome] = await send(paused);
+          assert.equal(status, i < 60 ? 409 : 429);
+          assert.equal(outcome, i < 60 ? "disabled" : "rate_limited");
+        }
+        const result = {
+          paused: [
+            count("paused", "disabled"),
+            count("paused", "rate_limited"),
+          ],
+        };
+        assert.deepEqual(result.paused, [50, 1]);
+        const filtered = await create("filtered", {
+          filters: [{ op: "exists", path: "body.label" }],
+        });
+        for (let i = 0; i < 65; i++) {
+          const [, outcome] = await send(filtered, "{}");
+          assert.equal(outcome, "filtered");
+        }
+        result.filtered = count("filtered", "filtered");
+        assert.equal(result.filtered, 10);
+        const window = await create("window", {
+          dedupe: { coalesceKey: "{{query.id}}", coalesceWindowSeconds: 3600 },
+        });
+        for (let i = 0; i < 22; i++) {
+          const [status, outcome] = await send(window + "?id=" + i);
+          assert.equal(status, i < 20 ? 202 : 429);
+          assert.equal(outcome, i < 20 ? "accepted" : "queue_full");
+        }
+        result.capacity = count("window", "accepted");
+        assert.equal(result.capacity, 20);
+        const tooLong = await create("oversize");
+        const long = "x".repeat(65535) + "🌍" + "z".repeat(55000);
+        const [, outcome, reply] = await send(tooLong, long);
+        assert.equal(outcome, "prompt_too_long");
+        const r = await firstFrame(
+          client,
+          "scheduledTasks.getWebhookDelivery",
+          {
+            id: "oversize",
+            deliveryId: reply.deliveryId,
+            acceptAnyOutcome: true,
+          },
+        );
+        const entry = r.value.delivery;
+        result.tooLong = [
+          entry.bodyBytes,
+          entry.bodyTruncated,
+          entry.body.length,
+          entry.body.endsWith("x"),
+          entry.renderedPrompt.length,
+          entry.error,
+        ];
+        const retry = await create(
+          "retry",
+          { dedupe: { replayKey: "{{headers.host}}" } },
+          { projectId: "absent" },
+        );
+        const [, first, { deliveryId }] = await send(retry);
+        assert.equal(first, "accepted");
+        await until(
+          () => count("retry", "dispatch_failed") === 1,
+          "failed webhook dispatch",
+        );
+        const fail = db
+          .prepare(
+            "SELECT error FROM scheduled_task_webhook_deliveries WHERE delivery_id=?",
+          )
+          .get(deliveryId).error;
+        await create("retry", { dedupe: { replayKey: "{{headers.host}}" } });
+        const [, again] = await send(retry);
+        assert.equal(again, "accepted");
+        await until(
+          () =>
+            db
+              .prepare(
+                "SELECT 1 FROM scheduled_tasks WHERE task_id='retry' AND run_count=2 AND last_run_status='succeeded'",
+              )
+              .get(),
+          "retry after dispatch failure",
+        );
+        result.afterFailure = [fail, again];
+
+        const durable = await create("durable", {
+          dedupe: {
+            coalesceKey: "{{headers.host}}",
+            replayKey: "{{query.k}}",
+            coalesceWindowSeconds: 3600,
+          },
+        });
+        db.exec(`CREATE TRIGGER refuse_webhook_completion BEFORE UPDATE ON scheduled_tasks
+    WHEN OLD.task_id='durable' AND NEW.last_run_status='succeeded' BEGIN SELECT RAISE(ABORT,'fixture completion'); END`);
+        const [, accepted, win] = await send(durable + "?k=one", "original");
+        assert.equal(accepted, "accepted");
+        db.prepare(
+          "UPDATE scheduled_task_webhook_pending SET due_at=0 WHERE delivery_id=?",
+        ).run(win.deliveryId);
+        const wake = async () =>
+          await send(durable + "?k=wake", "wake");
+        await wake();
+        const state = () =>
+          db
+            .prepare(
+              "SELECT state FROM scheduled_task_webhook_pending WHERE delivery_id=?",
+            )
+            .get(win.deliveryId)?.state;
+        const record = () =>
+          db
+            .prepare(
+              "SELECT outcome,error FROM scheduled_task_webhook_deliveries WHERE delivery_id=?",
+            )
+            .get(win.deliveryId);
+        await until(
+          () =>
+            record()?.error ===
+            "The run started, but completion could not be recorded.",
+          "started dispatch retains window after failed completion",
+        );
+        assert.equal(state(), "running");
+        const [, already] = await send(durable + "?k=one", "retry");
+        assert.equal(already, "duplicate");
+        db.exec("DROP TRIGGER refuse_webhook_completion");
+        await until(
+          () => !state(),
+          "complete pending delivery after write failure",
+        );
+        const saved = db
+          .prepare(
+            "SELECT run_count,last_run_status FROM scheduled_tasks WHERE task_id='durable'",
+          )
+          .get();
+        result.afterCompletionRetry = [
+          saved.run_count,
+          saved.last_run_status,
+          record().outcome,
+          record().error,
+        ];
+        assert.deepEqual(result.afterCompletionRetry, [
+          1,
+          "succeeded",
+          "accepted",
+          null,
+        ]);
+        const actual = db
+          .prepare(
+            "SELECT COUNT(*) n FROM orchestration_v2_projection_messages WHERE message_id=?",
+          )
+          .get("scheduled-task-message:durable:webhook:" + win.deliveryId);
+        assert.equal(actual.n, 1);
+        return result;
+      },
+      env,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+assert.deepEqual(await limits(native), await limits(official));
+console.log(
+  "Webhook rate limits, retention, queue capacity, prompt truncation and replay after dispatch or bookkeeping failure matched.",
+);

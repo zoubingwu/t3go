@@ -26,6 +26,7 @@ type scheduledHooks struct {
 }
 
 type hookWindow struct {
+	lastUse                             time.Time
 	created                             string
 	refused, runs, filtered, duplicates hookRate
 	queue                               []hookJob
@@ -64,10 +65,10 @@ func hookAccepted(id, outcome string) hookReply {
 }
 
 type hookDelivery struct {
-	id, taskID, received, relay string
-	payload                     hookExpressions
-	raw                         []byte
-	verified                    bool
+	id, taskID, received string
+	payload              hookExpressions
+	raw                  []byte
+	verified             bool
 }
 
 func (d *hookDelivery) log(tx *sql.Tx, outcome string, missing []string, prompt, problem *string) error {
@@ -84,6 +85,10 @@ func (d *hookDelivery) log(tx *sql.Tx, outcome string, missing []string, prompt,
 	if err != nil {
 		return err
 	}
+	return pruneHookLog(tx, d.taskID, outcome, problem)
+}
+
+func pruneHookLog(tx *sql.Tx, taskID, outcome string, problem *string) error {
 	bucket, limit := "main", 50
 	if outcome == "filtered" {
 		bucket, limit = "filtered", 20
@@ -92,7 +97,7 @@ func (d *hookDelivery) log(tx *sql.Tx, outcome string, missing []string, prompt,
 		bucket, limit = "dedupe", 20
 	}
 	const group = `CASE WHEN outcome='filtered' THEN 'filtered' WHEN outcome IN ('duplicate','coalesced','rate_limited') OR error='The filled-in prompt is too long.' THEN 'dedupe' ELSE 'main' END`
-	_, err = tx.Exec(`DELETE FROM scheduled_task_webhook_deliveries WHERE rowid IN (SELECT rowid FROM scheduled_task_webhook_deliveries WHERE task_id=? AND `+group+`=? ORDER BY received_at DESC,rowid DESC LIMIT -1 OFFSET ?)`, d.taskID, bucket, limit)
+	_, err := tx.Exec(`DELETE FROM scheduled_task_webhook_deliveries WHERE rowid IN (SELECT rowid FROM scheduled_task_webhook_deliveries WHERE task_id=? AND `+group+`=? ORDER BY received_at DESC,rowid DESC LIMIT -1 OFFSET ?)`, taskID, bucket, limit)
 	return err
 }
 
@@ -186,7 +191,7 @@ func (s *Server) acceptScheduledHook(r *http.Request, raw []byte) (hookReply, er
 			received = iso(time.UnixMilli(ms))
 		}
 	}
-	d := hookDelivery{id: delivery, taskID: id, received: received, relay: relay, payload: hookExpressions{hookPayload: req}, raw: raw}
+	d := hookDelivery{id: delivery, taskID: id, received: received, payload: hookExpressions{hookPayload: req}, raw: raw}
 	s.hooks.mu.Lock()
 	defer s.hooks.mu.Unlock()
 	tx, err := s.db.BeginTx(s.ctx, nil)
@@ -253,6 +258,7 @@ func (s *Server) hookWindow(task object) *hookWindow {
 		w = &hookWindow{created: created}
 		s.hooks.tasks[id] = w
 	}
+	w.lastUse = time.Now()
 	return w
 }
 

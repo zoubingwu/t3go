@@ -10,6 +10,9 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	whatwg "github.com/nationallibraryofnorway/whatwg-url/url"
+	"golang.org/x/text/encoding/unicode"
 )
 
 var hookCredential = regexp.MustCompile("(?i)^x-t3-relay-|token|secret|signature|key|password|auth|credential|hmac|jwt|assertion|^(cookie|set-cookie)$")
@@ -79,20 +82,9 @@ func hookParams(raw string, field *string) json.RawMessage {
 }
 
 func decodeFormPart(s string) string {
-	// URLSearchParams keeps invalid percent escapes and decodes the valid ones.
-	s = strings.ReplaceAll(s, "+", " ")
-	var b strings.Builder
-	for i := 0; i < len(s); i++ {
-		if s[i] == '%' && i+2 < len(s) {
-			if v, err := strconv.ParseUint(s[i+1:i+3], 16, 8); err == nil {
-				b.WriteByte(byte(v))
-				i += 2
-				continue
-			}
-		}
-		b.WriteByte(s[i])
-	}
-	return string(bytes.Runes([]byte(b.String())))
+	decoded := whatwg.PercentDecode(strings.ReplaceAll(s, "+", " "))
+	b, _ := unicode.UTF8.NewDecoder().Bytes([]byte(decoded))
+	return string(b)
 }
 
 func hookLookup(raw json.RawMessage, path []string) json.RawMessage {
