@@ -33,7 +33,7 @@ func ThreadCLI(ctx context.Context, args []string, version string) error {
 		return err
 	}
 	if cmd.sub == "start" || cmd.sub == "send" {
-		return threadWriteCLI(ctx, cmd, opts, help[cmd.sub])
+		return threadWriteCLI(ctx, cmd, opts)
 	}
 	count := 10
 	if v := cmd.values["--messages"]; len(v) > 0 {

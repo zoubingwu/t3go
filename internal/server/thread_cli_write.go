@@ -7,23 +7,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
+
 	"strings"
 )
 
-func threadWriteCLI(ctx context.Context, c *cliArgs, opts cliAuthOptions, help string) error {
-	enabled := map[string]bool{}
-	for _, key := range []string{"--generate-title", "--wait"} {
-		if c.values[key] == nil {
-			continue
-		}
-		i := slices.Index(cliBooleans, c.first(key))
-		if i < 0 {
-			fmt.Print(help)
-			return policyUserError("Invalid value for flag " + key + ": " + jsJSON(c.first(key)) + ". Expected \"" + strings.Join(cliBooleans, "\" | \"") + "\"")
-		}
-		enabled[key] = i < 5
-	}
+func threadWriteCLI(ctx context.Context, c *cliArgs, opts cliAuthOptions) error {
+	wait := c.enabled("--wait")
 	id := strings.Trim(c.target, jsWhitespace)
 	if c.sub == "send" && id == "" {
 		return fmt.Errorf("'%s' is not a thread id.", c.target)
@@ -50,7 +39,7 @@ func threadWriteCLI(ctx context.Context, c *cliArgs, opts cliAuthOptions, help s
 		in["outputSchema"] = json.RawMessage(b)
 	}
 	if c.sub == "start" {
-		if err := threadLaunchOptions(c, in, enabled["--generate-title"]); err != nil {
+		if err := threadLaunchOptions(c, in, c.enabled("--generate-title")); err != nil {
 			return err
 		}
 	} else {
@@ -74,7 +63,7 @@ func threadWriteCLI(ctx context.Context, c *cliArgs, opts cliAuthOptions, help s
 			if launched.ThreadID == "" || launched.ProjectID == "" {
 				return unexpectedTool("t3_thread_launch")
 			}
-			if enabled["--wait"] && launched.RunID != nil {
+			if wait && launched.RunID != nil {
 				if !opts.json {
 					fmt.Fprintln(os.Stderr, "Thread "+launched.ThreadID)
 				}
@@ -88,7 +77,7 @@ func threadWriteCLI(ctx context.Context, c *cliArgs, opts cliAuthOptions, help s
 			return nil
 		}
 		follow := false
-		if enabled["--wait"] {
+		if wait {
 			wait, err := m.waitThreadSlice(ctx, id, "", 1, true)
 			if err != nil {
 				return err
@@ -103,7 +92,7 @@ func threadWriteCLI(ctx context.Context, c *cliArgs, opts cliAuthOptions, help s
 		if json.Unmarshal(sent, &r) != nil || r.ThreadID == "" || r.MessageID == "" || r.RunID == "" || r.Delivery == "" || r.Status == "" {
 			return unexpectedTool("t3_thread_send")
 		}
-		if enabled["--wait"] {
+		if wait {
 			return m.finishThreadRun(ctx, id, r.RunID, opts.json, follow)
 		}
 		if opts.json {

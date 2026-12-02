@@ -91,6 +91,11 @@ async function offline(dir) {
     ["revoke", "   "],
     ["list", "oops"],
     ["list", "--unknown"],
+    ["list", "--jso"],
+    ["list", "--no-jso"],
+    ["list", "--no-json", "false"],
+    ["list", "--no-json=true", "extra", "--bad"],
+    ["list", "--json=bad", "extra"],
   ]) {
     const before = await cli(official, dir, args),
       after = await cli(native, dir, args);

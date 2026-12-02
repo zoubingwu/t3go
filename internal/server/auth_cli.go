@@ -56,22 +56,7 @@ func authOptions(c *cliArgs, help map[string]string, argument string) (cliAuthOp
 		fmt.Print(help[c.sub])
 		return policyUserError(fmt.Sprintf("Invalid value for flag %s: %s. Expected: %s", name, jsJSON(value), expected))
 	}
-	for _, flag := range []string{"--json", "--token-only"} {
-		v := c.values[flag]
-		if len(v) == 0 {
-			continue
-		}
-		idx := slices.Index(cliBooleans, v[0])
-		if idx < 0 {
-			fmt.Print(help[c.sub])
-			return o, policyUserError("Invalid value for flag " + flag + ": " + jsJSON(v[0]) + ". Expected \"" + strings.Join(cliBooleans, "\" | \"") + "\"")
-		}
-		if flag == "--json" {
-			o.json = idx < 5
-		} else {
-			o.tokenOnly = idx < 5
-		}
-	}
+	o.json, o.tokenOnly = c.enabled("--json"), c.enabled("--token-only")
 	for _, name := range []string{"--dev-url", "--base-url"} {
 		if v := c.values[name]; len(v) > 0 {
 			u, err := weburl.Parse(v[0])

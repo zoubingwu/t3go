@@ -135,6 +135,14 @@ async function exercise(binary) {
     ["settings", "extra"],
     ["settings", "--", "--help"],
     ["settings", "one", "two"],
+    ["settings", "extra", "--log-level=bad"],
+    ["settings", "--bad", "extra"],
+    ["settings", "--help", "--version"],
+    ["settings", "--help=false"],
+    ["settings", "--help", "-h"],
+    ["settings", "--no-version=true"],
+    ["settings", "--log-level", "--help"],
+    ["setings"],
     ["typo"],
   ];
   const results = requests.map((args) => [args, run(args)]);
