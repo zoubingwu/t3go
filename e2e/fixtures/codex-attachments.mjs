@@ -208,6 +208,9 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     writeFileSync(join(process.env.HOME, "used-credential"), "verified");
   }
   if (method === "turn/start") {
+    if (process.env.T3GO_FIXTURE_REPORT_PID_TEXT && params.input?.some(item => item.text?.endsWith(process.env.T3GO_FIXTURE_REPORT_PID_TEXT))) {
+      writeFileSync(process.env.T3GO_FIXTURE_GATE + "-stuck-pid", String(process.pid));
+    }
     const threadId = params.threadId;
     setTimeout(async () => {
       emit({ method: "turn/started", params: { threadId, turn } });

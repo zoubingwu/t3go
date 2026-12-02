@@ -19,6 +19,7 @@ type turn struct {
 	id                     string
 	cancel                 context.CancelFunc
 	stopRequested          chan struct{}
+	done                   chan struct{}
 	interrupt              func() error
 	session                *liveCodexControl
 	s                      *Server
@@ -496,11 +497,13 @@ func (s *Server) startTurn(t *turn, input string, prep *launchWorkspace) {
 	t.id = rawString(t.run, "id")
 	t.cancel = cancel
 	t.stopRequested = make(chan struct{})
+	t.done = make(chan struct{})
 	s.runs[id] = t
 	s.mu.Unlock()
 	s.jobs.Add(1)
 	go func() {
 		defer s.jobs.Done()
+		defer close(t.done)
 		defer cancel()
 		defer func() {
 			s.mu.Lock()

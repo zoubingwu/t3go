@@ -308,7 +308,7 @@ func (s *Server) finishInterrupt(tx *sql.Tx, thread, providerTurn string, timedO
 		}
 	} else {
 		c.control = control
-		changes, err = c.settleStoppedTurn(tx, providerTurn, ts)
+		changes, err = c.settleStoppedTurn(tx, providerTurn, ts, "")
 		if err != nil {
 			return err
 		}

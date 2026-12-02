@@ -17,6 +17,7 @@ func (s *Server) openCodex(ctx context.Context, id string) (*codex.Client, error
 	if err != nil {
 		return nil, err
 	}
+	isolateWorktreeProcess(cmd)
 	return codex.Open(cmd, s.UpstreamVersion, func(version string) error {
 		advisory := s.manifest.current.Load().advisory("codex", version, s.UpstreamVersion)
 		if advisory["status"] != "broken" {

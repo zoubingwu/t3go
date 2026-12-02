@@ -1,7 +1,7 @@
 // Exercise one conversation as the client sees it, including continuation after restart.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { peerProvider } from "./peer-mcp-checks.mjs";
@@ -39,6 +39,135 @@ async function reviewFromTerminal(client, call, cwd) {
   }
 }
 
+async function forceStopAndContinue(client, call, gate, timeline) {
+  const send = (id, text) =>
+    call("orchestration.dispatchCommand", {
+      type: "message.dispatch",
+      commandId: id,
+      messageId: id,
+      threadId,
+      text,
+      createdBy: "user",
+      creationSource: "web",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+    });
+  await rm(gate, { force: true });
+  const from = timeline.list.length;
+  await send("stuck", "Wait here.");
+  const started = await until(
+    () =>
+      timeline.list
+        .slice(from)
+        .find(
+          (v) =>
+            v.event?.type === "provider-turn.started" ||
+            (v.event?.type === "provider-turn.updated" && v.event.payload.status === "running"),
+        ),
+    "stuck turn running",
+  );
+  const projection = () => call("orchestration.getThreadProjection", { threadId });
+  const running = await projection();
+  const runId = running.runs.find((r) => r.userMessageId === "stuck").id;
+  assert.equal(running.providerTurns.at(-1).id, started.event.payload.id);
+  const stale = await client.call("orchestration.forceStopThread", { threadId, runId: "stale" });
+  assert.equal(stale._tag, "Failure");
+  assert.match(JSON.stringify(stale), /superseded/);
+
+  const pid = Number(await readFile(gate + "-stuck-pid", "utf8"));
+  process.kill(pid, 0);
+  const result = await call("orchestration.forceStopThread", { threadId, runId });
+  assert.deepEqual(result, { outcome: "released", sharedWithThreadIds: [] });
+  await until(() => {
+    try {
+      process.kill(pid, 0);
+      return false;
+    } catch (e) {
+      if (e.code !== "ESRCH") throw e;
+      return true;
+    }
+  }, "provider process exited");
+  const stopped = await projection();
+  assert.equal(stopped.runs.find((r) => r.id === runId).status, "interrupted");
+  assert.equal(stopped.providerSessions.at(-1).status, "stopped");
+  assert.equal(stopped.nodes.at(-1).status, "interrupted");
+  assert.equal(stopped.providerTurns.at(-1).status, "interrupted");
+  assert.equal(
+    stopped.turnItems.find((t) => t.runId === runId && t.type === "run_interrupt_result").message,
+    "Force stopped by user",
+  );
+  await writeFile(gate, "");
+  await send("after-stop", "Continue after stop.");
+  await until(
+    () =>
+      timeline.list.some(
+        (v) =>
+          v.event?.type === "run.updated" &&
+          v.event.payload.userMessageId === "after-stop" &&
+          v.event.payload.status === "completed",
+      ),
+    "new turn after force stop",
+  );
+  const resumed = await projection();
+  assert.equal(resumed.messages.at(-1).text, "Review complete.");
+  assert.deepEqual(
+    resumed.providerThreads.at(-1).nativeThreadRef,
+    running.providerThreads.at(-1).nativeThreadRef,
+  );
+  await rm(gate, { force: true });
+  const sharedFrom = timeline.list.length;
+  await send("keep-going", "Continue working.");
+  await until(
+    () =>
+      timeline.list
+        .slice(sharedFrom)
+        .some(
+          (v) => v.event?.type === "provider-turn.updated" && v.event.payload.status === "running",
+        ),
+    "first conversation active on the shared session",
+  );
+  const sibling = "parallel-conversation";
+  await call("orchestration.launchThread", {
+    projectId,
+    threadId: sibling,
+    commandId: "parallel-start",
+    title: "Parallel work",
+    runtimeMode: "auto",
+    interactionMode: "default",
+    modelSelection: { instanceId: "codex", model: "fixture" },
+    workspaceStrategy: { type: "root" },
+    initialMessage: { messageId: "parallel", text: "Work in parallel.", attachments: [] },
+  });
+  const siblingStream = client.stream("orchestration.subscribeThread", {
+    threadId: sibling,
+    requestCompletionMarker: true,
+    acceptBoundedSnapshot: true,
+  });
+  await until(
+    () =>
+      siblingStream.list.some(
+        (v) =>
+          (v.event?.type === "provider-turn.updated" && v.event.payload.status === "running") ||
+          v.projection?.providerTurns?.some((t) => t.status === "running"),
+      ),
+    "parallel turn running",
+  );
+  const shared = await call("orchestration.forceStopThread", { threadId: sibling });
+  assert.deepEqual(shared, { outcome: "shared", sharedWithThreadIds: [threadId] });
+  assert.equal((await projection()).runs.at(-1).status, "running");
+  await writeFile(gate, "");
+  await until(
+    () =>
+      timeline.list.some(
+        (v) =>
+          v.event?.type === "run.updated" &&
+          v.event.payload.userMessageId === "keep-going" &&
+          v.event.payload.status === "completed",
+      ),
+    "other conversation completed",
+  );
+}
+
 async function exercise(binary) {
   const dir = await mkdtemp(join(tmpdir(), "t3-conversation-"));
   try {
@@ -62,6 +191,8 @@ async function exercise(binary) {
       "Initial project",
     );
     const env = await peerProvider(dir);
+    env.T3GO_FIXTURE_REPORT_PID_TEXT = "Wait here.";
+    env.T3GO_FIXTURE_REPORT = "Continue after stop.";
     const gate = env.T3GO_FIXTURE_GATE;
     async function emit(...messages) {
       await writeFile(gate + "-tmp", JSON.stringify(messages));
@@ -181,7 +312,10 @@ async function exercise(binary) {
             const ref = state.providerThreads[0].nativeThreadRef.nativeId;
             if (i) assert.equal(ref, nativeThread);
             nativeThread = ref;
-            if (i === 1) await reviewFromTerminal(client, call, workspaceRoot);
+            if (i === 1) {
+              await reviewFromTerminal(client, call, workspaceRoot);
+              await forceStopAndContinue(client, call, gate, timeline);
+            }
           } finally {
             client.close();
           }
@@ -199,6 +333,6 @@ for (const path of process.argv.slice(2)) {
   await exercise(resolve(path));
   console.log(
     path +
-      " passed login, project creation, live reply, restart, history, follow-up, terminal and working-tree diff.",
+      " passed login, project creation, live reply, restart, history, follow-up, terminal, working-tree diff, force stop and follow-up.",
   );
 }

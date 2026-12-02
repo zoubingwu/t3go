@@ -298,7 +298,7 @@ func (t *turn) checkStart(tx *sql.Tx) error {
 }
 
 // The provider may acknowledge Stop after the command that requested it has returned.
-func (c sidebarCommand) settleStoppedTurn(tx *sql.Tx, turnID, ts string) ([]threadChange, error) {
+func (c sidebarCommand) settleStoppedTurn(tx *sql.Tx, turnID, ts, reason string) ([]threadChange, error) {
 	turns, err := storedObjects(tx, "OrchestrationV2ProviderTurnJson", "SELECT payload_json FROM orchestration_v2_projection_provider_turns WHERE thread_id=? AND provider_turn_id=?", c.thread, turnID)
 	if err != nil || len(turns) == 0 {
 		return nil, err
@@ -340,6 +340,9 @@ func (c sidebarCommand) settleStoppedTurn(tx *sql.Tx, turnID, ts string) ([]thre
 			request := c.stopMarker(run, nil, ts, turnID)
 			if len(markers) > 0 {
 				request.payload = markers[0]
+			}
+			if reason != "" {
+				request.payload["message"] = reason
 			}
 			changes, err = c.interruptDetached(tx, run, exec, stopped, turn, request, ts)
 			if err != nil {

@@ -205,6 +205,7 @@ var rpcPayloadShapes = map[string]string{
 	"pullRequests.reportState":            "PullRequestReportStateInput",
 	"pullRequests.routingIdentity":        "PullRequestRoutingIdentityInput",
 	"pullRequests.linkedThreads":          "PullRequestRef",
+	"orchestration.forceStopThread":       "OrchestrationV2ForceStopThreadInput",
 	"orchestration.launchThread":          "OrchestrationV2ThreadLaunchInput",
 	"workspace.approveLayoutCommands":     "WorkspaceApproveLayoutCommandsInput",
 	"assets.createUrl":                    "AssetCreateUrlInput",
@@ -623,7 +624,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					topic = "preview-events"
 				case "subscribeDiscoveredLocalServers":
 					topic = "preview-discovery"
-				case "preview.open", "preview.list", "preview.close", "preview.resize", "preview.adjust", "preview.reportStatus", "agentSessions.scan", "agentSessions.import", "shell.openInEditor", "provider.install.remove", "provider.install.start", "provider.install.cancel", "provider.auth.start", "provider.auth.cancel", "provider.auth.complete", "provider.auth.respond", "provider.consumeResetCredit", "worktreeSetup.cancel", "server.refreshProviders", "server.listTextGeneratorModels", "server.checkSecretSource":
+				case "orchestration.forceStopThread", "preview.open", "preview.list", "preview.close", "preview.resize", "preview.adjust", "preview.reportStatus", "agentSessions.scan", "agentSessions.import", "shell.openInEditor", "provider.install.remove", "provider.install.start", "provider.install.cancel", "provider.auth.start", "provider.auth.cancel", "provider.auth.complete", "provider.auth.respond", "provider.consumeResetCredit", "worktreeSetup.cancel", "server.refreshProviders", "server.listTextGeneratorModels", "server.checkSecretSource":
 					topic = "unary"
 				case "git.runStackedAction":
 					topic = "git-action"
@@ -803,7 +804,7 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 				scope = "filesystem:read"
 			}
 		}
-	case "scheduledTasks.runNow", "scheduledTasks.upsert", "scheduledTasks.setEnabled", "scheduledTasks.delete", "scheduledTasks.rotateWebhookToken", "scheduledTasks.listWebhookDeliveries", "scheduledTasks.getWebhookDelivery", "workflows.answer", "workflows.resume", "workflows.cancel", "worktreeSetup.cancel", "assets.persistChatAttachments", "attachments.createUploadUrl", "attachments.delete", "projects.ensureScratch", "projects.createNew", "projects.createFromThread", "projects.mutate", "orchestration.dispatchCommand", "orchestration.launchThread":
+	case "scheduledTasks.runNow", "scheduledTasks.upsert", "scheduledTasks.setEnabled", "scheduledTasks.delete", "scheduledTasks.rotateWebhookToken", "scheduledTasks.listWebhookDeliveries", "scheduledTasks.getWebhookDelivery", "workflows.answer", "workflows.resume", "workflows.cancel", "worktreeSetup.cancel", "assets.persistChatAttachments", "attachments.createUploadUrl", "attachments.delete", "projects.ensureScratch", "projects.createNew", "projects.createFromThread", "projects.mutate", "orchestration.dispatchCommand", "orchestration.launchThread", "orchestration.forceStopThread":
 		scope = "orchestration:operate"
 	case "server.checkSecretSource", "sourceControl.signInStart", "sourceControl.signInWait", "sourceControl.signInCancel", "server.upsertKeybinding", "server.removeKeybinding":
 		scope = "settings:write"
@@ -964,6 +965,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		v = c.providerModeLimits(f.Payload)
 	case "server.getConfig":
 		v, e = c.config()
+	case "orchestration.forceStopThread":
+		v, e = c.forceStopThread(ctx, f.Payload)
 	case "orchestration.launchThread":
 		if signOutPrompt(asObject(f.Payload["initialMessage"]), "text") && !c.allowed(f.ID, "providers:manage") {
 			return
