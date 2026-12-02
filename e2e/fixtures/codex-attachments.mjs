@@ -177,6 +177,15 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     result = quotaConfig()
       ? { account: { type: "chatgpt", email: "quota@example.com", planType: "pro" }, requiresOpenaiAuth: true }
       : { account: { type: "apiKey" }, requiresOpenaiAuth: false };
+  } else if (method === "account/rateLimitResetCredit/consume" && process.env.T3GO_FIXTURE_REDEEM) {
+    const path = process.env.T3GO_FIXTURE_REDEEM;
+    const outcome = readFileSync(path, "utf8");
+    while (existsSync(path + ".gate")) await delay(15);
+    if (outcome === "error") {
+      emit({ id, error: { code: -32001, message: "fixture unavailable" } });
+      continue;
+    }
+    result = { outcome };
   } else if (method === "account/rateLimits/read" && quotaConfig()) {
     const { error, limits } = quotaConfig();
     if (error) {

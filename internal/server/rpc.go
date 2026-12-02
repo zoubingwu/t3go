@@ -133,6 +133,7 @@ var rpcPayloadShapes = map[string]string{
 	"server.getProviderRuntimeModeLimits": "ProviderRuntimeModeLimitsInput",
 	"server.listTextGeneratorModels":      "ListTextGeneratorModelsInput",
 	"server.refreshProviders":             "ProviderRefreshInput",
+	"provider.consumeResetCredit":         "ProviderConsumeResetCreditInput",
 	"server.checkSecretSource":            "CheckSecretSourceInput",
 	"orchestration.getTurnDiff":           "OrchestrationGetTurnDiffInput",
 	"orchestration.getFullThreadDiff":     "OrchestrationGetFullThreadDiffInput",
@@ -590,7 +591,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					topic = "pull-refreshes"
 				case "pullRequests.subscribeLinkedThreadRefreshes":
 					topic = "linked-thread-refreshes"
-				case "worktreeSetup.cancel", "server.refreshProviders", "server.listTextGeneratorModels", "server.checkSecretSource":
+				case "provider.consumeResetCredit", "worktreeSetup.cancel", "server.refreshProviders", "server.listTextGeneratorModels", "server.checkSecretSource":
 					topic = "unary"
 				case "subscribeWorktreeSetup":
 					topic = "worktree-setup"
@@ -719,6 +720,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 	var e error
 	scope := "orchestration:read"
 	switch f.Tag {
+	case "provider.consumeResetCredit":
+		scope = "providers:manage"
 	case "server.listTextGeneratorModels":
 		if !c.allowed(f.ID, "settings:write") {
 			return
@@ -880,6 +883,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		v, e = c.listTextGeneratorModels(ctx, f.Payload)
 	case "server.checkSecretSource":
 		v = c.checkSecretSource(ctx, asObject(f.Payload["source"]))
+	case "provider.consumeResetCredit":
+		v, e = c.consumeResetCredit(ctx, f.Payload)
 	case "server.refreshProviders":
 		v, e = c.refreshProviders(ctx, f.Payload)
 	case "server.getProviderRuntimeModeLimits":

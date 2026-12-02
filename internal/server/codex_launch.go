@@ -34,9 +34,11 @@ func (s *Server) openCodex(ctx context.Context, id string) (*codex.Client, error
 }
 
 func (s *Server) codexCommand(ctx context.Context, id string) (*exec.Cmd, error) {
-	return s.codexProcess(ctx, id, func(args []string) []string {
-		return append([]string{"app-server", "-c", "thread_unload_delay_secs=0"}, args...)
-	})
+	return s.codexProcess(ctx, id, codexAppServerArgs)
+}
+
+func codexAppServerArgs(args []string) []string {
+	return append([]string{"app-server", "-c", "thread_unload_delay_secs=0"}, args...)
 }
 
 func (s *Server) codexProcess(ctx context.Context, id string, arguments func([]string) []string) (*exec.Cmd, error) {
@@ -44,6 +46,10 @@ func (s *Server) codexProcess(ctx context.Context, id string, arguments func([]s
 	if err != nil {
 		return nil, err
 	}
+	return s.configuredCodexProcess(ctx, settings, id, arguments)
+}
+
+func (s *Server) configuredCodexProcess(ctx context.Context, settings object, id string, arguments func([]string) []string) (*exec.Cmd, error) {
 	instance := asObject(asObject(settings["providerInstances"])[id])
 	config := asObject(instance["config"])
 	if provider := configuredProvider(settings, id); provider.driver != "codex" || !provider.enabled {

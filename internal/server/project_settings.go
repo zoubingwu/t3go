@@ -169,6 +169,13 @@ func (f shapeErrorFormat) failure(id int, v any, path string) error {
 			expected = "a non-blank string"
 		}
 	case "Union":
+		if id == storageContracts.Roots["ProviderConsumeResetCreditInput"] {
+			var failures []error
+			for _, member := range n.Members {
+				failures = append(failures, f.failure(member, v, path))
+			}
+			return errors.Join(failures...)
+		}
 		if obj, ok := v.(object); ok {
 			if err := graphTypenameError(n, obj, path); err != nil {
 				return err

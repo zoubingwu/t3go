@@ -692,6 +692,12 @@ const { V2GetAccountRateLimitsResponse } = await import(
   path.join(source, "packages/effect-codex-app-server/src/schema.ts")
 );
 roots.CodexRateLimitsResponse = describe(V2GetAccountRateLimitsResponse.ast);
+const redemption = contracts.ProviderConsumeResetCreditInput.ast;
+roots.ProviderConsumeResetCreditInput = describe(redemption);
+for (const member of redemption.types) addNullableRpcFields("ProviderConsumeResetCreditInput", member, describe(member));
+const hubShapes = ["AuthFiles", "ApiResponse"];
+const hubSchemas = await extractServerSchemas("usage/cliproxyApi.ts", hubShapes);
+for (const name of hubShapes) roots["Cliproxy"+name] = describe(hubSchemas[name].ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),
