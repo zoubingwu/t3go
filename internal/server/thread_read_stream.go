@@ -9,24 +9,6 @@ import (
 	"time"
 )
 
-const sidebarEventList = "('thread.archived','thread.unarchived','thread.visit-recorded','thread.marked-unread','thread.tags-updated','thread.issue-synced','thread.pinned','thread.unpinned','thread.pin-reordered','thread.active-reordered','thread.snoozed','thread.unsnoozed','thread.settled','thread.unsettled','thread.auto-settle-set','thread.interaction-mode-updated','thread.runtime-mode-updated','thread.model-selection-updated','thread.provider-switched')"
-
-// Settlement and process recovery can update several records under one command receipt.
-// A queued send has a run.created event but no provider start in its command batch.
-const queuedSendEvents = `EXISTS (SELECT 1 FROM orchestration_events batch WHERE batch.command_id=events.command_id
- AND ((batch.event_type='run.created' AND json_extract(batch.payload_json,'$.status')='queued')
- OR (batch.event_type='turn-item.updated' AND json_extract(batch.payload_json,'$.inputIntent')='steer')))`
-
-// A bounded snapshot can omit every rolled-back run. Deliver the committed
-// suffix as events so connected clients can observe the run before it disappears.
-const rewindBatch = `(command_id IS NULL AND (
- (event_type IN ('node.updated','run.updated') AND json_extract(payload_json,'$.status')='rolled_back') OR
- (event_type='checkpoint.captured' AND json_extract(payload_json,'$.status')='stale') OR
- (event_type IN ('provider-thread.updated','thread.metadata-updated') AND EXISTS (SELECT 1 FROM orchestration_events r
- WHERE r.stream_id=events.stream_id AND r.occurred_at=events.occurred_at AND r.command_id IS NULL AND r.event_type='run.updated' AND json_extract(r.payload_json,'$.status')='rolled_back'))))`
-
-const sidebarReplayable = `(event_type IN ` + sidebarEventList + ` OR ` + rewindBatch + ` OR EXISTS (SELECT 1 FROM orchestration_command_receipts r WHERE r.command_id=events.command_id AND r.command_type='thread.metadata.update') OR (` + queuedSendEvents + `) OR (event_type IN ('thread.deleted','checkpoint.rollback-requested','thread.pull-request-synced','thread.pull-request-link-updated','provider-thread.updated','thread.metadata-updated','run.updated','turn-item.updated','node.updated','runtime-request.updated','run-attempt.updated','subagent.updated','thread.guest-share-updated','provider-session.detached','provider-session.updated','run.background-work-cancelled','message.updated','provider-turn.updated') AND EXISTS (SELECT 1 FROM orchestration_command_receipts receipt WHERE receipt.command_id=events.command_id AND receipt.command_type IN ('thread.delete','thread.archive','thread.guest-message.dismiss','thread.guest-share.close','thread.guest-share.open','thread.guest-share.redeem','thread.guest-message.submit','delegated_task.completion-delivery.acknowledge','delegated_task.completion-delivery.dispose','notification.delivery.accept','checkpoint.rollback','checkpoint.rollback.fail','thread.pull-request.link','thread.pull-request.unlink','thread.pull-request-link.sync','thread.pull-request.sync','thread.settle','thread.auto-settle','provider-runtime.reconcile','queued-message.promote-to-steer','queued-run.reorder','queued-run.edit','queued-run.cancel','queued-run.start','queue.resume','prepared-run.retry','prepared-run.progress','prepared-run.fail','prepared-run.release','thread.stop','subagent.stop','thread.runtime-mode.set','thread.model-selection.set','provider.switch','provider-session.detach','run.interrupt','thread.interrupt.unresponsive','thread.background-work.settle'))))`
-
 func threadSnapshotCause(id string, err error) object {
 	cause := threadReadFailureCause(id, err)
 	var invalid *projectionSchemaError
@@ -60,10 +42,11 @@ func (s *Server) threadDelta(id string, cursor int64, resume bool) ([]object, in
 		return nil, cursor, true, nil
 	}
 	args = append(args, cursor)
-	// Inspect sizes and types first. Messages and other large events use the normal snapshot path.
-	var count, others, size int
-	err = tx.QueryRow("SELECT COUNT(*),COALESCE(SUM(NOT "+sidebarReplayable+"),0),COALESCE(SUM(CASE WHEN "+sidebarReplayable+" THEN length(CAST(payload_json AS BLOB)) ELSE 0 END),0) FROM (SELECT stream_id,occurred_at,command_id,event_type,"+restoredEventPayload+" AS payload_json FROM orchestration_events WHERE "+filter+" AND sequence>? ORDER BY sequence LIMIT 129) AS events", args...).Scan(&count, &others, &size)
-	if err != nil || count > 128 || others != 0 || size > 1<<20 {
+	// Bound the replay before loading bodies. Live provider events share the
+	// thread log with commands and need no corresponding command receipt.
+	var count, size int64
+	err = tx.QueryRow("SELECT COUNT(*),COALESCE(SUM(size),0) FROM (SELECT octet_length("+restoredEventPayload+") AS size FROM orchestration_events WHERE "+filter+" AND sequence>? ORDER BY sequence LIMIT 129)", args...).Scan(&count, &size)
+	if err != nil || count > 128 || size > 1<<20 {
 		return nil, cursor, false, err
 	}
 	values, err := storedThreadEvents(tx, id, cursor, resume)
@@ -101,8 +84,15 @@ func storedThreadEvents(tx *sql.Tx, id string, cursor int64, resume bool) ([]obj
 		if err = json.Unmarshal(raw, &payload); err != nil {
 			break
 		}
-		if kind == "provider-thread.updated" {
+		switch kind {
+		case "provider-thread.updated":
 			payload = providerThreadDefaults(payload)
+		case "turn-item.updated":
+			payload = wireItem(payload)
+		case "checkpoint.captured":
+			payload = capCheckpoint(payload)
+		case "context-handoff.updated":
+			wireHandoff(payload)
 		}
 		if kind == "thread.settled" && !resume {
 			for _, field := range []string{"pullRequests", "limitRecovery"} {

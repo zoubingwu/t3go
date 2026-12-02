@@ -143,7 +143,7 @@ func (t *turn) publishCodexSession(stage sessionStage) error {
 	state.open[id] = true
 	for _, owner := range owners {
 		if owner != thread {
-			t.s.notify("thread/" + owner)
+			t.s.signalStream("thread/"+owner, false)
 		}
 	}
 	t.changed()

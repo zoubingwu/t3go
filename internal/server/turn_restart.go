@@ -217,7 +217,7 @@ func (t *turn) takeRestart(problem error) (string, bool, error) {
 	msg := msgs[0]
 	t.prepared, t.run, t.selection = next, run, asObject(run["modelSelection"])
 	t.providerTurn, t.startEffect = nil, effect
-	t.messageID, t.itemID, t.answer, t.created = uuid.NewString(), uuid.NewString(), "", ""
+	t.replies = nil
 	t.messageOrigin, t.messageContext, t.attachments = messageOrigin(msg), asObject(msg["context"]), arrayField(msg, "attachments")
 	return rawString(msg, "text"), true, nil
 }

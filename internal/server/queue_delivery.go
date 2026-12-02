@@ -268,7 +268,7 @@ func (s *Server) startQueuedEffect(id, threadID, runID string) (bool, error) {
 func (s *Server) restoreTurn(thread, run, provider, msg object, execution *preparedRun, cwd string) *turn {
 	model := asObject(run["modelSelection"])
 	thread["activeProviderThreadId"] = provider["id"]
-	t := &turn{s: s, thread: thread, selection: model, run: run, cwd: cwd, messageID: uuid.NewString(), itemID: uuid.NewString(), messageOrigin: messageOrigin(msg), messageContext: asObject(msg["context"]), attachments: arrayField(msg, "attachments"), native: rawString(asObject(provider["nativeThreadRef"]), "nativeId"), prepared: execution}
+	t := &turn{s: s, thread: thread, selection: model, run: run, cwd: cwd, messageOrigin: messageOrigin(msg), messageContext: asObject(msg["context"]), attachments: arrayField(msg, "attachments"), native: rawString(asObject(provider["nativeThreadRef"]), "nativeId"), prepared: execution}
 	if run["freshContext"] == true {
 		t.native = ""
 	}

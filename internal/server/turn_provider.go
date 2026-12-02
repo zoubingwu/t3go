@@ -55,8 +55,11 @@ func (t *turn) acceptProviderTurn(native object) error {
 }
 
 func (t *turn) finishProviderTurn(tx *sql.Tx, state, ts string) error {
-	if t.answer != "" {
-		if _, err := t.message(tx, "assistant", t.answer, t.messageID, t.itemID, t.created, "", false); err != nil {
+	for _, r := range t.replies {
+		if r.text == "" {
+			continue
+		}
+		if err := t.writeCodexReply(tx, r, true); err != nil {
 			return err
 		}
 	}

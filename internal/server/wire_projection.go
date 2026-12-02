@@ -330,10 +330,14 @@ func wireProjection(p object) {
 		p["checkpoints"].([]object)[i] = capCheckpoint(c)
 	}
 	for _, h := range p["contextHandoffs"].([]object) {
-		delete(h, "history")
-		delete(h, "delivery")
-		h["summaryText"] = ""
+		wireHandoff(h)
 	}
+}
+
+func wireHandoff(h object) {
+	delete(h, "history")
+	delete(h, "delivery")
+	h["summaryText"] = ""
 }
 
 func htmlReference(value any) object {

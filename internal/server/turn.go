@@ -10,24 +10,23 @@ import (
 	"os"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/google/uuid"
 	"t3go/internal/codex"
 )
 
 type turn struct {
-	id                                string
-	cancel                            context.CancelFunc
-	stopRequested                     chan struct{}
-	interrupt                         func() error
-	session                           *liveCodexControl
-	s                                 *Server
-	thread, run, selection            object
-	cwd                               string
-	messageID, itemID, answer, native string
+	id                     string
+	cancel                 context.CancelFunc
+	stopRequested          chan struct{}
+	interrupt              func() error
+	session                *liveCodexControl
+	s                      *Server
+	thread, run, selection object
+	cwd                    string
+	native                 string
+	replies                []*codexReply
 
-	created                        string
 	startEffect, providerSessionID string
 	fileChangeStarts               map[string]string
 	providerTurn                   object
@@ -95,63 +94,47 @@ func (t *turn) setRun(tx *sql.Tx, state, cmd string) (int64, error) {
 	}
 	return event(tx, str(t.thread, "id"), cmd, kind, r, r["providerInstanceId"])
 }
-func (t *turn) message(tx *sql.Tx, who, text, id, itemID, created, cmd string, streaming bool) (int64, error) {
-	tid, rid := str(t.thread, "id"), str(t.run, "id")
-	actor, source, kind := "user", "web", "user_message"
-	if who == "assistant" {
-		actor, source, kind = "agent", "provider", "assistant_message"
+func (t *turn) userMessage(tx *sql.Tx, text, id, itemID, ts, cmd string) (int64, error) {
+	tid, rid := rawString(t.thread, "id"), t.run["id"]
+	attachments := t.attachments
+	if attachments == nil {
+		attachments = []any{}
 	}
-	ts := now()
-	if who == "user" {
-		ts = created
+	m := object{
+		"createdBy": "user", "creationSource": "web", "id": id, "threadId": tid, "runId": rid, "nodeId": t.run["rootNodeId"],
+		"role": "user", "text": text, "attachments": attachments, "streaming": false, "createdAt": ts,
+		"updatedAt": ts,
 	}
-	if who == "assistant" && created == "" {
-		t.created = ts
-		created = ts
+	maps.Copy(m, t.messageOrigin)
+	if t.messageContext != nil {
+		m["context"] = t.messageContext
 	}
-	m := object{"createdBy": actor, "creationSource": source, "id": id, "threadId": tid, "runId": rid, "nodeId": t.run["rootNodeId"], "role": who, "text": text, "attachments": []any{}, "streaming": streaming, "createdAt": created, "updatedAt": ts}
-	if who == "user" {
-		maps.Copy(m, t.messageOrigin)
-		if t.attachments != nil {
-			m["attachments"] = t.attachments
-		}
-		if t.messageContext != nil {
-			m["context"] = t.messageContext
-		}
+	if err := storeMessage(tx, m); err != nil {
+		return 0, &projectionWriteError{event: "message.updated", err: err}
 	}
-	e := storeMessage(tx, m)
-	if e != nil {
-		return 0, &projectionWriteError{event: "message.updated", err: e}
+	if _, err := event(tx, tid, cmd, "message.updated", m, t.run["providerInstanceId"]); err != nil {
+		return 0, err
 	}
-	if _, e = event(tx, tid, cmd, "message.updated", m, t.run["providerInstanceId"]); e != nil {
-		return 0, e
+	item := object{
+
+		"id": itemID, "threadId": tid, "runId": rid, "nodeId": t.run["rootNodeId"],
+		"providerThreadId": t.run["providerThreadId"], "providerTurnId": nil, "nativeItemRef": nil,
+		"parentItemId": nil, "status": "completed", "title": nil, "startedAt": ts, "completedAt": ts,
+		"updatedAt": ts, "type": "user_message", "messageId": id, "text": text,
+		"createdBy": "user", "creationSource": "web", "attachments": attachments, "inputIntent": "turn_start",
 	}
-	item := object{"id": itemID, "threadId": tid, "runId": rid, "nodeId": t.run["rootNodeId"], "providerThreadId": t.run["providerThreadId"], "providerTurnId": nil, "nativeItemRef": nil, "parentItemId": nil, "status": "completed", "title": nil, "startedAt": created, "completedAt": ts, "updatedAt": ts, "type": kind, "messageId": id, "text": text}
-	if who == "user" {
-		item["createdBy"] = actor
-		item["creationSource"] = source
-		maps.Copy(item, t.messageOrigin)
-		delete(item, "delegatedCompletion")
-		item["attachments"] = m["attachments"]
-		item["inputIntent"] = "turn_start"
-		if t.run["freshContext"] == true {
-			item["freshContext"] = true
-		}
-		if t.messageContext != nil {
-			item["context"] = t.messageContext
-		}
-	} else {
-		item["streaming"] = streaming
-		if streaming {
-			item["status"] = "running"
-			item["completedAt"] = nil
-		}
+	maps.Copy(item, t.messageOrigin)
+	delete(item, "delegatedCompletion")
+	if t.run["freshContext"] == true {
+		item["freshContext"] = true
 	}
-	if who == "user" {
-		applyNotificationItem(item, asObject(m["notification"]))
+	if t.messageContext != nil {
+		item["context"] = t.messageContext
 	}
+	applyNotificationItem(item, asObject(m["notification"]))
 	return putTurnItem(tx, cmd, item, t.run["providerInstanceId"])
 }
+
 func (s *Server) beginTurn(cmd object) (object, error) {
 	return s.beginTurnAs(cmd, nil)
 }
@@ -450,7 +433,7 @@ func (s *Server) recordTurn(tx *sql.Tx, cmd object, prep *launchWorkspace) (*tur
 	if schema := cmd["outputSchema"]; schema != nil {
 		r["outputSchema"] = schema
 	}
-	t := &turn{messageOrigin: messageOrigin(cmd), messageContext: asObject(cmd["context"]), attachments: arrayField(cmd, "attachments"), s: s, thread: thread, selection: model, run: r, cwd: cwd, messageID: uuid.NewString(), itemID: uuid.NewString()}
+	t := &turn{messageOrigin: messageOrigin(cmd), messageContext: asObject(cmd["context"]), attachments: arrayField(cmd, "attachments"), s: s, thread: thread, selection: model, run: r, cwd: cwd}
 	if native := str(thread, "activeProviderThreadId"); native != "" {
 		var nativeRef sql.NullString
 		if e = tx.QueryRow("SELECT json_extract(payload_json,'$.nativeThreadRef.nativeId') FROM orchestration_v2_projection_provider_threads WHERE thread_id=? AND provider_thread_id=? AND driver='codex' AND provider_instance_id=?", id, native, instance).Scan(&nativeRef); e != nil {
@@ -495,7 +478,7 @@ func (s *Server) recordTurn(tx *sql.Tx, cmd object, prep *launchWorkspace) (*tur
 	if e = t.startExecution(tx, command, prep != nil); e != nil {
 		return nil, 0, e
 	}
-	seq, e := t.message(tx, "user", input, mid, itemID, ts, command, false)
+	seq, e := t.userMessage(tx, input, mid, itemID, ts, command)
 	if e == nil && prep != nil {
 		seq, e = putTurnItem(tx, command, t.prepared.item, t.run["providerInstanceId"])
 
@@ -562,8 +545,7 @@ func (s *Server) startTurn(t *turn, input string, prep *launchWorkspace) {
 			}
 		}
 	}()
-	s.notify("thread/" + id)
-	s.notify("shell")
+	t.changed()
 }
 func (t *turn) finish(state string, problem error) error {
 	tx, e := t.s.db.Begin()
@@ -688,7 +670,10 @@ func (t *turn) finishExecution(tx *sql.Tx, state string, handoffErr *handoffStar
 	return nil
 }
 
-func (t *turn) changed() { t.s.notify("thread/" + str(t.thread, "id")); t.s.notify("shell") }
+func (t *turn) changed() {
+	t.s.signalStream("thread/"+rawString(t.thread, "id"), false)
+	t.s.signalStream("shell", false)
+}
 func (t *turn) bindNative(native string, recoverHistory bool) error {
 	if recoverHistory {
 		t.s.codexSession.mu.Lock()
@@ -954,7 +939,6 @@ func (t *turn) executeAttempt(ctx context.Context, client *codex.Client, native 
 			done = true
 		}
 	}
-	var lastFlush time.Time
 	client.Event = func(f codex.Frame) error {
 		if len(retired) != 0 && (retired[rawString(f.Params, "turnId")] || retired[rawString(asObject(f.Params["turn"]), "id")]) && len(f.ID) == 0 {
 			return nil
@@ -982,47 +966,10 @@ func (t *turn) executeAttempt(ctx context.Context, client *codex.Client, native 
 		case "turn/started":
 			return accept(asObject(f.Params["turn"]))
 		case "item/agentMessage/delta":
-			d, _ := f.Params["delta"].(string)
-			t.answer += d
-			if time.Since(lastFlush) > 200*time.Millisecond {
-				tx, e := t.s.db.Begin()
-				if e != nil {
-					return e
-				}
-				defer tx.Rollback()
-				if _, e = t.message(tx, "assistant", t.answer, t.messageID, t.itemID, t.created, "", true); e != nil {
-					return e
-				}
-				if e = tx.Commit(); e != nil {
-					return e
-				}
-				lastFlush = time.Now()
-				t.changed()
-			}
-		case "item/completed":
-			item, _ := f.Params["item"].(map[string]any)
-			if str(item, "type") == "agentMessage" {
-				if value, ok := item["text"].(string); ok {
-					t.answer = value
-				}
-				tx, e := t.s.db.Begin()
-				if e != nil {
-					return e
-				}
-				defer tx.Rollback()
-				if _, e = t.message(tx, "assistant", t.answer, t.messageID, t.itemID, t.created, "", false); e != nil {
-					return e
-				}
-				if e = tx.Commit(); e != nil {
-					return e
-				}
-				t.answer = ""
-				t.itemID = uuid.NewString()
-				t.messageID = uuid.NewString()
-
-				t.created = ""
-				lastFlush = time.Time{}
-				t.changed()
+			return t.codexReplyNotification(f)
+		case "item/started", "item/completed":
+			if asObject(f.Params["item"])["type"] == "agentMessage" {
+				return t.codexReplyNotification(f)
 			}
 		case "turn/completed":
 			done = true
