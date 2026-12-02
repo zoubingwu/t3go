@@ -18,7 +18,7 @@ import (
 	"github.com/google/uuid"
 )
 
-func (t *turn) claudeProcess(ctx context.Context, native, credential, privateDir string) (*exec.Cmd, error) {
+func (t *turn) claudeProcess(ctx context.Context, sessionArgs []string, credential, privateDir string) (*exec.Cmd, error) {
 	settings, err := t.s.runtimeSettings()
 	if err != nil {
 		return nil, err
@@ -59,11 +59,7 @@ func (t *turn) claudeProcess(ctx context.Context, native, credential, privateDir
 		}
 		args = append(args, "--settings", path)
 	}
-	if t.native != "" {
-		args = append(args, "--resume", native)
-	} else {
-		args = append(args, "--session-id", native)
-	}
+	args = append(args, sessionArgs...)
 	// Claude expands the local bearer credential from the environment at startup.
 	env["T3CODE_THREAD_MCP_TOKEN"] = credential
 	env["T3CODE_THREAD_ID"] = rawString(t.thread, "id")
@@ -93,7 +89,13 @@ func (t *turn) claudePrompt(input string) ([]object, error) {
 }
 
 func (t *turn) executeClaude(ctx context.Context, input string, started func()) error {
-	if err := t.s.exportReaders.QueryRowContext(ctx, "SELECT provider_session_id FROM orchestration_v2_projection_provider_threads WHERE provider_thread_id=?", t.run["providerThreadId"]).Scan(&t.providerSessionID); err != nil {
+	var cursor string
+	var hasHistory bool
+	if err := t.s.exportReaders.QueryRowContext(ctx, `SELECT provider_session_id,
+ coalesce(json_extract(p.payload_json,'$.nativeConversationHeadRef.nativeId'),''),
+ json_extract(p.payload_json,'$.forkedFrom') IS NOT NULL OR EXISTS (
+ SELECT 1 FROM orchestration_v2_projection_provider_turns WHERE provider_thread_id=p.provider_thread_id)
+ FROM orchestration_v2_projection_provider_threads p WHERE p.provider_thread_id=?`, t.run["providerThreadId"]).Scan(&t.providerSessionID, &cursor, &hasHistory); err != nil {
 		return err
 	}
 	content, err := t.claudePrompt(input)
@@ -113,7 +115,14 @@ func (t *turn) executeClaude(ctx context.Context, input string, started func()) 
 		return err
 	}
 	defer os.RemoveAll(dir)
-	cmd, err := t.claudeProcess(processCtx, native, token, dir)
+	sessionArgs := []string{"--session-id", native}
+	if t.native != "" && (hasHistory || cursor != "") {
+		sessionArgs = []string{"--resume", native}
+		if cursor != "" {
+			sessionArgs = append(sessionArgs, "--resume-session-at", cursor)
+		}
+	}
+	cmd, err := t.claudeProcess(processCtx, sessionArgs, token, dir)
 	if err != nil {
 		return &turnStartFailure{err, "provider-session-open-failure", "Provider session failed to open"}
 	}

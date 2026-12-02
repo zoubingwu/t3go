@@ -116,6 +116,9 @@ func (r *conversationRewind) revert(s *Server) error {
 		return nil
 	}
 	p := r.point.provider
+	if p["driver"] == "claudeAgent" {
+		return r.rewindClaude(s)
+	}
 	if p["driver"] != "codex" {
 		return fmt.Errorf("unsupported rollback driver %v", p["driver"])
 	}
@@ -215,6 +218,11 @@ func (s *Server) applyRewind(r *conversationRewind, request string, left []strin
 	}
 	if err = write("provider-thread.updated", p, changeMeta(nil, nil, p["providerInstanceId"], p["driver"])); err != nil {
 		return err
+	}
+	if p["id"] != r.thread["activeProviderThreadId"] {
+		if _, err = tx.Exec(`UPDATE orchestration_v2_projection_threads SET active_provider_thread_id=?1,updated_at=?2,payload_json=json_set(payload_json,'$.activeProviderThreadId',?1,'$.updatedAt',?2) WHERE thread_id=?3`, p["id"], ts, thread); err != nil {
+			return err
+		}
 	}
 	for _, cp := range r.stale {
 		cp["status"] = "stale"

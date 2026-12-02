@@ -72,6 +72,7 @@ function ask(tool, id, input) {
   });
 }
 let pending;
+let onBranch = false;
 let slow = false;
 for await (const line of createInterface({ input: process.stdin })) {
   const frame = JSON.parse(line);
@@ -176,10 +177,42 @@ for await (const line of createInterface({ input: process.stdin })) {
       slow = true;
       continue;
     }
-    if (prompt.includes("after stopping")) {
+    const rewound = prompt.includes("Continue from first answer"),
+      next = prompt.includes("Continue on new branch"),
+      reset = prompt.includes("Start after full rewind");
+    if (rewound || next || reset || prompt.includes("after stopping")) {
       if (
+        rewound &&
+        flag("--resume-session-at") !==
+          readFileSync(join(process.env.HOME, "first-assistant"), "utf8")
+      )
+        throw Error("missing first message cursor");
+      if (
+        next &&
+        flag("--resume-session-at") ===
+          readFileSync(join(process.env.HOME, "first-assistant"), "utf8") &&
+        !onBranch
+      )
+        throw Error("stale message cursor");
+      if (
+        reset &&
+        (resumed ||
+          flag("--resume-session-at") ||
+          session === readFileSync(file, "utf8"))
+      )
+        throw Error("expected a fresh session");
+      onBranch = rewound || next;
+      const reply = reset
+        ? "New empty conversation."
+        : rewound
+          ? "First branch resumed."
+          : next
+            ? "New branch continued."
+            : "Ready again.";
+      if (
+        !reset &&
         readFileSync(join(process.env.HOME, "fixture-interrupt"), "utf8") !==
-        session
+          session
       )
         throw Error("Claude session did not receive the interrupt");
       emit({
@@ -189,7 +222,7 @@ for await (const line of createInterface({ input: process.stdin })) {
           type: "message",
           role: "assistant",
           model: "sonnet",
-          content: [{ type: "text", text: "Ready again." }],
+          content: [{ type: "text", text: reply }],
           usage: { input_tokens: 2, output_tokens: 2 },
         },
         parent_tool_use_id: null,
@@ -198,7 +231,7 @@ for await (const line of createInterface({ input: process.stdin })) {
         type: "result",
         subtype: "success",
         is_error: false,
-        result: "Ready again.",
+        result: reply,
         num_turns: 1,
         duration_ms: 10,
         duration_api_ms: 5,
@@ -290,8 +323,12 @@ for await (const line of createInterface({ input: process.stdin })) {
     await delay(25);
   delta(" answer.");
   stream({ type: "content_block_stop", index: 0 });
+  const assistantID = randomUUID();
+  if (!resumed)
+    writeFileSync(join(process.env.HOME, "first-assistant"), assistantID);
   emit({
     type: "assistant",
+    uuid: assistantID,
     message: { ...msg, content: [{ type: "text", text: answer }] },
     parent_tool_use_id: null,
   });

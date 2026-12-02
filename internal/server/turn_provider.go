@@ -115,6 +115,9 @@ func (t *turn) idleProviderThread(tx *sql.Tx) error {
 	}
 	ts := now()
 	p["status"], p["updatedAt"] = "idle", ts
+	if t.driver == "claudeAgent" && (t.providerTurn["status"] == "completed" || claudeTurnCursor(t.providerTurn) != "") {
+		p["nativeConversationHeadRef"] = nil
+	}
 	codexThreadEventFields(p)
 	return storeSystemThreadChange(tx, rawString(t.thread, "id"), threadChange{"provider-thread.updated", ts, p, changeMeta(nil, nil, p["providerInstanceId"], nil), nil})
 }

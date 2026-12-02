@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -70,12 +70,115 @@ async function stopAndContinue(call, stream, native) {
   assert.equal(resumed.providerThreads[0].nativeThreadRef.nativeId, native);
 }
 
+async function rewindTo(call, stream, work, ordinal) {
+  const threadId = "chat";
+  const before = await call("orchestration.getThreadProjection", { threadId });
+  const checkpoint = before.checkpoints.find(
+    (c) => (c.appRunOrdinal ?? 0) === ordinal && c.status === "ready",
+  );
+  assert.ok(checkpoint, "ready checkpoint at " + ordinal);
+  await call("orchestration.dispatchCommand", {
+    type: "checkpoint.rollback",
+    threadId,
+    commandId: "rewind-" + ordinal,
+    scopeId: checkpoint.scopeId,
+    checkpointId: checkpoint.id,
+  });
+  const last = before.runs.at(-1).id;
+  await until(
+    () =>
+      stream.list.some(
+        (v) =>
+          v.event?.type === "run.updated" &&
+          v.event.payload.id === last &&
+          v.event.payload.status === "rolled_back",
+      ),
+    "rewind to " + ordinal,
+  );
+  const state = await call("orchestration.getThreadProjection", { threadId });
+  assert.equal(
+    await readFile(join(work, "README.md"), "utf8"),
+    "First version\n",
+  );
+  assert.ok(
+    state.runs
+      .filter((r) => r.ordinal > ordinal)
+      .every((r) => r.status === "rolled_back"),
+  );
+  if (ordinal)
+    assert.equal(
+      state.runs.find((r) => r.ordinal === ordinal).status,
+      "completed",
+    );
+  return state;
+}
+
+async function continueRewind(call, client, work) {
+  const threadId = "chat";
+  const stream = client.stream("orchestration.subscribeThread", {
+    threadId,
+    requestCompletionMarker: true,
+    acceptBoundedSnapshot: true,
+  });
+  const state = await call("orchestration.getThreadProjection", { threadId });
+  const target = state.providerTurns.find((t) => t.ordinal === 1).nativeTurnRef;
+  assert.deepEqual(state.providerThreads[0].nativeConversationHeadRef, target);
+  const send = async (id, text, reply) => {
+    await call("orchestration.dispatchCommand", {
+      type: "message.dispatch",
+      threadId,
+      commandId: "send-" + id,
+      messageId: id,
+      text,
+      createdBy: "user",
+      creationSource: "web",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+    });
+    await until(
+      () =>
+        stream.list.some(
+          (v) =>
+            v.event?.type === "run.updated" &&
+            v.event.payload.userMessageId === id &&
+            v.event.payload.status === "completed",
+        ),
+      "reply to " + id,
+    );
+    const next = await call("orchestration.getThreadProjection", { threadId });
+    assert.equal(next.messages.at(-1).text, reply);
+    return next;
+  };
+  const fresh = await send(
+    "rewound",
+    "Continue from first answer",
+    "First branch resumed.",
+  );
+  assert.equal(fresh.providerThreads[0].nativeConversationHeadRef, null);
+  await send("next", "Continue on new branch", "New branch continued.");
+  const empty = await rewindTo(call, stream, work, 0);
+  const resetID = empty.thread.activeProviderThreadId;
+  assert.notEqual(resetID, state.thread.activeProviderThreadId);
+  const reset = await send(
+    "reset",
+    "Start after full rewind",
+    "New empty conversation.",
+  );
+  const provider = reset.providerThreads.find((p) => p.id === resetID);
+  assert.equal(provider.nativeConversationHeadRef, null);
+  assert.notEqual(
+    provider.nativeThreadRef.nativeId,
+    state.providerThreads[0].nativeThreadRef.nativeId,
+  );
+}
+
 async function exercise(binary) {
   const dir = await mkdtemp(join(tmpdir(), "t3-claude-chat-"));
   const projectId = "project",
     threadId = "chat";
   try {
-    const workspaceRoot = join(dir, "work");
+    const workspaceRoot = join(dir, "repo"),
+      work = join(dir, "work");
     await mkdir(workspaceRoot);
     const git = (...args) =>
       execFileSync("git", ["-C", workspaceRoot, ...args], {
@@ -98,6 +201,7 @@ async function exercise(binary) {
       "-m",
       "Initial project",
     );
+    git("worktree", "add", "-q", "-b", "topic", work);
     await mkdir(join(dir, "userdata"));
     const script = fileURLToPath(
       new URL("./fixtures/claude-conversation.mjs", import.meta.url),
@@ -121,7 +225,7 @@ async function exercise(binary) {
       }),
     );
     let native;
-    for (const i of [0, 1]) {
+    for (const i of [0, 1, 2]) {
       await withServer(binary, dir, async (_, get, auth) => {
         const client = await connect(auth);
         const call = async (name, input) => {
@@ -130,6 +234,10 @@ async function exercise(binary) {
           return result.value;
         };
         try {
+          if (i === 2) {
+            await continueRewind(call, client, work);
+            return;
+          }
           if (i === 0) {
             await call("projects.mutate", {
               type: "project.create",
@@ -146,7 +254,11 @@ async function exercise(binary) {
               runtimeMode: "approval-required",
               interactionMode: "default",
               modelSelection: { instanceId: "claudeAgent", model: "sonnet" },
-              workspaceStrategy: { type: "root" },
+              workspaceStrategy: {
+                type: "existing_worktree",
+                worktreePath: work,
+                branch: "topic",
+              },
               initialMessage: {
                 messageId: "one",
                 text: "first question",
@@ -324,7 +436,7 @@ async function exercise(binary) {
             assert.equal(shell.input, "git diff --numstat -- README.md");
             assert.equal(shell.output, "1\t1\tREADME.md");
             const preview = await call("review.getDiffPreview", {
-              cwd: workspaceRoot,
+              cwd: work,
               sourceKind: "working-tree",
             });
             const source = preview.sources.find((s) =>
@@ -346,7 +458,22 @@ async function exercise(binary) {
           assert.equal(ref.driver, "claudeAgent");
           if (i) assert.equal(ref.nativeId, native);
           native = ref.nativeId;
-          if (i) await stopAndContinue(call, stream, native);
+          if (!i) {
+            await until(
+              () =>
+                stream.list.some(
+                  (v) =>
+                    v.event?.type === "checkpoint.captured" &&
+                    v.event.payload.appRunOrdinal === 1 &&
+                    v.event.payload.status === "ready",
+                ),
+              "first file checkpoint",
+            );
+          }
+          if (i) {
+            await stopAndContinue(call, stream, native);
+            await rewindTo(call, stream, work, 1);
+          }
         } finally {
           client.close();
         }
@@ -360,7 +487,7 @@ assert.ok(process.argv.length > 2);
 for (const binary of process.argv.slice(2)) {
   await exercise(resolve(binary));
   console.log(
-    "Claude conversation, restart, workspace edit, interruption and follow-up passed for",
+    "Claude conversation, workspace edit, interruption, rewind and restart passed for",
     binary,
   );
 }
