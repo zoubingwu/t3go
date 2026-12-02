@@ -488,6 +488,80 @@ export async function peerMcpChecks(
     observations["relayed workspace refs"] = true;
     const peerPrefs = async (name, args, token=account) =>
       outsideCall(auth.base, token, name, {...args,environmentId:id});
+    const schedule = {
+      projectId: "target",
+      prompt: "Remote schedule",
+      clientRequestId: "peer task",
+      schedule: { type: "interval", everyMs: 3600000 },
+      enabled: false,
+    };
+    const noModel = await peerPrefs("schedule_task", schedule);
+    assert.equal(noModel.isError, true);
+    observations["relayed schedule requires project default model"] =
+      noModel.content;
+    const configured = await projectCall("update", {
+      projectId: "target",
+      defaultModelSelection: { instanceId: "codex", model: "fixture" },
+    });
+    assert.equal(configured.isError, false, configured.content[0].text);
+    const scheduled = await peerPrefs("schedule_task", schedule);
+    assert.equal(scheduled.isError, false, scheduled.content[0].text);
+    const taskId = scheduled.structuredContent.scheduledTaskId;
+    assert.deepEqual(
+      (await peerPrefs("schedule_task", schedule)).structuredContent,
+      scheduled.structuredContent,
+    );
+    assert.equal(
+      db.prepare("SELECT 1 FROM scheduled_tasks WHERE task_id=?").get(taskId),
+      undefined,
+    );
+    const visible = await peerPrefs(
+      "list_scheduled_tasks",
+      { scheduledTaskId: taskId },
+      reader,
+    );
+    assert.deepEqual(visible.structuredContent.tasks, [
+      scheduled.structuredContent,
+    ]);
+    assert.equal(
+      (
+        await peerPrefs(
+          "delete_scheduled_task",
+          { scheduledTaskId: taskId },
+          reader,
+        )
+      ).isError,
+      true,
+    );
+    const editedTask = await peerPrefs("schedule_task", {
+      scheduledTaskId: taskId,
+      title: "Edited remotely",
+    });
+    assert.equal(editedTask.structuredContent.title, "Edited remotely");
+    const firedTask = await peerPrefs("run_scheduled_task_now", { taskId });
+    assert.equal(firedTask.isError, false, firedTask.content[0].text);
+    assert.equal(
+      firedTask.structuredContent.lastRunStatus,
+      "succeeded",
+      JSON.stringify(firedTask.structuredContent),
+    );
+    assert.equal(
+      firedTask.structuredContent.link,
+      "<t3-thread://v2/" + id + "/" + firedTask.structuredContent.threadId + ">",
+    );
+    const deletedTask = await peerPrefs("delete_scheduled_task", {
+      scheduledTaskId: taskId,
+    });
+    assert.deepEqual(deletedTask.structuredContent, {
+      scheduledTaskId: taskId,
+      deleted: true,
+    });
+    assert.equal(
+      remoteDB.prepare("SELECT 1 FROM scheduled_tasks WHERE task_id=?").get(taskId),
+      undefined,
+    );
+    observations["relayed schedule create, retry, list, edit, run and delete"] =
+      true;
     const envRead = await peerPrefs("t3_environment_read", {}, reader);
     assert.equal(envRead.structuredContent.environmentId,id);
     assert.equal(envRead.structuredContent.label,"Peer");
@@ -566,6 +640,44 @@ export async function peerMcpChecks(
     const bearer = Object.entries(config.http_headers)
       .find(([k]) => k.toLowerCase() === "authorization")[1]
       .slice(7);
+    const scheduleHere = (params) =>
+      outsideCall(auth.base, bearer, "schedule_task", params);
+    const threadTask = await scheduleHere({
+      prompt: "Thread schedule",
+      schedule: { type: "interval", everyMs: 60000 },
+      enabled: false,
+      clientRequestId: "bound",
+    });
+    assert.equal(threadTask.isError, false, threadTask.content[0].text);
+    const boundId = threadTask.structuredContent.scheduledTaskId;
+    assert.equal(threadTask.structuredContent.boundThreadId, sourceId);
+    const binding = { scheduledTaskId: boundId };
+    const freshTask = await scheduleHere({ ...binding, freshSession: true });
+    assert.equal(freshTask.structuredContent.freshSession, true);
+    const unbindBoth = await scheduleHere({
+      ...binding,
+      bindToCurrentThread: false,
+      freshSession: true,
+    });
+    assert.equal(unbindBoth.isError, true);
+    observations[
+      "thread schedule cannot switch destination and request fresh sessions together"
+    ] = unbindBoth.content;
+    const unbound = await scheduleHere({ ...binding, bindToCurrentThread: false });
+    assert.equal(unbound.structuredContent.boundThreadId, null);
+    assert.equal(unbound.structuredContent.freshSession, false);
+    const rebound = await scheduleHere({ ...binding, bindToCurrentThread: true });
+    assert.equal(rebound.structuredContent.boundThreadId, sourceId);
+    const clearedTask = await outsideCall(
+      auth.base,
+      bearer,
+      "delete_scheduled_task",
+      binding,
+    );
+    assert.equal(clearedTask.structuredContent.deleted, true);
+    observations[
+      "live provider scheduled task binding, fresh session and unbinding"
+    ] = true;
     await checkWorktreeStatus(auth, db, sourceId, bearer, account, observations);
     const themeRead=await outsideCall(auth.base,bearer,"t3_theme_read",{});
     assert.equal(themeRead.isError,false,themeRead.content[0].text);
