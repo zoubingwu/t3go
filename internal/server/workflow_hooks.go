@@ -7,6 +7,11 @@ import (
 	"github.com/google/uuid"
 )
 
+func workflowHookID(workflow, name string) string {
+	part := func(v string) string { return strings.ReplaceAll(githubURIComponent(v), ".", "%2E") }
+	return "wf-" + part(workflow) + "." + part(name)
+}
+
 func (s *Server) workflowHooks(ctx context.Context) (object, error) {
 	w := &s.workflows
 	w.mu.Lock()
@@ -21,14 +26,14 @@ func (s *Server) workflowHooks(ctx context.Context) (object, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
-	part := func(v string) string { return strings.ReplaceAll(githubURIComponent(v), ".", "%2E") }
+
 	for _, summary := range f.good.summaries() {
 		for _, label := range summary.Triggers {
 			name, ok := strings.CutPrefix(label, "webhook ")
 			if !ok {
 				continue
 			}
-			id := "wf-" + part(summary.Name) + "." + part(name)
+			id := workflowHookID(summary.Name, name)
 			if _, err := tx.ExecContext(ctx, "INSERT INTO workflow_hooks(hook_id,token) VALUES(?,?) ON CONFLICT DO NOTHING", id, uuid.NewString()); err != nil {
 				return nil, err
 			}

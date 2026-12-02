@@ -171,6 +171,9 @@ func (s *Server) routes() (http.Handler, error) {
 		return nil, e
 	}
 	mux := http.NewServeMux()
+	for _, method := range []string{"GET", "POST", "PUT", "PATCH"} {
+		mux.HandleFunc(method+" /api/hooks/{hookId}/{token}", s.receiveWebhook)
+	}
 	mux.HandleFunc("GET /.well-known/t3/desktop-readiness", func(w http.ResponseWriter, r *http.Request) {
 		challenge := r.URL.Query().Get("challenge")
 		if s.Desktop == nil || s.Desktop.DesktopReadinessSecret == nil || challenge == "" || jsLength(challenge) > 128 {

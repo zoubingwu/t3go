@@ -41,6 +41,7 @@ type workflowCatalog struct {
 }
 
 type workflowFiles struct {
+	hookStarts           map[string][]time.Time
 	modules              map[*workflows.Module]bool
 	engineLoaded         bool
 	revision, generation int
@@ -285,6 +286,7 @@ func (s *Server) reloadWorkflowFiles(ctx context.Context, f *workflowFiles) bool
 		return false
 	}
 	f.reconcile(runs)
+	f.hookStarts = make(map[string][]time.Time)
 	if f.hasDefinitions() {
 		f.engineLoaded = true
 		s.expireWorkflowSignals()

@@ -153,6 +153,17 @@ async function perform({ op, tag, input, key, runId, reason, wait, sender }, sig
   }
   const d = definitions.get(tag);
   if (!d) throw new Error("No workflow named " + tag + " is registered.");
+  if (op === "hook") {
+    const trigger = d.triggers.find((t) => t.kind === "webhook" && t.name === key);
+    try {
+      const authored = trigger.key?.(input);
+      return { key: authored == null ? null : String(authored) };
+    } catch (error) {
+      return {
+        problem: `The key of hook ${key} could not be read from the request: ${text(error)}`,
+      };
+    }
+  }
   const codec = Schema.toCodecJson(d.payload);
   if (op === "prepare") {
     const encoded = await runEffect(Schema.encodeUnknownEffect(codec)(input), signal);
