@@ -1,0 +1,245 @@
+// Exercise managed Codex authorization through the released server and an isolated TLS issuer.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { createHash, generateKeyPairSync, sign } from "node:crypto";
+import { once } from "node:events";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import http from "node:http";
+import https from "node:https";
+import net from "node:net";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { connect, until, withServer } from "./server-fixture.mjs";
+
+const issuer = "https://auth.openai.com";
+const clientId = "oaiapp_fixture";
+const instanceId = "managed-chat";
+const who = "fixture@example.invalid";
+async function exercise(binary) {
+  const dir = await mkdtemp(join(tmpdir(), "t3-auth-"));
+  const cert = join(dir, "cert.pem"),
+    key = join(dir, "key.pem");
+  const { publicKey, privateKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048,
+  });
+  let auth;
+  const requests = [];
+  let oauth, proxy;
+  const sockets = new Set();
+  try {
+    execFileSync(
+      "openssl",
+      [
+        "req",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-days",
+        "1",
+        "-subj",
+        "/CN=auth.openai.com",
+        "-addext",
+        "subjectAltName=DNS:auth.openai.com",
+        "-keyout",
+        key,
+        "-out",
+        cert,
+      ],
+      { stdio: "ignore" },
+    );
+    oauth = https.createServer(
+      { key: await readFile(key), cert: await readFile(cert) },
+      async (req, res) => {
+        requests.push(req.url);
+        res.setHeader("content-type", "application/json");
+        if (req.url === "/.well-known/openid-configuration")
+          return res.end(
+            JSON.stringify({
+              issuer,
+              authorization_endpoint: issuer + "/authorize",
+              token_endpoint: issuer + "/token",
+              jwks_uri: issuer + "/keys",
+            }),
+          );
+        if (req.url === "/keys")
+          return res.end(
+            JSON.stringify({
+              keys: [
+                {
+                  ...publicKey.export({ format: "jwk" }),
+                  alg: "RS256",
+                  use: "sig",
+                  kid: "fixture",
+                },
+              ],
+            }),
+          );
+        if (req.url === "/token") {
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          const body = new URLSearchParams(Buffer.concat(chunks).toString());
+          assert.equal(body.get("code"), "fixture-code");
+          assert.equal(body.get("client_id"), clientId);
+          assert.equal(body.get("redirect_uri"), auth.get("redirect_uri"));
+          assert.equal(
+            createHash("sha256")
+              .update(body.get("code_verifier"))
+              .digest("base64url"),
+            auth.get("code_challenge"),
+          );
+          const encode = (v) =>
+            Buffer.from(JSON.stringify(v)).toString("base64url");
+          const signed =
+            encode({ alg: "RS256", kid: "fixture" }) +
+            "." +
+            encode({
+              iss: issuer,
+              aud: clientId,
+              sub: "test-sub",
+              email: who,
+              nonce: auth.get("nonce"),
+              exp: Math.floor(Date.now() / 1000) + 3600,
+            });
+          return res.end(
+            JSON.stringify({
+              access_token: "fixture-access",
+              refresh_token: "fixture-refresh",
+              token_type: "Bearer",
+              scope: auth.get("scope"),
+              expires_in: 3600,
+              id_token:
+                signed +
+                "." +
+                sign("sha256", Buffer.from(signed), privateKey).toString(
+                  "base64url",
+                ),
+            }),
+          );
+        }
+        res.writeHead(404).end();
+      },
+    );
+    oauth.listen(0, "127.0.0.1");
+    await once(oauth, "listening");
+    proxy = http.createServer((_, res) => res.writeHead(403).end());
+    proxy.on("connect", (req, socket, head) => {
+      if (req.url !== "auth.openai.com:443") {
+        socket.destroy();
+        return;
+      }
+      const upstream = net.connect(oauth.address().port, "127.0.0.1", () => {
+        socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+        if (head.length) upstream.write(head);
+        upstream.pipe(socket).pipe(upstream);
+      });
+      for (const s of [socket, upstream]) {
+        sockets.add(s);
+        s.on("error", () => s.destroy());
+        s.on("close", () => sockets.delete(s));
+      }
+    });
+    proxy.listen(0, "127.0.0.1");
+    await once(proxy, "listening");
+    const endpoint = "http://127.0.0.1:" + proxy.address().port;
+    const env = {
+      NODE_USE_ENV_PROXY: "1",
+      HTTPS_PROXY: endpoint,
+      https_proxy: endpoint,
+      HTTP_PROXY: endpoint,
+      http_proxy: endpoint,
+      NO_PROXY: "127.0.0.1,localhost",
+      no_proxy: "127.0.0.1,localhost",
+      SSL_CERT_FILE: cert,
+      NODE_EXTRA_CA_CERTS: cert,
+    };
+    await mkdir(join(dir, "userdata"));
+    await writeFile(
+      join(dir, "userdata/settings.json"),
+      JSON.stringify({
+        providerInstances: {
+          [instanceId]: {
+            driver: "codex",
+            enabled: true,
+            config: { setupMode: "managed" },
+          },
+        },
+      }),
+    );
+    for (const restart of [false, true])
+      await withServer(
+        binary,
+        dir,
+        async (_, get, browser) => {
+          const c = await connect(browser);
+          try {
+            const stream = c.stream("provider.auth.subscribe", { instanceId });
+            const phase = (name) =>
+              until(() => {
+                const err = stream.list.find((s) => s.phase === "failed");
+                assert.ok(!err, err?.message);
+                assert.ok(!stream.exit(), JSON.stringify(stream.exit()));
+                return stream.list.find((s) => s.phase === name);
+              }, name);
+            const idle = await phase("idle");
+            assert.equal(idle.credentialOwner, "t3");
+            if (restart) {
+              assert.equal(idle.methods[0].accountEmail, who);
+              return;
+            }
+            const result = await c.call("provider.auth.start", {
+              instanceId,
+              methodId: "chatgpt",
+              callbackMode: "client",
+            });
+            assert.equal(result._tag, "Success", JSON.stringify(result));
+            assert.equal(result.value.phase, "starting");
+            const waiting = await phase("waiting");
+            const url = new URL(waiting.authorizationUrl);
+            assert.equal(url.origin, issuer);
+            assert.equal(
+              url.pathname,
+              "/authorize",
+              "expected isolated issuer, observed requests " +
+                requests.join(","),
+            );
+            auth = url.searchParams;
+            assert.equal(auth.get("client_id"), "dynamic_agent_client");
+            const redirect = new URL(auth.get("redirect_uri"));
+            redirect.search = new URLSearchParams({
+              state: auth.get("state"),
+              code: "fixture-code",
+              client_id: clientId,
+            });
+            const done = await c.call("provider.auth.complete", {
+              instanceId,
+              flowId: waiting.flowId,
+              callbackUrl: redirect.href,
+            });
+            assert.equal(done._tag, "Success", JSON.stringify(done));
+            const success = await phase("succeeded");
+            assert.equal(success.methods[0].accountEmail, who);
+            assert.ok(
+              success.methods.some(
+                (m) => m.id === "chatgpt-profile:" + clientId,
+              ),
+            );
+          } finally {
+            c.close();
+          }
+        },
+        env,
+      );
+    assert.ok(requests.includes("/keys"));
+    console.log(
+      "Managed Codex sign-in, callback, verified profile and restart passed for",
+      binary,
+    );
+  } finally {
+    for (const s of sockets) s.destroy();
+    proxy?.close();
+    oauth?.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+for (const bin of process.argv.slice(2)) await exercise(resolve(bin));

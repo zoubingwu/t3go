@@ -713,6 +713,10 @@ roots.GitRunStackedActionInput = describe(contracts.GitRunStackedActionInput.ast
 addNullableRpcFields("GitRunStackedActionInput", contracts.GitRunStackedActionInput.ast);
 roots.SourceControlPublishRepositoryInput = describe(contracts.SourceControlPublishRepositoryInput.ast);
 addNullableRpcFields("SourceControlPublishRepositoryInput", contracts.SourceControlPublishRepositoryInput.ast);
+for (const name of ["ProviderSetupInput", "ProviderAuthStartInput", "ProviderAuthCompleteInput", "ProviderAuthCancelInput", "ProviderAuthRespondInput"]) {
+  roots[name] = describe(contracts[name].ast);
+  addNullableRpcFields(name, contracts[name].ast);
+}
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

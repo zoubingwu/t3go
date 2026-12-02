@@ -85,6 +85,7 @@ type Server struct {
 	manifest          modelManifestCache
 	credits           sync.Map
 	hubRefresh        chan struct{}
+	chatControllers   sync.Map
 	providers         providerRegistry
 	Config
 	*store
