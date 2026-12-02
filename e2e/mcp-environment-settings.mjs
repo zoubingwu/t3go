@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, writeFile, rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { withServer } from "./server-fixture.mjs";
+import { withServer, firstFrame } from "./server-fixture.mjs";
 import { outsideCall } from "./mcp-transport.mjs";
 import { mcpClient } from "./peer-mcp-checks.mjs";
 const [upstream, native] = process.argv.slice(2).map((p) => resolve(p));
@@ -101,6 +101,63 @@ async function exercise(binary, restart, home) {
         records[label + " file"] = await stored();
         assert.deepEqual((await call(label + " read", read, {}, reader)).preferences, prefs);
       }
+      for (const [label, patch] of [
+        [
+          "custom rates",
+          {
+            backgroundActivity: {
+              profile: "custom",
+              baseProfile: "performance",
+              overrides: { automaticGitFetchInterval: 1234.12345678, pauseWhenOnBattery: true },
+            },
+          },
+        ],
+        ["legacy edit", { providerHealthRefreshInterval: 60000 }],
+        [
+          "replace overrides",
+          { backgroundActivity: { overrides: { pauseWhenHostLocked: false } } },
+        ],
+        [
+          "preset overrides legacy",
+          {
+            backgroundActivity: { profile: "battery-saver" },
+            backgroundActivityProfile: "performance",
+            automaticGitFetchInterval: 289,
+          },
+        ],
+        [
+          "clear style instructions",
+          {
+            sourceControlWritingStyle: { followChangeRequestTemplates: true },
+            newWorktreesStartFromOrigin: true,
+            defaultThreadEnvMode: "local",
+          },
+        ],
+        ["legacy preset", { backgroundActivityProfile: "performance" }],
+        [
+          "legacy custom preset",
+          { backgroundActivityProfile: "battery-saver", automaticGitFetchInterval: 301 },
+        ],
+        [
+          "invalid duration",
+          { backgroundActivity: { overrides: { hostPowerMonitorActiveInterval: "later" } } },
+        ],
+        ["invalid style", { sourceControlWritingStyle: { mode: "invalid" } }],
+        ["zero duration", { automaticGitFetchInterval: "NaN" }],
+        ["restore preset", { backgroundActivity: { profile: "balanced" } }],
+      ]) {
+        const reply = await firstFrame(auth, "server.updateSettings", { patch });
+        if (label.startsWith("invalid")) {
+          assert.equal(reply._tag, "Failure", label);
+          records["rpc " + label] = reply.cause;
+          continue;
+        }
+        assert.equal(reply._tag, "Success", label + " " + JSON.stringify(reply.cause));
+        records["rpc " + label] = Object.fromEntries(
+          keys.filter((k) => Object.hasOwn(reply.value, k)).map((k) => [k, reply.value[k]]),
+        );
+        records["rpc " + label + " file"] = await stored();
+      }
       before = (await call("final", read, {})).preferences;
       assert.equal(before.sourceControlWritingStyle.truncated, true);
       assert.equal([...before.sourceControlWritingStyle.customInstructions].length, 4000);
@@ -121,6 +178,8 @@ async function exercise(binary, restart, home) {
   );
   const saved = join(home, "userdata/settings.json");
   const legacy = JSON.parse(await readFile(saved, "utf8"));
+  legacy.backgroundActivityProfile = "performance";
+  legacy.automaticGitFetchInterval = 39000;
   legacy.sourceControlWritingStyle = "  keep this style  ";
   await writeFile(saved, JSON.stringify(legacy));
   await withServer(
@@ -132,6 +191,7 @@ async function exercise(binary, restart, home) {
         sourceControlWritingStyle: { followChangeRequestTemplates: false },
       });
       assert.equal(result.isError, false, result.content[0].text);
+      assert.equal(result.structuredContent.backgroundActivity.profile, "custom");
       records["legacy string style"] = result.structuredContent.sourceControlWritingStyle;
       assert.equal(records["legacy string style"].customInstructions, "keep this style");
     },

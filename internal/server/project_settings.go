@@ -44,6 +44,8 @@ func (f shapeErrorFormat) label(id int) string {
 		return "array"
 	case "DateTime":
 		return "string"
+	case "DurationMillis":
+		return `number | "Infinity" | "-Infinity" | "NaN"`
 	case "Literal":
 		return jsonValue(n.Value)
 	case "Union":
@@ -79,6 +81,10 @@ func (f shapeErrorFormat) failure(id int, v any, path string) error {
 	n := storageContracts.Nodes[id]
 	expected := f.label(id)
 	switch n.Type {
+	case "DurationMillis":
+		if _, isString := v.(string); isString {
+			expected = `"Infinity" | "-Infinity" | "NaN"`
+		}
 	case "Objects":
 		if m, ok := v.(object); ok {
 			for _, k := range n.Order {

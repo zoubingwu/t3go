@@ -99,8 +99,13 @@ func (s *Server) updateSettings(patch object) (object, error) {
 		if e := json.Unmarshal(defaults, &spec); e != nil {
 			return e
 		}
+		applyEnvironmentPreferences(raw, patch, spec)
+		preferences := storageContracts.Nodes[storageContracts.Roots["EnvironmentPreferencesPatch"]].Fields
 		projectPatch := false
 		for k, v := range patch {
+			if _, handled := preferences[k]; handled {
+				continue
+			}
 			if _, ok := projectMirrors[k]; ok || k == projectOverrides {
 				projectPatch = true
 				continue

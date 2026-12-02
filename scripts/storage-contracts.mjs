@@ -561,6 +561,8 @@ for (const name of ["t3_theme_read", "t3_theme_set"]) {
 roots.EnvironmentThemeFile = describe(contracts.EnvironmentThemeFile.ast);
 const { THEME_GUIDE } = await import(path.join(source, "packages/shared/src/themeCss.ts"));
 writeFileSync(new URL("../internal/server/mcp_theme_guide.txt", import.meta.url), THEME_GUIDE);
+const preferenceNames = ["backgroundActivity", "automaticGitFetchInterval", "providerHealthRefreshInterval", "backgroundActivityProfile", "defaultThreadEnvMode", "newWorktreesStartFromOrigin", "enableProviderUpdateChecks", "sourceControlWritingStyle"];
+roots.EnvironmentPreferencesPatch = describe(S.Struct(Object.fromEntries(preferenceNames.map(name => [name, contracts.ServerSettingsPatch.fields[name]]))).ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

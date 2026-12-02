@@ -224,6 +224,12 @@ func decodeStoredShape(id int, v any, key string) (any, bool) {
 	case "Unknown":
 		return v, key != "payload" || legacyEncodedLength(v) <= 64000
 	case "DurationMillis":
+		switch v {
+		case "Infinity", "-Infinity":
+			return v, true
+		case "NaN":
+			return float64(0), true
+		}
 		x, ok := v.(float64)
 		if !ok || math.Trunc(x) == x {
 			return x, ok

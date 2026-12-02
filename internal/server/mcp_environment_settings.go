@@ -27,11 +27,7 @@ func environmentPreferences(settings object) object {
 	return r
 }
 
-func applyEnvironmentPreferences(raw, patch object) error {
-	var standard object
-	if err := json.Unmarshal(defaults, &standard); err != nil {
-		return err
-	}
+func applyEnvironmentPreferences(raw, patch, standard object) {
 	set := func(k string, v any) {
 		if reflect.DeepEqual(v, standard[k]) {
 			delete(raw, k)
@@ -61,21 +57,7 @@ func applyEnvironmentPreferences(raw, patch object) error {
 		}
 		setSparseMap(raw, "sourceControlWritingStyle", style)
 	}
-	if p := asObject(patch["backgroundActivity"]); p != nil {
-		profile := rawString(p, "profile")
-		git, health := float64(30000), float64(300000)
-		switch profile {
-		case "performance":
-			git, health = 15000, 60000
-		case "battery-saver":
-			git, health = 0, 900000
-		}
-		set("automaticGitFetchInterval", git)
-		set("providerHealthRefreshInterval", health)
-		set("backgroundActivityProfile", profile)
-		set("backgroundActivity", object{"schemaVersion": float64(1), "profile": profile, "overrides": object{}})
-	}
-	return nil
+	applyBackgroundSettings(raw, patch, standard)
 }
 
 func (s *Server) mcpEnvironmentSettings(ctx context.Context, caller mcpCaller, name string, args object) object {
@@ -101,7 +83,12 @@ func (s *Server) mcpEnvironmentSettings(ctx context.Context, caller mcpCaller, n
 			if denied != nil {
 				return context.Canceled
 			}
-			return applyEnvironmentPreferences(raw, args)
+			var standard object
+			if err := json.Unmarshal(defaults, &standard); err != nil {
+				return err
+			}
+			applyEnvironmentPreferences(raw, args, standard)
+			return nil
 		})
 		if denied != nil {
 			return denied
