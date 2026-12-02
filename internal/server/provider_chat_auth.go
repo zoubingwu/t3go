@@ -245,7 +245,17 @@ func (c *chatController) authorize(ctx context.Context, s *Server, f *chatSignIn
 			}
 			select {
 			case success := <-callback:
-				chatCallbackPage(w, success, str(p, "returnUrl"))
+				destination := chatReturnURL(str(p, "returnUrl"))
+				if destination == "" {
+					origin := s.localOrigin
+					if s.DevURL != "" {
+						origin = s.DevURL
+					}
+					if u, err := url.Parse(origin); err == nil {
+						destination = u.ResolveReference(&url.URL{Path: "/welcome"}).String()
+					}
+				}
+				chatCallbackPage(w, success, destination)
 			case <-ctx.Done():
 			}
 		})

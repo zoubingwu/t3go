@@ -33,6 +33,7 @@ type Config struct {
 	AutoPort, Browser, Bootstrap, PrivateNetworkOnly, ExplicitBase, Headless bool
 }
 type Server struct {
+	localOrigin     string
 	hooks           scheduledHooks
 	activeSchedules sync.Map // Task IDs reserved for dispatch.
 	workflows       workflowCatalog
@@ -444,6 +445,7 @@ func Serve(ctx context.Context, c Config) error {
 		display = "::1"
 	}
 	origin := "http://" + net.JoinHostPort(display, strconv.Itoa(s.Port))
+	s.localOrigin = origin
 	defer func() {
 		if err := s.recoverRuntimeQueues(context.WithoutCancel(ctx), "shutdown"); err != nil {
 			fmt.Fprintln(os.Stderr, "recover runtime queues:", err)
