@@ -33,6 +33,7 @@ type Summary struct {
 }
 
 type Definition struct {
+	Module      *Module    `json:"-"`
 	Summary     Summary    `json:"summary"`
 	Tag         string     `json:"tag"`
 	ResumeAfter []*float64 `json:"resumeAfter"`

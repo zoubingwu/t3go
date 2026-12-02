@@ -228,6 +228,72 @@ async function exercise(binary, dir, reference) {
     record("expired mail cleared", true);
     cli(["store", "list", "--json"]);
   });
+  await writeFile(
+    join(dir, "workflows/body.mjs"),
+    `
+    let runs = 0;
+    T3.workflow("body", {version:1,payload:Schema.Struct({})}, () => Effect.succeed("old"));
+    T3.workflow("body", {version:2,payload:Schema.Struct({mode:Schema.String}),resumeAfter:[]}, ({mode},{id}) => Effect.gen(function*(){
+      if(mode==="stop") return yield* T3.stop("finished early");
+      if(mode==="skip") return yield* T3.skip("not applicable");
+      if(mode==="pause") return yield* Effect.fail(new Error("try again"));
+      if(mode==="invalid") return new Map();
+      if(mode==="nothing") return;
+      runs++;
+      yield* Effect.sleep("200 millis");
+      return { mode, id, runs };
+    }));
+  `,
+  );
+  await server(async (db, get, auth) => {
+    const token = await mcpClient(auth, "full-access");
+    const call = (args) => outsideCall(auth.base, token, "t3_workflow", args);
+    const start = (key, input) =>
+      call({ action: "start", workflow: "body", idempotencyKey: key, input });
+    record("bad payload", (await start("bad", {})).content[0].text);
+    for (const mode of ["done", "stop", "skip", "pause", "invalid", "nothing"]) {
+      const key = "工作-" + mode;
+      const responses = await Promise.all(
+        Array.from({ length: mode === "done" ? 4 : 1 }, () => start(key, { mode })),
+      );
+      const ids = responses.map((r) => {
+        assert.equal(r.isError, false, r.content[0].text);
+        return r.structuredContent.run.runId;
+      });
+      assert.equal(new Set(ids).size, 1);
+      const id = ids[0];
+      const row = await until(
+        () =>
+          db
+            .prepare(
+              "SELECT * FROM workflow_runs WHERE run_id=? AND status IN ('completed','paused','stopped','skipped')",
+            )
+            .get(id),
+        mode,
+      );
+      const { run, steps } = (await call({ action: "read", runId: id })).structuredContent;
+      record("executed " + mode, [
+        id,
+        run.title,
+        run.version,
+        run.status,
+        run.detail,
+        run.result,
+        run.pauses,
+        run.resumesAt,
+        steps,
+        row.input_json,
+        row.result_json,
+      ]);
+      if (mode === "done") {
+        assert.equal(run.result.runs, 1);
+        assert.equal(run.result.id, id);
+      }
+      if (mode === "skip") assert.equal(row.input_json, null);
+      if (run.endedAt)
+        record("retry ended " + mode, (await start(key, null)).structuredContent.run.runId);
+    }
+  });
   // The released engine must be able to recover a signal saved by either backend.
   await writeFile(
     join(dir, "workflows/posted.mjs"),

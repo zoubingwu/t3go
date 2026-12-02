@@ -26,6 +26,7 @@ type definitionProblem = workflows.Problem
 type definitionSet map[string][]workflows.Definition
 
 type workflowCatalog struct {
+	runs              sync.Map // run ID to the current execution
 	mu                sync.Mutex
 	target, directory string
 	single            bool
@@ -35,6 +36,7 @@ type workflowCatalog struct {
 }
 
 type workflowFiles struct {
+	modules              map[*workflows.Module]bool
 	engineLoaded         bool
 	revision, generation int
 	seen                 map[string]string
@@ -131,6 +133,7 @@ func (s *Server) currentWorkflowFiles() *workflowFiles {
 	settings, _ := readSettingsData(s.settingsPath())
 	if settings["workflowsEnabled"] != true {
 		if w.active != nil {
+			w.active.releaseModules(nil)
 			w.active = nil
 			w.notify()
 		}
@@ -138,7 +141,7 @@ func (s *Server) currentWorkflowFiles() *workflowFiles {
 	}
 	if w.active == nil {
 		_ = os.MkdirAll(w.directory, 0755)
-		f := &workflowFiles{seen: map[string]string{}, good: definitionSet{}, pending: definitionSet{}, broken: map[string]definitionProblem{}, held: map[string][]definitionProblem{}}
+		f := &workflowFiles{modules: map[*workflows.Module]bool{}, seen: map[string]string{}, good: definitionSet{}, pending: definitionSet{}, broken: map[string]definitionProblem{}, held: map[string][]definitionProblem{}}
 		s.reloadWorkflowFiles(s.ctx, f)
 		if !f.engineLoaded {
 			_ = s.exportReaders.QueryRowContext(s.ctx, "SELECT EXISTS(SELECT 1 FROM workflow_runs)").Scan(&f.engineLoaded)
@@ -181,6 +184,17 @@ func (f *workflowFiles) load(ctx context.Context, path, name string) workflows.R
 
 func (s *Server) reloadWorkflowFiles(ctx context.Context, f *workflowFiles) bool {
 	w := &s.workflows
+	defer func() {
+		keep := map[*workflows.Module]bool{}
+		for _, files := range []definitionSet{f.good, f.pending} {
+			for _, defs := range files {
+				for _, d := range defs {
+					keep[d.Module] = true
+				}
+			}
+		}
+		f.releaseModules(keep)
+	}()
 	names, err := w.entries()
 	if err != nil {
 		return false
@@ -203,7 +217,11 @@ func (s *Server) reloadWorkflowFiles(ctx context.Context, f *workflowFiles) bool
 		if prev, ok := f.seen[name]; ok && prev == source {
 			continue
 		}
-		r := f.load(ctx, file, name)
+		f.generation++
+		r, module := workflows.Load(s.ctx, file, name, f.generation)
+		if module != nil {
+			f.modules[module] = true
+		}
 		if ctx.Err() != nil {
 			return false
 		}
@@ -246,6 +264,15 @@ func (s *Server) reloadWorkflowFiles(ctx context.Context, f *workflowFiles) bool
 	f.report()
 	w.notify()
 	return true
+}
+
+func (f *workflowFiles) releaseModules(keep map[*workflows.Module]bool) {
+	for module := range f.modules {
+		if !keep[module] {
+			module.Release()
+			delete(f.modules, module)
+		}
+	}
 }
 
 func (files definitionSet) byTag() map[string]workflows.Definition {

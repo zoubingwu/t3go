@@ -2,10 +2,14 @@
 import { writeFileSync } from "node:fs";
 import { basename } from "node:path";
 import { pathToFileURL } from "node:url";
-import { text } from "t3-workflow-error";
+import { createInterface } from "node:readline";
+import { ANY_JSON, engineWorkflow, encodeFailure, text, untypedResult } from "t3-workflow-error";
 import * as sdk from "t3-workflow-api";
 
 const [filename, name, resultFile, generation] = process.argv.slice(2);
+const rpc = resultFile === "--serve";
+const send = process.stdout.write.bind(process.stdout);
+if (rpc) process.stdout.write = process.stderr.write.bind(process.stderr);
 const registered = new Set();
 const { Duration, Effect, Option, Schedule, Schema, ...api } = sdk;
 Object.assign(globalThis, {
@@ -107,5 +111,76 @@ try {
     problem: { message: text(error), file: name, ...(match ? { line: Number(match[1]) } : {}) },
   };
 }
-writeFileSync(resultFile, JSON.stringify(result));
-process.exit(0);
+if (!rpc) {
+  writeFileSync(resultFile, JSON.stringify(result));
+  process.exit(0);
+}
+
+const respond = (value) => send(JSON.stringify(value) + "\n");
+respond({ id: 0, result });
+const definitions = new Map(Array.from(registered, (d) => [d.name + "@" + d.version, d]));
+const calls = new Map();
+const runEffect = (effect, signal) => Effect.runPromise(effect, { signal });
+
+async function perform({ op, tag, input, key, runId }, signal) {
+  const d = definitions.get(tag);
+  if (!d) throw new Error("No workflow named " + tag + " is registered.");
+  const codec = Schema.toCodecJson(d.payload);
+  if (op === "prepare") {
+    const encoded = await runEffect(Schema.encodeUnknownEffect(codec)(input), signal);
+    const id = await runEffect(
+      engineWorkflow(d).executionId({ input: encoded, idempotencyKey: key }),
+      signal,
+    );
+    return { id, input: encoded };
+  }
+  const payload = await runEffect(Schema.decodeEffect(codec)(input), signal);
+  const body = Effect.suspend(() => d.body(payload, { id: runId }));
+  return runEffect(
+    body.pipe(
+      Effect.flatMap((value) =>
+        d.returns === ANY_JSON
+          ? untypedResult(value)
+          : Schema.encodeUnknownEffect(Schema.toCodecJson(d.returns))(value).pipe(
+              Effect.mapError(
+                (e) =>
+                  new Error(
+                    "The run's result does not fit its returns: " +
+                      encodeFailure("the run's result", e, value),
+                  ),
+              ),
+            ),
+      ),
+      Effect.map((value) => ({ status: "completed", value: value ?? null })),
+      Effect.catchIf(
+        (error) => error?._tag === "WorkflowStop",
+        (stop) =>
+          Effect.succeed({
+            status: stop.skipped ? "skipped" : "stopped",
+            reason: stop.reason,
+            value: null,
+          }),
+      ),
+    ),
+    signal,
+  );
+}
+
+const lines = createInterface({ input: process.stdin });
+lines.on("line", async (line) => {
+  const { id, request, cancel } = JSON.parse(line);
+  if (cancel) {
+    calls.get(id)?.abort();
+    return;
+  }
+  const controller = new AbortController();
+  calls.set(id, controller);
+  try {
+    respond({ id, result: await perform(request, controller.signal) });
+  } catch (error) {
+    respond({ id, error: text(error) });
+  } finally {
+    calls.delete(id);
+  }
+});
+lines.on("close", () => process.exit(0));

@@ -195,6 +195,13 @@ func (s *Server) workflowAction(ctx context.Context, action string, args object,
 	if action == "signal" {
 		return s.workflowSignal(ctx, args, body, clientLabel)
 	}
+	if action == "start" {
+		input := rawObjectField(rawObjectField(rawObjectField(body, "params"), "arguments"), "input")
+		if len(input) == 0 {
+			input = json.RawMessage("{}")
+		}
+		args["input"] = input
+	}
 	return s.workflowControl(ctx, action, args, defs)
 }
 

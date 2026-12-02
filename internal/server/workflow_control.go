@@ -18,25 +18,7 @@ var errWorkflowExecution = errors.New("workflow action requires the execution en
 func (s *Server) workflowControl(ctx context.Context, action string, args object, defs map[string]workflows.Definition) (object, error) {
 	id := rawString(args, "runId")
 	if action == "start" {
-		name := rawString(args, "workflow")
-		var registered bool
-		for _, d := range defs {
-			if d.Summary.Name == name {
-				registered = true
-				break
-			}
-		}
-		if !registered {
-			return nil, workflowError("No workflow named " + name + " is registered.")
-		}
-		err := s.exportReaders.QueryRowContext(ctx, "SELECT run_id FROM workflow_runs WHERE workflow=? AND idempotency_key=? AND ended_at IS NOT NULL", name, rawString(args, "idempotencyKey")).Scan(&id)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, errWorkflowExecution
-		}
-		if err != nil {
-			return nil, err
-		}
-		return s.workflowRun(ctx, id)
+		return s.startWorkflow(ctx, args, defs)
 	}
 	if action == "resume" || action == "cancel" || action == "withdraw" {
 		var tag string

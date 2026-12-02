@@ -1,9 +1,10 @@
 // Bundle the public scripting API with the same locked toolchain as the upstream client.
+import { realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-const source = resolve(process.argv[2]);
+const source = realpathSync(resolve(process.argv[2]));
 const web = join(source, "apps/web");
 const require = createRequire(join(web, "package.json"));
 const { rolldown } = await import(pathToFileURL(require.resolve("vite/rolldown")).href);
@@ -11,6 +12,16 @@ const local = fileURLToPath(new URL("../internal/workflows/", import.meta.url));
 const bundle = await rolldown({
   input: join(local, "loader.mjs"),
   platform: "node",
+  plugins: [
+    {
+      name: "workflow-result-codecs",
+      transform(code, id) {
+        if (id === join(source, "apps/server/src/workflows/workflow.ts")) {
+          return code + "\nexport { ANY_JSON, untypedResult, encodeFailure };";
+        }
+      },
+    },
+  ],
   resolve: {
     alias: {
       "t3-workflow-error": join(source, "apps/server/src/workflows/workflow.ts"),
