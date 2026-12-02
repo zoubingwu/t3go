@@ -137,7 +137,7 @@ async function exercise(binary) {
           () =>
             streams[1].list.some(
               (e) =>
-                e.payload?.settings.sourceControlHosts?.github?.tokens?.[
+                e.type === "settingsUpdated" && e.payload.settings.sourceControlHosts?.github?.tokens?.[
                   "third.invalid"
                 ]?.provider === "vault",
             ),
@@ -149,7 +149,7 @@ async function exercise(binary) {
         ).payload.settings.sourceControlHosts;
         seen.streamNew = streams[1].list.find(
           (e) =>
-            e.payload?.settings.sourceControlHosts?.github?.tokens?.[
+            e.type === "settingsUpdated" && e.payload.settings.sourceControlHosts?.github?.tokens?.[
               "third.invalid"
             ]?.provider === "vault",
         ).payload.settings.sourceControlHosts;
