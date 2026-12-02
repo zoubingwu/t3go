@@ -5,6 +5,8 @@ import { mkdtemp, mkdir, realpath, readFile, rm, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { firstFrame, withServer } from "./server-fixture.mjs";
+import { threadLaunchCases } from "./mcp-thread-launch-cases.mjs";
+
 const [official, go] = process.argv.slice(2, 4).map((v) => resolve(v));
 const root = await realpath(await mkdtemp(join(tmpdir(), "t3-thread-write-")));
 const repo = join(root, "repo"),
@@ -15,19 +17,6 @@ const env = {
   PATH: fake + ":/usr/bin:/bin",
   NO_COLOR: "1",
   T3GO_FIXTURE_REPORT: "report",
-  T3GO_FIXTURE_MODELS: JSON.stringify([
-    {
-      id: "fixture",
-      model: "fixture",
-      displayName: "Fixture",
-      description: "Fixture",
-      isDefault: true,
-      defaultReasoningEffort: "medium",
-      supportedReasoningEfforts: [],
-      inputModalities: ["text"],
-      supportsPersonality: false,
-    },
-  ]),
   T3GO_FIXTURE_LOG: join(root, "frames"),
   T3GO_FIXTURE_PARAMS: "1",
 };
@@ -96,6 +85,7 @@ try {
     seen.push(args);
   }
   const servers = process.argv.includes("--official-only") ? [official] : [official, go];
+  let referenceRows, referenceLaunch;
   for (const [i, binary] of servers.entries()) {
     const dir = join(root, "server-" + i);
     await mkdir(dir);
@@ -177,13 +167,24 @@ try {
           return rows;
         }
         const expected = sample(official);
+        if (i === 0) {
+          referenceRows = expected;
+        } else {
+          assert.deepEqual(expected, referenceRows, "Go vs official server");
+        }
         assert.deepEqual(sample(go), expected);
+        const launch = await threadLaunchCases(db, auth, repo);
+        if (i === 0) referenceLaunch = launch;
+        else
+          for (const key of Object.keys(referenceLaunch))
+            assert.deepEqual(launch[key], referenceLaunch[key], key);
+        seen.push(...Object.keys(launch));
         seen.push(...expected);
       },
       env,
     );
   }
-  console.log(seen.length + " thread start/send CLI comparisons passed");
+  console.log(seen.length + " CLI and MCP thread launch observations passed");
 } finally {
   await rm(root, { force: true, recursive: true });
 }

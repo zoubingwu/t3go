@@ -23,10 +23,15 @@ func (s *Server) forwardMcpTool(ctx context.Context, caller mcpCaller, name, id 
 		return fail("capability_denied", "Linked environments is off on this machine, so no tool can act on another machine. Leave out environmentId to work here; the user can turn it on in Settings → Labs.")
 	}
 	projectWrite := name == "t3_project_clone" || isMcpProjectMutation(name)
-	write := projectWrite || name == "t3_thread_send" || mcpForgeWriteTool(name) || name == "t3_queue" && args["action"] != "list" && args["action"] != "read"
+	write := projectWrite || name == "t3_thread_launch" || name == "t3_thread_send" || mcpForgeWriteTool(name) || name == "t3_queue" && args["action"] != "list" && args["action"] != "read"
 	thread, limits, refusal := s.mcpLinkCaller(ctx, caller, write)
 	if refusal != nil {
 		return fail(refusal.code, refusal.message)
+	}
+	if name == "t3_thread_launch" {
+		if _, _, failure := launchMcpModes(limits, args); failure != nil {
+			return failure
+		}
 	}
 	if projectWrite && (limits.mode != "full-access" || limits.interaction != "default") {
 		return fail("capability_denied", mcpEnvironmentAccessRequired)
@@ -67,7 +72,7 @@ func (s *Server) forwardMcpTool(ctx context.Context, caller mcpCaller, name, id 
 			params[k] = mcpUpdateNames(list)
 			continue
 		}
-		if text, ok := v.(string); ok && k != "text" && (name != "list_thread_pull_requests" || k != "cursor") && (k != "body" || name == "pull_request_respond") {
+		if text, ok := v.(string); ok && k != "text" && k != "message" && (name != "list_thread_pull_requests" || k != "cursor") && (k != "body" || name == "pull_request_respond") {
 			params[k] = strings.Trim(text, jsWhitespace)
 		}
 	}

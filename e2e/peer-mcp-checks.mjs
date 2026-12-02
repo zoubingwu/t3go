@@ -456,6 +456,30 @@ export async function peerMcpChecks(
     });
     assert.equal(project.structuredContent?.workspaceRoot, root);
     observations["forward project workspace"] = true;
+    const launchArgs = { environmentId: id, projectId: "target", title: "Linked launch",
+      clientRequestId: "retry", modelSelection: {instanceId: "codex", model: "fixture"},
+      delegatedFrom: {environmentId: "caller", threadId: "parent", title: "Parent"},
+      workflowRun: {environmentId: "caller", runId: "flow-1", workflow: "Build", step: "run"} };
+    const linked = await outsideCall(auth.base, account, "t3_thread_launch", launchArgs);
+    assert.equal(linked.isError, false, linked.content[0].text);
+    const linkedId = linked.structuredContent.threadId;
+    const launchedThread = JSON.parse(remoteDB.prepare(
+      "SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id=?",
+    ).get(linkedId).payload_json);
+    assert(launchedThread.linkOrigin.sessionId);
+    assert.equal(launchedThread.linkOrigin.access, "full-access");
+    assert.deepEqual(launchedThread.delegatedFrom, launchArgs.delegatedFrom);
+    assert.deepEqual(launchedThread.workflowRun, launchArgs.workflowRun);
+    assert.equal(db.prepare("SELECT 1 FROM orchestration_v2_projection_threads WHERE thread_id=?").get(linkedId), undefined);
+    const retry = await outsideCall(auth.base, account, "t3_thread_launch", launchArgs);
+    assert.deepEqual(retry.structuredContent, linked.structuredContent);
+    observations["relayed launch and durable provenance"] = true;
+    const waitArgs = {threadId: linkedId,timeoutMs:1};
+    const localWait = await outsideCall(peer.base, peerToken,"t3_thread_wait",waitArgs);
+    const linkedWait = await outsideCall(auth.base, reader,"t3_thread_wait",{...waitArgs,environmentId:id});
+    assert.equal(linkedWait.isError,false, linkedWait.content[0].text);
+    assert.deepEqual(linkedWait.structuredContent,localWait.structuredContent);
+    observations["relayed wait on idle thread"] = true;
 
     const queued = async (client, key) =>
       outsideCall(auth.base, client, "t3_thread_send", {

@@ -8,7 +8,11 @@ import (
 )
 
 func decodeMcpProjectArguments(shape int, args object, body []byte) string {
-	if model := asObject(args["defaultModelSelection"]); model != nil {
+	modelField := "defaultModelSelection"
+	if args["modelSelection"] != nil {
+		modelField = "modelSelection"
+	}
+	if model := asObject(args[modelField]); model != nil {
 		if _, ok := model["model"]; ok {
 			if model["instanceId"] == nil {
 				model["instanceId"], _ = model["provider"].(string)
@@ -18,7 +22,7 @@ func decodeMcpProjectArguments(shape int, args object, body []byte) string {
 			}
 			if asObject(model["options"]) != nil {
 				raw := rawObjectField(rawObjectField(body, "params"), "arguments")
-				model["options"] = legacyOptions(rawObjectField(rawObjectField(raw, "defaultModelSelection"), "options"))
+				model["options"] = legacyOptions(rawObjectField(rawObjectField(raw, modelField), "options"))
 			}
 			if model["options"] == nil {
 				delete(model, "options")
@@ -89,19 +93,24 @@ func decodeMcpProjectField(id int, v any, key, path string, issues *[]string) an
 	variants := mcpShapeVariants(id)
 	var labels, matching []string
 	format := shapeErrorFormat{undefinedLabel: "null"}
+variantLoop:
 	for _, child := range variants {
 		n := storageContracts.Nodes[child]
 		label := format.label(child)
 		switch n.Type {
 		case "Objects":
 			obj := asObject(v)
-			if tag, ok := n.Fields["kind"]; ok && storageContracts.Nodes[tag].Type == "Literal" {
-				kind := storageContracts.Nodes[tag].Value
-				label = `{ readonly "kind": ` + jsonValue(kind) + `, ... }`
-				if obj != nil && obj["kind"] != kind {
+			for _, discriminator := range []string{"kind", "type"} {
+				tag, ok := n.Fields[discriminator]
+				if !ok || storageContracts.Nodes[tag].Type != "Literal" {
+					continue
+				}
+				value := storageContracts.Nodes[tag].Value
+				label = `{ readonly "` + discriminator + `": ` + jsonValue(value) + `, ... }`
+				if obj != nil && obj[discriminator] != value {
 					matching = append(matching, label)
 					labels = append(labels, label)
-					continue
+					continue variantLoop
 				}
 			}
 			if obj != nil {

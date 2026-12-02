@@ -400,6 +400,20 @@ func (s *Server) dispatchThreadTx(tx *sql.Tx, cmd object) (object, error) {
 			return nil, errors.New("invalid thread mode")
 		}
 		t = object{"id": id, "projectId": projectID, "title": str(cmd, "title"), "createdBy": cmd["createdBy"], "creationSource": cmd["creationSource"], "providerInstanceId": instance, "modelSelection": model, "runtimeMode": cmd["runtimeMode"], "interactionMode": cmd["interactionMode"], "branch": cmd["branch"], "worktreePath": cmd["worktreePath"], "pullRequests": []any{}, "activeProviderThreadId": nil, "lineage": object{"rootThreadId": id, "parentThreadId": nil, "relationshipToParent": nil}, "forkedFrom": nil, "createdAt": ts, "updatedAt": ts, "archivedAt": nil, "settledOverride": nil, "settledAt": nil, "snoozedUntil": nil, "snoozedAt": nil, "lastVisitedAt": nil, "deletedAt": nil}
+		if origin, ok := cmd["_mcpLaunchOrigin"].(*mcpLaunchOrigin); ok {
+			if origin.titleRenamed {
+				t["titleRenamed"] = true
+			}
+			if origin.link != nil {
+				t["linkOrigin"] = origin.link
+				if origin.delegatedFrom != nil {
+					t["delegatedFrom"] = origin.delegatedFrom
+				}
+				if origin.workflow != nil {
+					t["workflowRun"] = origin.workflow
+				}
+			}
+		}
 		_, e = tx.Exec(`INSERT INTO orchestration_v2_projection_threads(thread_id,project_id,title,default_provider,runtime_mode,interaction_mode,created_at,updated_at,payload_json,provider_instance_id) VALUES(?,?,?,?,?,?,?,?,?,?)`, id, projectID, t["title"], instance, t["runtimeMode"], t["interactionMode"], ts, ts, jsonValue(t), instance)
 		event = "thread.created"
 	} else {

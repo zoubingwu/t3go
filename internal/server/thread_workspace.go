@@ -14,6 +14,7 @@ import (
 )
 
 type launchWorkspace struct {
+	origin                                *mcpLaunchOrigin
 	s                                     *Server
 	project, title, root, command, thread string
 	strategy                              object

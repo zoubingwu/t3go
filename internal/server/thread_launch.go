@@ -53,7 +53,11 @@ func (s *Server) launchReceipt(cmd string) (threadLaunchReceipt, error) {
 	return r, err
 }
 
-func (s *Server) launch(p object) (out object, launchErr error) {
+func (s *Server) launch(p object) (object, error) {
+	return s.launchWithOrigin(p, nil)
+}
+
+func (s *Server) launchWithOrigin(p object, origin *mcpLaunchOrigin) (out object, launchErr error) {
 	command, project := rawString(p, "commandId"), rawString(p, "projectId")
 	if msg := s.clones.launchBlock(project); msg != "" {
 		return nil, launchFailure(p, "resolve-project", namedCause("OrchestrationDispatchCommandError", msg, nil))
@@ -72,7 +76,7 @@ func (s *Server) launch(p object) (out object, launchErr error) {
 		strategy = object{"type": "root"}
 	}
 	newWorktree := strategy["type"] == "worktree"
-	workspace := launchWorkspace{s: s, project: project, title: title, root: root, thread: id, command: command, strategy: strategy}
+	workspace := launchWorkspace{s: s, origin: origin, project: project, title: title, root: root, thread: id, command: command, strategy: strategy}
 	if newWorktree && projectErr == nil && receipt.status != "accepted" {
 		if err := workspace.check(s.ctx); err != nil {
 			return nil, err
@@ -160,6 +164,15 @@ func (s *Server) launch(p object) (out object, launchErr error) {
 			messageID = "message:thread:" + launchIDPart(id) + ":ordinal:1:" + uuid.NewString()
 		}
 		message = object{"threadId": id, "commandId": command, "messageId": messageID, "text": initial["text"], "modelSelection": p["modelSelection"], "creationSource": p["creationSource"]}
+	}
+	if message != nil && origin != nil {
+		message["createdBy"] = "agent"
+		if origin.sender != "" {
+			message["senderThreadId"] = origin.sender
+		}
+		if initial["outputSchema"] != nil {
+			message["outputSchema"] = initial["outputSchema"]
+		}
 	}
 	if ctx := asObject(initial["context"]); ctx != nil {
 		message["context"] = remapMessageContext(ctx, arrayField(initial, "attachments"), files)
@@ -251,6 +264,10 @@ func (w *launchWorkspace) claim(p object, message object, branch, worktree any, 
 		source = "web"
 	}
 	cmd := object{"type": "thread.create", "threadId": id, "commandId": command, "projectId": project, "title": p["title"], "createdBy": "user", "creationSource": source, "modelSelection": p["modelSelection"], "runtimeMode": p["runtimeMode"], "interactionMode": p["interactionMode"], "branch": branch, "worktreePath": worktree}
+	if w.origin != nil {
+		cmd["createdBy"] = "agent"
+		cmd["_mcpLaunchOrigin"] = w.origin
+	}
 	if reuse {
 		cmd = object{"type": "thread.metadata.update", "threadId": id, "commandId": command, "expectedEmpty": true}
 	}
