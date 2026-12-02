@@ -508,6 +508,26 @@ for (const op of [issueQueries.IssueDetail, issueQueries.IssueDetailWithStatus, 
   roots["GitHub" + op.name] = describe(op.result.ast);
   graphDocuments[op.name] = op.document;
 }
+roots.IssueTemplateList = describe(contracts.IssueTemplateList.ast);
+roots.GitHubIssueTemplates = describe(issueQueries.IssueTemplates.result.ast);
+graphDocuments.IssueTemplates = issueQueries.IssueTemplates.document;
+const formNames = S.Union([S.String, S.Array(S.String)]);
+const formOption = S.Union([S.String, S.Struct({ label: S.String, required: S.optional(S.Boolean) })]);
+const formField = S.Struct({
+  type: S.String,
+  id: S.optional(S.String),
+  attributes: S.optional(S.Struct({
+    label: S.optional(S.String), description: S.optional(S.String), value: S.optional(S.String),
+    placeholder: S.optional(S.String), render: S.optional(S.String), multiple: S.optional(S.Boolean),
+    default: S.optional(S.Union([S.Int, S.Array(S.Int)])), options: S.optional(S.Array(formOption)),
+  })),
+  validations: S.optional(S.Struct({ required: S.optional(S.Boolean), accept: S.optional(S.String) })),
+});
+roots.GitHubIssueForm = describe(S.Struct({
+  name: contracts.TrimmedNonEmptyString, description: S.String, title: S.optional(S.String),
+  labels: S.optional(formNames), assignees: S.optional(formNames), body: S.Array(formField),
+}).ast);
+roots.GitHubIssueTemplateConfig = describe(S.Struct({ blank_issues_enabled: S.optional(S.Boolean) }).ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),
