@@ -59,6 +59,7 @@ async function scenario(binary, dir) {
   }
   await stage(async ({ call, db, session }) => {
     record("off read", await call("get"));
+    record("off about", await firstFrame(session, "workflows.about", { subject: "go" }));
     record("off run", await firstFrame(session, "workflows.get", { runId: "fixture" }));
     record("off counts", await firstFrame(session, "workflows.counts", {}));
     record("off write", await call("save", { name, source: code }));
@@ -75,6 +76,7 @@ async function scenario(binary, dir) {
       assert.equal(denied._tag, "Failure");
       record("deny " + tag, denied);
     }
+    record("denied about", await firstFrame(session, "workflows.about", { subject: "go" }));
     record("denied run", await firstFrame(session, "workflows.get", { runId: "fixture" }));
     record("denied counts", await firstFrame(session, "workflows.counts", {}));
     db.prepare("UPDATE auth_sessions SET scopes=?").run(saved);
@@ -135,6 +137,47 @@ async function scenario(binary, dir) {
         ('workers',1,'earlier','take','queued'),('workers',1,'fixture','take','queued'),('workers',1,'return','take','returning');
       INSERT INTO workflow_run_references (run_id,kind,key,address_json,title,state,steps_json,origin,noted_at)
         VALUES ('fixture','repo','go','{"id":1}','Go','open','["report"]','step','2026-01-01');`);
+    const issue = {
+      projectId: "work",
+      tracker: "github",
+      host: "github.com",
+      scope: "Owner/Repo",
+      key: "7",
+    };
+    const pr = { projectId: "work", host: "github.com", repository: "Owner/Repo", number: 9 };
+    const url = "https://github.com/Owner/Repo/issues/7";
+    db.prepare(
+      "UPDATE workflow_runs SET subject_kind='issue',subject_url=?, subject_key=? WHERE run_id='fixture'",
+    ).run(url, JSON.stringify(["github", "github.com", "owner/repo", "7"]));
+    db.exec(`INSERT INTO workflow_waits (run_id,name,workflow,token,schema_json,request_json,opened_at)
+      VALUES ('fixture','approve','pr-review','token','{}','{"kind":"review","choices":["ok"]}','2026-01-01'),
+        ('elsewhere','another','else','token','{}','{}','2026-01-02');
+      INSERT INTO workflow_runs(run_id,workflow,version,engine_tag,idempotency_key,title,status,started_at,updated_at,ended_at,subject_kind,subject_key)
+      VALUES ('pull','review',1,'review@1','pull','PR','completed','2026-03-03','2026-03-03','2026-03-03','pullRequest','["github.com","owner/repo",9]')`);
+    for (const [label, p, expected] of [
+      ["url", { subject: url }, ["fixture"]],
+      ["issue", { subject: "alias", issue }, ["fixture"]],
+      ["deduplicate", { subject: url, issue }, ["fixture"]],
+      ["union", { subject: url, pullRequest: pr }, ["pull", "fixture"]],
+      ["issue precedence", { subject: "alias", issue, pullRequest: pr }, ["fixture"]],
+      ["bare subject", { subject: "missing" }, []],
+    ]) {
+      const about = await rpc.call("workflows.about", p);
+      assert.equal(about._tag, "Success", JSON.stringify(about));
+      assert.deepEqual(
+        about.value.runs.map((r) => r.runId),
+        expected,
+      );
+      record("about " + label, about);
+    }
+    record(
+      "invalid about",
+      await rpc.call("workflows.about", {
+        subject: "bad",
+        pullRequest: { repository: "r", number: 0 },
+      }),
+    );
+    db.exec("DELETE FROM workflow_waits; DELETE FROM workflow_runs WHERE run_id='pull'");
     const detail = await rpc.call("workflows.get", { runId: "fixture" });
     assert.equal(detail._tag, "Success", JSON.stringify(detail));
     assert.equal(detail.value.run.resumesAt, "2099-02-01T00:05:00.000Z");

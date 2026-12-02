@@ -103,6 +103,7 @@ type socket struct {
 }
 
 var rpcPayloadShapes = map[string]string{
+	"workflows.about":                     "WorkflowRunsAboutInput",
 	"peerLinks.subscribeThread":           "PeerLinkThreadInput",
 	"peerLinks.threadHistoryPage":         "PeerLinkThreadHistoryInput",
 	"peerLinks.threadItem":                "PeerLinkThreadItemInput",
@@ -497,7 +498,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 				}
 				topic := ""
 				switch f.Tag {
-				case "workflows.get", "workflows.getDefinition", "workflows.saveDefinition", "workflows.deleteDefinition", "guestShare.create", "cloud.getRelayClientStatus", "peerLinks.list", "peerLinks.link", "peerLinks.unlink", "peerLinks.answerRequest", "peerLinks.pairClient", "peerLinks.pairLink", "peerLinks.threadHistoryPage", "peerLinks.threadItem":
+				case "workflows.about", "workflows.get", "workflows.getDefinition", "workflows.saveDefinition", "workflows.deleteDefinition", "guestShare.create", "cloud.getRelayClientStatus", "peerLinks.list", "peerLinks.link", "peerLinks.unlink", "peerLinks.answerRequest", "peerLinks.pairClient", "peerLinks.pairLink", "peerLinks.threadHistoryPage", "peerLinks.threadItem":
 					topic = "unary"
 				case "orchestration.searchThreadStream":
 					topic = "thread-find"
@@ -684,6 +685,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		return
 	}
 	switch f.Tag {
+	case "workflows.about":
+		v, e = c.workflowRunsAbout(ctx, f.Payload)
 	case "workflows.get":
 		v, e = c.workflowRun(ctx, rawString(f.Payload, "runId"))
 	case "workflows.getDefinition", "workflows.saveDefinition", "workflows.deleteDefinition":

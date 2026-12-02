@@ -12,17 +12,22 @@ func workflowError(message string) error {
 	return &rpcFailure{object{"_tag": "WorkflowRequestError", "message": message}}
 }
 
-func (s *Server) workflowRun(ctx context.Context, id string) (object, error) {
+func (s *Server) workflowQueryDefinitions() (map[string]workflows.Definition, bool, error) {
 	w := &s.workflows
 	w.mu.Lock()
+	defer w.mu.Unlock()
 	f := s.currentWorkflowFiles()
 	if f == nil {
-		w.mu.Unlock()
-		return nil, workflowError(workflowsOff)
+		return nil, false, workflowError(workflowsOff)
 	}
-	defs := f.good.byTag()
-	loaded := f.engineLoaded
-	w.mu.Unlock()
+	return f.good.byTag(), f.engineLoaded, nil
+}
+
+func (s *Server) workflowRun(ctx context.Context, id string) (object, error) {
+	defs, loaded, err := s.workflowQueryDefinitions()
+	if err != nil {
+		return nil, err
+	}
 	missing := workflowError("Workflow run " + id + " was not found.")
 	if !loaded {
 		return nil, missing
