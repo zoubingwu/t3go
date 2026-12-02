@@ -42,7 +42,7 @@ func dispatchArgs(args []string) []string {
 		case rest[0] == "--log-level" && len(rest) > 1 && !strings.HasPrefix(rest[1], "-"):
 			rest = rest[2:]
 		default:
-			if len(rest) < len(args) && slices.Contains([]string{"auth", "doctor", "environment", "help", "policy", "project", "service", "status", "theme", "thread", "trace", "workflow"}, rest[0]) {
+			if len(rest) < len(args) && slices.Contains([]string{"auth", "doctor", "environment", "help", "pair", "policy", "project", "service", "status", "theme", "thread", "trace", "workflow"}, rest[0]) {
 				return slices.Concat(rest[:1], args[:len(args)-len(rest)], rest[1:])
 			}
 			return args
@@ -104,7 +104,7 @@ func run(ctx context.Context, args []string) error {
 		return err
 	}
 	if len(args) != 0 && args[0] == "pair" {
-		return server.PairCLI(ctx, cwd, env("T3CODE_HOME", filepath.Join(home, ".t3")), args[1:])
+		return server.PairCLI(ctx, cwd, env("T3CODE_HOME", filepath.Join(home, ".t3")), args[1:], strings.TrimSpace(version))
 	}
 	cli := pflag.NewFlagSet("t3go", pflag.ContinueOnError)
 	c := server.Config{Version: strings.TrimSpace(version), UpstreamVersion: strings.TrimSpace(upstreamVersion), Cwd: cwd}
@@ -208,7 +208,7 @@ func run(ctx context.Context, args []string) error {
 		return e
 	}
 	if len(cmd) > 0 && cmd[0] == "pair" {
-		return server.PairCLI(ctx, cwd, c.Base, append([]string{"--base-dir", c.Base}, cmd[1:]...))
+		return server.PairCLI(ctx, cwd, c.Base, append([]string{"--base-dir", c.Base}, cmd[1:]...), c.Version)
 	}
 	headless := len(cmd) > 0 && cmd[0] == "serve"
 	c.Headless = headless

@@ -20,7 +20,6 @@ import (
 	"time"
 
 	qr "github.com/piglig/go-qr"
-	"github.com/spf13/pflag"
 )
 
 type pairState struct {
@@ -237,63 +236,49 @@ func renderPairQR(value string) (string, error) {
 	return strings.Join(rows, "\n"), nil
 }
 
-func PairCLI(ctx context.Context, cwd, base string, args []string) error {
-	flags := pflag.NewFlagSet("t3go pair", pflag.ContinueOnError)
-	dir := flags.String("base-dir", "", "T3 Code data directory")
-	scopes := flags.StringArray("scope", nil, "authorization scope to grant (repeatable)")
-	ttlInput := flags.String("ttl", "5m", "token TTL, for example 5m, 1h, or 15 minutes")
-	label := flags.String("label", "t3 pair", "label in the server's connections list")
-	tail := flags.Bool("tailscale", false, "publish the server over Tailscale Serve HTTPS")
-	port := flags.Int("tailscale-serve-port", 443, "Tailscale Serve HTTPS port")
-	help := flags.BoolP("help", "h", false, "show help")
-	if err := flags.Parse(args); err != nil {
+func PairCLI(ctx context.Context, cwd, base string, args []string, version string) error {
+	cmd, err := parseCLIGroup(append([]string{"pair"}, args...), version, "t3go", releaseHelp, map[string]cliSubcommand{"pair": {
+		flags:    []string{"--base-dir", "--scope", "--ttl", "--label", "--tailscale", "--tailscale-serve-port"},
+		repeated: []string{"--scope"}, boolean: []string{"--tailscale"}, expected: map[string]string{"--tailscale-serve-port": "integer"},
+	}})
+	if err != nil || cmd == nil {
 		return err
 	}
-	if *help {
-		fmt.Print(releaseHelp["pair"])
-		return nil
-	}
-	if flags.NArg() != 0 {
-		return errors.New("unexpected arguments to pair")
-	}
-	if *port < 1 || *port > 65535 {
-		return errors.New("invalid Tailscale Serve port")
-	}
-	permissions := standard
-	if len(*scopes) > 0 {
-		permissions = nil
-		for _, scope := range *scopes {
-			if !slices.Contains(standard, scope) && scope != "relay:configure" {
-				return fmt.Errorf("invalid authorization scope %q", scope)
-			}
-			if !slices.Contains(permissions, scope) {
-				permissions = append(permissions, scope)
-			}
-		}
-	}
-	ttl, err := pairTTL(*ttlInput)
+	options, err := authOptions(cmd, releaseHelp, "")
 	if err != nil {
 		return err
 	}
+	label := options.label
+	if len(cmd.values["--label"]) == 0 {
+		label = "t3 pair"
+	}
+	port := 443
+	if v := cmd.values["--tailscale-serve-port"]; len(v) > 0 {
+		port, err = strconv.Atoi(v[0])
+		if err != nil || port < 1 || port > 65535 {
+			return errors.New("invalid Tailscale Serve port")
+		}
+	}
+	tail := cmd.enabled("--tailscale")
 	var config Config
 	if err := config.LoadManagedPolicy(); err != nil {
 		return err
 	}
-	target, err := discoverPairTarget(ctx, base, cwd, *dir)
+	target, err := discoverPairTarget(ctx, base, cwd, cmd.first("--base-dir"))
 	if err != nil {
 		return err
 	}
 	var notes []string
 	if !config.policy.allowsClient("remote") {
 		detail := cannotPair
-		if *tail {
+		if tail {
 			detail = cannotServeTail
 		}
 		return config.policy.refuse("remote clients", detail)
 	}
 	origin := target.state.DevURL
-	if *tail {
-		origin, notes, err = tailscalePair(ctx, target, *port)
+	if tail {
+		origin, notes, err = tailscalePair(ctx, target, port)
 		if err != nil {
 			return err
 		}
@@ -314,7 +299,7 @@ func PairCLI(ctx context.Context, cwd, base string, args []string) error {
 			notes = append(notes, "This dev server did not record its web URL; restart it so pairing can go through the web origin.")
 		}
 	}
-	return issuePair(target, origin, permissions, ttl, *label, notes)
+	return issuePair(target, origin, options.scopes, options.ttl, label, notes)
 }
 
 // URLSearchParams uses the application/x-www-form-urlencoded percent-encode set.

@@ -174,7 +174,7 @@ async function exercise(binary, official) {
       if (!ready) await delay(100);
     }
     assert.ok(ready, "installed service started");
-    const pair = await exec(binary, ["pair", "--base-dir", base], {
+    const pair = await exec(binary, ["--log-level", "error", "pair", "--base-dir", base], {
       env,
       cwd: home,
       timeout: 15000,
