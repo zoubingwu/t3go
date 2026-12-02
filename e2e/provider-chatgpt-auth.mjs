@@ -16,7 +16,11 @@ const issuer = "https://auth.openai.com";
 const clientId = "oaiapp_fixture";
 const instanceId = "managed-chat";
 const who = "fixture@example.invalid";
-async function exercise(binary) {
+async function exercise(
+  binary,
+  restartBinary = binary,
+  callbackMode = "client",
+) {
   const dir = await mkdtemp(join(tmpdir(), "t3-auth-"));
   const cert = join(dir, "cert.pem"),
     key = join(dir, "key.pem");
@@ -41,7 +45,7 @@ async function exercise(binary) {
         "-subj",
         "/CN=auth.openai.com",
         "-addext",
-        "subjectAltName=DNS:auth.openai.com",
+        "subjectAltName=DNS:auth.openai.com,DNS:api.openai.com",
         "-keyout",
         key,
         "-out",
@@ -63,6 +67,21 @@ async function exercise(binary) {
               jwks_uri: issuer + "/keys",
             }),
           );
+        if (req.url === "/v1/models" && req.headers.host === "api.openai.com") {
+          assert.equal(req.headers.authorization, "Bearer fixture-access");
+          return res.end(
+            JSON.stringify({
+              models: [
+                {
+                  slug: "gpt-5",
+                  display_name: "Connected model",
+                  visibility: "list",
+                },
+                { slug: "hidden", display_name: "Hidden", visibility: "hide" },
+              ],
+            }),
+          );
+        }
         if (req.url === "/keys")
           return res.end(
             JSON.stringify({
@@ -125,7 +144,7 @@ async function exercise(binary) {
     await once(oauth, "listening");
     proxy = http.createServer((_, res) => res.writeHead(403).end());
     proxy.on("connect", (req, socket, head) => {
-      if (req.url !== "auth.openai.com:443") {
+      if (!["auth.openai.com:443", "api.openai.com:443"].includes(req.url)) {
         socket.destroy();
         return;
       }
@@ -181,7 +200,7 @@ async function exercise(binary) {
     );
     for (const restart of [false, true])
       await withServer(
-        binary,
+        restart ? restartBinary : binary,
         dir,
         async (_, get, browser) => {
           const c = await connect(browser);
@@ -198,6 +217,33 @@ async function exercise(binary) {
             assert.equal(idle.credentialOwner, "t3");
             if (restart) {
               assert.equal(idle.methods[0].accountEmail, who);
+              const refreshed = await c.call(
+                "server.refreshProviders",
+                { instanceId },
+                25000,
+              );
+              assert.equal(
+                refreshed._tag,
+                "Success",
+                JSON.stringify(refreshed),
+              );
+              const row = refreshed.value.providers.find(
+                (p) => p.instanceId === instanceId,
+              );
+              assert.equal(row.auth.email, who, JSON.stringify(row.auth));
+              assert.equal(row.auth.subscriptionSharing, true);
+              assert.equal(row.auth.profileId, clientId);
+              const selected = row.models.find((m) => m.slug === "gpt-5");
+              assert.equal(
+                selected?.name,
+                "Connected model",
+                JSON.stringify({
+                  message: row.message,
+                  models: row.models,
+                  requests,
+                }),
+              );
+              assert.ok(!row.models.some((m) => m.slug === "hidden"));
               const project = await c.call("projects.mutate", {
                 type: "project.create",
                 projectId: "managed-project",
@@ -213,7 +259,7 @@ async function exercise(binary) {
                 title: "Managed chat",
                 runtimeMode: "auto",
                 interactionMode: "default",
-                modelSelection: { instanceId, model: "gpt-5" },
+                modelSelection: { instanceId, model: selected.slug },
                 workspaceStrategy: { type: "root" },
                 initialMessage: {
                   messageId: "first",
@@ -260,7 +306,7 @@ async function exercise(binary) {
             const result = await c.call("provider.auth.start", {
               instanceId,
               methodId: "chatgpt",
-              callbackMode: "client",
+              callbackMode,
             });
             assert.equal(result._tag, "Success", JSON.stringify(result));
             assert.equal(result.value.phase, "starting");
@@ -281,12 +327,20 @@ async function exercise(binary) {
               code: "fixture-code",
               client_id: clientId,
             });
-            const done = await c.call("provider.auth.complete", {
-              instanceId,
-              flowId: waiting.flowId,
-              callbackUrl: redirect.href,
-            });
-            assert.equal(done._tag, "Success", JSON.stringify(done));
+            if (callbackMode === "server") {
+              const page = await fetch(redirect);
+              assert.equal(page.status, 200);
+              const html = await page.text();
+              assert.match(html, /signed in/i);
+              assert.match(html, /Return to T3 Code/);
+            } else {
+              const done = await c.call("provider.auth.complete", {
+                instanceId,
+                flowId: waiting.flowId,
+                callbackUrl: redirect.href,
+              });
+              assert.equal(done._tag, "Success", JSON.stringify(done));
+            }
             const success = await phase("succeeded");
             assert.equal(success.methods[0].accountEmail, who);
             assert.ok(
@@ -302,8 +356,8 @@ async function exercise(binary) {
       );
     assert.ok(requests.includes("/keys"));
     console.log(
-      "Managed Codex sign-in, callback, verified profile and restart passed for",
-      binary,
+      "Managed Codex sign-in, account models, restart and first conversation passed",
+      { binary, restartBinary, callbackMode },
     );
   } finally {
     for (const s of sockets) s.destroy();
@@ -312,4 +366,10 @@ async function exercise(binary) {
     await rm(dir, { recursive: true, force: true });
   }
 }
-for (const bin of process.argv.slice(2)) await exercise(resolve(bin));
+const binaries = process.argv.slice(2).map((bin) => resolve(bin));
+assert.ok(binaries.length, "pass a server binary");
+for (const bin of binaries) await exercise(bin);
+if (binaries.length === 2) {
+  await exercise(binaries[0], binaries[1], "server");
+  await exercise(binaries[1], binaries[0], "server");
+}

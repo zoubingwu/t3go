@@ -66,12 +66,19 @@ func (s *Server) managedInstallation(ctx context.Context) codexInstallation {
 	supported := func(v string) bool {
 		return stableProviderVersion.MatchString(v) && s.manifest.current.Load().advisory("codex", v, s.UpstreamVersion)["status"] == "supported"
 	}
+	if local := localCodexInstallation(ctx, supported); local.path != "" {
+		return local
+	}
 	v := str(installRecord(filepath.Join(base, "active.json")), "version")
 	if supported(v) {
 		if bin := packagedCodex(base, v); bin != "" {
 			return codexInstallation{bin, v}
 		}
 	}
+	return codexInstallation{}
+}
+
+func localCodexInstallation(ctx context.Context, supported func(string) bool) codexInstallation {
 	suffix := executableSuffix()
 	bin, err := exec.LookPath("codex")
 	if err != nil {
@@ -125,21 +132,10 @@ func (s *Server) managedCodexCommand(ctx context.Context, id string, instance ob
 	if err != nil {
 		return nil, err
 	}
-	config := asObject(instance["config"])
-	home := strings.TrimSpace(rawString(config, "shadowHomePath"))
-	if home == "" && id != "codex" {
-		if !filepath.IsLocal(id) || filepath.Base(id) != id || id == "." {
-			return nil, errors.New("Invalid managed Codex instance ID.")
-		}
-		home = filepath.Join(s.dir, "providers", "codex", id, "shadow")
+	_, home, err := s.managedCodexHomes(id, asObject(instance["config"]))
+	if err != nil {
+		return nil, err
 	}
-	if home == "" {
-		home = rawString(config, "homePath")
-	}
-	if home == "" {
-		home = "~/.codex"
-	}
-	home = absDir(expandHome(home))
 	if err = os.MkdirAll(home, 0700); err != nil {
 		return nil, err
 	}
@@ -157,4 +153,27 @@ func (s *Server) managedCodexCommand(ctx context.Context, id string, instance ob
 	cmd := exec.CommandContext(ctx, installation.path, arguments(args)...)
 	cmd.Dir, cmd.Env = s.Cwd, processEntries(env)
 	return cmd, cmd.Err
+}
+
+func (s *Server) managedCodexHomes(id string, cfg object) (string, string, error) {
+	shared := strings.TrimSpace(rawString(cfg, "homePath"))
+	if shared == "" {
+		shared = "~/.codex"
+	}
+	shared = absDir(expandHome(shared))
+	shadow := strings.TrimSpace(rawString(cfg, "shadowHomePath"))
+	if shadow == "" && id != "codex" {
+		if !filepath.IsLocal(id) || filepath.Base(id) != id || id == "." {
+			return "", "", errors.New("Invalid managed Codex instance ID.")
+		}
+		shadow = filepath.Join(s.dir, "providers", "codex", id, "shadow")
+	}
+	if shadow == "" {
+		return shared, shared, nil
+	}
+	shadow = absDir(expandHome(shadow))
+	if shared == shadow {
+		return "", "", errors.New("The Codex shadow home must differ from the shared home.")
+	}
+	return shared, shadow, nil
 }

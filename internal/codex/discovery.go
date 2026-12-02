@@ -74,7 +74,7 @@ func WorkspaceSkills(ctx context.Context, version string, command func(context.C
 
 var effortLabels = map[string]string{"none": "None", "minimal": "Minimal", "low": "Low", "medium": "Medium", "high": "High", "xhigh": "Extra High", "max": "Max", "ultra": "Ultra"}
 
-func discoveryModel(m Object) Object {
+func DiscoveryModel(m Object) Object {
 	slug := stringField(m, "model")
 	display := stringField(m, "displayName")
 	if len(display) >= 3 && strings.EqualFold(display[:3], "gpt") {
@@ -125,7 +125,7 @@ func readModels(c *Client) ([]Object, error) {
 		}
 		for _, v := range items {
 			if m, ok := v.(Object); ok && stringField(m, "model") != "" {
-				models = append(models, discoveryModel(m))
+				models = append(models, DiscoveryModel(m))
 			}
 		}
 		cursor := stringField(page, "nextCursor")

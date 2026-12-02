@@ -141,7 +141,9 @@ func (s *Server) refreshProviderRegistry(ctx context.Context, input object, expl
 				if reg.signatures[key] == signature && previous != nil && previous["unavailable"] == nil && asObject(next["unavailable"])["reason"] == "probeFailed" {
 					row["usageLimits"] = previous
 				}
-				row["models"] = mergeObservedModels(old, row)
+				if asObject(entry["config"])["setupMode"] != "managed" || row["driver"] != "codex" {
+					row["models"] = mergeObservedModels(old, row)
+				}
 			}
 			if old != nil && reg.signatures[key] == signature && old["workspaceSnapshots"] != nil {
 				row["workspaceSnapshots"] = old["workspaceSnapshots"]
@@ -234,6 +236,13 @@ func (s *Server) probeInstance(ctx context.Context, id string, entry object, sel
 	}
 	cfg := asObject(entry["config"])
 	driver := rawString(base, "driver")
+	if driver == "codex" && cfg["setupMode"] == "managed" {
+		s.probeManagedCodex(ctx, id, cfg, base)
+		if sel.enabled {
+			s.applyProviderCatalog(base, nil, manifest)
+		}
+		return base
+	}
 	if !sel.enabled {
 		s.applyProviderCatalog(base, cfg, manifest)
 		return base

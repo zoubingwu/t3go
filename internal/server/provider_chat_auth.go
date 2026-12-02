@@ -206,6 +206,7 @@ func (c *chatController) authenticate(ctx context.Context, s *Server, f *chatSig
 		return
 	}
 	c.transition(f, "succeeded", "Sign-in complete.", extra)
+	s.jobs.Go(func() { _, _ = s.refreshProviderRegistry(s.ctx, object{"instanceId": c.store.instance}, true) })
 }
 
 func (c *chatController) authorize(ctx context.Context, s *Server, f *chatSignIn, p object, accounts chatAccounts) error {
