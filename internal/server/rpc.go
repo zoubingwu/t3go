@@ -135,6 +135,9 @@ var rpcPayloadShapes = map[string]string{
 	"server.getProviderRuntimeModeLimits": "ProviderRuntimeModeLimitsInput",
 	"server.listTextGeneratorModels":      "ListTextGeneratorModelsInput",
 	"server.refreshProviders":             "ProviderRefreshInput",
+	"provider.install.start":              "ProviderSetupInput",
+	"provider.install.cancel":             "ProviderInstallCancelInput",
+	"provider.install.subscribe":          "ProviderSetupInput",
 	"provider.auth.start":                 "ProviderAuthStartInput",
 	"provider.auth.complete":              "ProviderAuthCompleteInput",
 	"provider.auth.cancel":                "ProviderAuthCancelInput",
@@ -598,9 +601,11 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					topic = "pull-refreshes"
 				case "pullRequests.subscribeLinkedThreadRefreshes":
 					topic = "linked-thread-refreshes"
+				case "provider.install.subscribe":
+					topic = "provider-install"
 				case "provider.auth.subscribe":
 					topic = "provider-auth"
-				case "provider.auth.start", "provider.auth.cancel", "provider.auth.complete", "provider.auth.respond", "provider.consumeResetCredit", "worktreeSetup.cancel", "server.refreshProviders", "server.listTextGeneratorModels", "server.checkSecretSource":
+				case "provider.install.start", "provider.install.cancel", "provider.auth.start", "provider.auth.cancel", "provider.auth.complete", "provider.auth.respond", "provider.consumeResetCredit", "worktreeSetup.cancel", "server.refreshProviders", "server.listTextGeneratorModels", "server.checkSecretSource":
 					topic = "unary"
 				case "git.runStackedAction":
 					topic = "git-action"
@@ -660,6 +665,8 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 							c.streamScheduledTasks(sub, f, entry.acks)
 						} else if topic == "command-output" {
 							c.streamCommandOutput(sub, f, entry.acks)
+						} else if topic == "provider-install" {
+							c.streamCodexInstall(sub, f, entry.acks)
 						} else if topic == "provider-auth" {
 							c.streamProviderAuth(sub, f, entry.acks)
 						} else if topic == "worktree-setup" {
@@ -735,7 +742,7 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 	var e error
 	scope := "orchestration:read"
 	switch f.Tag {
-	case "provider.auth.start", "provider.auth.cancel", "provider.auth.complete", "provider.auth.respond", "provider.consumeResetCredit":
+	case "provider.install.start", "provider.install.cancel", "provider.auth.start", "provider.auth.cancel", "provider.auth.complete", "provider.auth.respond", "provider.consumeResetCredit":
 		scope = "providers:manage"
 	case "server.listTextGeneratorModels":
 		if !c.allowed(f.ID, "settings:write") {
@@ -902,6 +909,10 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		v = c.checkSecretSource(ctx, asObject(f.Payload["source"]))
 	case "provider.auth.start", "provider.auth.cancel", "provider.auth.complete", "provider.auth.respond":
 		v, e = c.providerAuth(f.Tag, f.Payload)
+	case "provider.install.start":
+		v, e = c.startCodexInstall(ctx, str(f.Payload, "instanceId"))
+	case "provider.install.cancel":
+		v, e = c.cancelCodexInstall(ctx, str(f.Payload, "instanceId"), str(f.Payload, "operationId"))
 	case "provider.consumeResetCredit":
 		v, e = c.consumeResetCredit(ctx, f.Payload)
 	case "server.refreshProviders":

@@ -62,15 +62,12 @@ func packagedCodex(base, v string) string {
 }
 
 func (s *Server) managedInstallation(ctx context.Context) codexInstallation {
-	base := filepath.Join(s.Base, "tools", "codex")
-	supported := func(v string) bool {
-		return stableProviderVersion.MatchString(v) && s.manifest.current.Load().advisory("codex", v, s.UpstreamVersion)["status"] == "supported"
-	}
-	if local := localCodexInstallation(ctx, supported); local.path != "" {
+	base := s.codexInstallBase()
+	if local := localCodexInstallation(ctx, s.codexVersionSupported); local.path != "" {
 		return local
 	}
 	v := str(installRecord(filepath.Join(base, "active.json")), "version")
-	if supported(v) {
+	if s.codexVersionSupported(v) {
 		if bin := packagedCodex(base, v); bin != "" {
 			return codexInstallation{bin, v}
 		}

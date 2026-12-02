@@ -33,6 +33,7 @@ type Config struct {
 	AutoPort, Browser, Bootstrap, PrivateNetworkOnly, ExplicitBase, Headless bool
 }
 type Server struct {
+	codexInstall    codexInstaller
 	localOrigin     string
 	hooks           scheduledHooks
 	activeSchedules sync.Map // Task IDs reserved for dispatch.
