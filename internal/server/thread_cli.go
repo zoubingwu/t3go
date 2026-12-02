@@ -20,8 +20,10 @@ var threadCLIHelpJSON []byte
 func ThreadCLI(ctx context.Context, args []string, version string) error {
 	help := cliHelpText(threadCLIHelpJSON)
 	cmd, err := parseCLIGroup(args, version, "t3go thread", help, map[string]cliSubcommand{
-		"show": {argument: "thread", flags: strings.Fields("--base-dir --messages --json"), boolean: []string{"--json"}, expected: map[string]string{"--messages": "integer"}},
-		"list": {flags: strings.Fields("--base-dir --project --json"), boolean: []string{"--json"}},
+		"send":  {argument: "thread", secondArgument: "message", flags: strings.Fields("--base-dir --output-schema --wait --json"), boolean: strings.Fields("--wait --json")},
+		"start": {argument: "project", secondArgument: "message", flags: strings.Fields("--base-dir --title --generate-title --provider --model --option --worktree --branch --output-schema --wait --json"), boolean: strings.Fields("--generate-title --wait --json"), repeated: []string{"--option"}},
+		"show":  {argument: "thread", flags: strings.Fields("--base-dir --messages --json"), boolean: []string{"--json"}, expected: map[string]string{"--messages": "integer"}},
+		"list":  {flags: strings.Fields("--base-dir --project --json"), boolean: []string{"--json"}},
 	})
 	if err != nil || cmd == nil {
 		return err
@@ -29,6 +31,9 @@ func ThreadCLI(ctx context.Context, args []string, version string) error {
 	opts, err := authOptions(cmd, help, "")
 	if err != nil {
 		return err
+	}
+	if cmd.sub == "start" || cmd.sub == "send" {
+		return threadWriteCLI(ctx, cmd, opts, help[cmd.sub])
 	}
 	count := 10
 	if v := cmd.values["--messages"]; len(v) > 0 {
@@ -90,7 +95,7 @@ func withCLITools(ctx context.Context, opts cliAuthOptions, level, label string,
 
 type cliThreadProject struct{ ID, Title, WorkspaceRoot string }
 
-func (m *threadToolClient) listThreads(ctx context.Context, identifier string, asJSON bool) error {
+func (m *threadToolClient) projectID(ctx context.Context, identifier string) (string, error) {
 	var projects []cliThreadProject
 	for cursor := 0; ; {
 		var page struct {
@@ -98,21 +103,25 @@ func (m *threadToolClient) listThreads(ctx context.Context, identifier string, a
 			NextCursor *int
 		}
 		if err := m.call(ctx, "t3_project_list", object{"cursor": cursor, "limit": 100}, &page); err != nil {
-			return err
+			return "", err
 		}
 		if page.Projects == nil {
-			return unexpectedTool("t3_project_list")
+			return "", unexpectedTool("t3_project_list")
 		}
 		projects = append(projects, page.Projects...)
 		if page.NextCursor == nil {
 			break
 		}
 		if *page.NextCursor <= cursor {
-			return unexpectedTool("t3_project_list")
+			return "", unexpectedTool("t3_project_list")
 		}
 		cursor = *page.NextCursor
 	}
-	id, err := resolveThreadProject(ctx, identifier, projects)
+	return resolveThreadProject(ctx, identifier, projects)
+}
+
+func (m *threadToolClient) listThreads(ctx context.Context, identifier string, asJSON bool) error {
+	id, err := m.projectID(ctx, identifier)
 	if err != nil {
 		return err
 	}

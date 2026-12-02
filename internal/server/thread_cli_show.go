@@ -164,21 +164,9 @@ func (m *threadToolClient) showThread(ctx context.Context, id string, count int,
 	}
 	var reason *string
 	if t.LatestRunID != nil && slices.Contains([]string{"failed", "cancelled", "interrupted", "rolled_back"}, t.Status) {
-		var last cliTimelineItem
-		_, err := m.visitTimeline(ctx, id, "activity", -1, nil, func(item cliTimelineItem) {
-			if item.Type == "error" && item.RunID != nil && *item.RunID == *t.LatestRunID {
-				last = item
-			}
-		})
+		reason, err = m.runResultText(ctx, id, *t.LatestRunID, "error")
 		if err != nil {
 			return err
-		}
-		if last.ItemID != "" {
-			text, err := m.fullItemText(ctx, id, last)
-			if err != nil {
-				return err
-			}
-			reason = &text
 		}
 	}
 	if asJSON {

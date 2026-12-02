@@ -47,7 +47,7 @@ func parseCLIGroup(args []string, version, group string, helpText map[string]str
 			flags = false
 			continue
 		}
-		if !flags || !strings.HasPrefix(word, "-") {
+		if !flags || !strings.HasPrefix(word, "-") || word == "-" && commands[sub].secondArgument == "message" {
 			if sub == "" && unknown == "" {
 				if _, ok := helpText[word]; ok && word != "" {
 					sub = word
