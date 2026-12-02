@@ -486,6 +486,7 @@ func Serve(ctx context.Context, c Config) error {
 		}
 	}
 	s.pullReports.wake = make(chan struct{}, 1)
+	s.jobs.Go(s.pollScheduledTasks)
 	s.jobs.Go(s.syncReportedPulls)
 	s.jobs.Go(s.prunePullCache)
 	s.jobs.Go(s.clearDetachedBranchPulls)

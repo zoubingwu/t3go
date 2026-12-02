@@ -30,9 +30,8 @@ func (s *Server) runScheduledTask(ctx context.Context, id, trigger string) (obje
 	}
 	start := time.Now()
 	if trigger == "scheduled" {
-		due, ok := legacyTime(rawString(task, "nextRunAt"))
-		if task["enabled"] != true || !ok || due > start.UnixMilli() {
-			return object{"task": task}, nil
+		if skip, err := s.skipDueOccurrence(ctx, task, start); skip || err != nil {
+			return object{"task": task}, err
 		}
 	}
 	ts := iso(start)

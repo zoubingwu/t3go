@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { peerProvider } from "./peer-mcp-checks.mjs";
@@ -203,4 +203,134 @@ const gotManual = await manual(native);
 assert.deepEqual(gotManual, wantManual);
 console.log(
   "Manual scheduled runs matched for new threads, queued fresh sessions and dispatch failures.",
+);
+
+async function automatic(binary) {
+  const home = await mkdtemp(join(tmpdir(), "t3-task-due-"));
+  try {
+    const env = await peerProvider(home);
+    return await withServer(
+      binary,
+      home,
+      async (db, _, client) => {
+        const rpc = (m, p) => firstFrame(client, m, p);
+        const save = async (id, changes = {}) => {
+          const r = await rpc("scheduledTasks.upsert", {
+            ...base,
+            id,
+            ...changes,
+          });
+          assert.equal(r._tag, "Success", JSON.stringify(r));
+          return r.value.task;
+        };
+        const inspect = (id) =>
+          db
+            .prepare(
+              "SELECT run_count count,last_run_status status,last_run_at started,last_run_error error,next_run_at due,updated_at updated FROM scheduled_tasks WHERE task_id=?",
+            )
+            .get(id);
+        const due = (id, at) =>
+          db
+            .prepare("UPDATE scheduled_tasks SET next_run_at=? WHERE task_id=?")
+            .run(at, id);
+        const {
+          value: { projectId },
+        } = await rpc("projects.ensureScratch", {});
+        await save("late", {
+          enabled: true,
+          schedule: { type: "fixed_time", timeOfDay: "12:12" },
+        });
+        await save("clock", { enabled: true });
+        await save("paused", {});
+        await save("busy", {
+          enabled: true,
+          projectId,
+          threadMode: "continue",
+        });
+        const run = () => rpc("scheduledTasks.runNow", { id: "busy" });
+        const first = await run();
+        assert.equal(
+          first.value?.task.lastRunStatus,
+          "succeeded",
+          JSON.stringify(first),
+        );
+        const queued = await run();
+        const queuedMessage =
+          "scheduled-task-message:busy:" +
+          Date.parse(queued.value.task.lastRunAt) +
+          ":manual";
+        const { run_id } = db
+          .prepare(
+            "SELECT run_id FROM orchestration_v2_projection_messages WHERE message_id=?",
+          )
+          .get(queuedMessage);
+        const old = new Date(Date.now() - 3600000).toISOString();
+        for (const id of ["late", "clock", "busy", "paused"]) due(id, old);
+        const at = new Date(Date.now() + 1500).toISOString();
+        await save("timed", {
+          enabled: true,
+          projectId,
+          schedule: { type: "once", runAt: at },
+        });
+        const done = await until(() => {
+          const r = inspect("timed");
+          return r?.status === "succeeded" && r;
+        }, "automatic scheduled thread");
+        assert.equal(done.due, null);
+        const msg = JSON.parse(
+          db
+            .prepare(
+              "SELECT payload_json FROM orchestration_v2_projection_messages WHERE message_id=?",
+            )
+            .get(
+              "scheduled-task-message:timed:" +
+                Date.parse(done.started) +
+                ":scheduled",
+            ).payload_json,
+        );
+        assert.equal(msg.scheduledTaskId, "timed");
+        await until(
+          () =>
+            inspect("late").error &&
+            inspect("clock").count &&
+            inspect("busy").due !== old,
+          "reschedule due tasks",
+        );
+        const states = {};
+        for (const id of ["late", "clock", "busy", "paused"]) {
+          const r = inspect(id);
+          states[id] = [
+            r.status,
+            r.count,
+            r.error?.replace(String(Date.parse(r.started)), "TIME") ?? null,
+            r.due === old,
+          ];
+        }
+        assert.equal(states.busy[1], 2);
+        assert.equal(states.paused[1], 0);
+        db.prepare(
+          "UPDATE orchestration_v2_projection_runs SET payload_json=json_set(payload_json,'$.queueHeld',json('true')) WHERE run_id=?",
+        ).run(run_id);
+        due("busy", old);
+        await save("wake", {});
+        await until(
+          () => inspect("busy").status === "failed",
+          "held occurrence",
+        );
+        states.held = inspect("busy").error;
+        await writeFile(env.T3GO_FIXTURE_GATE, "done");
+        await until(() => !inspect("timed"), "completed one-time task removed");
+        states.once = [msg.scheduledTaskId, msg.text, done.count];
+        return states;
+      },
+      env,
+    );
+  } finally {
+    await rm(home, { recursive: true, force: true });
+  }
+}
+const wantAuto = await automatic(official);
+assert.deepEqual(await automatic(native), wantAuto);
+console.log(
+  "Automatic dispatch, missed schedules, queued and held occurrences, and one-time cleanup matched.",
 );
