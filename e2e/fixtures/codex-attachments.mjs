@@ -28,6 +28,7 @@ let clientInfo;
 for await (const line of readline.createInterface({ input: process.stdin })) {
   const { method, id, params } = JSON.parse(line);
   if (!method) {
+    if (id === "fixture-question" && process.env.T3GO_FIXTURE_GATE) writeFileSync(process.env.T3GO_FIXTURE_GATE+"-question-answer", line);
     if (id === "fixture-hook" && process.env.T3GO_FIXTURE_GATE) writeFileSync(process.env.T3GO_FIXTURE_GATE+"-hook-answer", line);
     continue;
   }
@@ -229,7 +230,7 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
         if (existsSync(notifications)) {
           const batch = JSON.parse(readFileSync(notifications, "utf8"));
           unlinkSync(notifications);
-          for (const { method, params } of batch) emit({ method, params: { threadId, turnId: turn.id, ...params } });
+          for (const { id, method, params } of batch) emit({ id, method, params: { threadId, turnId: turn.id, ...params } });
         }
         if (existsSync(hookQuestion)) {
           const message = JSON.parse(readFileSync(hookQuestion, "utf8"));

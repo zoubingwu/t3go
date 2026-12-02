@@ -82,6 +82,7 @@ type Server struct {
 	codexSession      codexSessionState
 	terminals         *terminalManager
 	approvals         map[string]*approval
+	questions         sync.Map // Runtime request ID to a live provider callback.
 	ctx               context.Context
 	runs              map[string]*turn
 	jobs              sync.WaitGroup

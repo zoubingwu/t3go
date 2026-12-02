@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { peerProvider } from "./peer-mcp-checks.mjs";
@@ -37,6 +38,69 @@ async function reviewFromTerminal(client, call, cwd) {
   } finally {
     await call("terminal.close", key);
   }
+}
+
+async function answerQuestion(call, timeline, emit, gate) {
+  const question = {
+    id: "source",
+    header: "Project",
+    question: "Which project file should I summarize?",
+    options: [{ label: "README.md", description: "Start from the project overview." }],
+  };
+  await emit({
+    id: "fixture-question",
+    method: "item/tool/requestUserInput",
+    params: {
+      itemId: "choose-source",
+      questions: [{ ...question, isOther: true, isSecret: false }],
+      isBlocking: true,
+      autoResolutionMs: null,
+    },
+  });
+  const pending = await until(
+    () =>
+      timeline.list.find(
+        (v) =>
+          v.event?.type === "runtime-request.updated" &&
+          v.event.payload.kind === "user_input" &&
+          v.event.payload.status === "pending",
+      )?.event.payload,
+    "user input request",
+  );
+  const projection = () => call("orchestration.getThreadProjection", { threadId });
+  const state = await projection();
+  const card = state.turnItems.find((it) => it.requestId === pending.id);
+  assert.deepEqual(card.questions, [question]);
+  assert.equal(card.status, "waiting");
+  assert.equal(card.type, "user_input_request");
+  assert.equal(state.nodes.find((n) => n.id === card.nodeId).kind, "user_input_request");
+  assert.equal(pending.responseCapability.type, "live");
+  const answers = { source: "README.md" };
+  const cmd = {
+    type: "runtime-request.respond",
+    commandId: "answer-question",
+    threadId,
+    requestId: pending.id,
+    answers,
+  };
+  const receipt = await call("orchestration.dispatchCommand", cmd);
+  assert.ok(receipt.sequence > 0);
+  await until(() => existsSync(gate + "-question-answer"), "answer delivered to model");
+  const delivered = JSON.parse(await readFile(gate + "-question-answer", "utf8"));
+  assert.deepEqual(delivered.result, { answers: { source: { answers: ["README.md"] } } });
+  assert.deepEqual(await call("orchestration.dispatchCommand", cmd), receipt);
+  const after = await projection();
+  const resolved = after.runtimeRequests.find((r) => r.id === pending.id);
+  assert.equal(resolved.status, "resolved");
+  assert.deepEqual(resolved.answers, answers);
+  const answered = after.turnItems.find((it) => it.id === card.id);
+  assert.equal(answered.status, "completed");
+  assert.deepEqual(answered.questionAnswer, {
+    requestId: pending.id,
+    answers,
+    attachmentsByQuestionId: {},
+    questionTextById: { source: question.question },
+  });
 }
 
 async function forceStopAndContinue(client, call, gate, timeline) {
@@ -261,6 +325,7 @@ async function exercise(binary) {
               () => timeline.list.some((v) => v.kind === "synchronized"),
               "thread subscription",
             );
+            if (i === 0) await answerQuestion(call, timeline, emit, gate);
             const id = "answer-" + i;
             const item = { id, type: "agentMessage", phase: "final_answer", text: "" };
             const partial = replies[i].split(" ")[0];

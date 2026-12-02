@@ -982,11 +982,27 @@ func (t *turn) executeAttempt(ctx context.Context, client *codex.Client, native 
 			done = true
 		}
 	}
+	var questionIDs []string
+	defer func() {
+		for _, id := range questionIDs {
+			t.s.questions.Delete(id)
+		}
+	}()
 	client.Event = func(f codex.Frame) error {
 		if len(retired) != 0 && (retired[rawString(f.Params, "turnId")] || retired[rawString(asObject(f.Params["turn"]), "id")]) && len(f.ID) == 0 {
 			return nil
 		}
 		if len(f.ID) > 0 {
+			if f.Method == "item/tool/requestUserInput" {
+				if f.Params["threadId"] != native || f.Params["turnId"] != asObject(t.providerTurn["nativeTurnRef"])["nativeId"] || t.providerTurn == nil {
+					return client.Reply(f, object{"answers": object{}})
+				}
+				id, err := t.openCodexQuestion(client, f)
+				if err == nil {
+					questionIDs = append(questionIDs, id)
+				}
+				return err
+			}
 			if f.Method == "mcpServer/elicitation/request" {
 				if rawString(f.Params, "threadId") != native || f.Params["turnId"] != nil && f.Params["turnId"] != asObject(t.providerTurn["nativeTurnRef"])["nativeId"] {
 					return client.Reply(f, object{"action": "cancel"})

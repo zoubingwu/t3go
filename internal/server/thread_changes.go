@@ -120,7 +120,8 @@ func (v threadChange) project(tx *sql.Tx, c sidebarCommand) error {
 	case "plan.updated":
 		_, err = tx.Exec("UPDATE orchestration_v2_projection_plans SET status=?,payload_json=? WHERE plan_id=? AND thread_id=?", p["status"], raw, id, c.thread)
 	case "runtime-request.updated":
-		_, err = tx.Exec("UPDATE orchestration_v2_projection_runtime_requests SET status=?,resolved_at=?,payload_json=? WHERE runtime_request_id=?", p["status"], p["resolvedAt"], raw, id)
+		_, err = tx.Exec(`INSERT INTO orchestration_v2_projection_runtime_requests(runtime_request_id,thread_id,node_id,kind,status,created_at,resolved_at,payload_json) VALUES(?,?,?,?,?,?,?,?)
+ ON CONFLICT(runtime_request_id) DO UPDATE SET status=excluded.status,resolved_at=excluded.resolved_at,payload_json=excluded.payload_json`, id, c.thread, p["nodeId"], p["kind"], p["status"], p["createdAt"], p["resolvedAt"], raw)
 	case "turn-item.updated":
 		err = storeTurnItem(tx, p)
 	case "run.created", "run.updated":
