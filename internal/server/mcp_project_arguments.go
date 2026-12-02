@@ -75,7 +75,9 @@ func mcpProjectObject(n storageShape, obj object, path string, issues *[]string)
 				continue
 			}
 		}
-		if key == "schedule" && field == storageContracts.Nodes[storageContracts.Roots["mcp-input:schedule_task"]].Fields["schedule"] {
+		if key == "upload" && field == storageContracts.Roots["AttachmentCreateUploadUrlInput"] {
+			out[key] = decodeMcpUpload(field, value, fieldPath, issues)
+		} else if key == "schedule" && field == storageContracts.Nodes[storageContracts.Roots["mcp-input:schedule_task"]].Fields["schedule"] {
 			out[key] = decodeMcpTaskSchedule(value, fieldPath, issues)
 		} else {
 			out[key] = decodeMcpProjectField(field, value, key, fieldPath, issues)

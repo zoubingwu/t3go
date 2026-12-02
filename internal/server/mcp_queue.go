@@ -26,13 +26,23 @@ var mcpThreadTools = sync.OnceValue(func() []object {
 	if err := json.Unmarshal(mcpScheduleSchemas, &catalogue); err != nil {
 		panic(err)
 	}
-	for _, schema := range [][]byte{mcpThreadListSchema, mcpThreadReadSchema, mcpThreadSendSchema, mcpThreadWaitSchema, mcpScheduledRunSchema, mcpQueueSchema, mcpThreadLaunchSchema} {
+	for _, schema := range [][]byte{mcpThreadListSchema, mcpThreadReadSchema, mcpThreadSendSchema, mcpThreadWaitSchema, mcpScheduledRunSchema, mcpQueueSchema} {
 		var tool object
 		if err := json.Unmarshal(schema, &tool); err != nil {
 			panic(err)
 		}
 		catalogue = append(catalogue, tool)
 	}
+	var attachments []object
+	if err := json.Unmarshal(mcpAttachmentSchemas, &attachments); err != nil {
+		panic(err)
+	}
+	catalogue = append(catalogue, attachments...)
+	var launch object
+	if err := json.Unmarshal(mcpThreadLaunchSchema, &launch); err != nil {
+		panic(err)
+	}
+	catalogue = append(catalogue, launch)
 	catalogue = append(catalogue, mcpProjectTools()...)
 	var environmentSettings []object
 	if err := json.Unmarshal(mcpEnvironmentSettingsSchemas, &environmentSettings); err != nil {

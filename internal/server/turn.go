@@ -173,6 +173,10 @@ func (s *Server) beginTurnAs(cmd object, limits *queueCaller) (object, error) {
 	if err != nil {
 		return nil, err
 	}
+	return s.beginClaimedTurn(cmd, limits, files)
+}
+
+func (s *Server) beginClaimedTurn(cmd object, limits *queueCaller, files *attachmentClaim) (result object, err error) {
 	defer func() {
 		var failure *rpcFailure
 		if errors.As(err, &failure) && asObject(failure.value["cause"])["name"] == "OrchestratorDispatchError" {
@@ -200,8 +204,7 @@ func (s *Server) beginTurnAs(cmd object, limits *queueCaller) (object, error) {
 			}
 		}
 	}
-	result, err := s.beginWorkspaceTurn(cmd, nil, nil, files, limits)
-	return result, err
+	return s.beginWorkspaceTurn(cmd, nil, nil, files, limits)
 }
 
 // A launch carrying its first message commits the claim, run and user input together.

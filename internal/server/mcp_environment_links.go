@@ -58,23 +58,31 @@ func (s *Server) mcpEnvironmentLinks(ctx context.Context, caller mcpCaller) obje
 	return mcpToolResult(orderedIdentityJSON(result, "environmentId", "links", "notListed"))
 }
 
-func (s *Server) mcpLinkCaller(ctx context.Context, caller mcpCaller, write bool) (object, queueCaller, *mcpRefusal) {
+func (s *Server) mcpActiveCaller(ctx context.Context, caller mcpCaller, write bool) (object, *mcpRefusal) {
 	if write && caller.thread == "" && !slices.Contains(caller.Scopes, "orchestration:operate") {
-		return nil, queueCaller{}, &mcpRefusal{"capability_denied", "This tool changes the environment, and this MCP client was approved for read-only access."}
+		return nil, &mcpRefusal{"capability_denied", "This tool changes the environment, and this MCP client was approved for read-only access."}
 	}
 	var thread object
 	if caller.thread != "" {
 		var err error
 		thread, err = s.mcpCallingThread(ctx, caller.thread)
 		if errors.Is(err, sql.ErrNoRows) || err == nil && (thread == nil || thread["deletedAt"] != nil) {
-			return nil, queueCaller{}, &mcpRefusal{"thread_not_found", "The calling thread was not found."}
+			return nil, &mcpRefusal{"thread_not_found", "The calling thread was not found."}
 		}
 		if err != nil {
-			return nil, queueCaller{}, &mcpRefusal{"orchestration_error", "The operation could not be completed."}
+			return nil, &mcpRefusal{"orchestration_error", "The operation could not be completed."}
 		}
 		if write && !caller.liveThread(thread) {
-			return nil, queueCaller{}, &mcpRefusal{"parent_not_active", "The calling provider no longer owns an active thread run."}
+			return nil, &mcpRefusal{"parent_not_active", "The calling provider no longer owns an active thread run."}
 		}
+	}
+	return thread, nil
+}
+
+func (s *Server) mcpLinkCaller(ctx context.Context, caller mcpCaller, write bool) (object, queueCaller, *mcpRefusal) {
+	thread, refused := s.mcpActiveCaller(ctx, caller, write)
+	if refused != nil {
+		return nil, queueCaller{}, refused
 	}
 	limits := caller.queueLimits(thread)
 	if caller.thread == "" && s.policy != nil {

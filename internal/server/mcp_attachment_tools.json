@@ -1,0 +1,254 @@
+[
+  {
+    "name": "t3_attachment_prepare_upload",
+    "description": "Get an upload URL. POST the file's exact bytes to `uploadUrl` (else this server's `relativeUrl`), then send via `t3_thread_send_attachments` with the returned `attachmentId`.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "upload": {
+          "type": "object",
+          "properties": {
+            "type": {
+              "type": "string",
+              "enum": [
+                "image",
+                "file"
+              ]
+            },
+            "name": {
+              "type": "string"
+            },
+            "mimeType": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "image/gif",
+                    "image/jpeg",
+                    "image/png",
+                    "image/webp"
+                  ]
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "sizeBytes": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 10485760
+                },
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 52428800
+                }
+              ]
+            }
+          },
+          "required": [
+            "type",
+            "name",
+            "mimeType",
+            "sizeBytes"
+          ]
+        }
+      },
+      "required": [
+        "upload"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        },
+        "relativeUrl": {
+          "type": "string"
+        },
+        "expiresAt": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "string",
+              "enum": [
+                "Infinity",
+                "-Infinity",
+                "NaN"
+              ]
+            }
+          ]
+        },
+        "uploadUrl": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "attachmentId",
+        "relativeUrl",
+        "expiresAt"
+      ],
+      "additionalProperties": true
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "t3_attachment_discard",
+    "description": "Discard a pending upload (not a sent attachment).",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "attachmentId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "attachmentId"
+      ]
+    },
+    "outputSchema": {
+      "not": {
+        "type": "null"
+      }
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "t3_thread_send_attachments",
+    "description": "Send uploaded attachments as a new message to a thread. No retry key. Target modes cannot exceed yours. Success does not mean the provider read them or finished.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 120000
+        },
+        "attachments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "image",
+                  "file"
+                ]
+              },
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "mimeType": {
+                "type": "string"
+              },
+              "sizeBytes": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 10485760
+                  },
+                  {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 52428800
+                  }
+                ]
+              },
+              "source": {
+                "type": "object",
+                "properties": {
+                  "_tag": {
+                    "type": "string",
+                    "enum": [
+                      "pasted-text"
+                    ]
+                  }
+                },
+                "required": [
+                  "_tag"
+                ]
+              }
+            },
+            "required": [
+              "type",
+              "id",
+              "name",
+              "mimeType",
+              "sizeBytes"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 8
+        }
+      },
+      "required": [
+        "attachments"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "threadId": {
+          "type": "string"
+        },
+        "messageId": {
+          "type": "string"
+        },
+        "runId": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "preparing",
+            "queued",
+            "starting",
+            "running",
+            "waiting",
+            "completed",
+            "interrupted",
+            "failed",
+            "cancelled",
+            "rolled_back"
+          ]
+        }
+      },
+      "required": [
+        "threadId",
+        "messageId",
+        "runId",
+        "status"
+      ],
+      "additionalProperties": true
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  }
+]

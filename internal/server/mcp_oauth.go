@@ -33,13 +33,20 @@ func publicMcpOAuthRoute(path string) bool {
 	return false
 }
 
-func mcpIssuer(r *http.Request) string {
+func mcpRequestOrigin(r *http.Request) string {
 	scheme := "http"
 	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {
 		scheme = "https"
 	}
 	if u, e := weburl.Parse(scheme + "://" + r.Host); e == nil && u.Host() != "" {
 		return u.Protocol() + "//" + u.Host()
+	}
+	return ""
+}
+
+func mcpIssuer(r *http.Request) string {
+	if origin := mcpRequestOrigin(r); origin != "" {
+		return origin
 	}
 	return "http://localhost"
 }

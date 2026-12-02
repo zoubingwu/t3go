@@ -595,6 +595,10 @@ const { ThreadToolkit } = await import(path.join(source, "apps/server/src/mcp/to
 const runScheduled = ThreadToolkit.tools.run_scheduled_task_now;
 roots["mcp-input:run_scheduled_task_now"] = describe(runScheduled.parametersSchema.ast);
 roots["peer-result:run_scheduled_task_now"] = describe(runScheduled.successSchema.ast);
+const { AttachmentToolkit } = await import(path.join(source, "apps/server/src/mcp/toolkits/attachment/tools.ts"));
+for (const [name, tool] of Object.entries(AttachmentToolkit.tools)) {
+  roots["mcp-input:"+name] = describe(tool.parametersSchema.ast);
+}
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

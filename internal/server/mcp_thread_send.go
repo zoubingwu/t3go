@@ -19,29 +19,29 @@ func (s *Server) mcpThreadSend(ctx context.Context, caller mcpCaller, args objec
 	if err != nil {
 		return mcpQueueError(err)
 	}
-	var parent object
-	if caller.thread != "" {
-		parent, err = s.mcpCallingThread(ctx, caller.thread)
-		if errors.Is(err, sql.ErrNoRows) || err == nil && (parent == nil || parent["deletedAt"] != nil) {
-			return mcpToolFailure("thread_not_found", "The calling thread was not found.")
-		}
-		if err != nil {
-			return mcpQueueError(err)
-		}
-		if !caller.liveThread(parent) {
-			return mcpToolFailure("parent_not_active", "The calling provider no longer owns an active thread run.")
-		}
-	} else if !slices.Contains(caller.Scopes, "orchestration:operate") {
-		return mcpToolFailure("capability_denied", "This tool changes the environment, and this MCP client was approved for read-only access.")
+	parent, refusal := s.mcpActiveCaller(ctx, caller, true)
+	if refusal != nil {
+		return mcpQueueError(refusal)
 	}
+	attachments := arrayField(args, "attachments")
 	threadID := str(args, "threadId")
+	if len(attachments) > 0 && threadID == "" {
+		threadID = caller.thread
+		if threadID == "" {
+			return mcpToolFailure("target_required", "Pass threadId: this MCP client is not running inside a T3 thread.")
+		}
+	}
 	if err := s.ensureLegacyTranscript(threadID); err != nil {
 		return mcpQueueError(err)
 	}
 	t, err := threadRow(s.exportReaders, threadID)
 	limits := caller.queueLimits(parent)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && t["deletedAt"] != nil {
-		return s.mcpMissingThread(s.exportReaders, threadID, "Thread "+threadID+" was not found.", settings["linkedEnvironmentsEnabled"] == true && caller.Peer != 1 && (limits.link == nil || limits.link["access"] == "full-access"))
+		message := "Thread " + threadID + " was not found."
+		if len(attachments) > 0 {
+			message = "The thread was not found."
+		}
+		return s.mcpMissingThread(s.exportReaders, threadID, message, settings["linkedEnvironmentsEnabled"] == true && caller.Peer != 1 && (limits.link == nil || limits.link["access"] == "full-access"))
 	}
 	if err != nil {
 		return mcpQueueError(err)
@@ -49,17 +49,26 @@ func (s *Server) mcpThreadSend(ctx context.Context, caller mcpCaller, args objec
 	if err := limits.permit(t, false); err != nil {
 		return mcpQueueError(err)
 	}
-	result, err := s.sendMcpMessage(ctx, caller, limits, t, args)
+	if len(attachments) > 0 {
+		if t["archivedAt"] != nil {
+			return mcpToolFailure("invalid_request", "Unarchive the target thread before sending attachments.")
+		}
+		attachments, err = s.resolveMcpAttachments(threadID, attachments)
+		if err != nil {
+			return mcpQueueError(err)
+		}
+	}
+	result, err := s.sendMcpMessage(ctx, caller, limits, t, args, attachments)
 	if err != nil {
 		return mcpQueueError(err)
 	}
 	return result
 }
 
-func (s *Server) sendMcpMessage(ctx context.Context, caller mcpCaller, limits queueCaller, thread, args object) (object, error) {
-	id := rawString(thread, "id")
-	if thread["archivedAt"] != nil {
-		return nil, &mcpRefusal{"thread_not_sendable", "Thread " + id + " is archived and cannot receive messages."}
+func mcpMessageIDs(caller mcpCaller, args object, withAttachments bool) (string, string) {
+	if withAttachments {
+		id := "mcp:" + uuid.NewString()
+		return id, id
 	}
 	namespace := caller.namespace
 	if caller.thread == "" {
@@ -70,7 +79,15 @@ func (s *Server) sendMcpMessage(ctx context.Context, caller mcpCaller, limits qu
 		key = uuid.NewString()
 	}
 	suffix := ":mcp:" + launchIDPart(namespace) + ":thread-send:" + launchIDPart(key)
-	mid, command := "message"+suffix, "command"+suffix
+	return "message" + suffix, "command" + suffix
+}
+
+func (s *Server) sendMcpMessage(ctx context.Context, caller mcpCaller, limits queueCaller, thread, args object, attachments []any) (object, error) {
+	id := rawString(thread, "id")
+	if thread["archivedAt"] != nil {
+		return nil, &mcpRefusal{"thread_not_sendable", "Thread " + id + " is archived and cannot receive messages."}
+	}
+	mid, command := mcpMessageIDs(caller, args, len(attachments) > 0)
 	var steerable *string
 	var replay bool
 	err := s.exportReaders.QueryRow(`SELECT (SELECT run_id FROM orchestration_v2_projection_runs r
@@ -84,7 +101,11 @@ func (s *Server) sendMcpMessage(ctx context.Context, caller mcpCaller, limits qu
 	if mode == "" {
 		mode = "auto"
 	}
-	text := strings.Trim(rawString(args, "message"), jsWhitespace)
+	text := rawString(args, "message")
+	if len(attachments) == 0 {
+		text = strings.Trim(text, jsWhitespace)
+		attachments = []any{}
+	}
 	if detail := outputPromptProblem(asObject(args["outputSchema"]), text, 0); detail != "" {
 		return nil, &mcpRefusal{"invalid_request", detail}
 	}
@@ -94,7 +115,7 @@ func (s *Server) sendMcpMessage(ctx context.Context, caller mcpCaller, limits qu
 	}
 	missingTarget := explicit && steerable == nil
 	dispatch := object{"type": "start_immediately"}
-	cmd := object{"type": "message.dispatch", "threadId": id, "commandId": command, "messageId": mid, "text": text, "attachments": []any{}, "dispatchMode": dispatch, "createdBy": "agent", "creationSource": "mcp"}
+	cmd := object{"type": "message.dispatch", "threadId": id, "commandId": command, "messageId": mid, "text": text, "attachments": attachments, "dispatchMode": dispatch, "createdBy": "agent", "creationSource": "mcp"}
 	if mode == "queue" {
 		dispatch["type"] = "queue_after_active"
 		cmd["explicitQueue"] = true
@@ -114,20 +135,26 @@ func (s *Server) sendMcpMessage(ctx context.Context, caller mcpCaller, limits qu
 		}
 		return nil, &mcpRefusal{"thread_not_sendable", "Thread " + id + " has no running turn that can be " + verb + ". Send with mode: \"auto\" or \"queue\" to start a new turn there."}
 	}
+	files, err := s.claimAttachments(cmd, attachments, false)
+	if err != nil {
+		return nil, mcpAttachmentDispatchError(err)
+	}
 	if !missingTarget && dispatch["type"] != "steer_active" {
 		if err := s.restoreSendWorkspace(ctx, thread); err != nil {
 			var received bool
 			if cause := s.exportReaders.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM orchestration_command_receipts WHERE command_id=?)", command).Scan(&received); cause != nil {
+				files.release()
 				return nil, cause
 			}
 			if !received {
+				files.release()
 				return nil, &mcpRefusal{"thread_not_sendable", "Couldn't recreate the missing workspace of thread " + id + ", so the message was not sent. " + err.Error()}
 			}
 		}
 	}
 	if caller.thread != "" {
 		cmd["senderThreadId"] = caller.thread
-	} else if caller.linkedSender != nil {
+	} else if caller.linkedSender != nil && len(attachments) == 0 {
 		cmd["linkedSender"] = caller.linkedSender
 	}
 	if args["freshContext"] == true {
@@ -141,10 +168,13 @@ func (s *Server) sendMcpMessage(ctx context.Context, caller mcpCaller, limits qu
 			limits.mode = ceiling
 		}
 	}
-	if _, err := s.beginTurnAs(cmd, &limits); err != nil {
+	if _, err := s.beginClaimedTurn(cmd, &limits, files); err != nil {
 		var refusal *mcpRefusal
 		if errors.As(err, &refusal) {
 			return nil, err
+		}
+		if len(attachments) > 0 {
+			return nil, mcpAttachmentDispatchError(err)
 		}
 		return nil, &mcpRefusal{"orchestration_error", "Unable to send to thread " + id + ": " + err.Error()}
 	}
@@ -160,6 +190,10 @@ func (s *Server) sendMcpMessage(ctx context.Context, caller mcpCaller, limits qu
 	if err != nil {
 		return nil, err
 	}
+	result := object{"threadId": id, "messageId": mid, "runId": run, "status": status}
+	if len(attachments) > 0 {
+		return mcpToolResult(orderedIdentityJSON(result, "threadId", "messageId", "runId", "status")), nil
+	}
 	delivery := "queued"
 	if intent != nil && *intent != "queued_turn" {
 		if *intent == "turn_start" {
@@ -170,7 +204,7 @@ func (s *Server) sendMcpMessage(ctx context.Context, caller mcpCaller, limits qu
 			delivery = "steered"
 		}
 	}
-	result := object{"threadId": id, "messageId": mid, "runId": run, "status": status, "delivery": delivery}
+	result["delivery"] = delivery
 	result["link"] = s.mcpThreadLink(caller, id, rawString(thread, "title"))
 	if task != nil {
 		result["taskId"] = *task
