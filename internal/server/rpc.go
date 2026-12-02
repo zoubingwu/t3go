@@ -152,6 +152,7 @@ var rpcPayloadShapes = map[string]string{
 	"provider.install.start":              "ProviderSetupInput",
 	"provider.install.cancel":             "ProviderInstallCancelInput",
 	"provider.install.subscribe":          "ProviderSetupInput",
+	"provider.auth.logout":                "ProviderSetupInput",
 	"provider.auth.start":                 "ProviderAuthStartInput",
 	"provider.auth.complete":              "ProviderAuthCompleteInput",
 	"provider.auth.cancel":                "ProviderAuthCancelInput",
@@ -624,7 +625,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					topic = "preview-events"
 				case "subscribeDiscoveredLocalServers":
 					topic = "preview-discovery"
-				case "orchestration.forceStopThread", "preview.open", "preview.list", "preview.close", "preview.resize", "preview.adjust", "preview.reportStatus", "agentSessions.scan", "agentSessions.import", "shell.openInEditor", "provider.install.remove", "provider.install.start", "provider.install.cancel", "provider.auth.start", "provider.auth.cancel", "provider.auth.complete", "provider.auth.respond", "provider.consumeResetCredit", "worktreeSetup.cancel", "server.refreshProviders", "server.listTextGeneratorModels", "server.checkSecretSource":
+				case "orchestration.forceStopThread", "preview.open", "preview.list", "preview.close", "preview.resize", "preview.adjust", "preview.reportStatus", "agentSessions.scan", "agentSessions.import", "shell.openInEditor", "provider.install.remove", "provider.install.start", "provider.install.cancel", "provider.auth.logout", "provider.auth.start", "provider.auth.cancel", "provider.auth.complete", "provider.auth.respond", "provider.consumeResetCredit", "worktreeSetup.cancel", "server.refreshProviders", "server.listTextGeneratorModels", "server.checkSecretSource":
 					topic = "unary"
 				case "git.runStackedAction":
 					topic = "git-action"
@@ -765,7 +766,7 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 	var e error
 	scope := "orchestration:read"
 	switch f.Tag {
-	case "provider.install.remove", "provider.install.start", "provider.install.cancel", "provider.auth.start", "provider.auth.cancel", "provider.auth.complete", "provider.auth.respond", "provider.consumeResetCredit":
+	case "provider.install.remove", "provider.install.start", "provider.install.cancel", "provider.auth.logout", "provider.auth.start", "provider.auth.cancel", "provider.auth.complete", "provider.auth.respond", "provider.consumeResetCredit":
 		scope = "providers:manage"
 	case "server.listTextGeneratorModels":
 		if !c.allowed(f.ID, "settings:write") {
@@ -949,7 +950,7 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		v, e = c.listTextGeneratorModels(ctx, f.Payload)
 	case "server.checkSecretSource":
 		v = c.checkSecretSource(ctx, asObject(f.Payload["source"]))
-	case "provider.auth.start", "provider.auth.cancel", "provider.auth.complete", "provider.auth.respond":
+	case "provider.auth.logout", "provider.auth.start", "provider.auth.cancel", "provider.auth.complete", "provider.auth.respond":
 		v, e = c.providerAuth(f.Tag, f.Payload)
 	case "provider.install.start":
 		v, e = c.startCodexInstall(ctx, str(f.Payload, "instanceId"))

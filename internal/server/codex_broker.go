@@ -37,7 +37,7 @@ func chatProfile(record object) string {
 func (c *chatController) access(ctx context.Context, profile string) (object, error) {
 	c.Lock()
 	defer c.Unlock()
-	if c.active != nil {
+	if c.active != nil || c.stopping {
 		return nil, errors.New("Provider sign-in is changing. Try again after it finishes.")
 	}
 	a, err := c.store.load()

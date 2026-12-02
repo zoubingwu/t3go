@@ -159,19 +159,13 @@ func (state *codexSessionState) settleForceStopSessions(tx *sql.Tx, thread, ts s
 			}
 			continue
 		}
-		session["status"], session["lastError"], session["updatedAt"] = "stopped", nil, ts
-		delete(session, "startupPhase")
-		delete(session, "extensionStatuses")
-		owners, err := codexSessionOwners(tx, sid)
+		owners, err := stopProviderSession(tx, session, ts)
 		if err != nil {
 			return nil, err
 		}
 		for _, owner := range owners {
 			if owner != thread && !slices.Contains(result.notify, owner) {
 				result.notify = append(result.notify, owner)
-			}
-			if err := storeSystemThreadChange(tx, owner, threadChange{"provider-session.updated", ts, session, changeMeta(nil, nil, session["providerInstanceId"], session["driver"]), nil}); err != nil {
-				return nil, err
 			}
 		}
 		result.released = append(result.released, sid)

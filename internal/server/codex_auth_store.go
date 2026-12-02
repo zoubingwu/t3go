@@ -155,3 +155,23 @@ func (a chatAccounts) selectedMethod(method string) (object, object) {
 	}
 	return a.profile(id), a.session(id)
 }
+
+func (s chatAccountStore) clearActive(a chatAccounts) error {
+	id := str(a.credentials, "activeClientId")
+	record, profile := a.session(id), a.profile(id)
+	if record != nil && profile != nil && (profile["subject"] == nil || profile["email"] == nil) {
+		profile["subject"], profile["email"] = record["subject"], record["email"]
+		if err := s.put(registrationKind, a.registrations); err != nil {
+			return err
+		}
+	}
+	sessions := slices.DeleteFunc(arrayField(a.credentials, "sessions"), func(v any) bool { return asObject(v)["clientId"] == id })
+	a.credentials["activeClientId"], a.credentials["sessions"] = nil, sessions
+	if len(sessions) > 0 {
+		return s.put(credentialKind, a.credentials)
+	}
+	if err := os.Remove(s.path(credentialKind)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}

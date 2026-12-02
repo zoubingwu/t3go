@@ -65,6 +65,7 @@ async function exercise(
               authorization_endpoint: issuer + "/authorize",
               token_endpoint: issuer + "/token",
               jwks_uri: issuer + "/keys",
+              revocation_endpoint: issuer + "/revoke",
             }),
           );
         if (req.url === "/v1/models" && req.headers.host === "api.openai.com") {
@@ -81,6 +82,19 @@ async function exercise(
               ],
             }),
           );
+        }
+        if (req.url === "/revoke") {
+          const chunks = [];
+          for await (const chunk of req) chunks.push(chunk);
+          const form = new URLSearchParams(Buffer.concat(chunks).toString());
+          assert.equal(req.method, "POST");
+          assert.deepEqual(Object.fromEntries(form), {
+            client_id: clientId,
+            token: "fixture-refresh",
+            token_type_hint: "refresh_token",
+          });
+          res.statusCode = callbackMode === "server" ? 403 : 200;
+          return res.end();
         }
         if (req.url === "/keys")
           return res.end(
@@ -185,14 +199,14 @@ async function exercise(
       SSL_CERT_FILE: cert,
       NODE_EXTRA_CA_CERTS: cert,
     };
-    for (const restart of [false, true])
+    for (const stage of ["initial", "connected", "reconnect"])
       await withServer(
-        restart ? restartBinary : binary,
+        stage === "connected" ? restartBinary : binary,
         dir,
         async (_, get, browser) => {
           const c = await connect(browser);
           try {
-            if (!restart) {
+            if (stage === "initial") {
               const added = await c.call("server.updateSettings", {
                 patch: { enableProviderUpdateChecks: false },
                 providerInstanceMutation: {
@@ -223,7 +237,7 @@ async function exercise(
               }, name);
             const idle = await phase("idle");
             assert.equal(idle.credentialOwner, "t3");
-            if (restart) {
+            if (stage === "connected") {
               assert.equal(idle.methods[0].accountEmail, who);
               const refreshed = await c.call(
                 "server.refreshProviders",
@@ -309,7 +323,49 @@ async function exercise(
                 "verified",
               );
 
+              const logout = await c.call("provider.auth.logout", {
+                instanceId,
+              });
+              assert.equal(logout._tag, "Success", JSON.stringify(logout));
+              const logoutMessage =
+                callbackMode === "server"
+                  ? "Signed out locally. Remote revocation could not be confirmed. Disconnect the app in ChatGPT Settings."
+                  : "Signed out.";
+              assert.equal(logout.value.message, logoutMessage);
+              assert.equal(logout.value.phase, "idle");
+              assert.equal(logout.value.flowId, null);
+              const signedOutThread = await c.call(
+                "orchestration.getThreadProjection",
+                { threadId: "managed-thread" },
+              );
+              assert.equal(signedOutThread._tag, "Success");
+              assert.equal(
+                signedOutThread.value.providerSessions.at(-1).status,
+                "stopped",
+              );
+              assert.equal(logout.value.methods[0].accountEmail, who);
+              await until(
+                () => stream.list.some((s) => s.message === logoutMessage),
+                "logout visible to client",
+              );
+              assert.equal(
+                requests.filter((path) => path === "/revoke").length,
+                1,
+              );
               return;
+            }
+            if (stage === "reconnect") {
+              const config = await c.call(
+                "server.refreshProviders",
+                { instanceId },
+                25000,
+              );
+              assert.equal(config._tag, "Success");
+              const row = config.value.providers.find(
+                (p) => p.instanceId === instanceId,
+              );
+              assert.deepEqual(row.auth, { status: "unauthenticated" });
+              assert.equal(idle.methods[0].accountEmail, who);
             }
             const result = await c.call("provider.auth.start", {
               instanceId,
@@ -328,7 +384,14 @@ async function exercise(
                 requests.join(","),
             );
             auth = url.searchParams;
-            assert.equal(auth.get("client_id"), "dynamic_agent_client");
+            assert.equal(
+              auth.get("client_id"),
+              stage === "initial" ? "dynamic_agent_client" : clientId,
+            );
+            if (stage === "reconnect") {
+              assert.equal(auth.get("login_hint"), who);
+              assert.equal(auth.get("id_token_hint"), null);
+            }
             const redirect = new URL(auth.get("redirect_uri"));
             redirect.search = new URLSearchParams({
               state: auth.get("state"),
@@ -356,6 +419,46 @@ async function exercise(
                 (m) => m.id === "chatgpt-profile:" + clientId,
               ),
             );
+            if (stage === "reconnect") {
+              const watch = c.stream("orchestration.subscribeThread", {
+                threadId: "managed-thread",
+                requestCompletionMarker: true,
+              });
+              const sent = await c.call("orchestration.dispatchCommand", {
+                type: "message.dispatch",
+                threadId: "managed-thread",
+                commandId: "after-login",
+                messageId: "again",
+                createdBy: "user",
+                creationSource: "web",
+                text: "Which account?",
+                attachments: [],
+                dispatchMode: { type: "start_immediately" },
+              });
+              assert.equal(sent._tag, "Success", JSON.stringify(sent));
+              await until(
+                () =>
+                  watch.list.some(
+                    (v) =>
+                      v.event?.type === "run.updated" &&
+                      v.event.payload.userMessageId === "again" &&
+                      v.event.payload.status === "completed",
+                  ),
+                "resumed conversation after new sign-in",
+              );
+              const end = await c.call("orchestration.getThreadProjection", {
+                threadId: "managed-thread",
+              });
+              assert.deepEqual(
+                end.value.messages.map((m) => m.text),
+                [
+                  "Which account?",
+                  "Review complete.",
+                  "Which account?",
+                  "Review complete.",
+                ],
+              );
+            }
           } finally {
             c.close();
           }
@@ -364,7 +467,7 @@ async function exercise(
       );
     assert.ok(requests.includes("/keys"));
     console.log(
-      "Managed Codex sign-in, account models, restart and first conversation passed",
+      "Managed Codex sign-in, logout, restart and reconnected conversation passed",
       { binary, restartBinary, callbackMode },
     );
   } finally {

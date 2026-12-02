@@ -31,9 +31,10 @@ type chatSignIn struct {
 
 type chatController struct {
 	sync.Mutex
-	store   chatAccountStore
-	current *chatAuthState
-	active  *chatSignIn
+	store    chatAccountStore
+	current  *chatAuthState
+	active   *chatSignIn
+	stopping bool
 }
 
 func providerAuthError(id, op, detail string) error {
@@ -61,9 +62,13 @@ func (s *Server) chatController(id, op string) (*chatController, error) {
 	if err != nil {
 		return nil, providerAuthError(id, op, err.Error())
 	}
-	controller.publish("", object{"instanceId": id, "phase": "idle", "flowId": nil, "expiresAt": nil, "message": nil, "authorizationUrl": nil, "interaction": nil, "credentialOwner": "t3", "methods": accounts.methods()})
+	controller.publish("", chatIdleState(id, accounts))
 	v, _ := s.chatControllers.LoadOrStore(id, controller)
 	return v.(*chatController), nil
+}
+
+func chatIdleState(id string, a chatAccounts) object {
+	return object{"instanceId": id, "phase": "idle", "flowId": nil, "expiresAt": nil, "message": nil, "authorizationUrl": nil, "interaction": nil, "credentialOwner": "t3", "methods": a.methods()}
 }
 
 func (c *chatController) publish(owner string, state object) {
@@ -127,8 +132,14 @@ func (s *socket) providerAuth(method string, p object) (object, error) {
 	if err != nil {
 		return nil, err
 	}
+	if op == "logout" {
+		return c.logout(s.Server)
+	}
 	c.Lock()
 	defer c.Unlock()
+	if c.stopping {
+		return nil, providerAuthError(id, op, "Provider setup is already stopping.")
+	}
 	flow := c.active
 	if op == "start" {
 		if flow != nil {
