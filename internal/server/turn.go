@@ -1017,7 +1017,13 @@ func (t *turn) executeAttempt(ctx context.Context, client *codex.Client, native 
 		case "turn/completed":
 			done = true
 			turn, _ := f.Params["turn"].(map[string]any)
-			if status := str(turn, "status"); status == "interrupted" {
+			status := str(turn, "status")
+			if (status == "interrupted" || status == "failed") && str(turn, "id") == asObject(t.providerTurn["nativeTurnRef"])["nativeId"] {
+				if err := t.endOpenCodexCommands(status); err != nil {
+					return err
+				}
+			}
+			if status == "interrupted" {
 				pending = errTurnInterrupted
 			} else if !slices.Contains([]string{"completed", ""}, status) {
 				pending = fmt.Errorf("Codex turn %s", status)

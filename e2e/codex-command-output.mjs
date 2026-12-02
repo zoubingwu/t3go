@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { withServer, connect, until } from "./server-fixture.mjs";
 import { peerProvider } from "./peer-mcp-checks.mjs";
 
-async function run(binary) {
+async function run(binary, terminalStatus) {
   const dir = await mkdtemp(join(tmpdir(), "t3-command-stream-"));
   try {
     const env = await peerProvider(dir);
@@ -79,9 +79,11 @@ async function run(binary) {
                 )
                 .get(threadId)?.payload_json ?? "null",
             );
-          await emit({ method: "item/started", params: { startedAtMs: Date.now(), item } });
+          const providerStart = 1782622445000;
+          await emit({ method: "item/started", params: { startedAtMs: providerStart, item } });
           const first = await until(read, "command item started");
           assert.equal(first.id, itemId);
+          assert.equal(first.startedAt, new Date(providerStart).toISOString());
           assert.equal(first.providerTurnId, providerTurn.provider_turn_id);
           const project = (v) => ({
             id: v.id,
@@ -107,6 +109,38 @@ async function run(binary) {
             method: "item/commandExecution/outputDelta",
             params: { itemId: native, delta },
           });
+          if (terminalStatus) {
+            await emit(delta("still running"));
+            await until(() => early.list.length === 2, "open command has output");
+            const nativeTurn = JSON.parse(
+              db
+                .prepare(
+                  "SELECT payload_json FROM orchestration_v2_projection_provider_turns WHERE provider_turn_id=?",
+                )
+                .get(first.providerTurnId).payload_json,
+            ).nativeTurnRef.nativeId;
+            const turn = {
+              id: nativeTurn,
+              items: [],
+              status: terminalStatus,
+              error:
+                terminalStatus === "failed"
+                  ? { message: "fixture failed", codexErrorInfo: null, additionalDetails: null }
+                  : null,
+            };
+            await emit({ method: "turn/completed", params: { turn } });
+            await until(() => early.exit(), "unfinished command terminalized on " + terminalStatus);
+            const last = read();
+            assert.equal(last.status, terminalStatus);
+            const replay = subscribe();
+            await until(() => replay.exit(), "terminalized command replayed");
+            return {
+              item: project(last),
+              frames: early.list,
+              replay: replay.list,
+              exit: early.exit(),
+            };
+          }
           await emit(delta("old text\r\x1b[31mfirst \x1b7\x1b["));
           await until(() => early.list.length === 2, "first live output");
           const late = subscribe();
@@ -262,7 +296,9 @@ async function run(binary) {
   }
 }
 const [ref, go] = process.argv.slice(2);
-const expected = await run(ref);
-const actual = await run(go);
-assert.deepEqual(actual, expected);
+for (const status of [undefined, "interrupted", "failed"]) {
+  const expected = await run(ref, status);
+  const actual = await run(go, status);
+  assert.deepEqual(actual, expected);
+}
 console.log("Codex command start, two live subscribers, appends, completion and replay matched.");
