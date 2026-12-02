@@ -134,7 +134,7 @@ func (s *Server) mcpWorkflow(ctx context.Context, caller mcpCaller, args object,
 		result, err = s.workflowRun(ctx, rawString(args, "runId"))
 		delete(result, "references")
 	} else {
-		result, err = s.workflowAction(ctx, action, args, body)
+		result, err = s.workflowAction(ctx, action, args, body, caller.label)
 	}
 	if err != nil {
 		var refused *rpcFailure
@@ -146,7 +146,7 @@ func (s *Server) mcpWorkflow(ctx context.Context, caller mcpCaller, args object,
 	return mcpToolResult(workflowResultJSON(result))
 }
 
-func (s *Server) workflowAction(ctx context.Context, action string, args object, body []byte) (object, error) {
+func (s *Server) workflowAction(ctx context.Context, action string, args object, body []byte, clientLabel string) (object, error) {
 	defs, loaded, err := s.workflowQueryDefinitions()
 	if err != nil {
 		return nil, err
@@ -192,7 +192,10 @@ func (s *Server) workflowAction(ctx context.Context, action string, args object,
 	if !loaded {
 		return nil, workflowError(workflowEmpty)
 	}
-	return nil, errors.New("workflow action requires the execution engine")
+	if action == "signal" {
+		return s.workflowSignal(ctx, args, body, clientLabel)
+	}
+	return s.workflowControl(ctx, action, args, defs)
 }
 
 const workflowEmpty = "This server defines no workflows yet. Add a file to the workflows folder of its T3 home."

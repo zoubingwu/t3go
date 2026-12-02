@@ -90,6 +90,7 @@ func (s *Server) watchWorkflowFiles() {
 			}
 		}
 		w.mu.Unlock()
+		sweep := false
 		select {
 		case <-s.ctx.Done():
 			return
@@ -110,11 +111,15 @@ func (s *Server) watchWorkflowFiles() {
 			}
 			continue
 		case <-retry.C:
+			sweep = true
 		case <-timer.C:
 		}
 		w.mu.Lock()
 		if f := s.currentWorkflowFiles(); f != nil {
 			s.reloadWorkflowFiles(s.ctx, f)
+			if sweep && f.hasDefinitions() {
+				s.expireWorkflowSignals()
+			}
 		}
 		w.mu.Unlock()
 	}
@@ -234,7 +239,10 @@ func (s *Server) reloadWorkflowFiles(ctx context.Context, f *workflowFiles) bool
 		return false
 	}
 	f.reconcile(runs)
-	f.engineLoaded = f.engineLoaded || f.hasDefinitions()
+	if f.hasDefinitions() {
+		f.engineLoaded = true
+		s.expireWorkflowSignals()
+	}
 	f.report()
 	w.notify()
 	return true

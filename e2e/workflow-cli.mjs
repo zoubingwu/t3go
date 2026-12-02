@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { withServer } from "./server-fixture.mjs";
+import { until, withServer } from "./server-fixture.mjs";
 import { mcpClient } from "./peer-mcp-checks.mjs";
 import { outsideCall } from "./mcp-transport.mjs";
 
@@ -17,6 +17,7 @@ await symlink(process.execPath, join(bin, "node"));
 const env = {
   PATH: bin + ":" + process.env.PATH,
   DO_NOT_TRACK: "1",
+  T3CODE_THREAD_ID: "",
   T3CODE_TELEMETRY_ENABLED: "false",
 };
 const cases = [];
@@ -159,12 +160,106 @@ async function exercise(binary, dir, reference) {
     ])
       cli(args);
     const r = await outsideCall(auth.base, token, "t3_workflow", { action: "store", key: " a% " });
+    cli(["start", "demo", "--key", "once", "--input", "null", "--json"]);
+    cli(["start", "unregistered", "--key", "new"]);
+    cli(["withdraw", "--run", "r", "--wait", "absent", "--json"]);
+    for (const [action, p] of [
+      ["resume", { runId: "r" }],
+      ["cancel", { runId: "r" }],
+      ["withdraw", { runId: "missing", wait: "none" }],
+    ]) {
+      const response = await outsideCall(auth.base, token, "t3_workflow", { action, ...p });
+      record("control " + action, response.content[0].text);
+    }
+    const sentAt = Date.now();
+    cli(["signal", '"original"', "--workflow", "posted", "--channel", "arrived", "--id", "event"]);
+    db.exec(
+      "INSERT INTO workflow_steps(run_id,name,kind,status,started_at) VALUES ('r','pool','queue','completed','2025')",
+    );
+    cli(["signal", "null", "--run", "r", "--wait", "pool", "--id", "queue"]);
+    cli(["signal", "false", "--run", "missing", "--wait", "future", "--id", "another"]);
+    const signal = () =>
+      db
+        .prepare(
+          "SELECT address,value_json,expires_at,sender_json FROM workflow_mail WHERE signal_id='event'",
+        )
+        .get();
+    const first = signal(),
+      sender = JSON.parse(first.sender_json);
+    const acceptedAt = Date.parse(sender.answeredAt),
+      expirationBase = Date.parse(first.expires_at) - 7 * 24 * 3600 * 1000;
+    assert.ok(sentAt <= acceptedAt && acceptedAt <= expirationBase && expirationBase <= Date.now());
+    record("durable signal", [first.address, first.value_json, sender.answeredBy]);
+    cli([
+      "signal",
+      '"replacement"',
+      "--workflow",
+      "posted",
+      "--channel",
+      "different",
+      "--id",
+      "event",
+    ]);
+    assert.deepEqual(signal(), first);
+    db.prepare(
+      "INSERT INTO workflow_signals(signal_id,kept_until) VALUES ('seen','2099-12-31')",
+    ).run();
+    cli(["signal", "{}", "--workflow", "posted", "--channel", "already", "--id", "seen"]);
+    assert.equal(
+      db.prepare("SELECT count(*) AS n FROM workflow_mail WHERE signal_id='seen'").get().n,
+      0,
+    );
+    db.exec(
+      "INSERT INTO workflow_mail(signal_id,address,value_json,expires_at) VALUES ('expired','[]','null','2020-01-01'); INSERT INTO workflow_signals(signal_id,kept_until) VALUES ('expired','2020-01-01');",
+    );
     record("persisted exact key", r.content[0].text);
     assert.equal(r.structuredContent.entries.length, 1);
   });
-  await server(async () => {
+  await server(async (db) => {
+    await until(
+      () =>
+        !db
+          .prepare(
+            "SELECT 1 FROM workflow_mail WHERE signal_id='expired' UNION ALL SELECT 1 FROM workflow_signals WHERE signal_id='expired'",
+          )
+          .get(),
+      "expired mail and receipt",
+    );
+    record("expired mail cleared", true);
     cli(["store", "list", "--json"]);
   });
+  // The released engine must be able to recover a signal saved by either backend.
+  await writeFile(
+    join(dir, "workflows/posted.mjs"),
+    'T3.workflow("posted",{version:1,payload:Schema.Struct({}),returns:Schema.String},()=>Effect.map(T3.wait("payload",{returns:Schema.String,channel:"arrived"}),Option.getOrThrow));',
+  );
+  await withServer(
+    binaries[0],
+    dir,
+    async (db, get, auth) => {
+      const token = await mcpClient(auth, "full-access");
+      const started = await outsideCall(auth.base, token, "t3_workflow", {
+        action: "start",
+        workflow: "posted",
+        idempotencyKey: "consume",
+      });
+      assert.equal(started.isError, false, started.content[0].text);
+      const id = started.structuredContent.run.runId;
+      const run = await until(
+        () =>
+          db
+            .prepare(
+              "SELECT result_json,status FROM workflow_runs WHERE run_id=? AND ended_at IS NOT NULL",
+            )
+            .get(id),
+        "recovered signal",
+      );
+      assert.equal(run.status, "completed");
+      record("released engine consumed buffered signal", JSON.parse(run.result_json));
+      assert.equal(JSON.parse(run.result_json), "original");
+    },
+    env,
+  );
   return output.length;
 }
 try {
