@@ -1,0 +1,340 @@
+{
+  "name": "read_pull_request_guide",
+  "title": "Read pull request guide",
+  "description": "Read a PR's stored review guide and run state. `guide` is null when none exists. Never starts a run.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "environmentId": {
+        "type": "string"
+      },
+      "url": {
+        "type": "string"
+      },
+      "repository": {
+        "type": "string"
+      },
+      "number": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "With `repository`, when no `url`."
+      },
+      "host": {
+        "type": "string"
+      }
+    }
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "host": {
+        "type": "string"
+      },
+      "repository": {
+        "type": "string"
+      },
+      "number": {
+        "type": "integer",
+        "minimum": -9007199254740991,
+        "maximum": 9007199254740991
+      },
+      "url": {
+        "type": "string"
+      },
+      "guide": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "headSha": {
+                "type": "string"
+              },
+              "generatedAt": {
+                "type": "string"
+              },
+              "modelSelection": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "anyOf": [
+                      {},
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "instanceId": {
+                    "anyOf": [
+                      {},
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "model": {},
+                  "options": {
+                    "anyOf": [
+                      {},
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "model"
+                ],
+                "additionalProperties": true
+              },
+              "stops": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "title": {
+                      "type": "string"
+                    },
+                    "summary": {
+                      "type": "string"
+                    },
+                    "attention": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "tradeoff",
+                                "contract",
+                                "product",
+                                "risk",
+                                "accessibility"
+                              ]
+                            },
+                            "note": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "note"
+                          ],
+                          "additionalProperties": true
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "excerpts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "path": {
+                            "type": "string"
+                          },
+                          "side": {
+                            "type": "string",
+                            "enum": [
+                              "new",
+                              "old"
+                            ]
+                          },
+                          "start": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          },
+                          "end": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          },
+                          "caption": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "path",
+                          "side",
+                          "start",
+                          "end",
+                          "caption"
+                        ],
+                        "additionalProperties": true
+                      }
+                    },
+                    "files": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "path": {
+                            "type": "string"
+                          },
+                          "note": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "path"
+                        ],
+                        "additionalProperties": true
+                      }
+                    },
+                    "notes": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "path": {
+                            "type": "string"
+                          },
+                          "line": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          },
+                          "title": {
+                            "type": "string"
+                          },
+                          "body": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "path",
+                          "line",
+                          "title",
+                          "body"
+                        ],
+                        "additionalProperties": true
+                      }
+                    },
+                    "questions": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "title",
+                    "summary",
+                    "attention",
+                    "excerpts",
+                    "files",
+                    "notes",
+                    "questions"
+                  ],
+                  "additionalProperties": true
+                }
+              }
+            },
+            "required": [
+              "headSha",
+              "generatedAt",
+              "modelSelection",
+              "stops"
+            ],
+            "additionalProperties": true
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "run": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Running"
+                ]
+              },
+              "headSha": {
+                "type": "string"
+              },
+              "startedAt": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "_tag",
+              "headSha",
+              "startedAt"
+            ],
+            "additionalProperties": true
+          },
+          {
+            "type": "object",
+            "properties": {
+              "_tag": {
+                "type": "string",
+                "enum": [
+                  "Failed"
+                ]
+              },
+              "headSha": {
+                "type": "string"
+              },
+              "failedAt": {
+                "type": "string"
+              },
+              "detail": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "_tag",
+              "headSha",
+              "failedAt",
+              "detail"
+            ],
+            "additionalProperties": true
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "currentHeadSha": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "stale": {
+        "type": "boolean",
+        "description": "True when the PR head moved after the guide was written."
+      }
+    },
+    "required": [
+      "host",
+      "repository",
+      "number",
+      "url",
+      "guide",
+      "run",
+      "currentHeadSha",
+      "stale"
+    ],
+    "additionalProperties": true
+  },
+  "annotations": {
+    "title": "Read pull request guide",
+    "readOnlyHint": true,
+    "destructiveHint": false,
+    "idempotentHint": true,
+    "openWorldHint": true
+  }
+}

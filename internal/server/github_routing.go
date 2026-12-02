@@ -147,11 +147,14 @@ type githubProjectRoute struct {
 }
 
 func (s *Server) githubProjectRoute(ctx context.Context, project object) githubProjectRoute {
-	route := githubProjectRoute{project: project}
 	if project == nil {
-		return route
+		return githubProjectRoute{}
 	}
-	identity := s.resolveIdentity(ctx, rawString(project, "workspaceRoot"), false)
+	return githubRouteFromIdentity(project, s.resolveIdentity(ctx, rawString(project, "workspaceRoot"), false))
+}
+
+func githubRouteFromIdentity(project, identity object) githubProjectRoute {
+	route := githubProjectRoute{project: project}
 	if str(identity, "provider") != "github" {
 		return route
 	}

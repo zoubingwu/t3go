@@ -36,12 +36,15 @@ var mcpPullRespondSchema []byte
 //go:embed mcp_pull_update_tool.json
 var mcpPullUpdateSchema []byte
 
+//go:embed mcp_read_guide_tool.json
+var mcpReadGuideSchema []byte
+
 //go:embed mcp_pull_list_tool.json
 var mcpPullListSchema []byte
 
 var mcpTools = sync.OnceValue(func() []object {
 	tools := slices.Clone(mcpThreadTools())
-	for _, schema := range [][]byte{mcpPullReadSchema, mcpPullListSchema, mcpPullCreateSchema, mcpPullUpdateSchema, mcpPullRespondSchema, mcpPullReviewSchema, mcpMergeSchema} {
+	for _, schema := range [][]byte{mcpReadGuideSchema, mcpPullReadSchema, mcpPullListSchema, mcpPullCreateSchema, mcpPullUpdateSchema, mcpPullRespondSchema, mcpPullReviewSchema, mcpMergeSchema} {
 		var tool object
 		if err := json.Unmarshal(schema, &tool); err != nil {
 			panic(err)
@@ -52,7 +55,7 @@ var mcpTools = sync.OnceValue(func() []object {
 })
 
 func mcpForgeTool(name string) bool {
-	return name == "list_thread_pull_requests" || mcpForgeWriteTool(name) || name == "pull_request_list" || name == "pull_request_read"
+	return name == "read_pull_request_guide" || name == "list_thread_pull_requests" || mcpForgeWriteTool(name) || name == "pull_request_list" || name == "pull_request_read"
 }
 
 func mcpForgeWriteTool(name string) bool {
@@ -176,7 +179,7 @@ func mcpPullURL(route githubProjectRoute, repository string, number any) string 
 	if remote, err := weburl.Parse(route.remote); err == nil && (remote.Scheme() == "http" || remote.Scheme() == "https") && (strings.EqualFold(remote.Hostname(), route.host) || strings.EqualFold(remote.Host(), route.host)) {
 		origin = remote.Scheme() + "://" + remote.Host()
 	}
-	u, err := weburl.ParseRef(origin, "/" + repository + "/pull/" + jsJSON(number))
+	u, err := weburl.ParseRef(origin, "/"+repository+"/pull/"+jsJSON(number))
 	if err != nil {
 		return ""
 	}

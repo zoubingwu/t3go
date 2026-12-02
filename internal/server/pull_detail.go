@@ -75,6 +75,11 @@ func (s *Server) pullDetail(ctx context.Context, input object) (object, error) {
 		return nil, err
 	}
 	r.opened = true
+	return r.detail(ctx, input)
+}
+
+func (r githubDiscussionRequest) detail(ctx context.Context, input object) (object, error) {
+	s := r.server
 	key, _ := r.memoryCacheKey(input)
 	c := &s.pullRevisions.summaries
 	c.mu.Lock()

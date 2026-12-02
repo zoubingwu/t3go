@@ -661,6 +661,10 @@ addNullableRpcFields("ListTextGeneratorModelsInput",contracts.ListTextGeneratorM
 roots.CheckSecretSourceInput = describe(S.Struct({ source: contracts.SecretReference }).ast);
 roots.SecretProvidersPatch = describe(contracts.ServerSettingsPatch.fields.secretProviders.ast);
 roots.SecretProviderConfig = describe(contracts.SecretProviderConfig.ast);
+roots.PullRequestReviewGuide = describe(contracts.PullRequestReviewGuide.ast);
+const readGuide = PullRequestsToolkit.tools.read_pull_request_guide;
+roots["mcp-input:read_pull_request_guide"] = describe(readGuide.parametersSchema.ast);
+roots["peer-result:read_pull_request_guide"] = describe(readGuide.successSchema.ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

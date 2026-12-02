@@ -45,6 +45,10 @@ func parseLinkedPullURL(raw string) (linkedPullTarget, bool) {
 }
 
 func (s *Server) resolveLinkedPull(ctx context.Context, project, args object) (linkedPullTarget, string) {
+	return resolveLinkedPull(args, func() githubProjectRoute { return s.githubProjectRoute(ctx, project) })
+}
+
+func resolveLinkedPull(args object, projectRoute func() githubProjectRoute) (linkedPullTarget, string) {
 	if raw := rawString(args, "url"); raw != "" {
 		if target, ok := parseLinkedPullURL(raw); ok {
 			return target, ""
@@ -56,7 +60,7 @@ func (s *Server) resolveLinkedPull(ctx context.Context, project, args object) (l
 	if repo == "" || !ok {
 		return linkedPullTarget{}, "Pass either url, or both repository and number."
 	}
-	route := s.githubProjectRoute(ctx, project)
+	route := projectRoute()
 	if host := strings.ToLower(strings.Trim(rawString(args, "host"), jsWhitespace)); host != "" {
 		if route.host == "" && host != "github.com" {
 			return linkedPullTarget{}, "This thread's project is on a host with no known pull request URL shape. Pass url."
