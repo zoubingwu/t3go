@@ -146,12 +146,34 @@ func (t *turn) endOpenCodexTools(status string) error {
 		return err
 	}
 	defer tx.Rollback()
+	commands, err := t.settleOpenTools(tx, status, now())
+	if err != nil || commands == nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	for _, id := range commands {
+		t.s.finishCommandOutput(rawString(t.thread, "id"), id)
+	}
+	t.changed()
+	return nil
+}
+
+func (t *turn) settleOpenTools(tx *sql.Tx, status, ts string) ([]string, error) {
+	predicate := "n.kind='tool_call'"
+	if t.driver == "codex" {
+		predicate = "i.type='web_search'"
+		if status == "interrupted" || status == "failed" {
+			predicate = "i.type IN ('web_search','command_execution')"
+		}
+	}
 	rows, err := tx.Query(`SELECT n.payload_json,i.payload_json FROM orchestration_v2_projection_turn_items i
  JOIN orchestration_v2_projection_nodes n ON n.thread_id=i.thread_id AND n.node_id=i.node_id
- WHERE i.thread_id=? AND i.run_id=? AND n.provider_turn_id=? AND (i.type='web_search' OR (i.type='command_execution' AND ? IN ('interrupted','failed')))
- AND i.status='running' AND n.status='running' ORDER BY CASE WHEN i.type='command_execution' THEN 0 ELSE 1 END,i.ordinal`, t.thread["id"], t.id, t.providerTurn["id"], status)
+ WHERE i.thread_id=? AND i.run_id=? AND n.provider_turn_id=? AND (`+predicate+`)
+ AND i.status='running' AND n.status='running' ORDER BY CASE WHEN i.type='command_execution' THEN 0 ELSE 1 END,i.ordinal`, t.thread["id"], t.id, t.providerTurn["id"])
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer rows.Close()
 	var active []struct{ node, item object }
@@ -159,26 +181,29 @@ func (t *turn) endOpenCodexTools(status string) error {
 		var node, item []byte
 		var command struct{ node, item object }
 		if err := rows.Scan(&node, &item); err != nil {
-			return err
+			return nil, err
 		}
 		if err := json.Unmarshal(node, &command.node); err != nil {
-			return err
+			return nil, err
 		}
 		if err := json.Unmarshal(item, &command.item); err != nil {
-			return err
+			return nil, err
 		}
 		active = append(active, command)
 	}
 	if err := rows.Err(); err != nil {
-		return err
+		return nil, err
 	}
 	if len(active) == 0 {
-		return nil
+		return nil, nil
 	}
-	ts := now()
 	if status == "completed" {
-		status = "cancelled"
+		status = "failed"
+		if t.driver == "codex" {
+			status = "cancelled"
+		}
 	}
+	commands := make([]string, 0, len(active))
 	for _, c := range active {
 		for _, p := range []object{c.node, c.item} {
 			p["status"], p["completedAt"] = status, ts
@@ -186,19 +211,13 @@ func (t *turn) endOpenCodexTools(status string) error {
 		c.item["updatedAt"] = ts
 		delete(c.item, "completionWake")
 		if err := t.saveTool(tx, c.node, c.item, ts); err != nil {
-			return err
+			return nil, err
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	for _, c := range active {
 		if c.item["type"] == "command_execution" {
-			t.s.finishCommandOutput(rawString(t.thread, "id"), rawString(c.item, "id"))
+			commands = append(commands, rawString(c.item, "id"))
 		}
 	}
-	t.changed()
-	return nil
+	return commands, nil
 }
 
 func codexSearchDetails(item object) object {

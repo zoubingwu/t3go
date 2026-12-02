@@ -642,7 +642,13 @@ func (t *turn) finish(state string, problem error) error {
 }
 func (t *turn) finishExecution(tx *sql.Tx, state string, handoffErr *handoffStartError) error {
 	var e error
-	if e = t.finishProviderTurn(tx, state, now()); e != nil {
+	ts := now()
+	if t.driver == "claudeAgent" && t.providerTurn != nil {
+		if _, err := t.settleOpenTools(tx, state, ts); err != nil {
+			return err
+		}
+	}
+	if e = t.finishProviderTurn(tx, state, ts); e != nil {
 		return e
 	}
 	if t.prepared != nil {

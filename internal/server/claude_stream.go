@@ -3,7 +3,6 @@ package server
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -133,14 +132,14 @@ func (s *claudeTextStream) append(r *assistantReply, text string) error {
 	return s.turn.flushReply(r, false)
 }
 
-func (t *turn) claudeControl(ctx context.Context, wire *json.Encoder, frame object) error {
+func (t *turn) claudeControl(ctx context.Context, sendFrame func(object) error, frame object) error {
 	request := asObject(frame["request"])
 	id := rawString(frame, "request_id")
 	send := func(result object) error {
-		return wire.Encode(object{"type": "control_response", "response": object{"subtype": "success", "request_id": id, "response": result}})
+		return sendFrame(object{"type": "control_response", "response": object{"subtype": "success", "request_id": id, "response": result}})
 	}
 	if request["subtype"] != "can_use_tool" {
-		return wire.Encode(object{"type": "control_response", "response": object{"subtype": "error", "request_id": id, "error": "Unsupported Claude control request"}})
+		return sendFrame(object{"type": "control_response", "response": object{"subtype": "error", "request_id": id, "error": "Unsupported Claude control request"}})
 	}
 	tool := rawString(request, "tool_name")
 	input := asObject(request["input"])

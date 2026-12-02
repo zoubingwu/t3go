@@ -6,6 +6,70 @@ import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { connect, until, withServer } from "./server-fixture.mjs";
 
+async function stopAndContinue(call, stream, native) {
+  const threadId = "chat";
+  const send = (messageId, text) =>
+    call("orchestration.dispatchCommand", {
+      type: "message.dispatch",
+      threadId,
+      commandId: "send-" + messageId,
+      messageId,
+      text,
+      createdBy: "user",
+      creationSource: "web",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+    });
+  await send("slow-message", "Start a long operation");
+  const card = await until(
+    () =>
+      stream.list.find(
+        (v) =>
+          v.event?.type === "turn-item.updated" &&
+          v.event.payload.nativeItemRef?.nativeId === "slow" &&
+          v.event.payload.status === "running",
+      )?.event.payload,
+    "active command",
+  );
+  await call("orchestration.dispatchCommand", {
+    type: "run.interrupt",
+    commandId: "stop-tool",
+    threadId,
+    runId: card.runId,
+  });
+  await until(
+    () =>
+      stream.list.some(
+        (v) =>
+          v.event?.type === "run.updated" &&
+          v.event.payload.id === card.runId &&
+          v.event.payload.status === "interrupted",
+      ),
+    "interrupted run",
+  );
+  const state = await call("orchestration.getThreadProjection", { threadId });
+  const ended = state.turnItems.find((v) => v.id === card.id);
+  assert.equal(ended.status, "interrupted");
+  assert.equal(
+    state.nodes.find((v) => v.id === card.nodeId).status,
+    "interrupted",
+  );
+  await send("follow-up", "Continue after stopping");
+  await until(
+    () =>
+      stream.list.some(
+        (v) =>
+          v.event?.type === "run.updated" &&
+          v.event.payload.ordinal === 4 &&
+          v.event.payload.status === "completed",
+      ),
+    "completed follow-up",
+  );
+  const resumed = await call("orchestration.getThreadProjection", { threadId });
+  assert.equal(resumed.messages.at(-1).text, "Ready again.");
+  assert.equal(resumed.providerThreads[0].nativeThreadRef.nativeId, native);
+}
+
 async function exercise(binary) {
   const dir = await mkdtemp(join(tmpdir(), "t3-claude-chat-"));
   const projectId = "project",
@@ -282,6 +346,7 @@ async function exercise(binary) {
           assert.equal(ref.driver, "claudeAgent");
           if (i) assert.equal(ref.nativeId, native);
           native = ref.nativeId;
+          if (i) await stopAndContinue(call, stream, native);
         } finally {
           client.close();
         }
@@ -295,7 +360,7 @@ assert.ok(process.argv.length > 2);
 for (const binary of process.argv.slice(2)) {
   await exercise(resolve(binary));
   console.log(
-    "Claude conversation, restart, tool approvals, file edit and Git diff passed for",
+    "Claude conversation, restart, workspace edit, interruption and follow-up passed for",
     binary,
   );
 }

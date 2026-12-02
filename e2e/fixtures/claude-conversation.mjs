@@ -72,8 +72,40 @@ function ask(tool, id, input) {
   });
 }
 let pending;
+let slow = false;
 for await (const line of createInterface({ input: process.stdin })) {
   const frame = JSON.parse(line);
+  if (
+    frame.type === "control_request" &&
+    frame.request.subtype === "interrupt" &&
+    slow
+  ) {
+    slow = false;
+    writeFileSync(join(process.env.HOME, "fixture-interrupt"), session);
+    emit({
+      type: "control_response",
+      response: {
+        subtype: "success",
+        request_id: frame.request_id,
+        response: {},
+      },
+    });
+    emit({
+      type: "result",
+      subtype: "success",
+      is_error: false,
+      result: "",
+      num_turns: 1,
+      duration_ms: 10,
+      duration_api_ms: 5,
+      total_cost_usd: 0,
+      usage: { input_tokens: 1, output_tokens: 0 },
+      modelUsage: {},
+      permission_denials: [],
+      stop_reason: null,
+    });
+    continue;
+  }
   if (frame.type === "control_request") {
     emit({
       type: "control_response",
@@ -139,6 +171,45 @@ for await (const line of createInterface({ input: process.stdin })) {
         : content.map((v) => v.text).join("");
     if (resumed && readFileSync(file, "utf8") !== session)
       throw Error("unexpected resume id");
+    if (prompt.includes("long operation")) {
+      toolUse("slow", "Bash", { command: "sleep 60" });
+      slow = true;
+      continue;
+    }
+    if (prompt.includes("after stopping")) {
+      if (
+        readFileSync(join(process.env.HOME, "fixture-interrupt"), "utf8") !==
+        session
+      )
+        throw Error("Claude session did not receive the interrupt");
+      emit({
+        type: "assistant",
+        message: {
+          id: "msg_" + randomUUID(),
+          type: "message",
+          role: "assistant",
+          model: "sonnet",
+          content: [{ type: "text", text: "Ready again." }],
+          usage: { input_tokens: 2, output_tokens: 2 },
+        },
+        parent_tool_use_id: null,
+      });
+      emit({
+        type: "result",
+        subtype: "success",
+        is_error: false,
+        result: "Ready again.",
+        num_turns: 1,
+        duration_ms: 10,
+        duration_api_ms: 5,
+        total_cost_usd: 0,
+        usage: { input_tokens: 2, output_tokens: 2 },
+        modelUsage: {},
+        permission_denials: [],
+        stop_reason: "end_turn",
+      });
+      continue;
+    }
     if (resumed !== prompt.includes("second question"))
       throw Error("unexpected prompt or resume");
     writeFileSync(file, session);

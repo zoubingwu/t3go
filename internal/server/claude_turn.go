@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -133,7 +134,13 @@ func (t *turn) executeClaude(ctx context.Context, input string, started func()) 
 		return err
 	}
 	wire := json.NewEncoder(in)
-	if err = wire.Encode(object{"type": "user", "session_id": native, "uuid": uuid.NewString(), "message": object{"role": "user", "content": content}, "parent_tool_use_id": nil}); err != nil {
+	var writeMu sync.Mutex
+	send := func(frame object) error {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		return wire.Encode(frame)
+	}
+	if err = send(object{"type": "user", "session_id": native, "uuid": uuid.NewString(), "message": object{"role": "user", "content": content}, "parent_tool_use_id": nil}); err != nil {
 		return err
 	}
 	stream := claudeTextStream{turn: t, tools: make(map[string]object)}
@@ -160,7 +167,11 @@ func (t *turn) executeClaude(ctx context.Context, input string, started func()) 
 				return err
 			}
 			t.s.mu.Lock()
-			t.interrupt = func() error { t.cancel(); return nil }
+			t.interrupt = func() error {
+				// Give the CLI time to stop its tools and flush the native session.
+				time.AfterFunc(3*time.Second, cancel)
+				return send(object{"type": "control_request", "request_id": uuid.NewString(), "request": object{"subtype": "interrupt"}})
+			}
 			t.s.mu.Unlock()
 			started()
 		}
@@ -171,14 +182,18 @@ func (t *turn) executeClaude(ctx context.Context, input string, started func()) 
 					return err
 				}
 			}
-			if err = t.claudeControl(ctx, wire, f); err != nil {
+			if err = t.claudeControl(ctx, send, f); err != nil {
 				return err
 			}
 			continue
 		}
 		if f["type"] == "result" {
-			if err = stream.result(f); err != nil {
-				return err
+			var terminalErr error
+			select {
+			case <-t.stopRequested:
+				terminalErr = errTurnInterrupted
+			default:
+				terminalErr = stream.result(f)
 			}
 			// Closing the input lets the CLI persist the session before the next resume.
 			_ = in.Close()
@@ -186,11 +201,19 @@ func (t *turn) executeClaude(ctx context.Context, input string, started func()) 
 			for lines.Scan() {
 			}
 			timer.Stop()
+			if terminalErr != nil {
+				return terminalErr
+			}
 			return ctx.Err()
 		}
 		if err = stream.consume(f); err != nil {
 			return err
 		}
+	}
+	select {
+	case <-t.stopRequested:
+		return errTurnInterrupted
+	default:
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
