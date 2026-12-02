@@ -144,44 +144,54 @@ func (s *Server) signInPeer(ctx context.Context, origin string, input object) (o
 }
 
 func (s *Server) linkPeer(ctx context.Context, input object) (*peerLink, error) {
+	link, _, err := s.pairPeer(ctx, input, false)
+	return link, err
+}
+
+func (s *Server) pairPeer(ctx context.Context, input object, keepCurrent bool) (*peerLink, bool, error) {
 	if !s.linksEnabled() {
-		return nil, peerFailure("disabled", linkedEnvironmentsOff)
+		return nil, false, peerFailure("disabled", linkedEnvironmentsOff)
 	}
 	addresses, err := selectPeerAddresses(ctx, input)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	id := rawString(addresses.descriptor, "environmentId")
 	label := rawString(addresses.descriptor, "label")
 	primary := addresses.origins[0]
 	existing, err := s.readPeerLinks(ctx, id)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	if len(existing) > 0 && input["expectedEnvironmentId"] == nil {
+	if len(existing) > 0 {
 		link := existing[0]
-		if expires, _ := legacyTime(link.ExpiresAt); expires > time.Now().UnixMilli() && !slices.Contains(link.URLs, primary) {
-			return nil, peerFailure("pairing_rejected", primary+" answers as "+link.Label+", which is already linked at another address. If "+link.Label+" moved, forget that link first.")
+		if expires, _ := legacyTime(link.ExpiresAt); expires > time.Now().UnixMilli() {
+			if keepCurrent {
+				return &link, true, nil
+			}
+			if input["expectedEnvironmentId"] == nil && !slices.Contains(link.URLs, primary) {
+				return nil, false, peerFailure("pairing_rejected", primary+" answers as "+link.Label+", which is already linked at another address. If "+link.Label+" moved, forget that link first.")
+			}
 		}
 	}
 	if id == s.id {
-		return nil, peerFailure("self", "That address is this environment.")
+		return nil, false, peerFailure("self", "That address is this environment.")
 	}
 	caps := asObject(addresses.descriptor["capabilities"])
 	if caps["mcpModeLimitHeader"] != true || caps["linkFence"] != true {
-		return nil, peerFailure("incompatible", label+" runs a T3 Code version that cannot keep a linked agent's limits. Update it, then link again.")
+		return nil, false, peerFailure("incompatible", label+" runs a T3 Code version that cannot keep a linked agent's limits. Update it, then link again.")
 	}
 	issued, err := s.signInPeer(ctx, primary, input)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	now := time.Now().UnixMilli()
 	stamp := iso(time.UnixMilli(now))
 	link := &peerLink{EnvironmentID: id, Label: label, URLs: addresses.origins, Access: rawString(input, "access"), LinkedAt: stamp, LastReachedAt: &stamp, ExpiresAt: iso(time.UnixMilli(now + int64(issued["expires_in"].(float64)*1000)))}
 	if err := s.storePeer(ctx, link, rawString(issued, "access_token")); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return link, nil
+	return link, false, nil
 }
 
 func (s *Server) storePeer(ctx context.Context, link *peerLink, token string) error {

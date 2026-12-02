@@ -24,6 +24,7 @@ var cliLogLevels = strings.Fields("all trace debug info warn warning error fatal
 type cliArgs struct {
 	sub, target, level string
 	second             string
+	hasTarget          bool
 	values             map[string][]string
 }
 
@@ -201,7 +202,7 @@ func parseCLIGroup(args []string, version, group string, helpText map[string]str
 			}
 		}
 		if !assigned {
-			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") && !(commands[sub].expected[name] == "integer" && traceDecimal.MatchString(args[i+1])) {
+			if i+1 >= len(args) || strings.HasPrefix(args[i+1], "-") && !(args[i+1] == "-" && name == "--from") && !(commands[sub].expected[name] == "integer" && traceDecimal.MatchString(args[i+1])) {
 				expected := "string"
 				if hint := commands[sub].expected[name]; hint != "" {
 					expected = hint
@@ -301,6 +302,7 @@ func parseCLIGroup(args []string, version, group string, helpText map[string]str
 	parsed := &cliArgs{sub: sub, level: level, values: values}
 	if len(positional) > 0 {
 		parsed.target = positional[0]
+		parsed.hasTarget = true
 	}
 	if len(positional) > 1 {
 		parsed.second = positional[1]

@@ -187,7 +187,7 @@ func openStore(dir string) (_ *store, err error) {
 	return s, nil
 }
 
-func (s *store) initIdentity(dir string) error {
+func (s *store) initEnvironmentID(dir string) error {
 	b, err := readOrCreate(filepath.Join(dir, "environment-id"), []byte(uuid.NewString()+"\n"))
 	if err != nil {
 		return err
@@ -196,8 +196,16 @@ func (s *store) initIdentity(dir string) error {
 	if s.id == "" {
 		return errors.New("empty environment-id")
 	}
+	return nil
+}
+
+func (s *store) initIdentity(dir string) error {
+	if err := s.initEnvironmentID(dir); err != nil {
+		return err
+	}
 	key := make([]byte, 32)
 	rand.Read(key)
+	var err error
 	s.key, err = readOrCreate(filepath.Join(dir, "secrets", "server-signing-key.bin"), key)
 	if err != nil {
 		return err
