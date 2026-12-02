@@ -101,10 +101,17 @@ func (s *Server) authDescriptor() object {
 	return object{"policy": policy, "bootstrapMethods": bootstrap, "sessionMethods": []string{"browser-session-cookie", "bearer-access-token"}, "sessionCookieName": s.cookieName(), "serverUpdateScope": "environment:maintain"}
 }
 func (s *Server) authenticate(r *http.Request, ws bool) (claims, bool) {
+	aud := ""
+	if ws {
+		aud = "rpc"
+	}
+	return s.authenticateFor(r, aud)
+}
+func (s *Server) authenticateFor(r *http.Request, audience string) (claims, bool) {
 	token := ""
 	kind := "session"
 	method := "browser-session-cookie"
-	if ws && r.URL.Query().Has("wsTicket") {
+	if audience != "" && r.URL.Query().Has("wsTicket") {
 		token = r.URL.Query().Get("wsTicket")
 		kind = "websocket"
 	} else if h := r.Header.Get("Authorization"); h != "" {
@@ -118,7 +125,7 @@ func (s *Server) authenticate(r *http.Request, ws bool) (claims, bool) {
 		token = c.Value
 	}
 	c, ok := parseSigned(s.key, token)
-	if !ok || c.Kind != kind || (kind == "websocket" && c.Audience != "" && c.Audience != "rpc") {
+	if !ok || c.Kind != kind || (kind == "websocket" && c.Audience != "" && c.Audience != audience) {
 		return claims{}, false
 	}
 	var sub, scopes, dbMethod, exp string

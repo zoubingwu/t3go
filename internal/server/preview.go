@@ -23,6 +23,7 @@ type previewCursor struct {
 }
 
 type previewSessions struct {
+	pages              map[string]*chromePage
 	mu                 sync.Mutex
 	epoch              string
 	sequence, revision int64
@@ -136,7 +137,8 @@ func copyPreviewFields(dst, src object, keys ...string) {
 	}
 }
 
-func (m *previewSessions) request(tag string, input object) (any, error) {
+func (s *Server) previewRequest(tag string, input object) (any, error) {
+	m := &s.previews
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.epoch == "" {
@@ -163,6 +165,9 @@ func (m *previewSessions) request(tag string, input object) (any, error) {
 		copyPreviewFields(tab, input, "viewport", "profileId", "runtime", "colorScheme", "zoomFactor", "reveal")
 		m.tabs = append(m.tabs, tab)
 		m.publish(tab, "opened", at, object{"snapshot": tab})
+		if tab["runtime"] == "server" {
+			s.startChromePageLocked(tab)
+		}
 		return tab, nil
 	case "preview.list":
 		tabs := []object{}
@@ -177,6 +182,10 @@ func (m *previewSessions) request(tag string, input object) (any, error) {
 		m.tabs = slices.DeleteFunc(m.tabs, func(tab object) bool {
 			if tab["threadId"] != thread || (tabID != "" && tab["tabId"] != tabID) {
 				return false
+			}
+			if p := m.pages[str(tab, "tabId")]; p != nil {
+				delete(m.pages, p.id)
+				p.stop()
 			}
 			m.publish(tab, "closed", at, nil)
 			return true
@@ -218,6 +227,9 @@ func (m *previewSessions) request(tag string, input object) (any, error) {
 		}
 		m.tabs[i] = tab
 		m.publish(tab, kind, at, event)
+		if p := m.pages[tabID]; p != nil && kind == "resized" {
+			p.changeSettings(tab, asObject(event["request"]))
+		}
 		if tag == "preview.reportStatus" {
 			return nil, nil
 		}

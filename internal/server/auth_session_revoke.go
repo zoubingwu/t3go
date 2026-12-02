@@ -104,6 +104,9 @@ func (s *Server) endSessions(ids []string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, id := range ids {
+		for m := range s.mediaConnections[id] {
+			m.stop()
+		}
 		for c := range s.connections[id] {
 			c.Close()
 		}

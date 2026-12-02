@@ -898,7 +898,7 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 	case "server.reclaimDatabaseSpace":
 		e = c.requestReclaim(ctx)
 	case "preview.open", "preview.list", "preview.close", "preview.resize", "preview.adjust", "preview.reportStatus":
-		v, e = c.previews.request(f.Tag, f.Payload)
+		v, e = c.previewRequest(f.Tag, f.Payload)
 		if e == nil && v == nil {
 			c.writeExit(f.ID, object{"_tag": "Success"})
 			return

@@ -33,19 +33,21 @@ type Config struct {
 	AutoPort, Browser, Bootstrap, PrivateNetworkOnly, ExplicitBase, Headless bool
 }
 type Server struct {
-	previews        previewSessions
-	editors         editorCache
-	codexInstall    codexInstaller
-	localOrigin     string
-	hooks           scheduledHooks
-	activeSchedules sync.Map // Task IDs reserved for dispatch.
-	workflows       workflowCatalog
-	commandTails    commandTails
-	guestImages     guestReplyImages
-	guestKey        cachedSigningSecret
-	connector       atomic.Pointer[liveConnector]
-	relayProbes     pullReadMemoryCache[relayProbeKey, relayVersion]
-	discoveryEnv    discoveryEnv
+	chrome           previewChrome
+	mediaConnections map[string]map[*mediaSession]bool
+	previews         previewSessions
+	editors          editorCache
+	codexInstall     codexInstaller
+	localOrigin      string
+	hooks            scheduledHooks
+	activeSchedules  sync.Map // Task IDs reserved for dispatch.
+	workflows        workflowCatalog
+	commandTails     commandTails
+	guestImages      guestReplyImages
+	guestKey         cachedSigningSecret
+	connector        atomic.Pointer[liveConnector]
+	relayProbes      pullReadMemoryCache[relayProbeKey, relayVersion]
+	discoveryEnv     discoveryEnv
 	featureFlags
 	appLogin          githubAppLogin
 	mcpThreads        mcpThreadRegistry
@@ -259,6 +261,7 @@ func (s *Server) routes() (http.Handler, error) {
 	mux.HandleFunc("GET /api/orchestration/threads/{thread}", s.threadHTTP)
 	mux.HandleFunc("GET /api/orchestration/threads/{thread}/{view}", s.threadHTTP)
 	mux.HandleFunc("GET /ws", s.socket)
+	mux.HandleFunc("GET /api/preview-stream/", s.previewStream)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if s.DevURL != "" && loopback((&url.URL{Host: r.Host}).Hostname()) {
 			http.Redirect(w, r, strings.TrimRight(s.DevURL, "/")+r.URL.RequestURI(), 302)
