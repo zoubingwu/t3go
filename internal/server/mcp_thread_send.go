@@ -70,6 +70,11 @@ func mcpMessageIDs(caller mcpCaller, args object, withAttachments bool) (string,
 		id := "mcp:" + uuid.NewString()
 		return id, id
 	}
+	suffix := mcpCommandSuffix(caller, "thread-send", args)
+	return "message" + suffix, "command" + suffix
+}
+
+func mcpCommandSuffix(caller mcpCaller, operation string, args object) string {
 	namespace := caller.namespace
 	if caller.thread == "" {
 		namespace = "client:" + caller.ID
@@ -78,8 +83,7 @@ func mcpMessageIDs(caller mcpCaller, args object, withAttachments bool) (string,
 	if key == "" {
 		key = uuid.NewString()
 	}
-	suffix := ":mcp:" + launchIDPart(namespace) + ":thread-send:" + launchIDPart(key)
-	return "message" + suffix, "command" + suffix
+	return ":mcp:" + launchIDPart(namespace) + ":" + operation + ":" + launchIDPart(key)
 }
 
 func (s *Server) sendMcpMessage(ctx context.Context, caller mcpCaller, limits queueCaller, thread, args object, attachments []any) (object, error) {

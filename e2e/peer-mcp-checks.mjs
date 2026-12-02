@@ -481,6 +481,21 @@ export async function peerMcpChecks(
     assert.equal(linkedWait.isError,false, linkedWait.content[0].text);
     assert.deepEqual(linkedWait.structuredContent,localWait.structuredContent);
     observations["relayed wait on idle thread"] = true;
+    const interrupt = (token, args) => outsideCall(auth.base, token, "t3_thread_interrupt", {
+      threadId: linkedId, environmentId: id, ...args,
+    });
+    const deniedInterrupt = await interrupt(reader, {stop:true});
+    assert.equal(deniedInterrupt.isError, true);
+    observations["relayed interrupt read-only denial"] = deniedInterrupt.content;
+    const stopped = await interrupt(account, {stop:true, reason:" preserve spaces ", clientRequestId:"stop replay"});
+    assert.deepEqual(stopped.structuredContent, {threadId:linkedId,runId:null,status:"no_active_run"});
+    assert.equal(history.at(-1).args.reason, " preserve spaces ");
+    const forwardedKey = history.at(-1).args.clientRequestId;
+    assert.match(forwardedKey, /^fwd:[a-f0-9]{64}$/);
+    const repeated = await interrupt(account, {stop:true,clientRequestId:"stop replay"});
+    assert.deepEqual(repeated.structuredContent, stopped.structuredContent);
+    assert.equal(history.at(-1).args.clientRequestId, forwardedKey);
+    observations["relayed idle stop and replay"] = true;
     const refArgs = {threadId: linkedId, refKind: "local", limit: 1};
     const directRefs = await outsideCall(peer.base, peerToken, "t3_worktree_list", refArgs);
     const relayedRefs = await outsideCall(auth.base, reader, "t3_worktree_list", {...refArgs, environmentId:id});
