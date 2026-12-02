@@ -236,6 +236,9 @@ func (f shapeErrorFormat) failure(id int, v any, path string) error {
 			}
 		}
 	}
+	if path == "" {
+		return fmt.Errorf("Expected %s", expected)
+	}
 	return fmt.Errorf("Expected %s\n  at %s", expected, path)
 }
 

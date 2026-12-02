@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -56,12 +57,18 @@ func ProjectCLI(ctx context.Context, args []string, version string) error {
 			return nil
 		})
 	}, func(ctx context.Context, client cliControlClient) (string, error) {
-		var snapshot struct{ Projects []object }
-		if err := client.projectRequest(ctx, "/api/projects", nil, &snapshot); err != nil {
+		snapshot, err := client.projectRequest(ctx, nil)
+		if err != nil {
 			return "", err
 		}
-		return cmd.changeProject(snapshot.Projects, func(m object) error {
-			return client.projectRequest(ctx, "/api/projects/mutate", m, nil)
+		items := arrayField(snapshot, "projects")
+		projects := make([]object, len(items))
+		for i, item := range items {
+			projects[i] = asObject(item)
+		}
+		return cmd.changeProject(projects, func(m object) error {
+			_, err := client.projectRequest(ctx, m)
+			return err
 		})
 	})
 	if err != nil {
@@ -71,29 +78,57 @@ func ProjectCLI(ctx context.Context, args []string, version string) error {
 	return nil
 }
 
-func (c cliControlClient) projectRequest(ctx context.Context, path string, cmd object, result any) error {
-	method := http.MethodGet
+func (c cliControlClient) projectRequest(ctx context.Context, cmd object) (object, error) {
+	method, path, schema := http.MethodGet, "/api/projects", "ProjectSnapshot"
 	if cmd != nil {
-		method = http.MethodPost
+		method, path, schema = http.MethodPost, "/api/projects/mutate", "Project"
 	}
 	res, err := c.request(ctx, method, path, cmd)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer res.Body.Close()
-	decoder := json.NewDecoder(res.Body)
+	data, err := io.ReadAll(res.Body)
+	if err != nil {
+		return nil, err
+	}
+	var raw any
+	parseErr := json.Unmarshal(data, &raw)
 	if res.StatusCode != http.StatusOK {
-		var failure struct{ Code, TraceID string }
-		if decoder.Decode(&failure) == nil && failure.Code != "" && failure.TraceID != "" {
-			return authCLIError("ProjectLiveServerDeclaredResponseError", fmt.Sprintf("Server request failed (%s, trace %s).", failure.Code, failure.TraceID))
+		return nil, projectResponseError(res.StatusCode, cmd != nil, raw)
+	}
+	if parseErr != nil {
+		return nil, authCLIError("SchemaError", "Expected a valid JSON string")
+	}
+	shape := storageContracts.Roots[schema]
+	decoded, ok := decodeStoredShape(shape, raw, "")
+	if !ok {
+		return nil, authCLIError("SchemaError", settingShapeError(shape, raw, "").Error())
+	}
+	return asObject(decoded), nil
+}
+
+func projectResponseError(status int, mutation bool, raw any) error {
+	var schema string
+	switch status {
+	case http.StatusBadRequest:
+		if mutation {
+			schema = "EnvironmentRequestInvalidError"
 		}
-		return authCLIError("ProjectLiveServerUndeclaredStatusError", fmt.Sprintf("Server request failed with undeclared status %d.", res.StatusCode))
+	case http.StatusUnauthorized:
+		schema = "EnvironmentAuthInvalidError"
+	case http.StatusForbidden:
+		schema = "EnvironmentScopeRequiredError"
+	case http.StatusInternalServerError:
+		schema = "EnvironmentInternalError"
 	}
-	if result == nil {
-		var project object
-		result = &project
+	if schema != "" {
+		if value, ok := decodeStoredShape(storageContracts.Roots[schema], raw, ""); ok {
+			failure := asObject(value)
+			return authCLIError("ProjectLiveServerDeclaredResponseError", fmt.Sprintf("Server request failed (%s, trace %s).", failure["code"], failure["traceId"]))
+		}
 	}
-	return decoder.Decode(result)
+	return authCLIError("ProjectLiveServerUndeclaredStatusError", fmt.Sprintf("Server request failed with undeclared status %d.", status))
 }
 
 func (c *cliArgs) changeProject(projects []object, dispatch func(object) error) (string, error) {

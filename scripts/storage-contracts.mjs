@@ -563,6 +563,11 @@ const { THEME_GUIDE } = await import(path.join(source, "packages/shared/src/them
 writeFileSync(new URL("../internal/server/mcp_theme_guide.txt", import.meta.url), THEME_GUIDE);
 const preferenceNames = ["backgroundActivity", "automaticGitFetchInterval", "providerHealthRefreshInterval", "backgroundActivityProfile", "defaultThreadEnvMode", "newWorktreesStartFromOrigin", "enableProviderUpdateChecks", "sourceControlWritingStyle"];
 roots.EnvironmentPreferencesPatch = describe(S.Struct(Object.fromEntries(preferenceNames.map(name => [name, contracts.ServerSettingsPatch.fields[name]]))).ast);
+roots.Project = describe(contracts.Project.ast);
+roots.ProjectSnapshot = describe(contracts.ProjectSnapshot.ast);
+for (const name of ["EnvironmentAuthInvalidError", "EnvironmentScopeRequiredError", "EnvironmentInternalError", "EnvironmentRequestInvalidError"]) {
+  roots[name] = describe(S.Struct(contracts[name].fields).ast);
+}
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),
