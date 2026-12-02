@@ -1,0 +1,464 @@
+[
+  {
+    "name": "list_scheduled_tasks",
+    "title": "List scheduled tasks",
+    "description": "List scheduled tasks. Omit `projectId` for this thread's project. Pass a `scheduledTaskId` to `schedule_task` or `delete_scheduled_task`. In a scheduled run, do not call this to find your task. Do the prompt.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "environmentId": {
+          "type": "string"
+        },
+        "projectId": {
+          "type": "string"
+        },
+        "scheduledTaskId": {
+          "type": "string"
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "tasks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "scheduledTaskId": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              },
+              "prompt": {
+                "type": "string"
+              },
+              "enabled": {
+                "type": "boolean"
+              },
+              "projectId": {
+                "type": "string"
+              },
+              "boundThreadId": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "freshSession": {
+                "type": "boolean"
+              },
+              "schedule": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "interval"
+                        ]
+                      },
+                      "everyMs": {
+                        "type": "integer",
+                        "maximum": 9007199254740991,
+                        "exclusiveMinimum": 0
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "everyMs"
+                    ],
+                    "additionalProperties": true
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "fixed_time"
+                        ]
+                      },
+                      "timeOfDay": {
+                        "type": "string"
+                      },
+                      "weekdays": {
+                        "anyOf": [
+                          {
+                            "type": "array",
+                            "items": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "maximum": 6,
+                              "description": "Weekday. 0 is Sunday, 6 is Saturday."
+                            },
+                            "description": "Default: every day."
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "timeOfDay"
+                    ],
+                    "additionalProperties": true
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "once"
+                        ]
+                      },
+                      "runAt": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "runAt"
+                    ],
+                    "additionalProperties": true
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "type": {
+                        "type": "string",
+                        "enum": [
+                          "webhook"
+                        ]
+                      },
+                      "signature": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "header": {
+                                "type": "string"
+                              },
+                              "encoding": {
+                                "type": "string",
+                                "enum": [
+                                  "hex",
+                                  "base64"
+                                ]
+                              },
+                              "prefix": {
+                                "type": "string",
+                                "description": "Text before the digest, such as 'sha256='. Empty for none."
+                              }
+                            },
+                            "required": [
+                              "header",
+                              "encoding",
+                              "prefix"
+                            ],
+                            "additionalProperties": true,
+                            "description": "HMAC-SHA256 check on the raw body."
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "maxDeliveryAgeMinutes": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 1440,
+                            "description": "Skip requests held offline over this many minutes. Omit to run all."
+                          },
+                          {
+                            "type": "null"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "dedupe": {
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "replayKey": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "coalesceKey": {
+                                "anyOf": [
+                                  {
+                                    "type": "string"
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              },
+                              "coalesceWindowSeconds": {
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": 10,
+                                    "maximum": 3600
+                                  },
+                                  {
+                                    "type": "null"
+                                  }
+                                ]
+                              }
+                            },
+                            "additionalProperties": true,
+                            "description": "Replay and coalesce key templates. Window in seconds, default 120."
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "filters": {
+                        "anyOf": [
+                          {
+                            "type": "array",
+                            "items": {
+                              "anyOf": [
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "path": {
+                                      "type": "string"
+                                    },
+                                    "op": {
+                                      "type": "string",
+                                      "enum": [
+                                        "equals",
+                                        "notEquals",
+                                        "startsWith"
+                                      ]
+                                    },
+                                    "value": {
+                                      "type": "string"
+                                    }
+                                  },
+                                  "required": [
+                                    "path",
+                                    "op",
+                                    "value"
+                                  ],
+                                  "additionalProperties": true
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "path": {
+                                      "type": "string"
+                                    },
+                                    "op": {
+                                      "type": "string",
+                                      "enum": [
+                                        "in"
+                                      ]
+                                    },
+                                    "value": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string",
+                                        "description": "Non-empty, without commas or surrounding whitespace."
+                                      },
+                                      "minItems": 1
+                                    }
+                                  },
+                                  "required": [
+                                    "path",
+                                    "op",
+                                    "value"
+                                  ],
+                                  "additionalProperties": true
+                                },
+                                {
+                                  "type": "object",
+                                  "properties": {
+                                    "path": {
+                                      "type": "string"
+                                    },
+                                    "op": {
+                                      "type": "string",
+                                      "enum": [
+                                        "exists"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "path",
+                                    "op"
+                                  ],
+                                  "additionalProperties": true
+                                }
+                              ],
+                              "description": "Path: `headers.x-event` or `body.action`. String compare. Objects pass only 'exists'. A `[]` segment matches any array item. `notEquals` passes only if no item equals."
+                            },
+                            "maxItems": 16,
+                            "description": "All must match. Max 16. Omitted: keep stored. [] clears."
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "type",
+                      "signature"
+                    ],
+                    "additionalProperties": true,
+                    "description": "Run on each webhook request."
+                  }
+                ]
+              },
+              "nextRunAt": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "lastRunStatus": {
+                "type": "string",
+                "enum": [
+                  "never",
+                  "running",
+                  "succeeded",
+                  "failed"
+                ]
+              },
+              "webhookUrl": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Webhook bearer URL, returned only on task creation to callers allowed to run it. Lists and updates omit it; the user can copy it from Settings. Creation may omit it without T3 Connect remote access or run permission."
+              },
+              "webhookSignature": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "none",
+                      "set"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "blockedByPolicy": {
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Present when an administrator's policy stops this task from running."
+              }
+            },
+            "required": [
+              "scheduledTaskId",
+              "title",
+              "prompt",
+              "enabled",
+              "projectId",
+              "boundThreadId",
+              "freshSession",
+              "schedule",
+              "nextRunAt",
+              "lastRunStatus"
+            ],
+            "additionalProperties": true
+          }
+        }
+      },
+      "required": [
+        "tasks"
+      ],
+      "additionalProperties": true
+    },
+    "annotations": {
+      "title": "List scheduled tasks",
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "delete_scheduled_task",
+    "title": "Delete a scheduled task",
+    "description": "Delete one scheduled task by `scheduledTaskId`. It stops at once. To pause instead, use `schedule_task` with `enabled=false`.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "environmentId": {
+          "type": "string"
+        },
+        "scheduledTaskId": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "scheduledTaskId"
+      ]
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "scheduledTaskId": {
+          "type": "string"
+        },
+        "deleted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "scheduledTaskId",
+        "deleted"
+      ],
+      "additionalProperties": true
+    },
+    "annotations": {
+      "title": "Delete a scheduled task",
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  }
+]

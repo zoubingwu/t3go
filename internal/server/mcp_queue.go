@@ -23,6 +23,9 @@ var mcpQueueSchema []byte
 
 var mcpThreadTools = sync.OnceValue(func() []object {
 	var catalogue []object
+	if err := json.Unmarshal(mcpScheduleSchemas, &catalogue); err != nil {
+		panic(err)
+	}
 	for _, schema := range [][]byte{mcpThreadListSchema, mcpThreadReadSchema, mcpThreadSendSchema, mcpThreadWaitSchema, mcpQueueSchema, mcpThreadLaunchSchema} {
 		var tool object
 		if err := json.Unmarshal(schema, &tool); err != nil {

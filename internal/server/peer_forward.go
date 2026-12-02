@@ -24,7 +24,7 @@ func (s *Server) forwardMcpTool(ctx context.Context, caller mcpCaller, name, id 
 	}
 	environmentWrite := name == "t3_environment_preferences_update"
 	projectWrite := name == "t3_project_clone" || isMcpProjectMutation(name)
-	write := environmentWrite || projectWrite || name == "t3_thread_launch" || name == "t3_thread_send" || mcpForgeWriteTool(name) || name == "t3_queue" && args["action"] != "list" && args["action"] != "read"
+	write := name == "delete_scheduled_task" || environmentWrite || projectWrite || name == "t3_thread_launch" || name == "t3_thread_send" || mcpForgeWriteTool(name) || name == "t3_queue" && args["action"] != "list" && args["action"] != "read"
 	thread, limits, refusal := s.mcpLinkCaller(ctx, caller, write)
 	if refusal != nil {
 		return fail(refusal.code, refusal.message)

@@ -205,9 +205,27 @@ func mcpResultJSON(shape int, v any) string {
 		}
 		return "[" + strings.Join(parts, ",") + "]"
 	case "Union":
-		if v != nil {
-			for _, id := range n.Members {
-				if t := storageContracts.Nodes[id].Type; t == "Objects" || t == "Arrays" {
+		for _, id := range n.Members {
+			branch := storageContracts.Nodes[id]
+			switch value := v.(type) {
+			case object:
+				if branch.Type != "Objects" {
+					continue
+				}
+				matches := true
+				for _, key := range []string{"type", "_tag", "op", "__typename"} {
+					if field, ok := branch.Fields[key]; ok && value[key] != nil {
+						if _, ok := decodeStoredShape(field, value[key], key); !ok {
+							matches = false
+							break
+						}
+					}
+				}
+				if matches {
+					return mcpResultJSON(id, v)
+				}
+			case []any:
+				if branch.Type == "Arrays" {
 					return mcpResultJSON(id, v)
 				}
 			}

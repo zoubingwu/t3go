@@ -586,6 +586,11 @@ roots.ScheduledTaskSetEnabledInput = describe(contracts.ScheduledTaskSetEnabledI
 roots.ScheduledTaskUpsertInput = describe(contracts.ScheduledTaskUpsertInput.ast);
 addNullableRpcFields("ScheduledTaskUpsertInput", contracts.ScheduledTaskUpsertInput.ast);
 roots.ScheduledTaskRunNowInput = describe(contracts.ScheduledTaskRunNowInput.ast);
+for (const name of ["list_scheduled_tasks", "delete_scheduled_task"]) {
+  const tool = OrchestratorToolkit.tools[name];
+  roots["mcp-input:"+name] = describe(tool.parametersSchema.ast);
+  roots["peer-result:"+name] = describe(tool.successSchema.ast);
+}
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

@@ -11,6 +11,8 @@ import {
 } from "./server-fixture.mjs";
 
 import { thread } from "./thread-fixture.mjs";
+import { mcpClient } from "./peer-mcp-checks.mjs";
+import { outsideCall } from "./mcp-transport.mjs";
 const [official, native] = process.argv.slice(2);
 const list = "scheduledTasks.subscribe",
   remove = "scheduledTasks.delete",
@@ -334,6 +336,101 @@ async function checkSaves(db, frame, home, result) {
   await frame(remove, { id });
 }
 
+async function checkMcp(db, client, result) {
+  const read = await mcpClient(client, "read-only"),
+    full = await mcpClient(client, "full-access");
+  const list = "list_scheduled_tasks",
+    del = "delete_scheduled_task";
+  async function call(key, name, args, token = full, headers = {}) {
+    const response = await outsideCall(client.base, token, name, args, headers);
+    const info = response._meta["io.modelcontextprotocol/serverInfo"];
+    assert.equal(info.name, "T3 Code");
+    assert.ok(["0.1.13", "0.1.0"].includes(info.version));
+    result["MCP " + key] = {
+      ...response,
+      _meta: {
+        ...response._meta,
+        "io.modelcontextprotocol/serverInfo": { ...info, version: "release" },
+      },
+    };
+    return response;
+  }
+  const tools = await fetch(client.base + "/mcp", {
+    method: "POST",
+    headers: {
+      authorization: "Bearer " + read,
+      accept: "application/json, text/event-stream",
+      "content-type": "application/json",
+      "mcp-method": "tools/list",
+      "mcp-protocol-version": "2026-07-28",
+    },
+    body: JSON.stringify({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/list",
+      params: {
+        _meta: {
+          "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+          "io.modelcontextprotocol/clientCapabilities": {},
+        },
+      },
+    }),
+  });
+  const catalog = (await tools.json()).result.tools;
+  result["MCP catalog"] = catalog.filter((t) => [list, del].includes(t.name));
+  const page = await call("list", list, {}, read);
+  assert.equal(page.structuredContent.tasks.length, 3);
+  assert.equal(page.structuredContent.tasks.at(-1).webhookSignature, "set");
+  assert.equal(page.structuredContent.tasks.at(-1).webhookUrl, undefined);
+  for (const [key, args] of [
+    ["filter", { scheduledTaskId: " " + hook + " " }],
+    ["unknown", { projectId: "absent" }],
+    ["project", { projectId: "project" }],
+    ["null", { projectId: null }],
+    ["bad field", { missing: true }],
+    ["wrong type", { scheduledTaskId: 7 }],
+    ["remote", { environmentId: "other" }],
+  ])
+    await call(key, list, args);
+  await call("unauthorized delete", del, { scheduledTaskId: hook }, read);
+  await call("mode ceiling", del, { scheduledTaskId: hook }, full, {
+    "T3-Mode-Limit": "auto/default",
+  });
+  await call("plan ceiling", del, { scheduledTaskId: hook }, full, {
+    "T3-Mode-Limit": "full-access/plan",
+  });
+  await call("missing id", del, {});
+  await call("absent task", del, { scheduledTaskId: "absent" });
+  const saved = await firstFrame(client, "scheduledTasks.upsert", {
+    id: "disposable",
+    title: "T",
+    prompt: "P",
+    enabled: false,
+    schedule: { type: "interval", everyMs: 60000 },
+    projectId: "p",
+    workspaceStrategy: { type: "root" },
+    modelSelection: { instanceId: "codex", model: "local" },
+    runtimeMode: "auto",
+    interactionMode: "plan",
+  });
+  assert.equal(saved._tag, "Success");
+  const removed = await call(
+    "delete",
+    del,
+    { scheduledTaskId: "disposable" },
+    full,
+    { "T3-Mode-Limit": "auto/plan" },
+  );
+  assert.equal(removed.structuredContent.deleted, true);
+  assert.equal(
+    db
+      .prepare(
+        "SELECT COUNT(*) n FROM scheduled_tasks WHERE task_id='disposable'",
+      )
+      .get().n,
+    0,
+  );
+}
 async function run(binary) {
   const home = await mkdtemp(join(tmpdir(), "t3-tasks-"));
   const result = {};
@@ -370,6 +467,7 @@ async function run(binary) {
         result.badBase = (await frame(list)).tasks.at(-1).webhook;
         await config("tunnel-0123456789abcdef");
         result.relay = (await frame(list)).tasks.at(-1).webhook;
+        await checkMcp(db, client, result);
         for (const method of [remove, rotate]) {
           for (const [i, input] of [
             { id: "" },
