@@ -269,6 +269,8 @@ func (s *Server) mcpPullLink(ctx context.Context, caller mcpCaller, name string,
 	}
 	w := mcpPullLinkWriter{s, thread, limits}
 	switch name {
+	case "watch_pull_request", "unwatch_pull_request":
+		return w.setWatching(ctx, args, name)
 	case "link_pull_requests":
 		return w.linkBatch(arrayField(args, "urls"))
 	case "unlink_pull_requests":

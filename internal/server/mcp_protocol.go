@@ -213,6 +213,8 @@ func (s *Server) mcpToolAvailable(ctx context.Context, name, threadID string) bo
 		return threadID == ""
 	case "t3_environment_links", "t3_environment_link", "t3_environment_unlink":
 		return s.linksEnabled()
+	case "watch_pull_request", "unwatch_pull_request":
+		return s.mcpWatchVisible(ctx, threadID)
 	case "orchestrator_capabilities":
 		return true
 	case "delegate_task", "task_status", "task_cancel", "t3_worktree_handoff", "t3_worktree_status":
@@ -272,6 +274,13 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 			tools = append(slices.Clone(previewTools()), tools...)
 			at := slices.IndexFunc(tools, func(t object) bool { return t["name"] == "t3_worktree_list" })
 			tools = slices.Insert(slices.Clone(tools), at, worktreeThreadTools()...)
+		}
+		if s.mcpWatchVisible(r.Context(), caller.thread) {
+			at := slices.IndexFunc(tools, func(t object) bool { return t["name"] == "list_thread_pull_requests" })
+			if at < 0 {
+				at = len(tools) - 1
+			}
+			tools = slices.Insert(slices.Clone(tools), at+1, pullWatchTools()...)
 		}
 		at := slices.IndexFunc(tools, func(t object) bool { return t["name"] == "t3_queue" })
 		catalog := delegationTools()
@@ -353,7 +362,7 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 				result = s.mcpCheckLogs(r.Context(), caller, args)
 			} else if name == "pull_request_read" {
 				result = s.mcpPullRead(r.Context(), args, caller)
-			} else if isMcpPullLinkWrite(name) {
+			} else if isMcpPullLinkWrite(name) || name == "watch_pull_request" || name == "unwatch_pull_request" {
 				result = s.mcpPullLink(r.Context(), caller, name, args)
 			} else if name == "list_thread_pull_requests" {
 				result = s.mcpThreadPulls(r.Context(), caller, args)

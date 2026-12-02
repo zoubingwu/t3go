@@ -19,6 +19,9 @@ func (c sidebarCommand) apply(tx *sql.Tx, t, input object, ts string) (string, o
 	if c.op == "thread.visit" || c.op == "thread.mark-unread" {
 		return c.updateReadState(tx, t, input, ts)
 	}
+	if c.op == "thread.pull-request.watch" {
+		return setThreadPullWatch(t, input, ts)
+	}
 	if c.op == reopenWatchChecks || c.op == "thread.pull-request.link" || c.op == "thread.pull-request.unlink" || c.op == "thread.pull-request-link.sync" {
 		return threadPullChange(t, input, ts)
 	}

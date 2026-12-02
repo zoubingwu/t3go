@@ -9,6 +9,7 @@ import { join, resolve } from "node:path";
 import { firstFrame, until, withServer } from "./server-fixture.mjs";
 import { mcpClient, peerProvider } from "./peer-mcp-checks.mjs";
 import { outsideCall } from "./mcp-transport.mjs";
+import { actionFixture } from "./github-action-cases.mjs";
 import { reviewFixture } from "./github-review-cases.mjs";
 
 function check(name, job, conclusion) {
@@ -33,10 +34,16 @@ async function exercise(binary) {
     socket = join(dir, "gh.sock");
   const calls = [],
     review = reviewFixture();
+  const actions = actionFixture();
   const api = createServer(async (req, res) => {
     let body = "";
     for await (const chunk of req) body += chunk;
     const graph = body && JSON.parse(body);
+    if (
+      graph?.operationName === "PullRequestSummary" &&
+      actions.respond(res, graph, req.url, req.headers)
+    )
+      return;
     if (
       review.respond(req, res, graph, ({ pullRequest }) => {
         pullRequest.commits.nodes = [
@@ -170,6 +177,13 @@ async function exercise(binary) {
             },
           }),
         }).then((r) => r.json());
+        const watchTools = list.result.tools.filter((t) =>
+          ["watch_pull_request", "unwatch_pull_request"].includes(t.name),
+        );
+        assert.deepEqual(
+          watchTools.map((t) => t.name),
+          ["watch_pull_request", "unwatch_pull_request"],
+        );
         const catalog = list.result.tools.filter((t) => ["ci_logs", "ci_rerun"].includes(t.name));
         assert.deepEqual(
           catalog.map((tool) => tool.name),
@@ -213,6 +227,14 @@ async function exercise(binary) {
           assert.equal(response.isError, false, JSON.stringify(response));
           return response.structuredContent;
         };
+        const pr = { url: "https://github.com/Org/Repo/pull/17" };
+        const watch = await call("watch_pull_request", { ...pr, until: "merged" });
+        assert.equal(watch.watching, true);
+        assert.equal(watch.wasWatching, false);
+        assert.equal((await call("watch_pull_request", pr)).wasWatching, true);
+        const unwatch = await call("unwatch_pull_request", pr);
+        assert.equal(unwatch.wasWatching, true);
+        assert.equal(unwatch.watching, false);
         const logs = await call("ci_logs", { tailLines: 2 });
         assert.equal(logs.number, 17);
         assert.deepEqual(
