@@ -89,6 +89,9 @@ func (t *turn) trackCodexWork(f codex.Frame) {
 }
 
 func (s *Server) deliverSessionChange(thread string, req object) error {
+	if req["type"] == applyThreadTitle {
+		return s.applyActiveThreadTitle(thread, rawString(req, "title"))
+	}
 	if req["revokeMcpCredential"] == true {
 		s.mcpThreads.mu.Lock()
 		if c := s.mcpThreads.threads[thread]; c != nil {
@@ -133,6 +136,43 @@ func (s *Server) deliverSessionChange(thread string, req object) error {
 		if err = session.client.Control(ctx, "thread/settings/update", object{"threadId": session.native, "serviceTier": tier}); err != nil && s.ctx.Err() == nil {
 			fmt.Fprintln(os.Stderr, "Codex service tier:", err)
 		}
+	}
+	return nil
+}
+
+func (s *Server) applyActiveThreadTitle(thread, title string) error {
+	ctx, cancel := context.WithTimeout(s.ctx, 10*time.Second)
+	defer cancel()
+	tx, err := s.exportReaders.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	stored, err := threadRow(tx, thread)
+	if err != nil {
+		return err
+	}
+	providers, err := storedObjects(tx, "OrchestrationV2ProviderThreadJson", "SELECT payload_json FROM orchestration_v2_projection_provider_threads WHERE thread_id=?", thread)
+	if err != nil {
+		return err
+	}
+	p := recordWithField(providers, "id", stored["activeProviderThreadId"])
+	native := rawString(asObject(p["nativeThreadRef"]), "nativeId")
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if native == "" || p["providerSessionId"] == nil {
+		return nil
+	}
+	s.mu.Lock()
+	var live *liveCodexControl
+	if t := s.runs[thread]; t != nil {
+		live = t.session
+	}
+	s.mu.Unlock()
+	if live != nil && live.sessionID == p["providerSessionId"] && live.native == native {
+		// Unsupported native renames leave the application's title in place.
+		_ = live.client.Control(ctx, "thread/name/set", object{"threadId": native, "name": title})
 	}
 	return nil
 }

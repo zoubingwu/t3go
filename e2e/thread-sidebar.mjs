@@ -361,6 +361,19 @@ try {
         await send(
           meta("metadata-stale-tree", { expectedWorktreePath: "/old", branch: "lost" }, tid),
         );
+        db.exec(
+          "CREATE TRIGGER reject_title BEFORE INSERT ON orchestration_v2_effect_outbox WHEN NEW.effect_type='provider-session.apply-thread-title' BEGIN SELECT RAISE(ABORT,'title rejected'); END",
+        );
+        try {
+          const beforeRename = state(tid);
+          assert.equal(
+            (await send(meta("metadata-title-rollback", { title: "Rolling back" }, tid)))._tag,
+            "Failure",
+          );
+          assert.deepEqual(state(tid), beforeRename);
+        } finally {
+          db.exec("DROP TRIGGER reject_title");
+        }
         const renamed = meta(
           "metadata-rename",
           { title: "  Name  ", expectedBranch: "feature", linkedPullRequest: null },

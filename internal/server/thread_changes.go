@@ -29,7 +29,7 @@ func (c sidebarCommand) planChanges(tx *sql.Tx, t, input object, ts string) ([]t
 		t["rollbackFailure"], t["updatedAt"] = object{"requestId": input["requestId"], "message": input["message"]}, ts
 		return []threadChange{{"thread.metadata-updated", ts, t, changeMeta(nil, nil, t["providerInstanceId"], nil), t}}, "", nil
 	}
-	if c.provider != nil {
+	if c.provider != nil && c.op != "thread.metadata.update" {
 		return c.configureThread(tx, t, input, ts)
 	}
 	if c.op == "subagent.stop" {

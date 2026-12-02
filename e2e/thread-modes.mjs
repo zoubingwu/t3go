@@ -437,6 +437,28 @@ async function live(binary, dir, instance = "codex") {
         );
         const doCommand = (id, type, extra) =>
           c.call(rpc, { commandId: id, threadId: "real", type, ...extra });
+        const rename = (id) =>
+          doCommand(id, "thread.metadata.update", { title: "Renamed live" });
+        seen.rename = await rename("live-title");
+        assert.equal(seen.rename._tag, "Success");
+        const titleEffect = db.prepare(
+          "SELECT status,payload_json FROM orchestration_v2_effect_outbox WHERE command_id=? AND effect_type='provider-session.apply-thread-title'",
+        );
+        await until(
+          () => titleEffect.get("live-title")?.status === "succeeded",
+          "renamed active provider thread",
+        );
+        assert.deepEqual(
+          JSON.parse(titleEffect.get("live-title").payload_json),
+          {
+            type: "provider-session.apply-thread-title",
+            title: "Renamed live",
+          },
+        );
+        assert.deepEqual(await rename("live-title"), seen.rename);
+        await rename("same-title");
+        assert.equal(titleEffect.get("same-title"), undefined);
+
         seen.busy = await doCommand("busy", switchTo, model("claudeAgent"));
         seen.model = await doCommand("live-model", selection, {
           modelSelection: {
@@ -528,6 +550,15 @@ async function live(binary, dir, instance = "codex") {
           .trim()
           .split("\n")
           .map(JSON.parse);
+        const renamed = frames.filter(
+          ([method, args]) =>
+            method === "thread/name/set" && args.name === "Renamed live",
+        );
+        assert.deepEqual(renamed[0][1], {
+          threadId: nativeId,
+          name: "Renamed live",
+        });
+        seen.renamedNative = renamed[0][1].name;
         const launchProcess = frames.find(([m]) => m === "fixture/launch")?.[1];
         assert.deepEqual(launchProcess, {
           args: [

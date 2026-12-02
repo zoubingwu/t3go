@@ -37,6 +37,9 @@ func (c sidebarCommand) updateMetadata(tx *sql.Tx, thread, input object, ts stri
 		}
 	}
 	if title, ok := input["title"].(string); ok {
+		if title != thread["title"] {
+			c.provider.apply = &providerEffect{Type: applyThreadTitle, Title: title}
+		}
 		thread["title"], thread["titleRenamed"], thread["titleRegeneration"] = title, true, nil
 	}
 	if input["regenerateTitle"] == false {
