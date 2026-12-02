@@ -9,6 +9,8 @@ import { join, resolve } from "node:path";
 import { mcpClient } from "./peer-mcp-checks.mjs";
 import { outsideCall } from "./mcp-transport.mjs";
 import { firstFrame, until, withServer } from "./server-fixture.mjs";
+import { reviewFixture } from "./github-review-cases.mjs";
+import { actionFixture } from "./github-action-cases.mjs";
 import { listResponse } from "./github-list-cases.mjs";
 
 const [official, go] = process.argv.slice(2).map((p) => resolve(p));
@@ -40,13 +42,25 @@ await writeFile(
   { mode: 0o755 },
 );
 let newAtCursor = false;
+const review = reviewFixture(),
+  actions = actionFixture(),
+  writes = [];
+actions.setState({ permission: "WRITE", auto: true, update: true, queue: false, status: "CLEAN" });
 const api = http.createServer(async (req, res) => {
   let raw = "";
   for await (const b of req) raw += b;
   let reply;
   if (req.url === "/user") reply = { login: "personal", id: 1 };
   else if (req.url === "/graphql") {
-    const { operationName, variables } = JSON.parse(raw);
+    const json = JSON.parse(raw),
+      { operationName, variables } = json;
+    if (["AddComment", "ClosePullRequest"].includes(operationName))
+      writes.push([operationName, variables]);
+    if (actions.respond(res, json, req.url, req.headers) || review.respond(req, res, json)) return;
+    if (operationName === "PullRequestNodeId")
+      reply = { data: { repository: { pullRequest: { id: "node-" + variables.number } } } };
+    if (operationName === "AddComment")
+      reply = { data: { addComment: { clientMutationId: null } } };
     if (
       ["PullRequestSearch", "PullRequestList", "PullRequestStackMembership"].includes(operationName)
     )
@@ -76,6 +90,23 @@ const api = http.createServer(async (req, res) => {
 api.listen(join(root, "gh.sock"));
 await once(api, "listening");
 const source = `
+const ref={projectId:"local",host:"github.com",repository:"Org/Repo",number:710};
+T3.workflow("pr-steps",{version:1,payload:Schema.String},mode=>Effect.gen(function*(){
+ const address={project:"local",url:"https://github.com/Org/Repo/pull/710"};
+ const step=(name,code)=>T3.step(name,{returns:Schema.Json},code.pipe(Effect.catchTag("WorkflowForgeError",e=>Effect.succeed({error:e.reason}))));
+ if(mode==="bad url")return yield* step("bad",T3.pullRequests.read({...address,url:"https://github.com/Org/Repo/issues/22"}));
+ if(mode==="missing folder")return yield* step("folder",T3.pullRequests.comment({...address,project:"/t3go-missing-project-702"},"unused"));
+ if(mode==="denied")return yield* step("denied",T3.pullRequests.act(ref,"close"));
+ yield* T3.subject(ref);
+ const info=yield* step("read twice",Effect.gen(function*(){
+   yield* T3.pullRequests.read(ref);
+   const {observedAt,...read}=yield* T3.pullRequests.read(address);
+   return {...read,observed:Number.isSafeInteger(observedAt)};
+ }));
+ const posted=yield* step("discuss",T3.pullRequests.comment(address,"workflow comment").pipe(Effect.map(v=>v===undefined)));
+ const acted=yield* step("close",T3.pullRequests.act({...ref,title:"Reviewed"},"close").pipe(Effect.map(v=>v===undefined)));
+ return {info,posted,acted};
+}));
 T3.workflow("new-pr",{version:1,payload:Schema.Struct({number:Schema.Literals([901,903,904,905]),url:Schema.String}),triggers:[T3.pullRequests.opened({project:"local"})]},pr=>Effect.succeed(pr.number));
 T3.workflow("pr-list",{version:1,payload:Schema.Json},q=>T3.step("list",{returns:Schema.Json},
  T3.pullRequests.list(q).pipe(Effect.map(rows=>rows.map(({observedAt,...row})=>({...row,observed:typeof observedAt==="number"}))),
@@ -128,6 +159,40 @@ async function exercise(binary, restart, dir) {
       }
       assert.equal(seen.byID.length, 2, JSON.stringify(seen));
       assert.deepEqual(seen.byID, seen.byPath);
+      for (const mode of ["bad url", "missing folder", "success", "denied"]) {
+        actions.setState({
+          permission: mode === "denied" ? "READ" : "WRITE",
+          auto: true,
+          update: mode !== "denied",
+          queue: false,
+          status: "CLEAN",
+        });
+        writes.length = 0;
+        const { run } = await tool({
+          action: "start",
+          workflow: "pr-steps",
+          idempotencyKey: mode,
+          input: mode,
+        });
+        await until(() => {
+          const r = db
+            .prepare("SELECT status,detail FROM workflow_runs WHERE run_id=?")
+            .get(run.runId);
+          assert.notEqual(r.status, "paused", r.detail);
+          return r.status === "completed";
+        }, mode);
+        const r = (await firstFrame(auth, "workflows.get", { runId: run.runId })).value;
+        if (mode === "success") {
+          assert.equal(r.run.result.info.title, "Change", JSON.stringify(r.run.result));
+          assert.deepEqual([r.run.result.posted, r.run.result.acted], [true, true]);
+          assert.deepEqual(r.references[0].steps, ["read twice", "discuss", "close"]);
+          assert.deepEqual(
+            writes.map(([op]) => op),
+            ["AddComment", "ClosePullRequest"],
+          );
+        }
+        seen["steps " + mode] = [r.run.result, r.run.subject, r.references, [...writes]];
+      }
       const mark = await until(
         () =>
           db

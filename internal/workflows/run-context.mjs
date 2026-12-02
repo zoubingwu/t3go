@@ -111,18 +111,22 @@ export function stepContext(invoke, runId, stepName) {
         return count;
       }),
   };
+  const pull = (method, value) =>
+    Effect.flatMap(
+      Effect.promise(() => invoke({ method: "pulls." + method, name: stepName, value })),
+      (result) =>
+        result?.failure
+          ? Effect.fail(new WorkflowForgeError({ reason: result.failure }))
+          : Effect.succeed(result),
+    );
   const forge = {
     ...unavailable,
     pullRequests: {
-      ...unavailable.pullRequests,
-      list: (query) =>
-        Effect.flatMap(
-          Effect.promise(() => invoke({ method: "pulls.list", value: query })),
-          (result) =>
-            result.failure
-              ? Effect.fail(new WorkflowForgeError({ reason: result.failure }))
-              : Effect.succeed(result),
-        ),
+      list: (query) => pull("list", query),
+      read: (address) => pull("read", { address }),
+      comment: (address, body) => Effect.asVoid(pull("comment", { address, body })),
+      act: (address, action, options) =>
+        Effect.asVoid(pull("act", { address, action, ...options })),
     },
   };
   return forStep(undefined, keyValues, { current }, forge, runId, stepName).pipe(

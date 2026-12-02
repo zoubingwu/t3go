@@ -114,7 +114,7 @@ func (s *Server) startWorkflowID(ctx context.Context, args object, defs map[stri
 		}
 	}
 	if n, _ := inserted.RowsAffected(); n != 0 && options.triggerReference != nil {
-		if _, _, err = workflowTriggerReference(ctx, tx, run.id, options.triggerReference); err != nil {
+		if _, _, err = saveWorkflowReference(ctx, tx, run.id, nil, options.triggerReference); err != nil {
 			return "", err
 		}
 	}
