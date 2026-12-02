@@ -1,0 +1,222 @@
+// Drive the provider through its normal app-server protocol and observe the owner RPC.
+import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { withServer, connect, until } from "./server-fixture.mjs";
+import { peerProvider } from "./peer-mcp-checks.mjs";
+
+async function run(binary) {
+  const dir = await mkdtemp(join(tmpdir(), "t3-command-stream-"));
+  try {
+    const env = await peerProvider(dir);
+    const gate = env.T3GO_FIXTURE_GATE;
+    const emit = async (...messages) => {
+      await writeFile(gate + "-tmp", JSON.stringify(messages));
+      await rename(gate + "-tmp", gate + "-notifications");
+    };
+    return await withServer(
+      binary,
+      dir,
+      async (db, get, auth) => {
+        const c = await connect(auth);
+        try {
+          const threadId = "cmd-out",
+            workspaceRoot = join(dir, "work");
+          await mkdir(workspaceRoot);
+          const call = async (tag, payload) => {
+            const res = await c.call(tag, payload);
+            assert.equal(res._tag, "Success", JSON.stringify(res));
+            return res.value;
+          };
+          await call("projects.mutate", {
+            type: "project.create",
+            projectId: "p",
+            commandId: "project",
+            title: "project",
+            workspaceRoot,
+          });
+          await call("orchestration.launchThread", {
+            threadId,
+            commandId: "launch",
+            projectId: "p",
+            title: "commands",
+            modelSelection: { instanceId: "codex", model: "fixture" },
+            runtimeMode: "auto",
+            interactionMode: "default",
+            workspaceStrategy: { type: "root" },
+            initialMessage: { messageId: "first", text: "trace stdout", attachments: [] },
+          });
+          const providerTurn = await until(
+            () =>
+              db
+                .prepare(
+                  "SELECT provider_turn_id FROM orchestration_v2_projection_provider_turns WHERE thread_id=? AND status='running'",
+                )
+                .get(threadId),
+            "native turn accepted",
+          );
+          const native = "cmd/α",
+            itemId = "turn-item:provider:codex:native-item:" + encodeURIComponent(native);
+          const item = {
+            type: "commandExecution",
+            id: native,
+            command: "pwd",
+            cwd: workspaceRoot,
+            processId: "42",
+            source: "unifiedExecStartup",
+            status: "inProgress",
+            commandActions: [{ type: "unknown", command: "pwd" }],
+            aggregatedOutput: null,
+            exitCode: null,
+            durationMs: null,
+          };
+          const read = () =>
+            JSON.parse(
+              db
+                .prepare(
+                  "SELECT payload_json FROM orchestration_v2_projection_turn_items WHERE thread_id=? AND type='command_execution' AND json_extract(payload_json,'$.input')='pwd'",
+                )
+                .get(threadId)?.payload_json ?? "null",
+            );
+          await emit({ method: "item/started", params: { startedAtMs: Date.now(), item } });
+          const first = await until(read, "command item started");
+          assert.equal(first.id, itemId);
+          assert.equal(first.providerTurnId, providerTurn.provider_turn_id);
+          const project = (v) => ({
+            id: v.id,
+            nodeId: v.nodeId,
+            type: v.type,
+            status: v.status,
+            ordinal: v.ordinal,
+            title: v.title,
+            ref: v.nativeItemRef,
+            started: !!v.startedAt,
+            completed: !!v.completedAt,
+            completionWake: v.completionWake,
+            input: v.input,
+            output: v.output,
+            exitCode: v.exitCode,
+          });
+          const rows = [project(first)];
+          const subscribe = () =>
+            c.stream("orchestration.subscribeCommandOutput", { threadId, itemId });
+          const early = subscribe();
+          await until(() => early.list.length, "initial output");
+          const delta = (delta) => ({
+            method: "item/commandExecution/outputDelta",
+            params: { itemId: native, delta },
+          });
+          await emit(delta("first "));
+          await until(() => early.list.length === 2, "first live output");
+          const late = subscribe();
+          await until(() => late.list.length, "cached tail");
+          await emit(delta("line\n"));
+          await until(
+            () => late.list.length === 2 && early.list.length === 3,
+            "second live output",
+          );
+          await emit({
+            method: "item/completed",
+            params: {
+              completedAtMs: Date.now(),
+              item: {
+                ...item,
+                status: "completed",
+                aggregatedOutput: "final result\n",
+                exitCode: 0,
+                durationMs: 100,
+              },
+            },
+          });
+          await until(() => early.exit() && late.exit(), "both subscribers finished");
+          const last = read();
+          assert.equal(last.startedAt, first.startedAt);
+          rows.push(project(last));
+          const node = JSON.parse(
+            db
+              .prepare("SELECT payload_json FROM orchestration_v2_projection_nodes WHERE node_id=?")
+              .get(last.nodeId).payload_json,
+          );
+          assert.equal(node.rootNodeId, node.parentNodeId);
+          const replay = subscribe();
+          await until(() => replay.exit(), "settled history");
+          const nextNative = "cmd-other",
+            nextId = "turn-item:provider:codex:native-item:" + nextNative;
+          const next = { ...item, id: nextNative };
+          await emit({ method: "item/started", params: { startedAtMs: Date.now(), item: next } });
+          await until(
+            () =>
+              db
+                .prepare(
+                  "SELECT 1 FROM orchestration_v2_projection_turn_items WHERE turn_item_id=?",
+                )
+                .get(nextId),
+            "second command",
+          );
+          const slow = c.stream("orchestration.subscribeCommandOutput", {
+            threadId,
+            itemId: nextId,
+          });
+          await until(() => slow.list.length, "second running frame");
+          const burst = "a".repeat(18 * 1024) + "\n";
+          await emit({
+            method: "item/commandExecution/outputDelta",
+            params: { itemId: nextNative, delta: burst },
+          });
+          await until(() => slow.list.length === 2, "overflow replaces pending appends");
+          assert.deepEqual(slow.list[1], {
+            kind: "replace",
+            text: burst,
+            truncated: false,
+            running: true,
+          });
+          await emit({
+            method: "item/completed",
+            params: { completedAtMs: Date.now(), item: { ...next, status: "failed", exitCode: 1 } },
+          });
+          await until(() => slow.exit(), "finish without aggregate");
+          assert.equal(slow.list.at(-1).text, burst);
+          const after = c.stream("orchestration.subscribeCommandOutput", {
+            threadId,
+            itemId: nextId,
+          });
+          await until(() => after.exit(), "retained result");
+          assert.deepEqual(after.list, [slow.list.at(-1)]);
+          const eventRows = db
+            .prepare(
+              "SELECT event_type,metadata_json FROM orchestration_events WHERE stream_id=? AND json_extract(payload_json,'$.id') IN (?,?) ORDER BY sequence",
+            )
+            .all(threadId, itemId, last.nodeId);
+          const events = eventRows.map((e) => [
+            e.event_type,
+            ...Object.keys(JSON.parse(e.metadata_json)).sort(),
+          ]);
+          await writeFile(gate, "1");
+          assert.ok(early.list.some((f) => f.kind === "append" && f.text === "line\n"));
+          assert.equal(replay.list[0].text, "final result\n");
+          return {
+            rows,
+            events,
+            overflow: slow.list.map((f) => ({ ...f, text: f.text.length })),
+            node: [node.kind, node.status, node.countsForRun, node.nativeItemRef],
+            early: early.list,
+            late: late.list,
+            replay: replay.list,
+            exit: early.exit(),
+          };
+        } finally {
+          c.close();
+        }
+      },
+      env,
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+const [ref, go] = process.argv.slice(2);
+const expected = await run(ref);
+const actual = await run(go);
+assert.deepEqual(actual, expected);
+console.log("Codex command start, two live subscribers, appends, completion and replay matched.");

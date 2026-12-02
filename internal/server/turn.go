@@ -965,6 +965,9 @@ func (t *turn) executeAttempt(ctx context.Context, client *codex.Client, native 
 			return nil
 		}
 		t.trackCodexWork(f)
+		if f.Method == "item/commandExecution/outputDelta" || (f.Method == "item/started" || f.Method == "item/completed") && asObject(f.Params["item"])["type"] == "commandExecution" {
+			return t.codexCommandNotification(f)
+		}
 		switch f.Method {
 		case "turn/started":
 			return accept(asObject(f.Params["turn"]))

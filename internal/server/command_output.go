@@ -63,11 +63,15 @@ func commandOutputTail(text string, limit int, fullLine bool) (string, bool) {
 }
 
 func normalizedCommandFrame(item object, running bool) object {
-	const limit = 64 << 10
 	source := rawString(item, "output")
 	if !running {
 		source = commandOutputText(item)
 	}
+	return normalizedOutputFrame(source, running)
+}
+
+func normalizedOutputFrame(source string, running bool) object {
+	const limit = 64 << 10
 	source, cut := commandOutputTail(source, 4*limit, true)
 	var out strings.Builder
 	var line []rune
@@ -110,7 +114,8 @@ func commandReadError(thread, message string) error {
 
 // Subscribe before the initial read so a concurrent settlement wakes this reader.
 func (s *Server) commandOutputFrames(ctx context.Context, thread, id string, send func(object) bool, keepAlive func() bool, recheck func() bool) error {
-	sub := &streamSubscription{topic: "thread/" + thread, wake: make(chan struct{}, 1)}
+	key := commandKey{thread, id}
+	sub := &streamSubscription{commandKey: key, topic: "thread/" + thread, wake: make(chan struct{}, 1)}
 	s.mu.Lock()
 	s.subs[sub] = struct{}{}
 	s.mu.Unlock()
@@ -121,6 +126,8 @@ func (s *Server) commandOutputFrames(ctx context.Context, thread, id string, sen
 	defer auth.Stop()
 	var previous any
 	first := true
+	var cursor int64
+	var nextFrame time.Time
 	for {
 		item, err := s.storedTurnItem(thread, id)
 		if err != nil {
@@ -130,8 +137,37 @@ func (s *Server) commandOutputFrames(ctx context.Context, thread, id string, sen
 			return commandReadError(thread, "No such command.")
 		}
 		running := item["status"] == "running" || item["status"] == "waiting" || item["status"] == "pending"
-		if first || previous != item["output"] || !running {
-			if !send(normalizedCommandFrame(item, running)) || !running {
+		tail := s.commandTailView(key)
+		if first || previous != item["output"] || !running || cursor != tail.end {
+			if delay := time.Until(nextFrame); delay > 0 {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-s.ctx.Done():
+					return s.ctx.Err()
+				case <-time.After(delay):
+				}
+				nextFrame = time.Time{}
+				continue
+			}
+			frame := normalizedCommandFrame(item, running)
+			interval := 100 * time.Millisecond
+			if tail.end > 0 && (running || item["output"] == nil) {
+				frame = normalizedOutputFrame(tail.source, running)
+				frame["truncated"] = frame["truncated"] == true || tail.cut
+				start := cursor - tail.end + int64(len(tail.source))
+				if running && !first && previous == item["output"] && cursor < tail.end {
+					if start >= 0 && jsLength(tail.source[start:]) <= 16<<10 {
+						frame["kind"] = "append"
+						frame["text"] = tail.source[start:]
+					} else {
+						interval = 500 * time.Millisecond
+					}
+				}
+			}
+			nextFrame = time.Now().Add(interval)
+			cursor = tail.end
+			if !send(frame) || !running {
 				return nil
 			}
 			first = false

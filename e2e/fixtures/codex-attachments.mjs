@@ -163,6 +163,12 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
       const gate = (second && process.env.T3GO_FIXTURE_NEXT_GATE) || process.env.T3GO_FIXTURE_GATE;
       const hookQuestion = gate + "-ask-hook";
       while (gate && !existsSync(gate)) {
+        const notifications = gate + "-notifications";
+        if (existsSync(notifications)) {
+          const batch = JSON.parse(readFileSync(notifications, "utf8"));
+          unlinkSync(notifications);
+          for (const { method, params } of batch) emit({ method, params: { threadId, turnId: turn.id, ...params } });
+        }
         if (existsSync(hookQuestion)) {
           const message = JSON.parse(readFileSync(hookQuestion, "utf8"));
           unlinkSync(hookQuestion);

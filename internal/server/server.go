@@ -33,6 +33,7 @@ type Config struct {
 	AutoPort, Browser, Bootstrap, PrivateNetworkOnly, ExplicitBase, Headless bool
 }
 type Server struct {
+	commandTails      commandTails
 	guestImages       guestReplyImages
 	guestKey          cachedSigningSecret
 	connector         atomic.Pointer[liveConnector]
@@ -111,6 +112,7 @@ type Server struct {
 }
 
 type streamSubscription struct {
+	commandKey commandKey
 	identities []identityChange
 	topic      string
 	wake       chan struct{}
