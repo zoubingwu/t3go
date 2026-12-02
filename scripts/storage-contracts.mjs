@@ -731,10 +731,12 @@ writeFileSync(
 );
 const { PreviewToolkit } = await import(path.join(source, "apps/server/src/mcp/toolkits/preview/tools.ts"));
 const { PreviewControlsToolkit } = await import(path.join(source, "apps/server/src/mcp/toolkits/previewControls/tools.ts"));
-for (const name of ["preview_status", "preview_open", "preview_navigate", "preview_snapshot", "t3_preview_list", "t3_preview_close"]) {
+for (const name of ["preview_status", "preview_open", "preview_navigate", "preview_act", "preview_wait_for", "preview_snapshot", "t3_preview_list", "t3_preview_close"]) {
   const tool = PreviewToolkit.tools[name] ?? PreviewControlsToolkit.tools[name];
   roots["mcp-input:" + name] = describe(tool.parametersSchema.ast);
 }
+for(const [action, schema] of Object.entries(contracts.PreviewAutomationActInputs))
+  roots["preview-action:" + action] = describe(schema.ast);
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

@@ -96,7 +96,7 @@ type chromePage struct {
 	automation                      chan struct{}
 	cancelAgent                     context.CancelFunc
 	requests                        map[network.RequestID]object
-	snapshotSeq                     int
+	snapshotSeq, snapshotControl    int
 	refPrefix                       string
 	networkLog, consoleLog, actions []object
 	ctx                             context.Context

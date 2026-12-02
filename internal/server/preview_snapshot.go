@@ -142,6 +142,9 @@ func (p *chromePage) captureMetadata(ctx context.Context) (object, error) {
 	if err != nil {
 		return nil, err
 	}
+	p.mu.Lock()
+	p.snapshotControl = p.generation
+	p.mu.Unlock()
 	p.snapshotSeq++
 	prefix := "t3-" + p.refPrefix + "-" + strconv.Itoa(p.snapshotSeq) + "-"
 	expr := "if(typeof playwrightAria==='undefined'){" + previewAriaRenderer + "}\n" + previewSnapshotScript + "\nt3CaptureSnapshot(" + jsJSON(prefix) + ")"

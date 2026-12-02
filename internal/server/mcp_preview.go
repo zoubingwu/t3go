@@ -166,7 +166,7 @@ func (s *Server) mcpPreviewList(thread string, args object) object {
 
 func (s *Server) mcpPreview(ctx context.Context, caller mcpCaller, name string, args object) object {
 	op := strings.TrimPrefix(strings.TrimPrefix(name, "t3_"), "preview_")
-	write := op != "status" && op != "snapshot" && op != "list"
+	write := op != "status" && op != "snapshot" && op != "list" && op != "wait_for"
 	if write {
 		if _, err := s.mcpActiveCaller(ctx, caller, true); err != nil {
 			return mcpQueueError(err)
@@ -271,7 +271,7 @@ func (p *chromePage) runAgentRequest(ctx context.Context, owner, op string, args
 	defer stop()
 	unlink := context.AfterFunc(request, stop)
 	defer unlink()
-	if op != "snapshot" {
+	if op != "snapshot" && op != "wait_for" {
 		p.mu.Lock()
 		if p.controller != nil || p.owner != "" && p.owner != owner || op == "close" && p.owner == "" {
 			reason := "This tab belongs to another agent session. You can read it, but open your own tab to act."
@@ -296,6 +296,9 @@ func (p *chromePage) performAgentRequest(browser context.Context, owner, op stri
 	if op == "close" {
 		_, _ = s.previewRequest("preview.close", object{"threadId": thread, "tabId": p.id})
 		return mcpToolResult("{}")
+	}
+	if op == "act" || op == "wait_for" {
+		return p.agentInteraction(browser, op, args)
 	}
 	if op == "snapshot" {
 		return p.snapshotResult(browser, args)

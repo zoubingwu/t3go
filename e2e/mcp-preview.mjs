@@ -17,7 +17,9 @@ async function exercise(binary) {
     res.setHeader("content-type", "text/html");
     const title = req.url === "/next" ? "Details" : "Project preview";
     res.end(
-      `<title>${title}</title><h1>Welcome</h1><a href="/next">Continue</a><input type="password" value="fixture-secret"><span>fixture-secret</span>`,
+      `<title>${title}</title><h1>Welcome</h1><a href="/next">Continue</a><input type="password" value="fixture-secret"><span>fixture-secret</span>
+      <label>Search <input id="query" oninput="document.querySelector('output').textContent=this.value"></label><output></output>
+      <select id="color"><option>red</option><option>blue</option></select>`,
     );
   }).listen(0, "127.0.0.1");
   await once(site, "listening");
@@ -197,6 +199,35 @@ async function exercise(binary) {
             [full.readUInt32BE(16), full.readUInt32BE(20)],
             [2560, 1600],
           );
+          const reference = /link "Continue" \[ref=([^\]]+)/.exec(
+            images.structuredContent.accessibilityTree,
+          )[1];
+          const action = (action, args) =>
+            ok("preview_act", { tabId, action, ...args });
+          await action("type", {
+            locator: "#query",
+            text: "Find this project",
+            clear: true,
+          });
+          await ok("preview_wait_for", { tabId, text: "Find this project" });
+          const chosen = await action("select", {
+            locator: "#color",
+            values: ["blue"],
+          });
+          assert.deepEqual(chosen.selected, ["blue"]);
+          await action("click", { locator: "aria-ref=" + reference });
+          await ok("preview_wait_for", {
+            tabId,
+            urlIncludes: "/next",
+            locator: "h1",
+          });
+          const afterClick = await ok("preview_snapshot", { tabId });
+          assert.equal(afterClick.title, "Details");
+          assert.ok(
+            afterClick.actionTimeline.some(
+              (a) => a.action === "click" && a.status === "succeeded",
+            ),
+          );
           const next = await ok("preview_navigate", {
             tabId,
             url: address + "next",
@@ -219,7 +250,7 @@ async function exercise(binary) {
           assert.equal((await ok("preview_status")).available, false);
           console.log(
             binary,
-            "passed agent-owned browser preview, snapshot, PNG, navigate, reuse and close",
+            "passed agent-owned browser preview, snapshot, PNG, form input, click, wait, navigate, reuse and close",
           );
         } finally {
           c.close();
