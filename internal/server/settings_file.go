@@ -56,6 +56,9 @@ func readSettingsData(path string) (object, error) {
 	} else if fields := asObject(raw["github"]); fields != nil {
 		raw["github"] = orderedGithubFields(fields, func() json.RawMessage { return rawObjectField(b, "github") })
 	}
+	if style, ok := raw["sourceControlWritingStyle"]; ok {
+		raw["sourceControlWritingStyle"] = decodeLegacyWritingStyle(style)
+	}
 	if e = decodeStoredProjectSettings(raw); e != nil {
 		return nil, &rpcFailure{object{"_tag": "ServerSettingsError", "settingsPath": path, "operation": "read-file", "cause": object{"name": "SchemaError", "message": e.Error()}}}
 	}

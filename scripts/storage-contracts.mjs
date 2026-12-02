@@ -546,6 +546,12 @@ const { WorktreeToolkit } = await import(path.join(source, "apps/server/src/mcp/
 const listWorktrees = WorktreeToolkit.tools.t3_worktree_list;
 roots["mcp-input:t3_worktree_list"] = describe(listWorktrees.parametersSchema.ast);
 roots["peer-result:t3_worktree_list"] = describe(listWorktrees.successSchema.ast);
+const { EnvironmentToolkit } = await import(path.join(source, "apps/server/src/mcp/toolkits/environment/tools.ts"));
+for (const name of ["t3_environment_read", "t3_environment_preferences_update"]) {
+  const tool = EnvironmentToolkit.tools[name];
+  roots["mcp-input:"+name] = describe(tool.parametersSchema.ast);
+  roots["peer-result:"+name] = describe(tool.successSchema.ast);
+}
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

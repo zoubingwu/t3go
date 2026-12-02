@@ -212,6 +212,16 @@ func decodePeerMcp(tool string, raw []byte, contentType string) peerMcpReply {
 	root := storageContracts.Roots["peer-result:"+tool]
 	if json.Unmarshal([]byte(text), &value) == nil {
 		if decoded, ok := decodeStoredShape(root, value, ""); ok {
+			// The environment preference encoder omits the inherited mode.
+			if tool == "t3_environment_read" || tool == "t3_environment_preferences_update" {
+				prefs := asObject(decoded)
+				if tool == "t3_environment_read" {
+					prefs = asObject(prefs["preferences"])
+				}
+				if prefs["defaultThreadEnvMode"] == nil {
+					delete(prefs, "defaultThreadEnvMode")
+				}
+			}
 			if reflect.DeepEqual(decoded, value) {
 				normalized, _ := legacyJSONStringify([]byte(text))
 				return peerMcpReply{value: normalized}

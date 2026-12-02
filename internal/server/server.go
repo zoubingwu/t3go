@@ -150,21 +150,15 @@ func (s *Server) descriptor() object {
 	default:
 		arch = "other"
 	}
-	return object{"environmentId": s.id, "label": s.label, "platform": object{"os": runtime.GOOS, "arch": arch}, "serverVersion": s.UpstreamVersion, "databaseMigration": s.migrationHead, "orchestrationProtocolVersion": 2, "capabilities": object{"repositoryIdentity": true, "connectionProbe": true, "environmentThemes": true, "databaseStorage": true, "threadVisitedTracking": true, "threadSettlement": true, "threadPinning": true, "threadPinReorder": true, "threadActiveReorder": true, "threadSnooze": true, "threadAutoSettleOptOut": true, "linkedThreadRefreshes": true, "mcpModeLimitHeader": true, "linkFence": true, "peerLinkPairingCodes": true, "linkClientPairing": true, "linkPairingForLink": true, "linkThreadStream": true, "shellThreadFamilies": true, "shellOlderSettled": true}}
-}
-func hostLabel() string {
-	if v := strings.TrimSpace(os.Getenv("T3CODE_ENVIRONMENT_LABEL")); v != "" {
-		return v
+	osName := runtime.GOOS
+	if osName != "windows" && osName != "linux" && osName != "darwin" {
+		osName = "unknown"
 	}
-	if runtime.GOOS == "darwin" {
-		if b, e := exec.Command("scutil", "--get", "ComputerName").Output(); e == nil && strings.TrimSpace(string(b)) != "" {
-			return strings.TrimSpace(string(b))
-		}
+	platform := object{"os": osName, "arch": arch}
+	if kind := environmentMachine(); kind != "" {
+		platform["machine"] = kind
 	}
-	if h, e := os.Hostname(); e == nil && h != "" {
-		return h
-	}
-	return "T3 environment"
+	return object{"environmentId": s.id, "label": s.label, "platform": platform, "serverVersion": s.UpstreamVersion, "databaseMigration": s.migrationHead, "orchestrationProtocolVersion": 2, "capabilities": object{"repositoryIdentity": true, "connectionProbe": true, "environmentThemes": true, "databaseStorage": true, "threadVisitedTracking": true, "threadSettlement": true, "threadPinning": true, "threadPinReorder": true, "threadActiveReorder": true, "threadSnooze": true, "threadAutoSettleOptOut": true, "linkedThreadRefreshes": true, "mcpModeLimitHeader": true, "linkFence": true, "peerLinkPairingCodes": true, "linkClientPairing": true, "linkPairingForLink": true, "linkThreadStream": true, "shellThreadFamilies": true, "shellOlderSettled": true}}
 }
 func (s *Server) routes() (http.Handler, error) {
 	static, e := web.New()
@@ -364,7 +358,7 @@ func Serve(ctx context.Context, c Config) error {
 	if e != nil {
 		return e
 	}
-	s := &Server{githubAppClientID: githubClientFlag(), clones: projectClones{actions: make(chan struct{}, 1)}, settlement: settlementWorker{full: make(chan struct{}, 1), targeted: make(chan struct{}, 1), pending: map[string]bool{}, running: map[string]bool{}}, effectWake: make(chan struct{}, 1), captureSlots: make(chan struct{}, 4), terminals: newTerminalManager(dir, c.Version), browseStats: make(chan struct{}, 2), exportSlots: make(chan struct{}, 2), ctx: ctx, runs: map[string]*turn{}, approvals: map[string]*approval{}, Config: c, store: db, dir: dir, started: now(), label: hostLabel(), subs: make(map[*streamSubscription]struct{})}
+	s := &Server{githubAppClientID: githubClientFlag(), clones: projectClones{actions: make(chan struct{}, 1)}, settlement: settlementWorker{full: make(chan struct{}, 1), targeted: make(chan struct{}, 1), pending: map[string]bool{}, running: map[string]bool{}}, effectWake: make(chan struct{}, 1), captureSlots: make(chan struct{}, 4), terminals: newTerminalManager(dir, c.Version), browseStats: make(chan struct{}, 2), exportSlots: make(chan struct{}, 2), ctx: ctx, runs: map[string]*turn{}, approvals: map[string]*approval{}, Config: c, store: db, dir: dir, started: now(), label: hostLabel(c.Cwd), subs: make(map[*streamSubscription]struct{})}
 	s.taskWake = make(chan struct{}, 1)
 	s.linkedRefreshes.wake = make(chan struct{}, 1)
 	s.linkedRefreshes.changed = make(chan struct{})

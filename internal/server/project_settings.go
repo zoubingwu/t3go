@@ -253,6 +253,18 @@ func graphTypenameError(n storageShape, obj object, path string) error {
 	return errors.New(strings.Join(failures, "\n"))
 }
 
+func decodeLegacyWritingStyle(value any) any {
+	text, legacy := value.(string)
+	if !legacy {
+		return value
+	}
+	text = strings.Trim(text, jsWhitespace)
+	if text == "" {
+		return object{}
+	}
+	return object{"mode": "custom", "customInstructions": text}
+}
+
 func projectSettingValue(key string, v any, path string) (any, error) {
 	id := projectSettingFields()[key]
 	if key == "sourceControlWritingStyle" {
@@ -653,14 +665,7 @@ func decodeStoredProjectSettings(raw object) error {
 				}
 				v := entry[name]
 				if name == "sourceControlWritingStyle" {
-					if legacy, ok := v.(string); ok {
-						legacy = strings.Trim(legacy, jsWhitespace)
-						mode := "repo_conventions"
-						if legacy != "" {
-							mode = "custom"
-						}
-						v = object{"mode": mode, "customInstructions": legacy}
-					}
+					v = decodeLegacyWritingStyle(v)
 				}
 				if name == "responseStreamingMode" {
 					if v == "token" {

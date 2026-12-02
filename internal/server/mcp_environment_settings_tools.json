@@ -1,0 +1,282 @@
+[
+  {
+    "name": "t3_environment_read",
+    "description": "Read this server's identity and preferences. Providers and models: `orchestrator_capabilities`.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "environmentId": {
+          "type": "string"
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "environmentId": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "serverVersion": {
+          "type": "string"
+        },
+        "platform": {
+          "type": "object",
+          "properties": {
+            "os": {
+              "type": "string",
+              "enum": [
+                "darwin",
+                "linux",
+                "windows",
+                "unknown"
+              ]
+            },
+            "arch": {
+              "type": "string",
+              "enum": [
+                "arm64",
+                "x64",
+                "other"
+              ]
+            },
+            "machine": {}
+          },
+          "required": [
+            "os",
+            "arch"
+          ],
+          "additionalProperties": true
+        },
+        "preferences": {
+          "type": "object",
+          "properties": {
+            "defaultThreadEnvMode": {},
+            "newWorktreesStartFromOrigin": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "enableProviderUpdateChecks": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "backgroundActivity": {
+              "type": "object",
+              "properties": {
+                "profile": {
+                  "type": "string",
+                  "enum": [
+                    "balanced",
+                    "performance",
+                    "battery-saver",
+                    "custom"
+                  ]
+                }
+              },
+              "required": [
+                "profile"
+              ],
+              "additionalProperties": true
+            },
+            "sourceControlWritingStyle": {
+              "type": "object",
+              "properties": {
+                "mode": {
+                  "type": "string"
+                },
+                "followChangeRequestTemplates": {
+                  "type": "boolean"
+                },
+                "customInstructions": {
+                  "type": "string"
+                },
+                "truncated": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "mode",
+                "followChangeRequestTemplates",
+                "customInstructions",
+                "truncated"
+              ],
+              "additionalProperties": true
+            }
+          },
+          "required": [
+            "backgroundActivity",
+            "sourceControlWritingStyle"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "environmentId",
+        "label",
+        "serverVersion",
+        "platform",
+        "preferences"
+      ],
+      "additionalProperties": true
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  },
+  {
+    "name": "t3_environment_preferences_update",
+    "description": "Update environment-wide preferences. Live full-access or default caller thread only. Omitted fields are unchanged; `customInstructions: ''` clears it.",
+    "inputSchema": {
+      "type": "object",
+      "properties": {
+        "environmentId": {
+          "type": "string"
+        },
+        "defaultThreadEnvMode": {
+          "type": "string",
+          "enum": [
+            "local",
+            "worktree"
+          ]
+        },
+        "newWorktreesStartFromOrigin": {
+          "type": "boolean"
+        },
+        "enableProviderUpdateChecks": {
+          "type": "boolean"
+        },
+        "backgroundActivity": {
+          "type": "object",
+          "properties": {
+            "profile": {
+              "type": "string",
+              "enum": [
+                "balanced",
+                "performance",
+                "battery-saver"
+              ]
+            }
+          },
+          "required": [
+            "profile"
+          ]
+        },
+        "sourceControlWritingStyle": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": [
+                "repo_conventions",
+                "conventional_commits",
+                "custom"
+              ]
+            },
+            "customInstructions": {
+              "type": "string"
+            },
+            "followChangeRequestTemplates": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "outputSchema": {
+      "type": "object",
+      "properties": {
+        "defaultThreadEnvMode": {},
+        "newWorktreesStartFromOrigin": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "enableProviderUpdateChecks": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "backgroundActivity": {
+          "type": "object",
+          "properties": {
+            "profile": {
+              "type": "string",
+              "enum": [
+                "balanced",
+                "performance",
+                "battery-saver",
+                "custom"
+              ]
+            }
+          },
+          "required": [
+            "profile"
+          ],
+          "additionalProperties": true
+        },
+        "sourceControlWritingStyle": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string"
+            },
+            "followChangeRequestTemplates": {
+              "type": "boolean"
+            },
+            "customInstructions": {
+              "type": "string"
+            },
+            "truncated": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "mode",
+            "followChangeRequestTemplates",
+            "customInstructions",
+            "truncated"
+          ],
+          "additionalProperties": true
+        }
+      },
+      "required": [
+        "backgroundActivity",
+        "sourceControlWritingStyle"
+      ],
+      "additionalProperties": true
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": true,
+      "idempotentHint": false,
+      "openWorldHint": true
+    }
+  }
+]

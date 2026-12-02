@@ -25,7 +25,13 @@ func (s *Server) settings() (object, error) {
 		return nil, e
 	}
 	for k, v := range raw {
-		if _, known := result[k]; known && !slices.Contains(protectedSettings, k) {
+		if _, known := result[k]; (known || k == "defaultThreadEnvMode") && !slices.Contains(protectedSettings, k) {
+			if k == "sourceControlWritingStyle" || k == "backgroundActivity" {
+				if fields := asObject(v); fields != nil {
+					maps.Copy(asObject(result[k]), fields)
+					continue
+				}
+			}
 			result[k] = v
 		}
 	}

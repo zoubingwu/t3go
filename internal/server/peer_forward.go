@@ -22,8 +22,9 @@ func (s *Server) forwardMcpTool(ctx context.Context, caller mcpCaller, name, id 
 	if !s.linksEnabled() {
 		return fail("capability_denied", "Linked environments is off on this machine, so no tool can act on another machine. Leave out environmentId to work here; the user can turn it on in Settings → Labs.")
 	}
+	environmentWrite := name == "t3_environment_preferences_update"
 	projectWrite := name == "t3_project_clone" || isMcpProjectMutation(name)
-	write := projectWrite || name == "t3_thread_launch" || name == "t3_thread_send" || mcpForgeWriteTool(name) || name == "t3_queue" && args["action"] != "list" && args["action"] != "read"
+	write := environmentWrite || projectWrite || name == "t3_thread_launch" || name == "t3_thread_send" || mcpForgeWriteTool(name) || name == "t3_queue" && args["action"] != "list" && args["action"] != "read"
 	thread, limits, refusal := s.mcpLinkCaller(ctx, caller, write)
 	if refusal != nil {
 		return fail(refusal.code, refusal.message)
@@ -33,7 +34,7 @@ func (s *Server) forwardMcpTool(ctx context.Context, caller mcpCaller, name, id 
 			return failure
 		}
 	}
-	if projectWrite && (limits.mode != "full-access" || limits.interaction != "default") {
+	if (projectWrite || environmentWrite) && (limits.mode != "full-access" || limits.interaction != "default") {
 		return fail("capability_denied", mcpEnvironmentAccessRequired)
 	}
 	if link := limits.link; link != nil && link["access"] != "full-access" {
@@ -64,7 +65,7 @@ func (s *Server) forwardMcpTool(ctx context.Context, caller mcpCaller, name, id 
 	params := maps.Clone(args)
 	delete(params, "environmentId")
 	for k, v := range params {
-		if v == nil && k != "beforeRunId" && !isMcpProjectMutation(name) {
+		if v == nil && k != "beforeRunId" && !isMcpProjectMutation(name) && !environmentWrite {
 			delete(params, k)
 			continue
 		}

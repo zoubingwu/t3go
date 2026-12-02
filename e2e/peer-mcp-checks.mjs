@@ -486,6 +486,19 @@ export async function peerMcpChecks(
     assert.equal(relayedRefs.isError, false, relayedRefs.content[0].text);
     assert.deepEqual(relayedRefs.content, directRefs.content);
     observations["relayed workspace refs"] = true;
+    const peerPrefs = async (name, args, token=account) =>
+      outsideCall(auth.base, token, name, {...args,environmentId:id});
+    const envRead = await peerPrefs("t3_environment_read", {}, reader);
+    assert.equal(envRead.structuredContent.environmentId,id);
+    assert.equal(envRead.structuredContent.label,"Peer");
+    const envWrite = await peerPrefs("t3_environment_preferences_update", {defaultThreadEnvMode:"worktree"});
+    assert.equal(envWrite.isError,false,envWrite.content[0].text);
+    assert.equal(envWrite.structuredContent.defaultThreadEnvMode,"worktree");
+    const cleared = await peerPrefs("t3_environment_preferences_update", {defaultThreadEnvMode:null});
+    assert.equal(cleared.isError,false,cleared.content[0].text);
+    assert.equal(cleared.structuredContent.defaultThreadEnvMode,undefined);
+    assert.equal((await peerPrefs("t3_environment_preferences_update",{},reader)).isError,true);
+    observations["linked environment read and preference patch"] = true;
 
     const queued = async (client, key) =>
       outsideCall(auth.base, client, "t3_thread_send", {
