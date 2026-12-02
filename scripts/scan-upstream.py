@@ -434,8 +434,13 @@ for path in sorted((up / "docs/user").glob("*.md")):
 out = ROOT / "docs/feature-inventory.md"
 progress = {}
 section = ""
+workflow = []
 if out.exists():
-    for line in out.read_text().splitlines():
+    previous = out.read_text()
+    match = re.search(r"^## 核心流程验收\n.*?(?=^## |\Z)", previous, re.M | re.S)
+    if match:
+        workflow = match[0].rstrip().splitlines()
+    for line in previous.splitlines():
         if line.startswith("## "):
             section = line[3:]
         elif line.startswith("| `") and line.endswith(" |"):
@@ -454,6 +459,8 @@ lines = [
     "|---|---:|",
 ]
 lines.extend(f"| {name} | {len(rows)} |" for name, rows in sections.items())
+if workflow:
+    lines.extend(["", *workflow])
 public_sections = {"WebSocket RPC", "HTTP 与升级路由", "MCP 工具", "公开线程命令", "项目命令", "发布版 CLI"}
 counts = Counter()
 for section, rows in sections.items():
