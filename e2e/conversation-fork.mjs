@@ -69,13 +69,8 @@ async function exercise(firstBinary, secondBinary, provider) {
           const read = (threadId) =>
             call("orchestration.getThreadProjection", { threadId });
           const command = (cmd) => call("orchestration.dispatchCommand", cmd);
-          async function callTransfer(token, args) {
-            const reply = await outsideCall(
-              auth.base,
-              token,
-              "t3_thread_transfer",
-              args,
-            );
+          async function callTool(token, name, args) {
+            const reply = await outsideCall(auth.base, token, name, args);
             assert.equal(reply?.isError, false, JSON.stringify(reply));
             return reply.structuredContent;
           }
@@ -130,7 +125,7 @@ async function exercise(firstBinary, secondBinary, provider) {
               const first = await send("source", "marker-alpha");
               const sourcePoint = { type: "run", runId: first.runs[0].id };
               const createPortable = async (token, threadId) => {
-                const reply = await callTransfer(token, {
+                const reply = await callTool(token, "t3_thread_transfer", {
                   action: "fork",
                   threadId,
                   sourcePoint,
@@ -144,10 +139,14 @@ async function exercise(firstBinary, secondBinary, provider) {
                 assert.equal(child.thread.creationSource, "mcp");
                 assert.equal(child.thread.title, "Model switch");
                 assert.equal(child.runs.length, 0);
-                const { transfers } = await callTransfer(token, {
-                  action: "status",
-                  threadId,
-                });
+                const { transfers } = await callTool(
+                  token,
+                  "t3_thread_transfer",
+                  {
+                    action: "status",
+                    threadId,
+                  },
+                );
                 assert.deepEqual(
                   transfers.find((t) => t.targetThreadId === portableId),
                   {
@@ -215,12 +214,23 @@ async function exercise(firstBinary, secondBinary, provider) {
                 provider === "codex"
                   ? { instanceId: "claudeAgent", model: "sonnet" }
                   : { instanceId: "codex", model: "fixture" };
-              await command({
-                type: "thread.model-selection.set",
-                commandId: "select-portable",
+              const owner = await mcpClient(auth, "full-access");
+              const reader = await mcpClient(auth, "read-only");
+              const previous = await callTool(reader, "t3_thread_configure", {
+                threadId: portableId,
+              });
+              assert.equal(previous.modelSelection.instanceId, provider);
+              const selected = await callTool(owner, "t3_thread_configure", {
                 threadId: portableId,
                 modelSelection: target,
               });
+              assert.ok(selected.sequence > 0);
+              assert.deepEqual(
+                await callTool(reader, "t3_thread_configure", {
+                  threadId: portableId,
+                }),
+                { ...previous, modelSelection: target },
+              );
               const receipt = await command(fork);
               assert.deepEqual(await command(fork), receipt);
               const branch = await read("branch");
@@ -340,7 +350,7 @@ async function exercise(firstBinary, secondBinary, provider) {
               };
               if (provider === "codex") {
                 const token = await mcpClient(auth, "full-access");
-                const result = await callTransfer(token, {
+                const result = await callTool(token, "t3_thread_transfer", {
                   action: "merge_back",
                   threadId: "branch",
                   targetThreadId: "source",
@@ -368,10 +378,14 @@ async function exercise(firstBinary, secondBinary, provider) {
               assert.equal(applied.status, "consumed");
               if (provider === "codex") {
                 const reader = await mcpClient(auth, "read-only");
-                const { transfers } = await callTransfer(reader, {
-                  action: "status",
-                  threadId: "branch",
-                });
+                const { transfers } = await callTool(
+                  reader,
+                  "t3_thread_transfer",
+                  {
+                    action: "status",
+                    threadId: "branch",
+                  },
+                );
                 assert.equal(
                   transfers.find((t) => t.id === applied.id).status,
                   "consumed",

@@ -140,7 +140,7 @@ func (s *Server) sendMcpMessage(ctx context.Context, caller mcpCaller, limits qu
 	}
 	files, err := s.claimAttachments(cmd, attachments, false)
 	if err != nil {
-		return nil, mcpAttachmentDispatchError(err)
+		return nil, mcpThreadDispatchError(err)
 	}
 	if !missingTarget && dispatch["type"] != "steer_active" {
 		if err := s.restoreSendWorkspace(ctx, thread); err != nil {
@@ -173,7 +173,7 @@ func (s *Server) sendMcpMessage(ctx context.Context, caller mcpCaller, limits qu
 			return nil, err
 		}
 		if len(attachments) > 0 {
-			return nil, mcpAttachmentDispatchError(err)
+			return nil, mcpThreadDispatchError(err)
 		}
 		return nil, &mcpRefusal{"orchestration_error", "Unable to send to thread " + id + ": " + err.Error()}
 	}

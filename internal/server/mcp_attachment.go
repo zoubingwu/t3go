@@ -110,7 +110,7 @@ ORDER BY m.created_at,m.message_id,a.key`, thread, jsonValue(storedIDs))
 	return items, nil
 }
 
-func mcpAttachmentDispatchError(err error) error {
+func mcpThreadDispatchError(err error) error {
 	var rpc *rpcFailure
 	if errors.As(err, &rpc) {
 		cause := asObject(rpc.value["cause"])

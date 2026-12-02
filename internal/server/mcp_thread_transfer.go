@@ -110,7 +110,7 @@ func (s *Server) mcpThreadTransfer(ctx context.Context, caller mcpCaller, args o
 		result, err = s.forkThread(cmd, &limits)
 	}
 	if err != nil {
-		return mcpQueueError(err)
+		return mcpQueueError(mcpThreadDispatchError(err))
 	}
 	return mcpToolResult(orderedIdentityJSON(object{"sequence": result["sequence"], "targetThreadId": target}, "sequence", "targetThreadId"))
 }

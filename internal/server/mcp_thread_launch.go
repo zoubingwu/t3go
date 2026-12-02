@@ -289,16 +289,8 @@ func (s *Server) checkLaunchModel(model, parent object, ceiling string) object {
 	provider := s.providers.byID[instance]
 	s.mu.Unlock()
 	options := arrayField(model, "options")
-	for _, v := range options {
-		opt := asObject(v)
-		if ceiling == "full-access" || opt["id"] != "_t3/session-mode" {
-			continue
-		}
-		held := asObject(parent["modelSelection"])
-		if held["instanceId"] == instance && slices.ContainsFunc(arrayField(held, "options"), func(v any) bool { return maps.Equal(asObject(v), opt) }) {
-			continue
-		}
-		return mcpToolFailure("runtime_mode_escalation_denied", "Option _t3/session-mode sets the agent's own mode, which T3 cannot hold to "+ceiling+". Only a full-access caller may set it; leave it out.")
+	if failure := agentModeSelectionFailure(model, asObject(parent["modelSelection"]), provider, ceiling); failure != nil {
+		return failure
 	}
 	if provider["instanceId"] != instance {
 		return nil

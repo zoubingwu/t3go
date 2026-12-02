@@ -758,9 +758,11 @@ for (const name of ["watch_pull_request", "unwatch_pull_request"]) {
 roots.OrchestrationV2ForceStopThreadInput = describe(contracts.OrchestrationV2ForceStopThreadInput.ast);
 addNullableRpcFields("OrchestrationV2ForceStopThreadInput", contracts.OrchestrationV2ForceStopThreadInput.ast);
 
-const transferTool = ThreadToolkit.tools.t3_thread_transfer;
-roots["mcp-input:t3_thread_transfer"] = describe(transferTool.parametersSchema.ast);
-roots["peer-result:t3_thread_transfer"] = describe(transferTool.successSchema.ast);
+for (const name of ["t3_thread_transfer", "t3_thread_configure"]) {
+  const tool = ThreadToolkit.tools[name];
+  roots["mcp-input:" + name] = describe(tool.parametersSchema.ast);
+  roots["peer-result:" + name] = describe(tool.successSchema.ast);
+}
 
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
