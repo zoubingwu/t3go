@@ -89,23 +89,14 @@ func clearRemovedSecretReferences(raw, before object) {
 	}
 	removedRef := func(v any) bool { return removed[rawString(asObject(v), "provider")] && secretReference(v) }
 	clearFields := func(fields object, keys []string) {
-		for _, k := range keys {
-			v := fields[k]
-			if removedRef(v) {
-				fields[k] = ""
-				continue
+		visitSecretFields(fields, keys, func(container object, key string, ref object) {
+			if removedRef(ref) {
+				container[key] = ""
 			}
-			if !secretReference(v) {
-				for key, it := range asObject(v) {
-					if removedRef(it) {
-						asObject(v)[key] = ""
-					}
-				}
-			}
-		}
+		})
 	}
+	visitServiceSecrets(raw, clearFields)
 	slots := policyContract.Secrets
-	clearFields(asObject(raw["cloudSpeechCredentials"]), slots.CloudSpeechCredentials)
 	for _, v := range asObject(raw["providerInstances"]) {
 		e := asObject(v)
 		clearFields(asObject(e["config"]), slots.Providers[rawString(e, "driver")])
@@ -115,17 +106,38 @@ func clearRemovedSecretReferences(raw, before object) {
 			})
 		}
 	}
+}
+
+func visitSecretFields(fields object, keys []string, visit func(object, string, object)) {
+	for _, key := range keys {
+		value := fields[key]
+		if secretReference(value) {
+			visit(fields, key, asObject(value))
+			continue
+		}
+		all := asObject(value)
+		for name, item := range all {
+			if secretReference(item) {
+				visit(all, name, asObject(item))
+			}
+		}
+	}
+}
+
+func visitServiceSecrets(raw object, visit func(object, []string)) {
+	slots := policyContract.Secrets
+	visit(asObject(raw["cloudSpeechCredentials"]), slots.CloudSpeechCredentials)
 	for id, v := range asObject(raw["sourceControlHosts"]) {
-		clearFields(asObject(v), slots.Hosts[id])
+		visit(asObject(v), slots.Hosts[id])
 	}
 	for name, fields := range map[string][]string{"textGenerators": slots.TextGenerators, "usageLimitSources": slots.UsageLimitSources} {
 		for _, v := range asObject(raw[name]) {
-			clearFields(asObject(v), fields)
+			visit(asObject(v), fields)
 		}
 	}
 	for name, fields := range map[string][]string{"easDeviceHosts": slots.EasDeviceHosts, "simlockDeviceHosts": slots.SimlockDeviceHosts} {
 		for _, v := range arrayField(raw, name) {
-			clearFields(asObject(v), fields)
+			visit(asObject(v), fields)
 		}
 	}
 }

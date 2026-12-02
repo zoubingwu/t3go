@@ -200,6 +200,9 @@ func (s *Server) refreshProviders(ctx context.Context, input object) (object, er
 		_, err := s.refreshProviderRegistry(ctx, nil, false)
 		return object{"providers": []object{}}, err
 	}
+	if input["reloadSecrets"] == true && input["instanceId"] == nil {
+		s.reloadSettingsSecrets(ctx)
+	}
 	if input["refreshModels"] == true {
 		s.refreshManifest(ctx, 0, true)
 	}

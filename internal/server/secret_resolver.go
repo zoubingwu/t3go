@@ -86,3 +86,24 @@ func (s *Server) checkSecretSource(ctx context.Context, ref object) object {
 	}
 	return object{"_tag": "Failed", "detail": `Could not read this secret from "` + secretLabel(providers, ref) + `". Check the provider's settings and that its store is unlocked.`}
 }
+
+func (s *Server) reloadSettingsSecrets(ctx context.Context) {
+	select {
+	case s.secrets.access <- struct{}{}:
+		defer func() { <-s.secrets.access }()
+	case <-ctx.Done():
+		return
+	}
+	s.hostFiles.RLock()
+	raw, err := readSettingsData(s.settingsPath())
+	s.hostFiles.RUnlock()
+	if err != nil {
+		s.secrets.values.Clear()
+		return
+	}
+	visitServiceSecrets(raw, func(fields object, keys []string) {
+		visitSecretFields(fields, keys, func(_ object, _ string, ref object) {
+			s.secrets.values.Delete([2]string{rawString(ref, "provider"), rawString(ref, "reference")})
+		})
+	})
+}

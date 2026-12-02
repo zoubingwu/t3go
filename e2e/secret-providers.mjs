@@ -89,6 +89,16 @@ esac
         await rm(answer);
         await record("unreadable check", () => check(ref));
         await record("last good", () => list());
+        await writeFile(answer,"fake-reloaded");
+        const refresh=async(input)=>{const reply=await client.call("server.refreshProviders",input,20000);assert.equal(reply._tag,"Success");};
+        await refresh({reloadSecrets:true,modelCatalogOnly:true});
+        await record("catalog preserves secret",()=>list());
+        await refresh({reloadSecrets:true,instanceId:"codex"});
+        await record("instance preserves model API secret",()=>list());
+        await refresh({reloadSecrets:true});
+        await record("global reload",()=>list());
+        assert.deepEqual(out["global reload"][2],["Bearer fake-reloaded"]);
+        await rm(answer);
         const other = { ...ref, reference: ref.reference + "-2" };
         await record("failed first read", () => list(other));
         await writeFile(answer, "fake-v3");
