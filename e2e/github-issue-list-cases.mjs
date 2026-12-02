@@ -1,0 +1,161 @@
+// Compare the public Issue listing and the GraphQL requests used to produce it.
+import { execFileSync } from "node:child_process";
+import assert from "node:assert/strict";
+import { firstFrame } from "./server-fixture.mjs";
+
+export function issueFixture() {
+  const calls = [];
+  function respond(req, res, json) {
+    const { operationName: op, variables } = json;
+    if (!["IssueViewer", "IssueSearchWithStatus", "IssueSearch"].includes(op)) return false;
+    calls.push([op, variables]);
+    const q = variables.q ?? "";
+    const actor = {
+      __typename: "User",
+      login: "octo",
+      name: "Octo",
+      avatarUrl: "https://example.invalid/avatar",
+    };
+    const row = {
+      __typename: "Issue",
+      number: 13,
+      title: "First",
+      url: "https://github.com/Org/Repo/issues/13",
+      state: "OPEN",
+      stateReason: null,
+      createdAt: "2025-01-01T01:00:00Z",
+      updatedAt: "2025-01-03T01:00:00Z",
+      closedAt: null,
+      author: actor,
+      assignees: { nodes: [null, actor] },
+      labels: { nodes: [{ name: "bug", color: "cc0000" }, null] },
+      comments: { totalCount: 2 },
+      status: null,
+    };
+    const newer = {
+      ...row,
+      number: 14,
+      title: "Second",
+      url: row.url.replace(/13$/, "14"),
+      createdAt: row.updatedAt,
+      updatedAt: row.createdAt,
+      state: "CLOSED",
+      stateReason: "NOT_PLANNED",
+      status: {
+        id: "s1",
+        name: "Archived",
+        category: { key: "not_planned", state: "CLOSED", stateReason: "NOT_PLANNED" },
+      },
+    };
+    if (q.includes("repo:Fork/Repo")) {
+      row.createdAt = row.updatedAt = "2025-02-01T00:00:00Z";
+      newer.createdAt = newer.updatedAt = "2025-02-02T00:00:00Z";
+    }
+    let reply;
+    if (op === "IssueViewer") reply = { data: { viewer: { login: "octo" } } };
+    else if (q.includes('"denied"')) {
+      res.statusCode = 401;
+      reply = { message: "bad credentials" };
+    } else if (q.includes('"fallback"') && op === "IssueSearchWithStatus")
+      reply = {
+        errors: [
+          {
+            message: "Field status does not exist on type Issue",
+            type: "GRAPHQL_VALIDATION_FAILED",
+          },
+        ],
+      };
+    else if (q.includes('"broken"')) reply = { data: { search: { nodes: [{}] } } };
+    else
+      reply = {
+        data: {
+          search: {
+            nodes: variables.cursor ? [newer] : [null, { __typename: "PullRequest" }, row, newer],
+            pageInfo: {
+              hasNextPage: !variables.cursor,
+              endCursor: variables.cursor ? null : "next1",
+            },
+          },
+        },
+      };
+    res.setHeader("content-type", "application/graphql-response+json");
+    res.end(JSON.stringify(reply));
+    return true;
+  }
+  return { respond, calls };
+}
+
+export async function issueListCases(db, auth, repo, calls) {
+  const insert = db.prepare(
+    "INSERT INTO projection_projects(project_id,title,workspace_root,scripts_json,tracked_folders_json,created_at,updated_at) VALUES(?,?,?,'[]','[]',?,?)",
+  );
+  const at = new Date().toISOString();
+  for (const id of ["local", "worktree"]) insert.run(id, id, repo, at, at);
+  const cases = {
+    first: { state: "open" },
+    selected: { projectId: "worktree", state: "all", sort: "created" },
+    search: {
+      state: "closed",
+      involvement: "authored",
+      query: 'repo:secret two"words',
+      labels: [" spaced label ", 'a"b'],
+      assignee: "octo",
+      limit: 200,
+    },
+    mentioned: { state: "open", involvement: "mentioned" },
+    assigned: { state: "all", involvement: "assigned" },
+    continuation: { state: "all", cursors: { "github.com org/repo": "next1" } },
+    emptyCursor: { state: "open", cursors: {}, involvement: "assigned" },
+    excluded: { state: "open", excludeProjectIds: ["local"] },
+    otherHost: { state: "open", host: "elsewhere.invalid" },
+    unknown: { state: "all", projectId: "other" },
+    previewFallback: { state: "closed", query: "fallback" },
+    broken: { state: "all", query: "broken" },
+    denied: { state: "all", query: "denied", cursors: { "github.com org/repo": "retry" } },
+    missingState: {},
+    badLimit: { state: "open", limit: 201 },
+  };
+  const seen = {};
+  for (const [label, input] of Object.entries(cases)) {
+    calls.length = 0;
+    const exit = await firstFrame(auth, "issues.list", input);
+    if (label === "first") {
+      assert.equal(exit.value?.entries?.length, 2, JSON.stringify(exit));
+      assert.equal(exit.value.trackers[0].projectCount, 2);
+      assert.equal(exit.value.scopes.length, 1);
+    }
+    seen[label] = [exit, [...calls]];
+  }
+  const fork = repo + "-fork";
+  execFileSync("git", ["init", "-q", fork]);
+  for (const [name, owner] of [
+    ["upstream", "Org"],
+    ["origin", "Fork"],
+  ]) {
+    execFileSync("git", [
+      "-C",
+      fork,
+      "config",
+      "remote." + name + ".url",
+      "https://github.com/" + owner + "/Repo.git",
+    ]);
+  }
+  insert.run("fork", "Fork", fork, at, at);
+  for (const [label, opts] of [
+    ["fork", {}],
+    ["fork continuation", { cursors: { "github.com fork/repo": "later" } }],
+  ]) {
+    calls.length = 0;
+    const exit = await firstFrame(auth, "issues.list", {
+      state: "open",
+      projectId: "fork",
+      ...opts,
+    });
+    assert.equal(exit.value.scopes.length, 2);
+    seen[label] = [exit, [...calls].sort((a, b) => a[1].q.localeCompare(b[1].q))];
+  }
+  db.exec("UPDATE auth_sessions SET scopes='[]'");
+  calls.length = 0;
+  seen.deniedScope = [await firstFrame(auth, "issues.list", { state: "all" }), [...calls]];
+  return seen;
+}

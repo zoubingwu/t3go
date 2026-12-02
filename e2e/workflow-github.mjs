@@ -14,6 +14,9 @@ import { reviewFixture } from "./github-review-cases.mjs";
 import { actionFixture } from "./github-action-cases.mjs";
 import { listResponse } from "./github-list-cases.mjs";
 
+import { issueFixture, issueListCases } from "./github-issue-list-cases.mjs";
+
+const issues = issueFixture();
 const [official, go] = process.argv.slice(2).map((p) => resolve(p));
 const root = await realpath(await mkdtemp("/tmp/t3-wf-pr-"));
 const repo = join(root, "repo");
@@ -109,6 +112,7 @@ const api = http.createServer(async (req, res) => {
     if (["AddComment", "ClosePullRequest"].includes(operationName))
       writes.push([operationName, variables]);
     if (
+      issues.respond(req, res, json) ||
       actions.respond(res, json, req.url, req.headers) ||
       review.respond(req, res, json, watchDetail)
     )
@@ -417,7 +421,21 @@ async function grace(binary, dir) {
   );
 }
 try {
-  if (process.argv.includes("--grace")) {
+  if (process.argv.includes("--issues")) {
+    async function list(binary, dir) {
+      await mkdir(dir);
+      return withServer(
+        binary,
+        dir,
+        (db, _, auth) => issueListCases(db, auth, repo, issues.calls),
+        env,
+      );
+    }
+    const reference = await list(official, join(root, "official"));
+    const native = await list(go, join(root, "go"));
+    for (const key of Object.keys(reference)) assert.deepEqual(native[key], reference[key], key);
+    console.log(Object.keys(reference).length + " GitHub Issue listing comparisons passed");
+  } else if (process.argv.includes("--grace")) {
     const [release, rewritten] = await Promise.all([
       grace(official, join(root, "official")),
       grace(go, join(root, "go")),

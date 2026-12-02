@@ -464,6 +464,14 @@ for (const name of ["thread.delete", "thread.unarchive", "thread.archive", "thre
 roots.WorkflowRunsAboutInput = describe(contracts.WorkflowRunsAboutInput.ast);
 addNullableRpcFields("WorkflowRunsAboutInput", contracts.WorkflowRunsAboutInput.ast);
 roots.WorkflowRunsSubscribeInput = describe(contracts.WorkflowRunsSubscribeInput.ast);
+roots.IssueListInput = describe(contracts.IssueListInput.ast);
+addNullableRpcFields("IssueListInput", contracts.IssueListInput.ast);
+roots.IssueListResult = describe(contracts.IssueListResult.ast);
+const issueQueries = await import(path.join(source, "packages/source-control-github/src/server/issues.graphql.ts"));
+for (const op of [issueQueries.IssueViewer, issueQueries.IssueSearch, issueQueries.IssueSearchWithStatus]) {
+  roots["GitHub" + op.name] = describe(op.result.ast);
+  graphDocuments[op.name] = op.document;
+}
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),
