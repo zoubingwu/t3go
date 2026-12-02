@@ -59,6 +59,7 @@ func (s *Server) settings() (object, error) {
 		}
 		result["sourceControlHosts"] = object{"github": visible}
 	}
+	s.restrictModelSelections(result)
 	return result, nil
 }
 func (s *Server) writeSettings(raw object) error {
@@ -97,10 +98,17 @@ func (s *Server) changeSettings(change func(object) error) (object, error) {
 		}
 	}
 	before := githubHostSettings(raw)
+	var beforeProjects object
+	if s.policy.allowedDrivers() != nil {
+		beforeProjects = maps.Clone(asObject(raw[projectOverrides]))
+	}
 	beforeInstances := asObject(raw["providerInstances"])
 	beforeGenerators := asObject(raw["textGenerators"])
 	beforeSecretProviders := asObject(raw["secretProviders"])
 	if e = change(raw); e != nil {
+		return nil, e
+	}
+	if e = s.vetDriverChanges(raw, beforeInstances, beforeProjects); e != nil {
 		return nil, e
 	}
 	if e = s.persistSettings(raw, before, beforeInstances, beforeGenerators, beforeSecretProviders); e != nil {
@@ -269,12 +277,20 @@ func (s *Server) config() (object, error) {
 			if !s.policy.allowsConnect() {
 				limits["connect"] = false
 			}
+			delete(limits, "providers")
+			providers := object{}
+			if allowed := s.policy.allowedDrivers(); allowed != nil {
+				providers["allowedDrivers"] = allowed
+			}
 			if s.policy.modeCeiling() != "" {
 				fields := object{}
 				for name, driver := range policyContract.Drivers {
 					fields[name] = driver.CeilingFields
 				}
-				limits["providers"] = object{"lockedInstanceFields": fields}
+				providers["lockedInstanceFields"] = fields
+			}
+			if len(providers) > 0 {
+				limits["providers"] = providers
 			}
 			summary["limits"] = limits
 		}

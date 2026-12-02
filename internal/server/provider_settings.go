@@ -112,6 +112,7 @@ func (s *Server) runtimeSettings() (object, error) {
 	instances, err := s.instanceSettings(asObject(raw["providerInstances"]), false)
 	if err == nil {
 		raw["providerInstances"] = instances
+		s.restrictRuntimeDrivers(raw)
 	}
 	return raw, err
 }

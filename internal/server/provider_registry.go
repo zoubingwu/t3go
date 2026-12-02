@@ -176,12 +176,19 @@ func (s *Server) refreshProviderRegistry(ctx context.Context, input object, expl
 	return rows, nil
 }
 
-func providerIdentity(id string, entry object, sel selectionProvider) object {
+func (s *Server) providerIdentity(id string, entry object, sel selectionProvider) object {
 	driver := rawString(entry, "driver")
 	base := maps.Clone(providerCatalog[driver])
-	if base == nil {
+	if base == nil || !s.policy.driverAllowed(driver) {
 		msg := fmt.Sprintf("Driver '%s' is not registered in this build.", driver)
-		return object{"driver": driver, "instanceId": id, "displayName": cmp.Or(rawString(entry, "displayName"), driver), "enabled": false, "installed": false, "version": nil, "auth": object{"status": "unknown"}, "checkedAt": now(), "status": "disabled", "message": msg, "availability": "unavailable", "unavailableReason": msg, "models": []object{}, "skills": []object{}, "slashCommands": []object{}}
+		if !s.policy.driverAllowed(driver) {
+			msg = rawString(s.policy.data, "organization") + "'s policy does not allow the " + cmp.Or(policyContract.Drivers[driver].Label, driver) + " provider."
+		}
+		row := object{"driver": driver, "instanceId": id, "displayName": cmp.Or(rawString(entry, "displayName"), driver), "enabled": false, "installed": false, "version": nil, "auth": object{"status": "unknown"}, "checkedAt": now(), "status": "disabled", "message": msg, "availability": "unavailable", "unavailableReason": msg, "models": []object{}, "skills": []object{}, "slashCommands": []object{}}
+		if accent := rawString(entry, "accentColor"); accent != "" {
+			row["accentColor"] = accent
+		}
+		return row
 	}
 	for _, key := range []string{"displayName", "accentColor"} {
 		if text := rawString(entry, key); text != "" {
@@ -217,7 +224,10 @@ func providerIdentity(id string, entry object, sel selectionProvider) object {
 }
 
 func (s *Server) probeInstance(ctx context.Context, id string, entry object, sel selectionProvider, manifest *providerManifest) object {
-	base := providerIdentity(id, entry, sel)
+	base := s.providerIdentity(id, entry, sel)
+	if base["availability"] == "unavailable" {
+		return base
+	}
 	cfg := asObject(entry["config"])
 	driver := rawString(base, "driver")
 	if !sel.enabled {

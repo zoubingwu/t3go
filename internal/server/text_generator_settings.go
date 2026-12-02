@@ -11,11 +11,7 @@ import (
 )
 
 func (s *Server) generatorsRestricted() bool {
-	if s.policy == nil {
-		return false
-	}
-	_, restricted := policyGet(s.policy.data, []string{"limits", "providers", "allowedDrivers"})
-	return restricted
+	return s.policy.allowedDrivers() != nil
 }
 
 func generatorKeySlot(id string) string {

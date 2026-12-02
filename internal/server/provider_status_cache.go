@@ -42,7 +42,11 @@ func (s *Server) seedProviderSnapshots() {
 	for id, v := range providerEntries(settings) {
 		entry := asObject(v)
 		selected := configuredProvider(settings, id)
-		row := providerIdentity(id, entry, selected)
+		row := s.providerIdentity(id, entry, selected)
+		if row["availability"] == "unavailable" {
+			byID[id] = row
+			continue
+		}
 		driver := rawString(row, "driver")
 		s.applyProviderCatalog(row, asObject(entry["config"]), manifest)
 		if selected.enabled {

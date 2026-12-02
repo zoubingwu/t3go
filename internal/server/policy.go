@@ -95,6 +95,12 @@ func (c *Config) LoadManagedPolicy() error {
 		return &policyFileError{doc.path, "this server cannot enforce managed settings"}
 	}
 	for _, f := range policyFields(doc.limits) {
+		if f.name == "providers" {
+			limits := asObject(asObject(doc.data["limits"])["providers"])
+			if len(asObject(limits["instances"])) == 0 {
+				continue
+			}
+		}
 		if f.name != "maxRuntimeMode" && f.name != "telemetry" && f.name != "webhookTasks" && f.name != "worktreeLayoutCommands" && f.name != "clients" && f.name != "connect" {
 			return &policyFileError{doc.path, "this server cannot enforce limits." + f.name}
 		}
