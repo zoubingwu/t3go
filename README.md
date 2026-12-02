@@ -16,6 +16,8 @@ make build
 
 Open the pairing URL printed by the server. The example uses a separate data directory and port so you can run it alongside T3 Code. Use `go install .` to install the command into your Go binary directory.
 
+The Labs workflow editor loads user-authored JavaScript and TypeScript with the scripting SDK from the pinned T3 Code release. Enable it with `workflowsEnabled` in server settings and make Node.js 24 or newer available as `node` on the server’s PATH. By default the editor reads and writes `<base-dir>/workflows`. Set `T3CODE_WORKFLOWS` to select another directory or a single definition file.
+
 ## Local diagnostics
 
 The browser sends performance spans to the primary environment at `/api/observability/v1/traces`. The Go server writes them to `<base-dir>/userdata/logs/server.trace.ndjson`. This is a file on the server machine. The same file contains timings for supported backend RPCs. `T3CODE_TRACE_FILE` overrides the path. You can inspect the file with the Diagnostics view or the CLI.

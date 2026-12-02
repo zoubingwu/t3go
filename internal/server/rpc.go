@@ -456,6 +456,21 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 						continue
 					}
 
+				case "workflows.saveDefinition", "workflows.deleteDefinition":
+					keys := []string{"name"}
+					if f.Tag == "workflows.saveDefinition" {
+						keys = append(keys, "source")
+					}
+					for _, key := range keys {
+						_, e = inputString(f.Payload, key, false, false, 0)
+						if e != nil {
+							break
+						}
+					}
+					if e != nil {
+						c.fail(f.ID, object{"_tag": "Die", "defect": e.Error()})
+						continue
+					}
 				case "review.getBranchCommits", "review.getDiffPreview", "review.getDiffFileContents":
 					f.review, e = parseReviewInput(f.Tag, f.Payload)
 					if e != nil {
@@ -477,7 +492,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 				}
 				topic := ""
 				switch f.Tag {
-				case "guestShare.create", "cloud.getRelayClientStatus", "peerLinks.list", "peerLinks.link", "peerLinks.unlink", "peerLinks.answerRequest", "peerLinks.pairClient", "peerLinks.pairLink", "peerLinks.threadHistoryPage", "peerLinks.threadItem":
+				case "workflows.getDefinition", "workflows.saveDefinition", "workflows.deleteDefinition", "guestShare.create", "cloud.getRelayClientStatus", "peerLinks.list", "peerLinks.link", "peerLinks.unlink", "peerLinks.answerRequest", "peerLinks.pairClient", "peerLinks.pairLink", "peerLinks.threadHistoryPage", "peerLinks.threadItem":
 					topic = "unary"
 				case "orchestration.searchThreadStream":
 					topic = "thread-find"
@@ -621,7 +636,7 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		scope = "access:read"
 	case "peerLinks.link", "peerLinks.unlink", "peerLinks.answerRequest", "peerLinks.pairClient", "peerLinks.pairLink":
 		scope = "access:write"
-	case "workspace.approveLayoutCommands", "terminal.open", "terminal.write", "terminal.resize", "terminal.clear", "terminal.close":
+	case "workflows.saveDefinition", "workflows.deleteDefinition", "workspace.approveLayoutCommands", "terminal.open", "terminal.write", "terminal.resize", "terminal.clear", "terminal.close":
 		scope = "terminal:operate"
 	case "pullRequests.setFilesViewed", "pullRequests.requestReviewers", "pullRequests.setLabels", "pullRequests.runAction", "pullRequests.submitReview", "pullRequests.update", "pullRequests.comment", "pullRequests.updateComment", "pullRequests.replyToThread", "pullRequests.setThreadResolution", "pullRequests.setReaction", "sourceControl.star", "projectClone.start", "projectClone.cancel", "projectClone.retry", "sourceControl.cloneRepository", "git.preparePullRequestThread", "workspace.addTaskFolderRepository", "vcs.createWorktree", "vcs.removeWorktree", "vcs.pull", "vcs.createRef", "vcs.switchRef", "vcs.init":
 		scope = "source-control:write"
@@ -647,7 +662,7 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 			}
 		}
 		scope = ""
-	case "workspace.taskFolder", "workspace.layoutCommands", "workspace.scanFolders", "workspace.listFolders", "review.getBranchCommits", "review.getDiffPreview", "review.getDiffFileContents", "filesystem.getMetadata", "filesystem.browse", "projects.readFile", "projects.listEntries", "projects.listIgnoredFiles", "projects.searchContents", "projects.searchEntries":
+	case "workflows.getDefinition", "workspace.taskFolder", "workspace.layoutCommands", "workspace.scanFolders", "workspace.listFolders", "review.getBranchCommits", "review.getDiffPreview", "review.getDiffFileContents", "filesystem.getMetadata", "filesystem.browse", "projects.readFile", "projects.listEntries", "projects.listIgnoredFiles", "projects.searchContents", "projects.searchEntries":
 		scope = "filesystem:read"
 	case "projects.writeFile":
 		scope = "filesystem:write"
@@ -660,6 +675,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		return
 	}
 	switch f.Tag {
+	case "workflows.getDefinition", "workflows.saveDefinition", "workflows.deleteDefinition":
+		v, e = c.workflowDefinition(ctx, f.Tag, f.Payload)
 	case "git.preparePullRequestThread":
 		if f.Payload["mode"] == "worktree" && f.Payload["threadId"] != nil && !c.allowed(f.ID, "orchestration:operate") {
 			return

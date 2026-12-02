@@ -33,6 +33,7 @@ type Config struct {
 	AutoPort, Browser, Bootstrap, PrivateNetworkOnly, ExplicitBase, Headless bool
 }
 type Server struct {
+	workflows         workflowCatalog
 	commandTails      commandTails
 	guestImages       guestReplyImages
 	guestKey          cachedSigningSecret
@@ -463,6 +464,7 @@ func Serve(ctx context.Context, c Config) error {
 	}
 	s.startIdentityWorkers()
 	s.startStorage(cancel, supervised)
+	s.startWorkflowCatalog()
 	s.watchSettings()
 	s.watchThemes()
 	h, e := s.routes()

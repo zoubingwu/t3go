@@ -1,0 +1,35 @@
+// Bundle the public scripting API with the same locked toolchain as the upstream client.
+import { createRequire } from "node:module";
+import { join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+
+const source = resolve(process.argv[2]);
+const web = join(source, "apps/web");
+const require = createRequire(join(web, "package.json"));
+const { rolldown } = await import(pathToFileURL(require.resolve("vite/rolldown")).href);
+const local = fileURLToPath(new URL("../internal/workflows/", import.meta.url));
+const bundle = await rolldown({
+  input: join(local, "loader.mjs"),
+  platform: "node",
+  resolve: {
+    alias: {
+      "t3-workflow-error": join(source, "apps/server/src/workflows/workflow.ts"),
+      "t3-workflow-api": join(source, "apps/server/src/workflows/api.ts"),
+    },
+    modules: ["node_modules", join(web, "node_modules")],
+  },
+  onwarn(warning, warn) {
+    if (warning.code === "UNRESOLVED_IMPORT") throw new Error(warning.message);
+    warn(warning);
+  },
+});
+try {
+  await bundle.write({
+    file: join(local, "loader.bundle.mjs"),
+    format: "esm",
+    minify: true,
+    codeSplitting: false,
+  });
+} finally {
+  await bundle.close();
+}

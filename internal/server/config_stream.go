@@ -20,6 +20,10 @@ func isThemeEvent(e object) bool { return e["type"] == "environmentThemesUpdated
 
 func (s *Server) publishConfig(event object) {
 	if event["type"] == "settingsUpdated" {
+		select {
+		case s.workflows.settingsChanged <- struct{}{}:
+		default:
+		}
 		s.settlement.update(asObject(asObject(event["payload"])["settings"]))
 	}
 	s.mu.Lock()

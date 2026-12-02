@@ -1,0 +1,60 @@
+// Package workflows loads user-authored JavaScript modules with the pinned T3 scripting API.
+package workflows
+
+import (
+	"context"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"time"
+)
+
+//go:embed loader.bundle.mjs
+var loader string
+
+type Problem struct {
+	Message string `json:"message"`
+	File    string `json:"file,omitempty"`
+	Line    int    `json:"line,omitempty"`
+}
+
+type Result struct {
+	Definitions []string `json:"definitions"`
+	Problem     *Problem `json:"problem"`
+}
+
+func Evaluate(ctx context.Context, file, name string, generation int) Result {
+	failure := func(err error) Result { return Result{Problem: &Problem{Message: err.Error(), File: name}} }
+	out, err := os.CreateTemp("", "t3go-workflow-*")
+	if err != nil {
+		return failure(err)
+	}
+	defer os.Remove(out.Name())
+	if err := out.Close(); err != nil {
+		return failure(err)
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "node", "--input-type=module", "-", file, name, out.Name(), strconv.Itoa(generation))
+	cmd.Stdin = strings.NewReader(loader)
+	cmd.WaitDelay = time.Second
+	if err := cmd.Run(); err != nil {
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			return failure(errors.New("It did not finish loading within 20 seconds. Something at the top of the file waits for good."))
+		}
+		return failure(err)
+	}
+	data, err := os.ReadFile(out.Name())
+	if err != nil {
+		return failure(err)
+	}
+	var result Result
+	if err = json.Unmarshal(data, &result); err != nil {
+		return failure(err)
+	}
+	return result
+}
