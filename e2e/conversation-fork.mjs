@@ -252,6 +252,70 @@ async function exercise(firstBinary, secondBinary, provider) {
                     v.title === "Fork context",
                 ),
               );
+              const merge = {
+                type: "thread.merge_back",
+                commandId: "merge",
+                sourceThreadId: "branch",
+                targetThreadId: "source",
+                sourcePoint: { type: "run", runId: branch.runs.at(-1).id },
+                createdBy: "user",
+                creationSource: "web",
+              };
+              await command(merge);
+              const pending = (await read("source")).contextTransfers.find(
+                (v) => v.type === "merge_back",
+              );
+              assert.equal(pending.status, "pending");
+              assert.equal(pending.basePoint.runId, source.runs[0].id);
+              const merged = await send(
+                "source",
+                provider === "codex"
+                  ? "marker-merged"
+                  : "List the inherited labels",
+              );
+              const applied = merged.contextTransfers.find(
+                (v) => v.id === pending.id,
+              );
+              assert.equal(applied.status, "consumed");
+              assert.equal(applied.resolution.strategy, "fork_delta_context");
+              const mergedRun = merged.runs.at(-1);
+              assert.equal(applied.targetRunId, mergedRun.id);
+              assert.equal(
+                applied.resolution.contextHandoffId,
+                mergedRun.contextHandoffId,
+              );
+              const card = merged.turnItems.find(
+                (v) => v.contextHandoffId === mergedRun.contextHandoffId,
+              );
+              assert.equal(card.title, "Merge-back context");
+              const delta = JSON.parse(
+                db
+                  .prepare(
+                    "SELECT payload_json FROM orchestration_v2_projection_context_handoffs WHERE context_handoff_id=?",
+                  )
+                  .get(card.contextHandoffId).payload_json,
+              );
+              assert.equal(delta.strategy, "fork_delta_summary");
+              assert.deepEqual(
+                delta.history.messages.map((m) => m.text),
+                ["marker-gamma", "marker-alpha / marker-gamma"],
+              );
+              assert.ok(delta.summaryText.includes("Covered fork runs: 1-1"));
+              if (provider === "codex") {
+                const input = (await readFile(env.T3GO_FIXTURE_LOG, "utf8"))
+                  .trim()
+                  .split("\n")
+                  .map(JSON.parse)
+                  .find(
+                    ([method, params]) =>
+                      method === "thread/inject_items" &&
+                      params.threadId ===
+                        source.providerThreads[0].nativeThreadRef.nativeId,
+                  );
+                assert.ok(JSON.stringify(input).includes("marker-gamma"));
+              } else {
+                assert.ok(merged.messages.at(-1).text.includes("marker-gamma"));
+              }
               if (provider === "claudeAgent") {
                 const native = branch.providerThreads[0];
                 const sourceCursor =

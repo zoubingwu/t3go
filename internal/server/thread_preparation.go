@@ -62,7 +62,11 @@ func (t *turn) startExecution(tx *sql.Tx, cmd string, workspace bool, settings o
 	attempt := "run-attempt:run:" + launchIDPart(rid) + ":attempt:1"
 	r["rootNodeId"] = root
 	ts := rawString(r, "requestedAt")
-	provider, handoff, err := t.selectTurnProvider(tx, settings, ts)
+	pending, err := pendingMerges(tx, id)
+	if err != nil {
+		return err
+	}
+	provider, handoff, err := t.selectTurnProvider(tx, settings, ts, len(pending) > 0)
 	if err != nil {
 		return err
 	}
@@ -93,18 +97,38 @@ func (t *turn) startExecution(tx *sql.Tx, cmd string, workspace bool, settings o
 			return err
 		}
 	}
-	if handoff != nil {
+	merge, err := t.prepareMergeBack(tx, pending, provider, ts)
+	if err != nil {
+		return err
+	}
+	if handoff != nil || merge != nil {
 		c := sidebarCommand{thread: id, id: cmd, op: "message.dispatch"}
 		meta := changeMeta(rid, nil, r["providerInstanceId"], nil)
 		var changes []threadChange
-		if fork == nil {
-			changes = append(changes, threadChange{"context-transfer.created", ts, handoff.transfer, meta, nil})
+		if handoff != nil {
+			if fork == nil {
+				changes = append(changes, threadChange{"context-transfer.created", ts, handoff.transfer, meta, nil})
+			}
+			changes = append(changes, threadChange{"context-handoff.updated", ts, handoff.record, meta, nil})
+			r["contextHandoffId"] = handoff.record["id"]
 		}
-		changes = append(changes, threadChange{"context-handoff.updated", ts, handoff.record, meta, nil})
+		if merge != nil {
+			changes = append(changes, threadChange{"context-handoff.updated", ts, merge.record, meta, nil}, threadChange{"context-transfer.updated", ts, merge.transfer, meta, nil})
+			if handoff == nil {
+				r["contextHandoffId"] = merge.record["id"]
+			}
+			if fork == nil {
+				if handoff != nil {
+					for _, key := range []string{"title", "fromModelSelections", "fromProviderInstanceIds"} {
+						merge.item[key] = handoff.item[key]
+					}
+				}
+				handoff = merge
+			}
+		}
 		if _, err := c.applyChangeBatch(tx, changes, ts, 0); err != nil {
 			return err
 		}
-		r["contextHandoffId"] = handoff.record["id"]
 	}
 	t.thread["activeProviderThreadId"] = pt
 	if _, err := tx.Exec("UPDATE orchestration_v2_projection_threads SET active_provider_thread_id=?,payload_json=? WHERE thread_id=?", pt, jsonValue(t.thread), id); err != nil {

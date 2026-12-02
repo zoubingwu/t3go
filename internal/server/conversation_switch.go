@@ -18,7 +18,7 @@ func (t *turn) pendingProviderThread(native, ts string) object {
 	}
 }
 
-func (t *turn) selectTurnProvider(tx *sql.Tx, settings object, ts string) (object, *providerHandoff, error) {
+func (t *turn) selectTurnProvider(tx *sql.Tx, settings object, ts string, merging bool) (object, *providerHandoff, error) {
 	active := rawString(t.thread, "activeProviderThreadId")
 	if active == "" {
 		return t.pendingProviderThread("pending:"+rawString(t.run, "id"), ts), nil, nil
@@ -52,7 +52,7 @@ func (t *turn) selectTurnProvider(tx *sql.Tx, settings object, ts string) (objec
 	if err != nil {
 		return nil, nil, err
 	}
-	h, err := t.switchHistory(tx, provider, boundary, ts)
+	h, err := t.switchHistory(tx, provider, boundary, ts, merging)
 	return provider, h, err
 }
 
@@ -67,7 +67,7 @@ func (t *turn) latestProviderOrPending(tx *sql.Tx, boundary int, native, ts stri
 	return t.pendingProviderThread(native, ts), nil
 }
 
-func (t *turn) switchHistory(tx *sql.Tx, provider object, boundary int, ts string) (*providerHandoff, error) {
+func (t *turn) switchHistory(tx *sql.Tx, provider object, boundary int, ts string, full bool) (*providerHandoff, error) {
 	thread := rawString(t.thread, "id")
 	runs, err := objects(tx, `SELECT r.payload_json FROM orchestration_v2_projection_runs r WHERE r.thread_id=? AND r.ordinal>=?
  AND (r.status IN ('completed','failed','interrupted') OR r.status='cancelled' AND json_extract(r.payload_json,'$.startedAt') IS NOT NULL)
@@ -79,7 +79,8 @@ func (t *turn) switchHistory(tx *sql.Tx, provider object, boundary int, ts strin
 		return nil, nil
 	}
 	var base object
-	if provider["nativeThreadRef"] != nil {
+	delta := provider["nativeThreadRef"] != nil && !full
+	if delta {
 		for i, r := range slices.Backward(runs) {
 			if r["providerThreadId"] != provider["id"] {
 				continue
@@ -122,7 +123,7 @@ func (t *turn) switchHistory(tx *sql.Tx, provider object, boundary int, ts strin
 	if err != nil {
 		return nil, err
 	}
-	if provider["nativeThreadRef"] != nil {
+	if delta {
 		h.record["strategy"], h.item["strategy"] = "delta_since_target_last_seen", "delta_since_target_last_seen"
 		asObject(h.transfer["resolution"])["strategy"] = "delta_context"
 	}
@@ -206,6 +207,6 @@ func (t *turn) queuedTurnProvider(tx *sql.Tx, reserved, settings, msg object, ts
 			return reserved, nil, detach, nil
 		}
 	}
-	h, err := t.switchHistory(tx, reserved, boundary, ts)
+	h, err := t.switchHistory(tx, reserved, boundary, ts, false)
 	return reserved, h, detach, err
 }

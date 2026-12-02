@@ -25,6 +25,12 @@ func forkHistorySegment(tx *sql.Tx, child, point object) (forkHistoryPart, error
 	if err != nil {
 		return part, err
 	}
+	return localHistorySegment(tx, parent, membership, true)
+}
+
+func localHistorySegment(tx *sql.Tx, parent object, membership string, inherited bool) (forkHistoryPart, error) {
+	var part forkHistoryPart
+	thread := rawString(parent, "id")
 	boundary, err := handoffBoundaryIn(tx, thread, membership)
 	if err != nil {
 		return part, err
@@ -38,7 +44,7 @@ func forkHistorySegment(tx *sql.Tx, child, point object) (forkHistoryPart, error
 		ids = append(ids, rawString(run, "id"))
 	}
 	included := jsonValue(ids)
-	items, err := storedObjects(tx, "OrchestrationV2TurnItemJson", `SELECT payload_json FROM orchestration_v2_projection_turn_items WHERE thread_id=? AND (run_id IN (SELECT value FROM json_each(?)) OR (? AND run_id IS NULL)) ORDER BY ordinal,turn_item_id`, thread, included, boundary == 0 && parent["historyOrigin"] == "v1_import")
+	items, err := storedObjects(tx, "OrchestrationV2TurnItemJson", `SELECT payload_json FROM orchestration_v2_projection_turn_items WHERE thread_id=? AND (run_id IN (SELECT value FROM json_each(?)) OR (? AND run_id IS NULL)) ORDER BY ordinal,turn_item_id`, thread, included, inherited && boundary == 0 && parent["historyOrigin"] == "v1_import")
 	if err != nil {
 		return part, err
 	}
@@ -46,7 +52,7 @@ func forkHistorySegment(tx *sql.Tx, child, point object) (forkHistoryPart, error
 	if err != nil {
 		return part, err
 	}
-	visible := visibleLocalItems(object{"runs": runs, "attempts": attempts, "turnItems": items}, true)
+	visible := visibleLocalItems(object{"runs": runs, "attempts": attempts, "turnItems": items}, inherited)
 	return forkHistoryPart{visible, runs, parent, boundary > 0}, nil
 }
 
@@ -103,6 +109,10 @@ func (t *turn) portableForkHandoff(tx *sql.Tx, provider object, ts string) (*pro
 	if err != nil {
 		return nil, err
 	}
+	return t.branchHandoff(provider, source, transfer, items, runs, ts), nil
+}
+
+func (t *turn) branchHandoff(provider, source, transfer object, items, runs []object, ts string) *providerHandoff {
 	ordinals := make(map[any]int, len(runs))
 	for _, r := range runs {
 		ordinals[r["id"]] = int(queueNumber(r, "ordinal"))
@@ -116,14 +126,14 @@ func (t *turn) portableForkHandoff(tx *sql.Tx, provider object, ts string) (*pro
 			high = max(high, n)
 		}
 	}
-	origin := object{"id": source["providerThreadId"], "providerInstanceId": source["providerInstanceId"], "appThreadId": point["threadId"]}
+	origin := object{"id": source["providerThreadId"], "providerInstanceId": source["providerInstanceId"], "appThreadId": transfer["sourceThreadId"]}
 	h := composeProviderHandoff(rawString(t.thread, "id"), t.run, t.selection, origin, provider, nil, t.messageOrigin, items, runs, max(low, 1), high, ts, false, transfer)
 	h.item["fromModelSelections"] = []any{source["modelSelection"]}
 	h.item["fromProviderInstanceIds"] = []any{source["providerInstanceId"]}
 	if origin["id"] == nil {
 		h.record["fromProviderThreadIds"], h.item["fromProviderThreadIds"] = []any{}, []any{}
 	}
-	return h, nil
+	return h
 }
 
 func (t *turn) storeForkStage(tx *sql.Tx, cmd string, transfer object) (int64, error) {

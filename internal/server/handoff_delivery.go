@@ -99,7 +99,7 @@ func (t *turn) deliverHistory(client *codex.Client, native, prompt string, slash
 	}
 	thread := rawString(t.thread, "id")
 	all, err := storedObjects(t.s.exportReaders, "OrchestrationV2ContextHandoffJson", `SELECT h.payload_json FROM orchestration_v2_projection_context_handoffs h
- JOIN orchestration_v2_projection_context_transfers x ON x.context_transfer_id=json_extract(h.payload_json,'$.transferId') AND x.type IN ('provider_handoff','fork')
+ JOIN orchestration_v2_projection_context_transfers x ON x.context_transfer_id=json_extract(h.payload_json,'$.transferId') AND x.type IN ('provider_handoff','fork','merge_back')
  JOIN orchestration_v2_projection_runs r ON r.run_id=h.target_run_id
  WHERE h.thread_id=? AND h.to_provider_thread_id=? AND h.status='ready' AND (h.target_run_id=? OR
  (json_extract(h.payload_json,'$.delivery.nativeThreadId')=? AND json_extract(h.payload_json,'$.delivery.status') IN ('injected','inline')) OR
@@ -137,6 +137,9 @@ func (t *turn) deliverHistory(client *codex.Client, native, prompt string, slash
 			r := asObject(h["coveredRunOrdinals"])
 			coverage = fmt.Sprintf("From thread %s, runs %v-%v. Recover history with t3_thread_read, view=activity, afterPosition=-1; paginate with afterPosition=nextPosition, and use itemId/textOffset for long items.", h["threadId"], r["from"], r["to"])
 			legacy = append(legacy, rawString(h, "summaryText"))
+		}
+		if strategy == "fork_delta_summary" {
+			strategy = "merge_back / fork_delta_summary"
 		}
 		headers = append(headers, fmt.Sprintf("Context handoff (%s):\n%s", strategy, coverage))
 		for _, v := range arrayField(history, "messages") {

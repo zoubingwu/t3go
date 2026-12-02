@@ -80,7 +80,8 @@ func buildProviderHandoff(tx *sql.Tx, thread string, run, model, previous, provi
 	return composeProviderHandoff(thread, run, model, previous, provider, turn, msg, items, runs, boundary, end, ts, recovery, nil), nil
 }
 
-func composeProviderHandoff(thread string, run, model, previous, provider, turn, msg object, items, runs []object, boundary, end int, ts string, recovery bool, fork object) *providerHandoff {
+func composeProviderHandoff(thread string, run, model, previous, provider, turn, msg object, items, runs []object, boundary, end int, ts string, recovery bool, branch object) *providerHandoff {
+	merge := branch["type"] == "merge_back"
 	to := rawString(model, "instanceId")
 	statuses := map[any]any{}
 	instances := []string{}
@@ -107,7 +108,7 @@ func composeProviderHandoff(thread string, run, model, previous, provider, turn,
 	messages := []object{}
 	for _, item := range items {
 		if m := historicalItem(item); m != nil {
-			if status := statuses[m["runId"]]; status != nil {
+			if status := statuses[m["runId"]]; status != nil && !merge {
 				m["runStatus"] = status
 			}
 			messages = append(messages, m)
@@ -126,10 +127,10 @@ func composeProviderHandoff(thread string, run, model, previous, provider, turn,
 	transferKind := "provider_handoff"
 	if recovery {
 		transferKind = "provider_resume_fallback"
-	} else {
+	} else if !merge {
 		provider["handoffIds"] = append(arrayField(provider, "handoffIds"), hid)
 	}
-	tid := rawString(fork, "id")
+	tid := rawString(branch, "id")
 	if tid == "" {
 		tid = "context-transfer:type:" + transferKind + ":source-thread:" + part + ":target-thread:" + part + ":" + uuid.NewString()
 	}
@@ -199,12 +200,18 @@ func composeProviderHandoff(thread string, run, model, previous, provider, turn,
 		"strategy":                h["strategy"],
 		"summary":                 h["summaryText"],
 	}
-	if fork != nil {
-		transfer = maps.Clone(fork)
+	if branch != nil {
+		transfer = maps.Clone(branch)
 		transfer["targetRunId"], transfer["targetProviderInstanceId"] = run["id"], to
 		transfer["status"], transfer["resolution"], transfer["error"] = "resolved_portable", object{"strategy": "portable_context", "contextHandoffId": hid}, nil
 		transfer["updatedAt"] = ts
 		item["title"] = "Fork context"
+		if merge {
+			summary := mergeDeltaSummary(branch, max(1, boundary), end, items)
+			h["summaryText"], h["strategy"] = summary, "fork_delta_summary"
+			item["title"], item["summary"], item["strategy"] = "Merge-back context", summary, h["strategy"]
+			transfer["status"], transfer["resolution"], transfer["consumedAt"] = "consumed", object{"strategy": "fork_delta_context", "contextHandoffId": hid}, ts
+		}
 	}
 	if recovery {
 		transfer["sourcePoint"] = object{"threadId": thread}
