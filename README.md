@@ -16,7 +16,7 @@ The API target for `t3go 0.1.0` is T3 Code `0.1.13`. The following results cover
 | Claude Agent | Streaming chat, tools, approvals, interruption and continuation | Client-protocol tests against both servers with a local Claude protocol fixture |
 | Kiro | ACP chat, tool approvals, file edits and continuation | Two-turn client-protocol tests against both servers with a local Kiro protocol fixture |
 | Pi | Model selection, streaming chat, tool approvals, interruption and continuation | Pi 1.7.0 with a loopback model. The test approved a real file write, interrupted a streaming response and continued a persisted session after a server restart |
-| Antigravity (`agy`) | Launch an installed CLI, select a model, run tools, request approval and resume an ACP session | Acceptance pending |
+| Antigravity (`agy`) | Google sign-in, model selection, tool approvals, session continuation and sign-out | agy 1.5.18 produced a Google authorization link and accepted cancellation. An ACP fixture exercised code submission, model selection, an approved file write, restart, continuation and sign-out. Live account execution is pending |
 | OpenCode 2 | Local or configured service, model selection, streaming chat, approvals and continuation | Acceptance pending |
 | fx, Grok, local ACP commands | ACP chat, model selection, approvals and continuation | Acceptance pending |
 
