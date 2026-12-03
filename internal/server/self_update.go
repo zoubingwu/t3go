@@ -133,15 +133,33 @@ func installCLIRelease(ctx context.Context, tag, current string) error {
 	if err := os.Chmod(next, info.Mode().Perm()); err != nil {
 		return err
 	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	if err := root.Rename(filepath.Join(filepath.Base(stage), binary), filepath.Base(target)); err != nil {
+	if err := replaceCLIExecutable(next, target); err != nil {
 		return err
 	}
 	fmt.Printf("Updated %s to t3go %s.\n", target, tag)
+	return nil
+}
+
+func replaceCLIExecutable(next, target string) error {
+	if runtime.GOOS != "windows" {
+		return os.Rename(next, target)
+	}
+	// Windows permits a running image to be renamed, but not overwritten.
+	// A previous image may stay locked until a foreground server exits.
+	previous := target + ".previous"
+	if err := os.Remove(previous); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("clear previous executable (stop any server still using it): %w", err)
+	}
+	if err := os.Rename(target, previous); err != nil {
+		return err
+	}
+	if err := os.Rename(next, target); err != nil {
+		if restore := os.Rename(previous, target); restore != nil {
+			return errors.Join(err, fmt.Errorf("restore %s from %s: %w", target, previous, restore))
+		}
+		return err
+	}
+	_ = os.Remove(previous)
 	return nil
 }
 
