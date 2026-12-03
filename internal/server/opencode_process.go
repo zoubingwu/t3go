@@ -38,6 +38,9 @@ func (s *Server) openCodeConnection(ctx context.Context, id string, entry object
 	cfg := asObject(entry["config"])
 	if strings.TrimSpace(rawString(cfg, "serverUrl")) != "" {
 		client, err := configuredOpenCode(cfg)
+		if err == nil {
+			err = client.detectVersion(ctx)
+		}
 		return client, func() {}, err
 	}
 	pool := &s.openCode
@@ -106,9 +109,19 @@ func (s *Server) startOpenCodeProcess(ctx context.Context, entry object, p *open
 	if err == nil {
 		var data []byte
 		data, err = versionCmd.Output()
-		if err == nil && !strings.HasPrefix(strings.TrimPrefix(strings.TrimSpace(string(data)), "v"), "2.") {
-			err = errors.New("Local OpenCode execution requires an OpenCode 2 CLI")
+		if err == nil {
+			for _, f := range strings.Fields(string(data)) {
+				v := strings.TrimPrefix(f, "v")
+				if _, ok := policyVersion(v); ok {
+					p.client.version = v
+					break
+				}
+			}
+			if p.client.version == "" {
+				err = errors.New("Unable to determine OpenCode CLI version.")
+			}
 		}
+
 	}
 	cancel()
 	if err != nil {
@@ -130,12 +143,18 @@ func (s *Server) startOpenCodeProcess(ctx context.Context, entry object, p *open
 	if err != nil {
 		return nil, err
 	}
-	p.client = openCodeServer{local: true, base: fmt.Sprintf("http://127.0.0.1:%d", port), password: rand.Text()}
+	p.client.local, p.client.base, p.client.password = true, fmt.Sprintf("http://127.0.0.1:%d", port), rand.Text()
+	v, _ := policyVersion(p.client.version)
+	p.client.legacy = v[0] < 2
 	cmd.Env = slices.DeleteFunc(cmd.Env, func(s string) bool {
 		key, _, _ := strings.Cut(s, "=")
 		return strings.EqualFold(key, "OPENCODE_SERVER_PASSWORD") || strings.EqualFold(key, "OPENCODE_PASSWORD")
 	})
-	cmd.Env = append(cmd.Env, "OPENCODE_PASSWORD="+p.client.password)
+	variable := "OPENCODE_PASSWORD"
+	if p.client.legacy {
+		variable = "OPENCODE_SERVER_PASSWORD"
+	}
+	cmd.Env = append(cmd.Env, variable+"="+p.client.password)
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		return nil, err

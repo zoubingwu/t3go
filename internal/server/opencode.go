@@ -15,9 +15,12 @@ import (
 )
 
 type openCodeServer struct {
-	local    bool
-	base     string
-	password string
+	legacy    bool
+	directory string
+	version   string
+	local     bool
+	base      string
+	password  string
 }
 
 var openCodeHTTP = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -37,8 +40,15 @@ func (s openCodeServer) request(ctx context.Context, method, path string, body i
 	if err != nil {
 		return nil, err
 	}
-	req.SetBasicAuth("opencode", s.password)
-	if path == "/api/event" {
+	if s.password != "" {
+		req.SetBasicAuth("opencode", s.password)
+	}
+	if s.legacy && s.directory != "" {
+		q := req.URL.Query()
+		q.Set("directory", s.directory)
+		req.URL.RawQuery = q.Encode()
+	}
+	if path == "/api/event" || path == "/event" {
 		req.Header.Set("Accept", "text/event-stream")
 	}
 	if body != nil {
@@ -128,16 +138,12 @@ func (s *Server) probeOpenCode(ctx context.Context, instance string, entry, row 
 		return
 	}
 	defer release()
-	var info struct{ Version string }
-	if err := client.get(ctx, "/api/info", &info); err != nil {
-		row["message"] = err.Error()
+	row["installed"], row["version"] = true, client.version
+	if client.legacy {
+		client.directory = s.Cwd
+		client.probeLegacyCatalog(ctx, row)
 		return
 	}
-	if !strings.HasPrefix(info.Version, "2.") {
-		row["message"] = "The server is not an OpenCode 2 server."
-		return
-	}
-	row["installed"], row["version"] = true, info.Version
 	var catalog struct {
 		Data []struct {
 			ID, Name, ProviderID string
@@ -185,5 +191,5 @@ func (s *Server) probeOpenCode(ctx context.Context, instance string, entry, row 
 		noun = "model"
 	}
 	row["status"], row["auth"] = "ready", object{"status": "authenticated"}
-	row["message"] = fmt.Sprintf("OpenCode %s lists %d %s.", info.Version, len(models), noun)
+	row["message"] = fmt.Sprintf("OpenCode %s lists %d %s.", client.version, len(models), noun)
 }

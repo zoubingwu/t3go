@@ -122,9 +122,17 @@ func (t *turn) executeOpenCode(ctx context.Context, input string, started func()
 	}
 	setup, cancelSetup := context.WithTimeout(ctx, 30*time.Second)
 	defer cancelSetup()
+	if client.legacy {
+		client.directory = t.cwd
+	}
 	mcp, cleanMcp := t.openCodeMcp(setup, client)
 	defer cleanMcp()
-	native, err := t.openCodeSession(setup, client, mcp)
+	var native string
+	if client.legacy {
+		native, err = t.legacyOpenCodeSession(setup, client, mcp)
+	} else {
+		native, err = t.openCodeSession(setup, client, mcp)
+	}
 	if err != nil {
 		return err
 	}
@@ -139,25 +147,36 @@ func (t *turn) executeOpenCode(ctx context.Context, input string, started func()
 	defer closeStream()
 	// Subscribe before submitting the prompt. Short replies can finish before the POST returns.
 	timer := time.AfterFunc(10*time.Second, closeStream)
-	stream, err := client.request(streamCtx, http.MethodGet, "/api/event", nil)
+	events, base, submit, abort := "/api/event", "/api/session/", "/prompt", "/interrupt"
+	if client.legacy {
+		events, base, submit, abort = "/event", "/session/", "/prompt_async", "/abort"
+	}
+	stream, err := client.request(streamCtx, http.MethodGet, events, nil)
 	timer.Stop()
 	if err != nil {
 		return err
 	}
 	defer stream.Body.Close()
-	path := "/api/session/" + url.PathEscape(native)
+	path := base + url.PathEscape(native)
 	id := "msg_t3_turn_" + native + ":" + rawString(t.run, "activeAttemptId")
-	body, err := t.openCodePrompt(text, client.local)
+	var body object
+	if client.legacy {
+		id, body, err = t.legacyOpenCodePrompt(text, client.local)
+	} else {
+		body, err = t.openCodePrompt(text, client.local)
+		if err == nil {
+			body["id"] = id
+		}
+	}
 	if err != nil {
 		return err
 	}
-	body["id"] = id
 	interrupt := func() error {
 		stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		return client.send(stop, http.MethodPost, path+"/interrupt", nil, nil)
+		return client.send(stop, http.MethodPost, path+abort, nil, nil)
 	}
-	if err = client.send(setup, http.MethodPost, path+"/prompt", body, nil); err != nil {
+	if err = client.send(setup, http.MethodPost, path+submit, body, nil); err != nil {
 		return err
 	}
 	finished := false
@@ -182,7 +201,12 @@ func (t *turn) executeOpenCode(ctx context.Context, input string, started func()
 	}
 	t.s.mu.Unlock()
 	started()
-	run := openCodeTurn{turn: t, client: client, session: native, path: path, tools: map[string]object{}}
+	run := openCodeTurn{turn: t, client: client, session: native, path: path, tools: map[string]object{}, promptID: id, speakers: map[string]string{}, textParts: map[string]bool{}}
+	defer func() {
+		for _, id := range run.questions {
+			t.s.questions.Delete(id)
+		}
+	}()
 	finished, err = run.read(streamCtx, stream.Body)
 	select {
 	case <-t.stopRequested:
@@ -197,6 +221,11 @@ type openCodeTurn struct {
 	client        openCodeServer
 	session, path string
 	tools         map[string]object
+	promptID      string
+	speakers      map[string]string
+	textParts     map[string]bool
+	admitted      bool
+	questions     []string
 }
 
 func (r *openCodeTurn) read(ctx context.Context, input io.Reader) (bool, error) {
@@ -213,13 +242,21 @@ func (r *openCodeTurn) read(ctx context.Context, input io.Reader) (bool, error) 
 			continue
 		}
 		var ev struct {
-			Type string
-			Data object
+			Type       string
+			Data       object
+			Properties object
 		}
 		err := json.Unmarshal(data.Bytes(), &ev)
 		data.Reset()
 		if err != nil {
 			return false, fmt.Errorf("invalid OpenCode event: %w", err)
+		}
+		if r.client.legacy {
+			done, err := r.legacyEvent(ctx, ev.Type, ev.Properties)
+			if done || err != nil {
+				return done, err
+			}
+			continue
 		}
 		if ev.Data["sessionID"] != r.session {
 			continue
@@ -283,6 +320,9 @@ func (r *openCodeTurn) approval(ctx context.Context, d object) error {
 	prompt := cmp.Or(rawString(d, "message"), strings.TrimSpace(action+" "+strings.Join(resources, ", ")))
 	req, item, node := r.providerApprovalRecords(id, "strong", kind, prompt, r.run["rootNodeId"])
 	item["options"] = []object{{"decision": "accept", "label": "Allow once"}, {"decision": "decline", "label": "Deny"}, {"decision": "cancel", "label": "Cancel"}}
+	if r.client.legacy {
+		item["options"] = []object{{"decision": "accept", "label": "Allow once"}, {"decision": "acceptForSession", "label": "Always allow"}, {"decision": "decline", "label": "Deny"}}
+	}
 	return r.awaitApproval(ctx, req, item, node, func(decision, _ string) error {
 		value := "reject"
 		if decision == "accept" || decision == "acceptForSession" {
@@ -290,6 +330,12 @@ func (r *openCodeTurn) approval(ctx context.Context, d object) error {
 		}
 		reply, cancel := context.WithTimeout(ctx, 10*time.Second)
 		defer cancel()
+		if r.client.legacy {
+			if decision == "acceptForSession" || decision == "acceptAlways" {
+				value = "always"
+			}
+			return r.client.send(reply, http.MethodPost, "/permission/"+url.PathEscape(id)+"/reply", object{"reply": value}, nil)
+		}
 		return r.client.send(reply, http.MethodPost, r.path+"/permission/"+url.PathEscape(id)+"/reply", object{"decision": value}, nil)
 	})
 }

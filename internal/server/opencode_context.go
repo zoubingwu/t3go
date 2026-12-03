@@ -24,7 +24,12 @@ func (t *turn) openCodeMcp(ctx context.Context, client openCodeServer) (string, 
 	body := object{"config": object{"type": "remote", "url": t.s.mcpEndpoint, "headers": object{"Authorization": "Bearer " + token}, "oauth": false}}
 	register, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	if err := client.send(register, http.MethodPut, path, body, nil); err != nil {
+	method := http.MethodPut
+	if client.legacy {
+		method, path = http.MethodPost, "/mcp"
+		body["name"] = name
+	}
+	if err := client.send(register, method, path, body, nil); err != nil {
 		release()
 		return "", func() {}
 	}
@@ -32,7 +37,11 @@ func (t *turn) openCodeMcp(ctx context.Context, client openCodeServer) (string, 
 		release()
 		remove, done := context.WithTimeout(context.Background(), 5*time.Second)
 		defer done()
-		_ = client.send(remove, http.MethodDelete, path, nil, nil)
+		if client.legacy {
+			_ = client.send(remove, http.MethodPost, "/mcp/"+name+"/disconnect", nil, nil)
+		} else {
+			_ = client.send(remove, http.MethodDelete, path, nil, nil)
+		}
 	}
 }
 
