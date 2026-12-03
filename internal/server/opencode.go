@@ -1,0 +1,179 @@
+package server
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+)
+
+type openCodeServer struct {
+	base     string
+	password string
+}
+
+var openCodeHTTP = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
+}}
+
+func configuredOpenCode(cfg object) (openCodeServer, error) {
+	u, err := url.Parse(strings.TrimSpace(rawString(cfg, "serverUrl")))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return openCodeServer{}, errors.New("Invalid OpenCode server URL.")
+	}
+	return openCodeServer{strings.TrimRight(u.String(), "/"), rawString(cfg, "serverPassword")}, nil
+}
+
+func (s openCodeServer) request(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, method, s.base+path, body)
+	if err != nil {
+		return nil, err
+	}
+	req.SetBasicAuth("opencode", s.password)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := openCodeHTTP.Do(req)
+	if err != nil {
+		return nil, errors.New("Could not reach the OpenCode server.")
+	}
+	if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+		return resp, nil
+	}
+	resp.Body.Close()
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, errors.New("The OpenCode server rejected the server password.")
+	}
+	return nil, fmt.Errorf("the OpenCode server returned HTTP %d", resp.StatusCode)
+}
+
+func (s openCodeServer) get(ctx context.Context, path string, out any) error {
+	resp, err := s.request(ctx, http.MethodGet, path, nil)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		return errors.New("The server returned an invalid OpenCode response.")
+	}
+	return nil
+}
+
+type openCodeVariant struct{ ID string }
+
+func openCodeModelOptions(provider string, variants []openCodeVariant) []object {
+	if len(variants) == 0 {
+		return []object{}
+	}
+	preferred := []string{}
+	switch {
+	case len(variants) == 1:
+		preferred = []string{variants[0].ID}
+	case provider == "anthropic" || strings.HasPrefix(provider, "google"):
+		preferred = []string{"high"}
+	case provider == "openai" || provider == "opencode" || provider == "opencode-go":
+		preferred = []string{"medium", "high"}
+	}
+	selected := "t3:default"
+	for _, candidate := range preferred {
+		if slices.ContainsFunc(variants, func(v openCodeVariant) bool { return v.ID == candidate }) {
+			selected = candidate
+			break
+		}
+	}
+	options := []object{}
+	if selected == "t3:default" {
+		options = append(options, object{"id": selected, "label": "Default"})
+	}
+	for _, variant := range variants {
+		label := variant.ID
+		if label == "xhigh" {
+			label = "Extra High"
+		} else {
+			words := strings.FieldsFunc(label, func(r rune) bool { return r == '-' || r == '_' || r == '/' })
+			for i, word := range words {
+				runes := []rune(word)
+				words[i] = strings.ToUpper(string(runes[0])) + string(runes[1:])
+			}
+			label = strings.Join(words, " ")
+		}
+		option := object{"id": variant.ID, "label": label}
+		if selected == variant.ID {
+			option["isDefault"] = true
+		}
+		options = append(options, option)
+	}
+	return []object{{"id": "variant", "label": "Reasoning", "type": "select", "options": options, "currentValue": selected}}
+}
+
+func probeOpenCodeServer(ctx context.Context, row, cfg object) {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	row["status"] = "error"
+	client, err := configuredOpenCode(cfg)
+	if err != nil {
+		row["message"] = err.Error()
+		return
+	}
+	var info struct{ Version string }
+	if err := client.get(ctx, "/api/info", &info); err != nil {
+		row["message"] = err.Error()
+		return
+	}
+	if !strings.HasPrefix(info.Version, "2.") {
+		row["message"] = "The server is not an OpenCode 2 server."
+		return
+	}
+	row["installed"], row["version"] = true, info.Version
+	var catalog struct {
+		Data []struct {
+			ID, Name, ProviderID string
+			Variants             []openCodeVariant
+		}
+	}
+	if err := client.get(ctx, "/api/model", &catalog); err != nil || catalog.Data == nil {
+		row["message"] = "OpenCode could not load its model list."
+		return
+	}
+	var providers struct{ Data []struct{ ID, Name string } }
+	names := map[string]string{}
+	namesCtx, done := context.WithTimeout(ctx, 3*time.Second)
+	if client.get(namesCtx, "/api/provider", &providers) == nil {
+		for _, p := range providers.Data {
+			names[p.ID] = p.Name
+		}
+	}
+	done()
+	models := make([]object, 0, len(catalog.Data))
+	for _, m := range catalog.Data {
+		if m.ProviderID == "" || m.ID == "" {
+			continue
+		}
+		model := object{"slug": m.ProviderID + "/" + m.ID, "name": cmp.Or(m.Name, m.ID), "isCustom": false, "capabilities": object{"optionDescriptors": openCodeModelOptions(m.ProviderID, m.Variants)}}
+		if sub := cmp.Or(names[m.ProviderID], m.ProviderID); !strings.EqualFold(sub, "OpenCode") {
+			model["subProvider"] = sub
+		}
+		models = append(models, model)
+	}
+	slices.SortStableFunc(models, func(a, b object) int {
+		return strings.Compare(strings.ToLower(rawString(a, "name")), strings.ToLower(rawString(b, "name")))
+	})
+	row["models"] = models
+	if len(models) == 0 {
+		row["status"], row["message"] = "warning", "OpenCode 2 is running, but it did not list any models yet."
+		return
+	}
+	noun := "models"
+	if len(models) == 1 {
+		noun = "model"
+	}
+	row["status"], row["auth"] = "ready", object{"status": "authenticated"}
+	row["message"] = fmt.Sprintf("OpenCode %s lists %d %s.", info.Version, len(models), noun)
+}
