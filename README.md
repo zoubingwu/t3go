@@ -8,7 +8,7 @@ GitHub is the supported code host for this release. Local Git features, includin
 
 ## Compatibility matrix
 
-The API target for `t3go 0.1.0` is T3 Code `0.1.13`. The official iOS app paired over Tailscale with a macOS host running t3go. The harness results below cover the server’s client protocol on macOS. Task execution and reconnection in the iOS app are awaiting acceptance.
+The API target for `t3go 0.1.0` is T3 Code `0.1.13`. The official iOS app paired over Tailscale with a macOS host running t3go. A separate client on the same tailnet opened the project, streamed terminal output, inspected a Git patch, then reconnected with its saved session and retrieved the terminal history and patch. Task execution and reconnection in the iOS app are awaiting acceptance.
 
 | Harness | Implemented workflow | Acceptance evidence |
 | --- | --- | --- |
@@ -27,13 +27,13 @@ Git hosting support for this release targets GitHub. Cursor, Muse, OpenCode 1.x,
 ```sh
 make build
 ./t3go --version
-./t3go serve --base-dir "$HOME/.t3go" --port 3774
+./t3go serve --base-dir "$HOME/.t3go" --host "$(tailscale ip -4)" --port 3774
 ```
 
-With the phone and server on the same tailnet, run the pairing command in a second terminal. Scan the QR code inside the official T3 Code mobile app or paste the pairing URL into its connection screen.
+This binds t3go to the host's Tailscale IPv4 address. With the phone on the same tailnet, run the pairing command in a second terminal. Scan the single-use QR code inside the official T3 Code mobile app or paste the pairing URL into its connection screen.
 
 ```sh
-./t3go pair --base-dir "$HOME/.t3go" --tailscale
+./t3go pair --base-dir "$HOME/.t3go"
 ```
 
 The optional extras build of the Labs workflow editor loads user-authored JavaScript and TypeScript with the scripting SDK from the pinned T3 Code release. Enable it with `workflowsEnabled` in server settings and make Node.js 24 or newer available as `node` on the server’s PATH. By default the editor reads and writes `<base-dir>/workflows`. Set `T3CODE_WORKFLOWS` to select another directory or a single definition file.
