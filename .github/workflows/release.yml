@@ -49,6 +49,9 @@ jobs:
       - name: Exercise pairing, approval, streaming and restart
         timeout-minutes: 5
         run: node e2e/compatibility.mjs ./t3go
+      - name: Exercise Muse, OpenCode 1.x and ACP Registry tasks
+        timeout-minutes: 5
+        run: node e2e/harness-conversation.mjs ./t3go
 
   package:
     runs-on: ubuntu-latest
