@@ -652,7 +652,7 @@ func (t *turn) finish(state string, problem error) error {
 func (t *turn) finishExecution(tx *sql.Tx, state string, handoffErr *handoffStartError) error {
 	var e error
 	ts := now()
-	if (t.driver == "claudeAgent" || t.driver == "kiro") && t.providerTurn != nil {
+	if t.driver != "codex" && t.providerTurn != nil {
 		if _, err := t.settleOpenTools(tx, state, ts); err != nil {
 			return err
 		}
@@ -807,12 +807,15 @@ func (t *turn) startInWorkspace(ctx context.Context, input string) error {
 }
 
 func supportsConversation(driver string) bool {
-	return driver == "codex" || driver == "claudeAgent" || driver == "kiro"
+	return driver == "codex" || driver == "claudeAgent" || driver == "kiro" || driver == "opencode"
 }
 
 func (t *turn) execute(ctx context.Context, input string, started func()) error {
 	if err := t.prepareFork(); err != nil {
 		return err
+	}
+	if t.driver == "opencode" {
+		return t.executeOpenCode(ctx, input, started)
 	}
 	if t.driver == "kiro" {
 		return t.executeKiro(ctx, input, started)

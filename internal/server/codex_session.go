@@ -18,6 +18,9 @@ var claudeCapabilities json.RawMessage
 //go:embed kiro_capabilities.json
 var kiroCapabilities json.RawMessage
 
+//go:embed opencode_capabilities.json
+var openCodeCapabilities json.RawMessage
+
 func storeProviderSession(tx *sql.Tx, thread string, p object, attach bool) error {
 	stored := maps.Clone(p)
 	if _, ok := stored["extensionStatuses"]; !ok {
@@ -53,7 +56,9 @@ func (t *turn) readProviderSession(tx *sql.Tx, ts string) (object, bool, error) 
 	fresh := !t.s.codexSession.open[id] || len(p) == 0 || !liveSession(p)
 	if fresh {
 		caps := codexCapabilities
-		if t.driver == "kiro" {
+		if t.driver == "opencode" {
+			caps = openCodeCapabilities
+		} else if t.driver == "kiro" {
 			caps = kiroCapabilities
 		} else if t.driver == "claudeAgent" {
 			caps = claudeCapabilities

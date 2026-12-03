@@ -43,7 +43,7 @@ func (t *turn) acceptProviderTurn(native object) error {
 		canonical = "provider-instance:" + rawString(t.selection, "instanceId") + ":" + id
 	}
 	strength := "strong"
-	if t.driver == "claudeAgent" || t.driver == "kiro" {
+	if t.driver == "claudeAgent" || t.driver == "kiro" || t.driver == "opencode" {
 		strength = "weak"
 	}
 	p := object{"id": "provider-turn:provider:" + t.driver + ":native-turn:" + launchIDPart(canonical), "providerThreadId": t.run["providerThreadId"], "nodeId": t.run["rootNodeId"], "runAttemptId": t.run["activeAttemptId"], "nativeTurnRef": object{"driver": t.driver, "nativeId": id, "strength": strength}, "ordinal": ordinal, "status": "running", "startedAt": started, "completedAt": nil}

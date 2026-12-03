@@ -37,6 +37,9 @@ func (s openCodeServer) request(ctx context.Context, method, path string, body i
 		return nil, err
 	}
 	req.SetBasicAuth("opencode", s.password)
+	if path == "/api/event" {
+		req.Header.Set("Accept", "text/event-stream")
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
