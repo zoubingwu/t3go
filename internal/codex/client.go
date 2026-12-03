@@ -28,6 +28,8 @@ type InterruptError struct{ Message string }
 func (e *InterruptError) Error() string { return "turn/interrupt: " + e.Message }
 
 type Client struct {
+	// StdoutLine consumes provider messages outside the JSON-RPC stream.
+	StdoutLine      func(string) (bool, error)
 	Initialization  Object
 	cmd             *exec.Cmd
 	in              io.WriteCloser
@@ -107,14 +109,21 @@ func (c *Client) send(v Object) error {
 }
 func (c *Client) nextFrame() (Frame, error) {
 	var f Frame
-	if !c.out.Scan() {
-		if e := c.out.Err(); e != nil {
-			return f, e
+	for c.out.Scan() {
+		if c.StdoutLine != nil {
+			if handled, err := c.StdoutLine(c.out.Text()); err != nil {
+				return f, err
+			} else if handled {
+				continue
+			}
 		}
-		return f, io.EOF
+		err := json.Unmarshal(c.out.Bytes(), &f)
+		return f, err
 	}
-	e := json.Unmarshal(c.out.Bytes(), &f)
-	return f, e
+	if err := c.out.Err(); err != nil {
+		return f, err
+	}
+	return f, io.EOF
 }
 func (c *Client) handle(f Frame) error {
 	if f.Method == "" {

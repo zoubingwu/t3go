@@ -31,10 +31,11 @@ type chatSignIn struct {
 
 type chatController struct {
 	sync.Mutex
-	store    chatAccountStore
-	current  *chatAuthState
-	active   *chatSignIn
-	stopping bool
+	store      chatAccountStore
+	current    *chatAuthState
+	active     *chatSignIn
+	stopping   bool
+	nativeAuth sync.Mutex
 }
 
 func providerAuthError(id, op, detail string) error {
@@ -46,6 +47,10 @@ func (s *Server) chatController(id, op string) (*chatController, error) {
 	if err != nil {
 		return nil, err
 	}
+	return s.managedChatController(settings, id, op)
+}
+
+func (s *Server) managedChatController(settings object, id, op string) (*chatController, error) {
 	p := configuredProvider(settings, id)
 	if p.driver == "" {
 		return nil, providerAuthError(id, op, "This provider instance is no longer available.")
@@ -65,6 +70,26 @@ func (s *Server) chatController(id, op string) (*chatController, error) {
 	controller.publish("", chatIdleState(id, accounts))
 	v, _ := s.chatControllers.LoadOrStore(id, controller)
 	return v.(*chatController), nil
+}
+
+func (s *Server) providerAuthController(id, op string) (*chatController, object, error) {
+	settings, err := s.runtimeSettings()
+	if err != nil {
+		return nil, nil, err
+	}
+	if configuredProvider(settings, id).driver != "antigravity" {
+		c, err := s.managedChatController(settings, id, op)
+		return c, nil, err
+	}
+	entry := asObject(asObject(settings["providerInstances"])[id])
+	key := struct{ Antigravity string }{id}
+	if existing, ok := s.chatControllers.Load(key); ok {
+		return existing.(*chatController), entry, nil
+	}
+	c := &chatController{}
+	c.publish("", antigravityIdle(id))
+	stored, _ := s.chatControllers.LoadOrStore(key, c)
+	return stored.(*chatController), entry, nil
 }
 
 func chatIdleState(id string, a chatAccounts) object {
@@ -92,7 +117,7 @@ func (c *socket) streamProviderAuth(ctx context.Context, f rpcFrame, acks <-chan
 	if !c.allowed(f.ID, "providers:manage") {
 		return
 	}
-	controller, err := c.chatController(str(f.Payload, "instanceId"), "subscribe")
+	controller, _, err := c.providerAuthController(str(f.Payload, "instanceId"), "subscribe")
 	if err != nil {
 		c.failError(f.ID, err)
 		return
@@ -128,11 +153,14 @@ func (c *socket) streamProviderAuth(ctx context.Context, f rpcFrame, acks <-chan
 func (s *socket) providerAuth(method string, p object) (object, error) {
 	op := strings.TrimPrefix(method, "provider.auth.")
 	id := str(p, "instanceId")
-	c, err := s.chatController(id, op)
+	c, agy, err := s.providerAuthController(id, op)
 	if err != nil {
 		return nil, err
 	}
 	if op == "logout" {
+		if agy != nil {
+			return c.antigravityLogout(s.Server, id, agy)
+		}
 		return c.logout(s.Server)
 	}
 	c.Lock()
@@ -153,7 +181,11 @@ func (s *socket) providerAuth(method string, p object) (object, error) {
 		flow = &chatSignIn{id: uuid.NewString(), owner: s.session.ID, method: str(p, "methodId"), state: chatRandom(32), nonce: chatRandom(32), verifier: chatRandom(64), reply: make(chan url.Values, 1), cancel: cancel}
 		c.active = flow
 		state := c.transition(flow, "starting", "Starting sign-in.", object{"flowId": flow.id, "expiresAt": iso(expiry)})
-		s.jobs.Go(func() { c.authenticate(ctx, s.Server, flow, p) })
+		if agy != nil {
+			s.jobs.Go(func() { c.authenticateAntigravity(ctx, s.Server, id, agy, flow) })
+		} else {
+			s.jobs.Go(func() { c.authenticate(ctx, s.Server, flow, p) })
+		}
 		return state, nil
 	}
 	if flow == nil || flow.owner != s.session.ID || flow.id != p["flowId"] {
@@ -164,7 +196,13 @@ func (s *socket) providerAuth(method string, p object) (object, error) {
 		flow.cancel()
 		c.active = nil
 		return c.transition(flow, "cancelled", "Sign-in cancelled.", object{"expiresAt": nil}), nil
-	case "complete":
+	case "respond", "complete":
+		if agy != nil {
+			return c.antigravityResponse(id, op, flow, p)
+		}
+		if op == "respond" {
+			return nil, providerAuthError(id, op, "This sign-in interaction is no longer available.")
+		}
 		if c.current.state["phase"] != "waiting" {
 			return nil, providerAuthError(id, op, "This sign-in does not accept a redirect URL.")
 		}

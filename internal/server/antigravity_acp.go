@@ -117,8 +117,16 @@ func (s *Server) probeAntigravity(ctx context.Context, instance string, entry, r
 	}
 	method := antigravityAuth(cfg)
 	home := s.antigravityHome(instance)
-	if strings.HasPrefix(method, "oauth-") {
+	var snapshot struct {
+		Method string
+		Models []object
+	}
+	if data, err := os.ReadFile(filepath.Join(home, "t3go-models.json")); err == nil {
+		_ = json.Unmarshal(data, &snapshot)
+	}
+	if strings.HasPrefix(method, "oauth-") && snapshot.Method != method {
 		if _, err := os.Stat(filepath.Join(home, "antigravity-acp", "acp_token.json")); err != nil {
+			row["status"] = "warning"
 			row["auth"] = object{"status": "unauthenticated", "type": method}
 			row["message"] = "Sign in to Antigravity in Settings before you continue."
 			return
@@ -127,20 +135,15 @@ func (s *Server) probeAntigravity(ctx context.Context, instance string, entry, r
 	row["auth"] = object{"status": "authenticated", "type": method}
 	row["status"] = "ready"
 	row["models"] = acpSessionModels(nil, "antigravity-default", "Default")
-	if data, err := os.ReadFile(filepath.Join(home, "t3go-models.json")); err == nil {
-		var models []object
-		if json.Unmarshal(data, &models) == nil && len(models) > 0 {
-			row["models"] = models
-		}
+	if snapshot.Method == method && len(snapshot.Models) > 0 {
+		row["models"] = snapshot.Models
 	}
 }
 
-func (s *Server) rememberAntigravityModels(instance string, setup object) {
+func (s *Server) rememberAntigravityModels(instance, method string, setup object) {
 	models := acpSessionModels(setup, "antigravity-default", "Default")
-	if len(models) > 1 {
-		if data, err := json.Marshal(models); err == nil {
-			_ = writeConfigFileAtomically(filepath.Join(s.antigravityHome(instance), "t3go-models.json"), data)
-		}
+	if data, err := json.Marshal(object{"method": method, "models": models}); err == nil {
+		_ = writeConfigFileAtomically(filepath.Join(s.antigravityHome(instance), "t3go-models.json"), data)
 	}
 }
 

@@ -176,7 +176,7 @@ func (t *turn) executeACP(ctx context.Context, input string, started func()) err
 		return fmt.Errorf("%s returned an empty session ID", t.driver)
 	}
 	if t.driver == "antigravity" {
-		t.s.rememberAntigravityModels(instance, session)
+		t.s.rememberAntigravityModels(instance, antigravityAuth(asObject(entry["config"])), session)
 	}
 	if err = t.configureACP(cli, native, session, init); err != nil {
 		return err
