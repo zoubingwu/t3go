@@ -11,5 +11,6 @@ test "$(git -C "$src" rev-parse HEAD)" = bc0f04da94f64b5e487c598761a43b4cf06b2ac
 node "$root/scripts/build-workflow-sdk.mjs" "$src"
 node "$root/scripts/preview-aria.mjs" "$src"
 git -C "$src" diff --exit-code
-rsync -a --delete --exclude='*.map' "$src/apps/web/dist/" "$root/internal/web/client/"
+(cd "$src/apps/web/dist" && zip -q -9 -X -r "$src/client.zip" . -x '*.map')
+mv "$src/client.zip" "$root/internal/web/client.zip"
 date +%s > "$root/internal/web/build-time"

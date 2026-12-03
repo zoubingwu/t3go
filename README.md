@@ -38,7 +38,7 @@ The running server reclaims up to 1,024 free pages per minute on incremental-vac
 
 ## Web build
 
-`make build` fetches the tag in `UPSTREAM_VERSION`, verifies the pinned commit, builds the unmodified frontend with the upstream lockfile, and embeds the result in `t3go`. The current pin is `v0.1.13` at `bc0f04da94f64b5e487c598761a43b4cf06b2ac9`. The build requires Make, Git, Node.js, pnpm, rsync and Go. [Upstream source](https://github.com/pingdotgg/t3code/tree/v0.1.13)
+`make build` fetches the tag in `UPSTREAM_VERSION`, verifies the pinned commit, builds the unmodified frontend with the upstream lockfile, and embeds its compressed assets in `t3go`. The server reads individual files from the embedded ZIP as the browser requests them. The current pin is `v0.1.13` at `bc0f04da94f64b5e487c598761a43b4cf06b2ac9`. The build requires Make, Git, Node.js, pnpm, zip and Go. [Upstream source](https://github.com/pingdotgg/t3code/tree/v0.1.13)
 
 The frontend assets and build timestamp are generated locally and ignored by Git. For backend development, run `make web` once, then use `go build` or `go install .` to reuse the local assets. The web build sets the upstream application version and clears the browser relay trace destination.
 

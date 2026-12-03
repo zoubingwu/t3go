@@ -1,7 +1,8 @@
 package web
 
 import (
-	"embed"
+	"archive/zip"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"io/fs"
@@ -15,8 +16,8 @@ import (
 	"t3go/internal/httpbody"
 )
 
-//go:embed all:client
-var bundle embed.FS
+//go:embed client.zip
+var bundle string
 
 //go:embed build-time
 var timestamp string
@@ -37,7 +38,7 @@ type Handler struct {
 }
 
 func New() (*Handler, error) {
-	files, err := fs.Sub(bundle, "client")
+	files, err := zip.NewReader(strings.NewReader(bundle), int64(len(bundle)))
 	if err != nil {
 		return nil, err
 	}
