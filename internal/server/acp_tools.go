@@ -106,7 +106,11 @@ func (t *turn) acpApproval(ctx context.Context, cli *codex.Client, f codex.Frame
 		return respond(options["allow_once"])
 	}
 	kind := "command"
-	switch knownKind {
+	requestKind := knownKind
+	if t.driver == "kiro" {
+		requestKind = rawString(call, "kind")
+	}
+	switch requestKind {
 	case "edit", "delete", "move":
 		kind = "file-change"
 	case "read", "search", "fetch":
