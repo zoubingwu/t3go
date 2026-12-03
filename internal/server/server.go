@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"embed"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -566,19 +565,4 @@ func Serve(ctx context.Context, c Config) error {
 		}
 		return e
 	}
-}
-func loadObject(path string) (object, error) {
-	b, e := os.ReadFile(path)
-	if errors.Is(e, os.ErrNotExist) {
-		return object{}, nil
-	}
-	if e != nil {
-		return nil, e
-	}
-	var v object
-	e = json.Unmarshal(b, &v)
-	if e == nil && v == nil {
-		e = errors.New("expected a JSON object")
-	}
-	return v, e
 }
