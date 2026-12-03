@@ -626,7 +626,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					topic = "preview-events"
 				case "subscribeDiscoveredLocalServers":
 					topic = "preview-discovery"
-				case "orchestration.forceStopThread", "preview.open", "preview.list", "preview.close", "preview.resize", "preview.adjust", "preview.reportStatus", "agentSessions.scan", "agentSessions.import", "shell.openInEditor", "provider.install.remove", "provider.install.start", "provider.install.cancel", "provider.auth.logout", "provider.auth.start", "provider.auth.cancel", "provider.auth.complete", "provider.auth.respond", "provider.consumeResetCredit", "worktreeSetup.cancel", "server.updateProvider", "server.refreshProviders", "server.listTextGeneratorModels", "server.checkSecretSource":
+				case "orchestration.forceStopThread", "preview.open", "preview.list", "preview.close", "preview.resize", "preview.adjust", "preview.reportStatus", "agentSessions.scan", "agentSessions.import", "shell.openInEditor", "provider.install.remove", "provider.install.start", "provider.install.cancel", "provider.auth.logout", "provider.auth.start", "provider.auth.cancel", "provider.auth.complete", "provider.auth.respond", "provider.consumeResetCredit", "worktreeSetup.cancel", "server.updateProvider", "server.refreshProviders", "server.searchAcpRegistry", "server.prepareAcpRegistryAgent", "server.listTextGeneratorModels", "server.checkSecretSource":
 					topic = "unary"
 				case "git.runStackedAction":
 					topic = "git-action"
@@ -767,7 +767,7 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 	var e error
 	scope := "orchestration:read"
 	switch f.Tag {
-	case "server.updateProvider", "provider.install.remove", "provider.install.start", "provider.install.cancel", "provider.auth.logout", "provider.auth.start", "provider.auth.cancel", "provider.auth.complete", "provider.auth.respond", "provider.consumeResetCredit":
+	case "server.prepareAcpRegistryAgent", "server.updateProvider", "provider.install.remove", "provider.install.start", "provider.install.cancel", "provider.auth.logout", "provider.auth.start", "provider.auth.cancel", "provider.auth.complete", "provider.auth.respond", "provider.consumeResetCredit":
 		scope = "providers:manage"
 	case "server.listTextGeneratorModels":
 		if !c.allowed(f.ID, "settings:write") {
@@ -963,6 +963,28 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		v, e = c.consumeResetCredit(ctx, f.Payload)
 	case "server.updateProvider":
 		v, e = c.updateProvider(ctx, f.Payload)
+	case "server.searchAcpRegistry", "server.prepareAcpRegistryAgent":
+		reason := "registry_unavailable"
+		if f.Tag == "server.searchAcpRegistry" {
+			v, e = c.searchRegistry(ctx, f.Payload)
+		} else {
+			var a registryAgent
+			a, e = c.registryAgent(ctx, rawString(f.Payload, "agentId"))
+			if e == nil {
+				kind, target, dist := a.dist("auto")
+				reason = "install_failed"
+				if kind == "" {
+					e = errors.New("no compatible ACP Registry distribution")
+				} else {
+					_, e = c.installRegistry(ctx, a, kind, target, dist)
+					v = object{"agentId": a.ID, "version": a.Version, "distribution": kind, "prepared": true}
+				}
+			}
+		}
+		if e != nil {
+			c.fail(f.ID, object{"_tag": "Fail", "error": object{"_tag": "AcpRegistryOperationError", "reason": reason, "message": e.Error()}})
+			return
+		}
 	case "server.refreshProviders":
 		v, e = c.refreshProviders(ctx, f.Payload)
 	case "server.getProviderRuntimeModeLimits":

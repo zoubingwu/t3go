@@ -285,7 +285,7 @@ func (s *Server) probeInstance(ctx context.Context, id string, entry object, sel
 		s.probeAntigravity(ctx, id, entry, base)
 	} else if driver == "fx" {
 		s.probeFx(ctx, entry, base)
-	} else if driver == "grok" || driver == "acpRegistry" && cfg["source"] == "local" && strings.TrimSpace(rawString(cfg, "commandPath")) != "" {
+	} else if driver == "grok" || driver == "acpRegistry" && (cfg["source"] == "local" && strings.TrimSpace(rawString(cfg, "commandPath")) != "" || cfg["source"] != "local" && rawString(cfg, "agentId") != "") {
 		s.probeLocalACP(ctx, driver, entry, base)
 	} else if driver == "opencode" {
 		s.probeOpenCode(ctx, id, entry, base)

@@ -62,7 +62,10 @@ func (s *Server) acpCommand(ctx context.Context, driver string, entry object, in
 	case "acpRegistry":
 		cfg := asObject(entry["config"])
 		command := strings.TrimSpace(rawString(cfg, "commandPath"))
-		if cfg["source"] != "local" || command == "" {
+		if cfg["source"] != "local" {
+			return s.registryCommand(ctx, entry, cwd)
+		}
+		if command == "" {
 			return nil, errors.New("select a local ACP command in provider settings")
 		}
 		var args []string
