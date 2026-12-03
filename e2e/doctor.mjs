@@ -1,3 +1,4 @@
+import { supportedHelp } from "./cli-help-fixture.mjs";
 // Compare the released doctor with the Go CLI on private copies of the same databases.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -67,7 +68,7 @@ try {
       assert.ifError(p.error);
       assert.equal(p.status, code, key + ": " + p.stdout + " " + p.stderr);
       const normalize = (s) =>
-        s
+        supportedHelp(s)
           .replaceAll(banner, "<release>")
           .replaceAll("t3 doctor", "t3go doctor")
           .replace(/\[\d+:\d{2}\]/g, "[elapsed]")

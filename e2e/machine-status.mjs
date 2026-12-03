@@ -31,7 +31,7 @@ async function check() {
     read(official, ["--json"]), read(official, []), read(go, ["--json"]), read(go, []),
   ]);
   assert.equal(goJSON, json);
-  assert.equal(goText, text.replaceAll("`t3 ", "`t3go "));
+  assert.equal(goText, text.replaceAll("`t3 ", "`t3go ").replace(/^  T3 Connect +.*\n/gm, ""));
   return JSON.parse(json);
 }
 

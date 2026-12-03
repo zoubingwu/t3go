@@ -1,3 +1,4 @@
+import { supportedHelp } from "./cli-help-fixture.mjs";
 // Compare the two CLIs against each other's databases, HTTP handlers and live sockets.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -307,7 +308,7 @@ try {
     );
     assert.deepEqual(
       { ...b, out: b.out.replaceAll("t3go auth", "t3 auth") },
-      a,
+      { ...a, out: supportedHelp(a.out) },
       String(args),
     );
   }

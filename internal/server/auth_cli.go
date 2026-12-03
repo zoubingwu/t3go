@@ -17,7 +17,7 @@ import (
 
 var pairingHelp = cliGroupHelp("auth pairing")
 var authGroupHelp = map[string]map[string]string{
-	"pairing": pairingHelp, "session": sessionHelp, "connect-device": deviceHelp,
+	"pairing": pairingHelp, "session": sessionHelp,
 }
 var authHelp = cliGroupHelp("auth")
 var grantScopes = strings.Fields("orchestration:read orchestration:operate settings:write providers:manage environment:maintain preview:operate diagnostics:read terminal:read terminal:operate filesystem:read filesystem:write source-control:write access:read access:write relay:read relay:write relay:configure")
@@ -198,13 +198,11 @@ func AuthCLI(ctx context.Context, args []string, version string) error {
 			repeated: []string{"--scope"}, expected: map[string]string{"--scope": strings.Join(grantScopes, " | ")},
 		}
 	}
-	device := cliSubcommand{argument: "code", flags: location}
 	c, err := parseCLIGroup(args, version, "t3go auth", authHelp, map[string]cliSubcommand{
 		"pairing create": create("--scope --ttl --label --base-url --json", "--json"),
 		"session issue":  create("--scope --ttl --label --subject --token-only --json", "--json --token-only"),
-		"pairing list":   list, "session list": list, "connect-device list": list,
+		"pairing list":   list, "session list": list,
 		"pairing revoke": {argument: "id", flags: location}, "session revoke": {argument: "session-id", flags: location},
-		"connect-device approve": device, "connect-device revoke": device,
 	})
 	if err != nil || c == nil {
 		return err
@@ -215,7 +213,7 @@ func AuthCLI(ctx context.Context, args []string, version string) error {
 		return nil
 	}
 	c.sub = action
-	argument := map[string]string{"pairing": "id", "session": "session-id", "connect-device": "code"}[group]
+	argument := map[string]string{"pairing": "id", "session": "session-id"}[group]
 	o, err := authOptions(c, authGroupHelp[group], argument)
 	if err != nil {
 		return err
@@ -230,9 +228,6 @@ func AuthCLI(ctx context.Context, args []string, version string) error {
 		return err
 	}
 	defer s.store.close()
-	if group == "connect-device" {
-		return s.deviceCLI(ctx, c, o.json)
-	}
 	if group == "session" {
 		return s.sessionCLI(ctx, c, o)
 	}

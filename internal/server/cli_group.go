@@ -219,7 +219,7 @@ func parseCLIGroup(args []string, version, group string, helpText map[string]str
 		}
 		values[name] = append(values[name], value)
 	}
-	if !invalidGlobalSyntax {
+	if !invalidGlobalSyntax && !unknown {
 		for _, name := range []string{"--help", "--version"} {
 			v := values[name]
 			if len(v) == 0 {

@@ -116,19 +116,20 @@ async function waitForAccess(url, base, lan) {
   assert.fail("service did not become ready");
 }
 
-async function checkLAN({ cli, base, url, version, threadId, localCookie }) {
+async function checkLAN({ cli, official, base, url, version, threadId, localCookie }) {
   const transcript = [];
   const up = async (...flags) => {
     const output = await cli("up", ...flags);
     transcript.push(
       output
+        .replace(/^  T3 Connect +.*\n/gm, "")
         .replaceAll(base, "<home>")
         .replaceAll("t3go ", "t3 ")
         .replaceAll("t3@" + version, "t3@<version>"),
     );
     return output;
   };
-  await up("--no-lan", "--no-connect");
+  await up("--no-lan", ...(official ? ["--no-connect"] : []));
   assert.match(await up("--lan"), /Service installed/);
   const active = await waitForAccess(url, base, true);
   const pid = async () =>
@@ -389,6 +390,7 @@ async function exercise(binary, official) {
       "T3 Code service is not installed.",
     );
     const transcript = await checkLAN({
+      official,
       cli,
       base,
       url,

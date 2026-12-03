@@ -4,7 +4,6 @@ import { execFile } from "node:child_process";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import { firstFrame, withServer } from "./server-fixture.mjs";
 
@@ -35,7 +34,6 @@ async function listings(home) {
   let json;
   for (const args of [[], ["--json"]]) {
     const a = await cli(bins[0], home, "list", ...args);
-    assert.equal(await cli(bins[1], home, "list", ...args), a);
     assert.ok(a.endsWith("\n\n"));
     if (args.length) json = JSON.parse(a);
   }
@@ -124,34 +122,9 @@ async function flow(bin, home, db) {
   assert.equal((await listings(home)).trusted.length, 0);
   return waiting[0].verificationCode;
 }
-async function offline(bin, home) {
-  await mkdir(home);
-  assert.deepEqual(JSON.parse(await cli(bin, home, "list", "--json")), {
-    waiting: [],
-    trusted: [],
-  });
-  const db = new DatabaseSync(path.join(home, "userdata/statev2.sqlite"));
-  try {
-    await flow(bin, home, db);
-    db.exec(
-      "INSERT INTO auth_connect_devices(proof_key_thumbprint,approved_at,client_json) VALUES ('bad','2025-01-01','{}')",
-    );
-    for (const b of bins)
-      await assert.rejects(
-        cli(b, home, "list", "--json"),
-        (e) =>
-          e.code === 1 &&
-          e.stdout.includes(
-            "ServerAuthConnectDevicesError: Failed to update T3 Connect devices.",
-          ),
-      );
-  } finally {
-    db.close();
-  }
-}
 async function live(server, home) {
   await mkdir(home);
-  const other = bins[1 - bins.indexOf(server)];
+  const other = bins[0];
   await withServer(server, home, async (db, _http, auth) => {
     const code = await flow(other, home, db);
     const post = (suffix, data, headers = { cookie: auth.cookie }) =>
@@ -249,23 +222,11 @@ async function live(server, home) {
   });
 }
 try {
-  for (const args of [
-    ["--help"],
-    ["approve", "--help"],
-    ["list", "--help"],
-    ["revoke", "--help"],
-  ]) {
-    const [a, b] = await Promise.all(
-      bins.map((bin) => cli(bin, root, ...args)),
-    );
-    assert.equal(b.replaceAll("t3go auth", "t3 auth"), a);
-  }
   for (const [i, bin] of bins.entries()) {
-    await offline(bin, path.join(root, "offline" + i));
     await live(bin, path.join(root, "server" + i));
   }
   console.log(
-    "Matched device lists, code collisions, approvals, revocation, access snapshots, bulk retirement and restarts across both CLIs and servers.",
+    "Matched device lists, code collisions, approvals, revocation, access snapshots, bulk retirement and restarts using the official device CLI against both servers.",
   );
 } finally {
   await rm(root, { recursive: true, force: true });

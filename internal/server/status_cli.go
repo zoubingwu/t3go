@@ -166,13 +166,6 @@ func (s machineSetup) printRows(cmd *cliArgs, version string) {
 		service = "installed · t3@" + version
 	}
 	row("Service", service)
-	connect := "off"
-	if s.Connect.Enabled {
-		connect = "on · your T3 account"
-	} else if s.Connect.Revoked {
-		connect = "off · link revoked. Run `" + statusHint("connect", cmd) + "`."
-	}
-	row("T3 Connect", connect)
 	lan := "off"
 	switch {
 	case s.LAN.HostOverride != nil:

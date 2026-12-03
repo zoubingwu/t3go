@@ -1,3 +1,4 @@
+import { supportedHelp } from "./cli-help-fixture.mjs";
 // Exercise the release CLI in an isolated home, including parser errors and output channels.
 // In an isolated Linux container, mount /etc/t3code/policy.json read-only for the machine cases.
 // T3GO_POLICY_LIVE_FIXTURE=1: {"schemaVersion":1,"organization":"Local Diagnostics","supportUrl":"https://example.invalid","limits":{"telemetry":false}}
@@ -43,7 +44,7 @@ async function exercise(binary) {
             .split("\n    at ")[0]
             .trimEnd()
             .replace(/\[[\d:.]+\]/gu, "[time]") + "\n"
-        : text
+        : supportedHelp(text)
       )
         .replaceAll("t3 policy", "t3go policy")
         .replaceAll(banner, "<release>");

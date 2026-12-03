@@ -1,3 +1,4 @@
+import { supportedHelp } from "./cli-help-fixture.mjs";
 // Compare real theme commands, files, opt-in config streams and the signed image endpoint.
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
@@ -76,7 +77,7 @@ async function exercise(binary, other, ref) {
       label + " " + r.stderr + " " + r.stdout.slice(0, 250),
     );
     const normalize = (s) =>
-      s.replaceAll(banners.get(bin), "<release>").replaceAll("t3 theme", "t3go theme");
+      supportedHelp(s).replaceAll(banners.get(bin), "<release>").replaceAll("t3 theme", "t3go theme");
     const error = r.stdout.match(/ERROR \(#\d+\): ([^\n]+)/)?.[1];
     const warnings = [
       ...r.stdout.matchAll(/WARN \(#\d+\): ([^{\n]+)\s*\{/g),

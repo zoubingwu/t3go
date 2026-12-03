@@ -59,6 +59,9 @@ func run(ctx context.Context, args []string) error {
 		return server.ManagedChatTokenCLI(ctx, args[1:], os.Stdout)
 	}
 	args = dispatchArgs(args)
+	if len(args) > 0 && slices.Contains([]string{"connect", "app", "browser", "feedback", "install", "uninstall", "triage"}, args[0]) {
+		return fmt.Errorf("unknown t3go command %q (use ./%s for a directory)", args[0], args[0])
+	}
 	home, e := os.UserHomeDir()
 	if e != nil {
 		return e

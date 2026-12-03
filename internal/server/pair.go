@@ -156,7 +156,7 @@ func discoverPairTarget(ctx context.Context, base, cwd, explicit string) (pairTa
 	if linked {
 		checked = append(checked, "In a linked worktree, pass --base-dir to pair with a server outside it.")
 	}
-	return pairTarget{}, fmt.Errorf("No running T3 Code server found.\n%s\nStart one with `t3go serve%s`, or connect this machine with T3 Connect: `t3go connect%s`.", strings.Join(checked, "\n"), extra, extra)
+	return pairTarget{}, fmt.Errorf("No running T3 Code server found.\n%s\nStart one with `t3go serve%s`.", strings.Join(checked, "\n"), extra)
 }
 
 var safeShellWord = regexp.MustCompile("^[a-zA-Z0-9_@%+=:,./-]+$")

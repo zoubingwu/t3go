@@ -19,7 +19,6 @@ parser.add_argument("checkout", type=Path)
 parser.add_argument(
     "--cli", required=True, help="Path to the released executable, not its version-manager launcher"
 )
-parser.add_argument("--write-cli-help", action="store_true", help="Refresh the embedded help pages for the pinned release")
 args = parser.parse_args()
 up = args.checkout.resolve()
 
@@ -79,12 +78,6 @@ def cli_help():
                     for path, (_, _, children, _) in batch.items()
                     for c in children
                 ]
-        if args.write_cli_help:
-            rendered = {
-                name: re.sub(r"(?<![\w.-])t3(?![\w.-])", "t3go", fields[3]) for name, fields in sorted(pages.items())
-            }
-            target = ROOT / "internal/server/cli_help.json"
-            target.write_text(json.dumps(rendered, ensure_ascii=False, indent=2) + "\n")
         return {name: fields[:3] for name, fields in pages.items()}
 
 

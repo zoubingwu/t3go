@@ -36,14 +36,14 @@ func printServiceProtection(ctx context.Context, unitDir string) {
 		protection = "unavailable, the kernel's memory cgroup controller is disabled. Add `cgroup_enable=memory` to the kernel command line and reboot."
 	} else {
 		if _, err := os.Stat(filepath.Join(unitDir, "t3code.service.d", "90-t3code-protect.conf")); err == nil {
-			protection += " (t3go service protect)"
+			protection += " (configured)"
 		}
 		path := root
 		for part := range strings.SplitSeq(cgroup, "/") {
 			path = filepath.Join(path, part)
 			low, min := serviceFileText(filepath.Join(path, "memory.low")), serviceFileText(filepath.Join(path, "memory.min"))
 			if (low == "" || low == "0") && (min == "" || min == "0") {
-				protection = "off, " + part + " grants none. Run `t3go service protect`."
+				protection = "off, " + part + " grants none."
 				break
 			}
 		}

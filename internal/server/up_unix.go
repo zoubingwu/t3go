@@ -30,7 +30,7 @@ func (s userBootService) setupAccess(ctx context.Context, cmd *cliArgs, data str
 	if other := before.Service.OtherBaseDir; other != nil {
 		return otherServiceHomeError(s.base, *other)
 	}
-	routes, proceed, err := chooseAccess(cmd, before, s.version)
+	lan, proceed, err := chooseLAN(cmd, before)
 	if err != nil {
 		return err
 	}
@@ -42,22 +42,16 @@ func (s userBootService) setupAccess(ctx context.Context, cmd *cliArgs, data str
 	if err := config.LoadManagedPolicy(); err != nil {
 		return err
 	}
-	if routes.connect && !before.Connect.Enabled && !config.policy.allowsConnect() {
-		return config.policy.refuse("T3 Connect", "")
-	}
-	if routes.lan && !before.LAN.Enabled && !config.policy.allowsClient("remote") {
+	if lan && !before.LAN.Enabled && !config.policy.allowsClient("remote") {
 		return config.policy.refuse("remote clients", "")
 	}
-	if routes.connect != before.Connect.Enabled || !routes.connect && before.Connect.Revoked {
-		return errors.New("T3 Connect account linking and unlinking are not implemented yet.")
-	}
-	if !before.Service.Installed && !routes.lan && !routes.connect {
+	if !before.Service.Installed && !lan {
 		if before.LAN.Enabled {
 			if err := setServiceLAN(s.base, false); err != nil {
 				return err
 			}
 		}
-		routes.printNext(cmd, false)
+		printAccessNext(cmd, lan, false)
 		return nil
 	}
 	var problems []string
@@ -69,7 +63,7 @@ func (s userBootService) setupAccess(ctx context.Context, cmd *cliArgs, data str
 	v := before.Service.InstalledVersion
 	newer := v != nil && semver.Compare("v"+*v, "v"+s.version) > 0
 	repair := before.Service.Installed && !current && !newer && !stopped
-	restart := before.Service.Installed && (current || newer) && (routes.lan != before.LAN.Enabled || stopped)
+	restart := before.Service.Installed && (current || newer) && (lan != before.LAN.Enabled || stopped)
 	interactive := accessTerminal(cmd)
 	if interactive && !stopped && (repair || restart) && !confirmAccessChange(repair) {
 		fmt.Println("Nothing changed.")
@@ -79,7 +73,7 @@ func (s userBootService) setupAccess(ctx context.Context, cmd *cliArgs, data str
 	if err != nil {
 		return err
 	}
-	if err := setServiceLAN(s.base, routes.lan); err != nil {
+	if err := setServiceLAN(s.base, lan); err != nil {
 		return err
 	}
 	if host := before.LAN.HostOverride; host != nil {
@@ -93,7 +87,7 @@ func (s userBootService) setupAccess(ctx context.Context, cmd *cliArgs, data str
 	}
 	switch {
 	case !before.Service.Supported:
-		printForegroundAccess(cmd, routes.lan, "Background service unavailable.")
+		printForegroundAccess(cmd, lan, "Background service unavailable.")
 	case !newer && !current:
 		err = s.install(ctx, cmd, before.Service)
 	case restart:
@@ -118,7 +112,7 @@ func (s userBootService) setupAccess(ctx context.Context, cmd *cliArgs, data str
 			}
 			fmt.Printf("Service setup failed: %s Fix that, then run `%s` again.\n", prerequisite.reason, statusHint("up", cmd))
 		} else if errors.As(err, &prerequisite) {
-			printForegroundAccess(cmd, routes.lan, "Service setup failed: "+prerequisite.reason)
+			printForegroundAccess(cmd, lan, "Service setup failed: "+prerequisite.reason)
 		} else {
 			return err
 		}
@@ -130,7 +124,7 @@ func (s userBootService) setupAccess(ctx context.Context, cmd *cliArgs, data str
 	fmt.Println("\nThis machine")
 	after.printRows(cmd, s.version)
 	fmt.Println()
-	accessRoutes{after.Connect.Enabled, after.LAN.Enabled}.printNext(cmd, after.Service.Installed)
+	printAccessNext(cmd, after.LAN.Enabled, after.Service.Installed)
 	return nil
 }
 

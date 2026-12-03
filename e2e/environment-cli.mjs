@@ -1,3 +1,4 @@
+import { supportedHelp } from "./cli-help-fixture.mjs";
 // Compare the offline CLI with the released CLI against a real pairing peer.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -33,13 +34,12 @@ async function exercise(binary, local, peer) {
     child.stdin.end(stdin);
     const [code] = await exit;
     const normalize = (buf) =>
-      Buffer.concat(buf)
-        .toString()
+      supportedHelp(Buffer.concat(buf).toString())
         .replaceAll(local, "<home>")
         .replaceAll(peer.base, "<peer>")
         .replaceAll(/\b\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z/g, "<date>")
         .replaceAll(/\[\d\d:\d\d:\d\d\.\d{3}\]/g, "[time]")
-        .replaceAll(/\bt3(?:go)? v0\.1\.(?:13|0)\b/g, "t3go v0.1.x")
+        .replaceAll(/\bt3(?:go)? v0\.1\.\d+\b/g, "t3go v0.1.x")
         .replaceAll(/\bt3(?= environment| pair\b)/g, "t3go")
         .replace(/(ERROR \(#2\): [^\n]*\n)[ \t]+at [\s\S]*$/, "$1");
     const [out, err] = chunks.map(normalize);

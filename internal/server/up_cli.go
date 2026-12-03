@@ -12,10 +12,8 @@ import (
 	"golang.org/x/term"
 )
 
-type accessRoutes struct{ connect, lan bool }
-
 func UpCLI(ctx context.Context, args []string, version string) error {
-	toggles := []string{"--connect", "--lan", "--yes", "--headless"}
+	toggles := []string{"--lan", "--yes"}
 	cmd, err := parseCLIGroup(args, version, "t3go", releaseHelp, map[string]cliSubcommand{"up": {flags: append([]string{"--base-dir"}, toggles...), boolean: toggles}})
 	if err != nil || cmd == nil {
 		return err
@@ -35,89 +33,38 @@ func accessTerminal(cmd *cliArgs) bool {
 	return !cmd.enabled("--yes") && term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd()))
 }
 
-func chooseAccess(cmd *cliArgs, setup machineSetup, version string) (accessRoutes, bool, error) {
-	routes := accessRoutes{setup.Connect.Enabled, setup.LAN.Enabled}
-	setConnect, setLAN := len(cmd.values["--connect"]) > 0, len(cmd.values["--lan"]) > 0
-	if setConnect || setLAN {
-		if setConnect {
-			routes.connect = cmd.enabled("--connect")
-		}
-		if setLAN {
-			routes.lan = cmd.enabled("--lan")
-		}
-		return routes, true, nil
+func chooseLAN(cmd *cliArgs, setup machineSetup) (enabled, proceed bool, err error) {
+	if len(cmd.values["--lan"]) > 0 {
+		return cmd.enabled("--lan"), true, nil
 	}
-	if !setup.Service.Installed {
-		routes.connect = true
+	enabled = setup.LAN.Enabled || !setup.Service.Installed
+	if cmd.enabled("--yes") {
+		return enabled, true, nil
 	}
-	if accessTerminal(cmd) {
+	if !accessTerminal(cmd) {
 		if setup.Service.Installed {
-			fmt.Println("Current setup")
-			setup.printRows(cmd, version)
-			fmt.Println()
+			return enabled, true, nil
 		}
-		return selectAccessRoutes(routes)
+		return false, false, policyUserError("No terminal. Choose --lan or --no-lan, or pass --yes for LAN access.")
 	}
-	if !cmd.enabled("--yes") && !setup.Service.Installed {
-		return routes, false, policyUserError("No terminal. Choose access with --connect or --lan, or use --yes for the default. See `t3go up --help`.")
+	prompt := "[y/N]"
+	if enabled {
+		prompt = "[Y/n]"
 	}
-	return routes, true, nil
-}
-
-// Arrow keys select a route, space toggles it, and enter confirms both choices.
-func selectAccessRoutes(routes accessRoutes) (accessRoutes, bool, error) {
-	fd := int(os.Stdin.Fd())
-	previous, err := term.MakeRaw(fd)
+	fmt.Printf("Allow LAN and tailnet connections with a pairing code? %s ", prompt)
+	answer, err := bufio.NewReader(os.Stdin).ReadString('\n')
 	if err != nil {
-		return routes, false, err
+		return false, false, err
 	}
-	defer term.Restore(fd, previous)
-	reader := bufio.NewReader(os.Stdin)
-	cursor := 0
-	fmt.Print("Allow connections through:\r\n")
-	for {
-		for i, v := range []struct {
-			title string
-			on    bool
-		}{{"T3 Connect", routes.connect}, {"Local network", routes.lan}} {
-			pointer, mark := " ", " "
-			if cursor == i {
-				pointer = ">"
-			}
-			if v.on {
-				mark = "x"
-			}
-			fmt.Printf("\r\x1b[2K%s [%s] %s\r\n", pointer, mark, v.title)
-		}
-		key, err := reader.ReadByte()
-		if err != nil {
-			return routes, false, err
-		}
-		switch key {
-		case 3, 4:
-			return routes, false, nil
-		case '\r', '\n':
-			return routes, true, nil
-		case ' ':
-			if cursor == 0 {
-				routes.connect = !routes.connect
-			} else {
-				routes.lan = !routes.lan
-			}
-		case 27:
-			if ch, _ := reader.ReadByte(); ch == '[' {
-				if ch, _ = reader.ReadByte(); ch == 'A' || ch == 'B' {
-					cursor = 1 - cursor
-				}
-			}
-		case 'a':
-			routes = accessRoutes{true, true}
-		case 'i':
-			routes = accessRoutes{!routes.connect, !routes.lan}
-		case 'n':
-			routes = accessRoutes{}
-		}
-		fmt.Print("\x1b[2A")
+	switch strings.ToLower(strings.TrimSpace(answer)) {
+	case "":
+		return enabled, true, nil
+	case "y", "yes":
+		return true, true, nil
+	case "n", "no":
+		return false, true, nil
+	default:
+		return false, false, nil
 	}
 }
 
@@ -138,14 +85,10 @@ func confirmAccessChange(update bool) bool {
 	return false
 }
 
-func (r accessRoutes) printNext(cmd *cliArgs, installed bool) {
-	if r.connect {
-		fmt.Println("On your other device, sign in to T3 Connect with the same account.")
-	}
-	if r.lan {
+func printAccessNext(cmd *cliArgs, lan, installed bool) {
+	if lan {
 		fmt.Printf("Run `%s`. Use the code on your other device.\n", statusHint("pair", cmd))
-	}
-	if !r.lan && !r.connect {
+	} else {
 		if installed {
 			fmt.Println("Remote access is off. T3 Code still runs here in the background.")
 		} else {

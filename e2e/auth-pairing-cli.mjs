@@ -1,3 +1,4 @@
+import { supportedHelp } from "./cli-help-fixture.mjs";
 // Run both released CLIs against the same isolated data directories and live servers.
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
@@ -64,14 +65,14 @@ async function offline(dir) {
     ["--", "session", "--help"],
     ["--help", "pairing"],
     ["--log-level", "info", "session", "list", "--help"],
-    ["connect-device", "--version", "list", "--help"],
+    ["session", "--version", "list", "--help"],
     ["session list"],
   ]) {
     const run = (bin) => cli(bin, dir, args, {}, ["auth"]);
     const before = await run(official), after = await run(native);
     assert.deepEqual(
       [after.code, compareName(after.out), compareName(after.err)],
-      [before.code, before.out, before.err],
+      [before.code, supportedHelp(before.out), before.err],
       String(args),
     );
   }
@@ -101,7 +102,7 @@ async function offline(dir) {
       after = await cli(native, dir, args);
     assert.deepEqual(
       [after.code, compareName(after.out), compareName(after.err)],
-      [before.code, before.out, before.err],
+      [before.code, supportedHelp(before.out), before.err],
       String(args),
     );
   }

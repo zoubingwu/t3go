@@ -153,9 +153,6 @@ func ServiceCLI(ctx context.Context, args []string, version string) error {
 	if err != nil || cmd == nil {
 		return err
 	}
-	if cmd.sub == "protect" {
-		return fmt.Errorf("service %s is unavailable", cmd.sub)
-	}
 	opts, err := authOptions(cmd, help, "")
 	if err != nil {
 		return err
@@ -177,7 +174,7 @@ func ServiceCLI(ctx context.Context, args []string, version string) error {
 	fmt.Println("T3 Code service")
 	switch {
 	case !service.Supported:
-		fmt.Println("  Status: unavailable on this machine\n  Supported on: Linux with systemd, macOS with launchd, Windows with Task Scheduler")
+		fmt.Println("  Status: unavailable on this machine\n  Supported on: Linux with systemd, macOS with launchd")
 	case !service.Installed:
 		fmt.Printf("  Status: not installed\n  Next: Run `%s`.\n", install)
 	case service.OtherBaseDir != nil:

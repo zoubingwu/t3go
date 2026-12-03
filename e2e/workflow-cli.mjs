@@ -1,3 +1,4 @@
+import { supportedHelp } from "./cli-help-fixture.mjs";
 // Compare workflow CLI output and the outside MCP tool through both running releases.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -39,7 +40,7 @@ async function exercise(binary, dir, reference) {
       env: { ...process.env, ...env, HOME: dir, T3CODE_HOME: dir },
     });
     if (child.error) throw child.error;
-    record(args.join(" "), [child.status, child.stdout, child.stderr]);
+    record(args.join(" "), [child.status, supportedHelp(child.stdout), child.stderr]);
     return child;
   }
   for (const sub of [

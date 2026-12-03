@@ -1,3 +1,4 @@
+import { supportedHelp } from "./cli-help-fixture.mjs";
 // Compare the release binaries on identical local trace files and command-line arguments.
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -36,7 +37,7 @@ function compare(label, args = [], extra = {}, domainError = false) {
     assert.ifError(p.error);
     assert.equal(p.signal, null);
     const normalize = (s) =>
-      s.replaceAll(banners[i], "<version>").replaceAll("t3go trace", "t3 trace");
+      supportedHelp(s).replaceAll(banners[i], "<version>").replaceAll("t3go trace", "t3 trace");
     let stdout = normalize(p.stdout);
     if (domainError)
       stdout = stdout
