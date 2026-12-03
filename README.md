@@ -39,7 +39,8 @@ The upstream column describes the official release, including its [11 built-in d
 | Terminal | Interactive terminal and reconnect | ✅ Terminal access and reconnect verified. |
 | Projects and local Git | Workspaces, worktrees, file editing and Git operations | 🟡 Scratch projects, multiple repositories and worktrees supported. File changes, diffs, commit and push verified. Recovery coverage varies by platform. |
 | GitHub | Pull requests, reviews, issues and CI | 🟡 PR creation verified. Protocol fixtures cover reviews, issues, CI logs and reruns. |
-| Other integrations | Azure DevOps, Bitbucket, Cursor Origin, Forgejo, GitCafe, GitLab, TanStack Source and Linear | ❌ GitHub only. Local Git also works with other remotes. |
+| Other code hosts | Azure DevOps, Bitbucket, Cursor Origin, Forgejo, GitCafe, GitLab and TanStack Source | ❌ GitHub is the only integrated code host. Local Git also works with other remotes. |
+| Linear issue tracking | Connect a Linear account, select a team for a project, and manage issues and comments. | ❌ The built-in issue tracker supports GitHub Issues only. |
 | Web UI, desktop app and T3 Connect | Bundled clients and hosted connectivity | ❌ Use the official mobile app over a direct tailnet connection. |
 | Voice and device control | Voice transcription and device host | ❌ Unavailable. |
 | Workflow scripting | Workflow scripting SDK | 🟡 Requires the optional extras build. |
