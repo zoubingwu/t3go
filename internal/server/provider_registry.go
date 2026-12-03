@@ -277,6 +277,8 @@ func (s *Server) probeInstance(ctx context.Context, id string, entry object, sel
 		}
 	} else if driver == "kiro" {
 		s.probeKiro(ctx, entry, base)
+	} else if driver == "muse" {
+		s.probeMuse(ctx, entry, base)
 	} else if driver == "pi" {
 		s.probePi(ctx, entry, base)
 	} else if driver == "antigravity" {

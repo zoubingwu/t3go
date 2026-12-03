@@ -21,6 +21,9 @@ var kiroCapabilities json.RawMessage
 //go:embed acp_capabilities.json
 var acpCapabilities json.RawMessage
 
+//go:embed muse_capabilities.json
+var museCapabilities json.RawMessage
+
 //go:embed opencode_capabilities.json
 var openCodeCapabilities json.RawMessage
 
@@ -59,7 +62,9 @@ func (t *turn) readProviderSession(tx *sql.Tx, ts string) (object, bool, error) 
 	fresh := !t.s.codexSession.open[id] || len(p) == 0 || !liveSession(p)
 	if fresh {
 		caps := codexCapabilities
-		if t.driver == "opencode" {
+		if t.driver == "muse" {
+			caps = museCapabilities
+		} else if t.driver == "opencode" {
 			caps = openCodeCapabilities
 		} else if t.driver == "kiro" {
 			caps = kiroCapabilities

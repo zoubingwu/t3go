@@ -807,12 +807,15 @@ func (t *turn) startInWorkspace(ctx context.Context, input string) error {
 }
 
 func supportsConversation(driver string) bool {
-	return driver == "codex" || driver == "claudeAgent" || usesACP(driver) || driver == "pi" || driver == "opencode"
+	return driver == "muse" || driver == "codex" || driver == "claudeAgent" || usesACP(driver) || driver == "pi" || driver == "opencode"
 }
 
 func (t *turn) execute(ctx context.Context, input string, started func()) error {
 	if err := t.prepareFork(); err != nil {
 		return err
+	}
+	if t.driver == "muse" {
+		return t.executeMuse(ctx, input, started)
 	}
 	if t.driver == "pi" {
 		return t.executePi(ctx, input, started)
