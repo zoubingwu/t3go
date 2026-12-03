@@ -74,6 +74,18 @@ func (s *Server) acpCommand(ctx context.Context, driver string, entry object, cw
 	return nil, fmt.Errorf("unknown ACP driver %q", driver)
 }
 
+func acpInitialize(cli *codex.Client, driver string) (object, error) {
+	caps := object{
+		"fs": object{"readTextFile": false, "writeTextFile": false}, "terminal": false,
+		"session": object{"notices": object{}, "compaction": object{}},
+	}
+	if driver == "kiro" {
+		caps["_meta"] = object{"kiro": object{"hooks": object{"enabled": true, "v2": true}}}
+		caps["elicitation"] = object{"form": object{}}
+	}
+	return cli.Call("initialize", object{"protocolVersion": 2, "clientInfo": object{"name": "t3-code", "version": "0.0.0"}, "clientCapabilities": caps})
+}
+
 func (t *turn) executeACP(ctx context.Context, input string, started func()) error {
 	settings, err := t.s.runtimeSettings()
 	if err != nil {
@@ -95,17 +107,9 @@ func (t *turn) executeACP(ctx context.Context, input string, started func()) err
 		return err
 	}
 	defer cli.Close()
-	caps := object{
-		"fs": object{"readTextFile": false, "writeTextFile": false}, "terminal": false,
-		"session": object{"notices": object{}, "compaction": object{}},
-	}
-	if t.driver == "kiro" {
-		caps["_meta"] = object{"kiro": object{"hooks": object{"enabled": true, "v2": true}}}
-		caps["elicitation"] = object{"form": object{}}
-	}
 	timer := time.AfterFunc(5*time.Minute, cancel)
 	defer timer.Stop()
-	init, err := cli.Call("initialize", object{"protocolVersion": 2, "clientInfo": object{"name": "t3-code", "version": "0.0.0"}, "clientCapabilities": caps})
+	init, err := acpInitialize(cli, t.driver)
 	if err != nil {
 		return err
 	}
