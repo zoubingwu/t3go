@@ -6,6 +6,22 @@ GitHub is the supported code host for this release. Local Git features, includin
 
 `t3go --version`, MCP, and the local runtime file report the t3go release from `VERSION`. The environment descriptor reports `UPSTREAM_VERSION`, which identifies the targeted API version. The upstream client uses this value to decide whether to prompt for a server update.
 
+## Compatibility matrix
+
+The API target for `t3go 0.1.0` is T3 Code `0.1.13`. The following results cover the server and its client protocol on macOS. Acceptance with the official mobile app over Tailscale is pending.
+
+| Harness | Implemented workflow | Acceptance evidence |
+| --- | --- | --- |
+| Codex | Streaming chat, tool calls, approvals, questions, interruption and continuation | Client-protocol tests against the Go and upstream servers with a local Codex protocol fixture |
+| Claude Agent | Streaming chat, tools, approvals, interruption and continuation | Client-protocol tests against both servers with a local Claude protocol fixture |
+| Kiro | ACP chat, tool approvals, file edits and continuation | Two-turn client-protocol tests against both servers with a local Kiro protocol fixture |
+| Pi | Model selection, streaming chat, tool approvals, interruption and continuation | Pi 1.7.0 with a loopback model. The test approved a real file write, interrupted a streaming response and continued a persisted session after a server restart |
+| Antigravity (`agy`) | Launch an installed CLI, select a model, run tools, request approval and resume an ACP session | Acceptance pending |
+| OpenCode 2 | Local or configured service, model selection, streaming chat, approvals and continuation | Acceptance pending |
+| fx, Grok, local ACP commands | ACP chat, model selection, approvals and continuation | Acceptance pending |
+
+Git hosting support for this release targets GitHub. Cursor, Muse, OpenCode 1.x, catalog-installed ACP agents and T3 Connect are deferred.
+
 ## Run
 
 ```sh
