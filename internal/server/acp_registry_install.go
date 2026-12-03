@@ -114,7 +114,7 @@ func unpackRegistry(ctx context.Context, path, root, command, format string) err
 		if e != nil {
 			return e
 		}
-		return entry(command, 0755, info.Size(), f)
+		return entry(filepath.ToSlash(command), 0755, info.Size(), f)
 	}
 	tr := tar.NewReader(r)
 	for i := 0; i < 100000; i++ {
@@ -138,7 +138,7 @@ func unpackRegistry(ctx context.Context, path, root, command, format string) err
 }
 
 func downloadRegistry(ctx context.Context, root string, d registryDist) (string, error) {
-	rel, err := registryLocal(d.Cmd)
+	rel, err := registryLocal(strings.ReplaceAll(d.Cmd, `\`, "/"))
 	if err != nil {
 		return "", err
 	}
@@ -235,25 +235,25 @@ func registryPackage(ctx context.Context, root, kind string, a registryAgent, d 
 	return "", errors.New("installed ACP package has no matching executable")
 }
 
+func registryInstalled(root string) string {
+	b, e := os.ReadFile(filepath.Join(root, ".t3go-command"))
+	if e != nil {
+		return ""
+	}
+	rel, e := registryLocal(string(b))
+	if e != nil {
+		return ""
+	}
+	bin := filepath.Join(root, rel)
+	if st, e := os.Stat(bin); e == nil && st.Mode().IsRegular() {
+		return bin
+	}
+	return ""
+}
 func (s *Server) installRegistry(ctx context.Context, a registryAgent, kind, target string, d registryDist) (string, error) {
 	root := filepath.Join(s.Base, "tools", a.ID, a.Version, target)
 	receipt := filepath.Join(root, ".t3go-command")
-	read := func() string {
-		b, e := os.ReadFile(receipt)
-		if e != nil {
-			return ""
-		}
-		rel, e := registryLocal(string(b))
-		if e != nil {
-			return ""
-		}
-		bin := filepath.Join(root, rel)
-		if st, e := os.Stat(bin); e == nil && st.Mode().IsRegular() {
-			return bin
-		}
-		return ""
-	}
-	if bin := read(); bin != "" {
+	if bin := registryInstalled(root); bin != "" {
 		return bin, nil
 	}
 	if err := os.MkdirAll(root, 0700); err != nil {
@@ -298,10 +298,15 @@ func (s *Server) installRegistry(ctx context.Context, a registryAgent, kind, tar
 		return "", err
 	}
 	if err = os.Link(temp.Name(), receipt); err != nil {
-		if winner := read(); winner != "" {
+		if winner := registryInstalled(root); winner != "" {
 			return winner, nil
 		}
-		return "", err
+		if !errors.Is(err, os.ErrExist) {
+			return "", err
+		}
+		if err = atomicFile(receipt, []byte(filepath.ToSlash(rel))); err != nil {
+			return "", err
+		}
 	}
 	keep = true
 	return bin, nil

@@ -235,11 +235,34 @@ func (s *Server) registryCommand(ctx context.Context, entry object, cwd string) 
 	maps.Copy(env, d.Env)
 	if filepath.IsAbs(bin) {
 		env["PATH"] = filepath.Dir(bin) + string(os.PathListSeparator) + env["PATH"]
-	} else if bin, err = exec.LookPath(bin); err != nil {
-		return nil, err
+	} else if resolved, ok := terminalShellPath(expandHome(bin), s.Cwd, env["PATH"]); ok {
+		bin = resolved
+	} else {
+		return nil, fmt.Errorf("ACP executable %q was not found", bin)
 	}
 	cmd := exec.CommandContext(ctx, bin, d.Args...)
 	cmd.Dir, cmd.Env = cwd, processEntries(env)
 	isolateWorktreeProcess(cmd)
 	return cmd, cmd.Err
+}
+
+func (s *Server) probeRegistry(ctx context.Context, entry, row object) {
+	cfg := asObject(entry["config"])
+	if rawString(cfg, "commandPath") == "" {
+		a, err := s.registryAgent(ctx, rawString(cfg, "agentId"))
+		if err != nil {
+			row["status"], row["message"] = "error", err.Error()
+			return
+		}
+		kind, target, _ := a.dist(rawString(cfg, "distribution"))
+		if kind == "" {
+			row["status"], row["message"] = "error", "No ACP Registry distribution supports this platform."
+			return
+		}
+		if registryInstalled(filepath.Join(s.Base, "tools", a.ID, a.Version, target)) == "" {
+			row["installed"], row["version"], row["status"], row["message"] = false, a.Version, "warning", "Prepare this ACP Registry agent to install its distribution."
+			return
+		}
+	}
+	s.probeLocalACP(ctx, "acpRegistry", entry, row)
 }
