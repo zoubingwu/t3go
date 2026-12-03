@@ -16,8 +16,20 @@ import (
 //go:embed acp_instructions.txt
 var acpInstructions string
 
-//go:embed kiro_runtime_info.txt
-var kiroRuntimeInfo string
+//go:embed harness_runtime_info.txt
+var harnessRuntimeTemplate string
+
+func harnessRuntimeInfo(name, model, effort string) string {
+	label := name + " harness"
+	model = strings.Join(strings.Fields(model), " ")
+	if model != "" && model != "auto" && model != "default" {
+		label += ", as " + model
+	}
+	if effort = strings.Join(strings.Fields(effort), " "); effort != "" {
+		label += " with " + effort + " reasoning effort"
+	}
+	return strings.TrimSpace(strings.Replace(harnessRuntimeTemplate, "{{harness}}", label, 1))
+}
 
 func (t *turn) acpPrompt(prompt string) ([]object, error) {
 	text := outputPrompt(prompt, t.run["outputSchema"])
@@ -36,7 +48,7 @@ func (t *turn) acpPrompt(prompt string) ([]object, error) {
 		}
 	}
 	if t.driver == "kiro" {
-		blocks = append(blocks, object{"type": "text", "text": strings.TrimSpace(kiroRuntimeInfo)})
+		blocks = append(blocks, object{"type": "text", "text": harnessRuntimeInfo("Kiro", "", "")})
 	}
 	return blocks, nil
 }

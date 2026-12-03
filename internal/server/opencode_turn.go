@@ -127,6 +127,9 @@ func (t *turn) executeOpenCode(ctx context.Context, input string, started func()
 	}
 	mcp, cleanMcp := t.openCodeMcp(setup, client)
 	defer cleanMcp()
+	if client.legacy && client.local && mcp == "" {
+		return errors.New("could not register the thread MCP server with OpenCode")
+	}
 	var native string
 	if client.legacy {
 		native, err = t.legacyOpenCodeSession(setup, client, mcp)

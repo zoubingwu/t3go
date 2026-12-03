@@ -192,11 +192,18 @@ func (t *turn) legacyOpenCodePrompt(text string, local bool) (string, object, er
 		}
 	}
 	id := legacyMessageID()
-	agent := "build"
-	if t.thread["interactionMode"] == "plan" {
+	agent, _ := modelOption(t.selection, "agent").(string)
+	if agent == "" && t.thread["interactionMode"] == "plan" {
 		agent = "plan"
 	}
-	body := object{"messageID": id, "parts": parts, "agent": agent, "model": object{"providerID": provider, "modelID": model}}
+	system := harnessRuntimeInfo("OpenCode", rawString(t.selection, "model"), "")
+	if local {
+		system = strings.TrimSpace(acpInstructions) + "\n\n" + system
+	}
+	body := object{"messageID": id, "parts": parts, "system": system, "model": object{"providerID": provider, "modelID": model}}
+	if agent != "" {
+		body["agent"] = agent
+	}
 	if v, ok := modelOption(t.selection, "variant").(string); ok && v != "" && v != "t3:default" {
 		body["variant"] = v
 	}

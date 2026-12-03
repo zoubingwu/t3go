@@ -119,7 +119,25 @@ func (t *turn) executeMuse(ctx context.Context, input string, started func()) er
 		return nil
 	}
 	params = object{"commandId": id, "sessionId": native, "input": parts, "displayText": cmp.Or(input, "Image attachment"), "workspaceRoots": []string{workspace}, "ifBusy": "queue"}
-	if effort, ok := modelOption(t.selection, "reasoningEffort").(string); ok && effort != "" {
+	effort, _ := modelOption(t.selection, "reasoningEffort").(string)
+	t.s.mu.Lock()
+	row := t.s.providers.byID[instance]
+	t.s.mu.Unlock()
+	for _, m := range providerRows(row["models"]) {
+		if m["slug"] != model && !(model == "default" && m["isDefault"] == true) {
+			continue
+		}
+		model = rawString(m, "slug")
+		for _, opt := range providerRows(asObject(m["capabilities"])["optionDescriptors"]) {
+			if opt["id"] == "reasoningEffort" && effort == "" {
+				effort = rawString(opt, "currentValue")
+			}
+		}
+		break
+	}
+	parts = append([]object{{"type": "text", "text": harnessRuntimeInfo("Muse Code", model, effort)}}, parts...)
+	params["input"] = parts
+	if effort != "" {
 		params["reasoningEffort"] = effort
 	}
 	ack, err := cli.Call("turn/start", params)
