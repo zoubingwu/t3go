@@ -96,6 +96,7 @@ type Server struct {
 	chatBroker        chatTokenBroker
 	chatControllers   sync.Map
 	providers         providerRegistry
+	maintenance       providerMaintenance
 	Config
 	*store
 	dir, started, label string

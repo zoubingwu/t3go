@@ -13,6 +13,11 @@ import (
 )
 
 func (s *Server) openCodex(ctx context.Context, id string) (*codex.Client, error) {
+	release, err := s.maintenance.enter(ctx, id, 1)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	cmd, err := s.codexCommand(ctx, id)
 	if err != nil {
 		return nil, err

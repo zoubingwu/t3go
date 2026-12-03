@@ -195,6 +195,11 @@ func (s *Server) generateStructuredText(ctx context.Context, cwd, projectRoot, p
 	if !s.policy.driverAllowed(driver) {
 		return nil, errors.New("The selected provider is disabled by machine policy.")
 	}
+	release, err := s.maintenance.enter(ctx, id, 1)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	if driver == "claudeAgent" {
 		return s.generateClaudeText(ctx, cwd, projectRoot, prompt, shape, schema, model)
 	}

@@ -154,6 +154,12 @@ func (t *turn) executeClaude(ctx context.Context, input string, started func()) 
 			}
 		}()
 	}
+	leaveInstall, err := t.s.maintenance.enter(ctx, rawString(t.selection, "instanceId"), 1)
+	if err != nil {
+		return err
+	}
+	leaveInstall = sync.OnceFunc(leaveInstall)
+	defer leaveInstall()
 	cmd, err := t.claudeProcess(processCtx, sessionArgs, dir, native)
 	if err != nil {
 		return &turnStartFailure{err, "provider-session-open-failure", "Provider session failed to open"}
@@ -170,6 +176,7 @@ func (t *turn) executeClaude(ctx context.Context, input string, started func()) 
 	if err = cmd.Start(); err != nil {
 		return &turnStartFailure{err, "provider-session-open-failure", "Provider session failed to open"}
 	}
+	leaveInstall()
 	defer func() { cancel(); _ = cmd.Wait() }()
 	if err = t.publishProviderSession(sessionAttach); err != nil {
 		return err

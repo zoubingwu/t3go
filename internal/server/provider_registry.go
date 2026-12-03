@@ -136,7 +136,15 @@ func (s *Server) refreshProviderRegistry(ctx context.Context, input object, expl
 		pending++
 		go func() {
 			row := s.probeInstance(ctx, key, entry, selected, manifest)
+			if row["installed"] == true && (settings["enableProviderUpdateChecks"] != false || input["updateCheck"] == true && id == key) {
+				if install := s.npmProvider(settings, key); install != nil {
+					row["versionAdvisory"] = install.advisory(row, install.latest(ctx))
+				}
+			}
 			if old != nil && old["driver"] == row["driver"] && old["enabled"] == row["enabled"] {
+				if state := old["updateState"]; state != nil {
+					row["updateState"] = state
+				}
 				previous, next := asObject(old["usageLimits"]), asObject(row["usageLimits"])
 				if reg.signatures[key] == signature && previous != nil && previous["unavailable"] == nil && asObject(next["unavailable"])["reason"] == "probeFailed" {
 					row["usageLimits"] = previous
