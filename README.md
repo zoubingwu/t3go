@@ -1,6 +1,6 @@
 # t3go
 
-Run coding agents on your own machine from the official T3 Code mobile app. t3go is a standalone Go server and CLI. Connect over Tailscale to send tasks, approve tool calls, use a terminal and review Git changes. GitHub is the supported code host. Diagnostic traces stay on your server.
+**T3 Code in Go.** A lightweight, self-hosted server and CLI for the official T3 Code mobile app. Run coding agents on your own machine over Tailscale, with no outbound telemetry.
 
 ## Quick start
 
@@ -20,14 +20,23 @@ Scan the single-use QR code in the official mobile app. Projects, conversations 
 
 ## Compatibility matrix
 
-t3go **0.1.0** targets the **T3 Code 0.1.13** API. The server ships without a web frontend.
+The default **t3go 0.1.0** release targets **T3 Code 0.1.13**. Status applies to the workflow named in each row.
 
-| Agent | Tested workflows |
-| --- | --- |
-| Codex | Official iOS app over Tailscale. Protocol tests also cover streaming, approvals, questions, interruption and continuation. |
-| Claude Agent, Kiro | Chat, tool approvals and continuation with protocol fixtures. |
-| Pi | Pi 1.7.0 with a loopback model. Approved file writes, interruption and continuation after restart. |
-| Antigravity (`agy`) | Google sign-in link and cancellation with agy 1.5.18. Approvals and continuation tested with a fixture. |
-| OpenCode 2, fx, Grok, local ACP | Adapters implemented. End-to-end acceptance pending. |
+✅ Verified · 🟡 Partial support · 🧪 Implemented, end-to-end verification pending · ❌ Unavailable in the release
 
-See the [changelog](CHANGELOG.md) for release notes and the [compatibility inventory](docs/compatibility.md) for detailed coverage.
+| Official T3 Code feature | t3go | What you can use |
+| --- | :---: | --- |
+| Mobile pairing and Codex tasks | ✅ | Official iOS app over Tailscale. Protocol tests cover approvals, streaming, interruption and continuation after restart. |
+| Claude Agent, Kiro and Pi tasks | ✅ | Claude and Kiro tested with agent protocol fixtures. Pi 1.7.0 tested with a loopback model, including file approval and continuation. |
+| Antigravity (`agy`) | 🟡 | Real CLI sign-in link and cancellation verified. Task execution and continuation tested with a fixture. |
+| OpenCode 2, fx, Grok and local ACP commands | 🧪 | Adapters implemented. |
+| Cursor, Muse, OpenCode 1.x and catalog-installed ACP agents | ❌ | Outside the 0.1.0 release scope. |
+| Project workspaces, terminal, Git diffs and GitHub PRs | ✅ | Core flows include terminal reconnect, file changes, commit, push and PR creation. GitHub protocol checks use fixtures. |
+| Other code hosts and Linear | ❌ | GitHub is the only integrated host. Local Git still works with other remotes. |
+| Bundled web UI, desktop app and T3 Connect | ❌ | Use the official mobile app with a direct tailnet connection. |
+| Voice transcription and device control | ❌ | The release omits the server-side voice and device-host backends. |
+| Workflows and browser preview | 🟡 | The workflow scripting SDK and browser accessibility renderer require the optional extras build. |
+| Database upgrades | 🟡 | New databases use the final 0.1.13 schema. Upgrade older schemas with the official server first. |
+| Product analytics and remote telemetry export | ❌ | Omitted by design. Diagnostic traces stay on the server. |
+
+See the [full server feature matrix](docs/compatibility.md#首版功能对照) for authentication, storage, MCP, collaboration, admin tools and other differences. Release history is in the [changelog](CHANGELOG.md).
