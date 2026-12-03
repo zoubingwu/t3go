@@ -188,7 +188,7 @@ func (s *Server) attachmentInput(driver, text string, attachments []any) ([]obje
 			note += " (text extracted to: " + path + ".txt)"
 		}
 		sections = append(sections, note+"]")
-		if kind != "image" || !nativeImageMIME(mime) {
+		if driver == "opencode" || kind != "image" || !nativeImageMIME(mime) {
 			continue
 		}
 		f, err := s.openAttachment(path)

@@ -130,7 +130,7 @@ func (s *Server) startOpenCodeProcess(ctx context.Context, entry object, p *open
 	if err != nil {
 		return nil, err
 	}
-	p.client = openCodeServer{base: fmt.Sprintf("http://127.0.0.1:%d", port), password: rand.Text()}
+	p.client = openCodeServer{local: true, base: fmt.Sprintf("http://127.0.0.1:%d", port), password: rand.Text()}
 	cmd.Env = slices.DeleteFunc(cmd.Env, func(s string) bool {
 		key, _, _ := strings.Cut(s, "=")
 		return strings.EqualFold(key, "OPENCODE_SERVER_PASSWORD") || strings.EqualFold(key, "OPENCODE_PASSWORD")

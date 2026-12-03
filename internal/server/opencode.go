@@ -15,6 +15,7 @@ import (
 )
 
 type openCodeServer struct {
+	local    bool
 	base     string
 	password string
 }
@@ -28,7 +29,7 @@ func configuredOpenCode(cfg object) (openCodeServer, error) {
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return openCodeServer{}, errors.New("Invalid OpenCode server URL.")
 	}
-	return openCodeServer{strings.TrimRight(u.String(), "/"), rawString(cfg, "serverPassword")}, nil
+	return openCodeServer{base: strings.TrimRight(u.String(), "/"), password: rawString(cfg, "serverPassword")}, nil
 }
 
 func (s openCodeServer) request(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {

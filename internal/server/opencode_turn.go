@@ -36,7 +36,7 @@ func (s openCodeServer) send(ctx context.Context, method, path string, body obje
 	return err
 }
 
-func (t *turn) openCodePermissions() []object {
+func (t *turn) openCodePermissions(mcp string) []object {
 	rule := func(action, effect string) object { return object{"action": action, "effect": effect, "resource": "*"} }
 	mode := t.s.policy.clampMode(rawString(t.thread, "runtimeMode"))
 	rules := []object{rule("*", "allow")}
@@ -50,10 +50,14 @@ func (t *turn) openCodePermissions() []object {
 	if t.thread["interactionMode"] == "plan" {
 		rules = append(rules, rule("edit", "deny"))
 	}
-	return append(rules, rule("t3-code-*", "deny"))
+	rules = append(rules, rule("t3-code-*", "deny"))
+	if mcp != "" {
+		rules = append(rules, rule(mcp+"_*", "allow"))
+	}
+	return rules
 }
 
-func (t *turn) openCodeSession(ctx context.Context, client openCodeServer) (string, error) {
+func (t *turn) openCodeSession(ctx context.Context, client openCodeServer, mcp string) (string, error) {
 	provider, model, ok := strings.Cut(rawString(t.selection, "model"), "/")
 	if !ok || provider == "" || model == "" {
 		return "", errors.New("OpenCode model must use provider/model format")
@@ -66,7 +70,7 @@ func (t *turn) openCodeSession(ctx context.Context, client openCodeServer) (stri
 	if t.thread["interactionMode"] == "plan" {
 		agent = "plan"
 	}
-	permissions := t.openCodePermissions()
+	permissions := t.openCodePermissions(mcp)
 	if t.native == "" {
 		if err := t.publishProviderSession(sessionAttach); err != nil {
 			return "", err
@@ -118,7 +122,9 @@ func (t *turn) executeOpenCode(ctx context.Context, input string, started func()
 	}
 	setup, cancelSetup := context.WithTimeout(ctx, 30*time.Second)
 	defer cancelSetup()
-	native, err := t.openCodeSession(setup, client)
+	mcp, cleanMcp := t.openCodeMcp(setup, client)
+	defer cleanMcp()
+	native, err := t.openCodeSession(setup, client, mcp)
 	if err != nil {
 		return err
 	}
@@ -141,7 +147,11 @@ func (t *turn) executeOpenCode(ctx context.Context, input string, started func()
 	defer stream.Body.Close()
 	path := "/api/session/" + url.PathEscape(native)
 	id := "msg_t3_turn_" + native + ":" + rawString(t.run, "activeAttemptId")
-	body := object{"id": id, "text": outputPrompt(text, t.run["outputSchema"])}
+	body, err := t.openCodePrompt(text, client.local)
+	if err != nil {
+		return err
+	}
+	body["id"] = id
 	interrupt := func() error {
 		stop, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
