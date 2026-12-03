@@ -8,7 +8,7 @@ GitHub is the supported code host for this release. Local Git features, includin
 
 ## Compatibility matrix
 
-The API target for `t3go 0.1.0` is T3 Code `0.1.13`. The following results cover the server and its client protocol on macOS. Acceptance with the official mobile app over Tailscale is pending.
+The API target for `t3go 0.1.0` is T3 Code `0.1.13`. The official iOS app paired over Tailscale with a macOS host running t3go. The harness results below cover the server’s client protocol on macOS. Task execution and reconnection in the iOS app are awaiting acceptance.
 
 | Harness | Implemented workflow | Acceptance evidence |
 | --- | --- | --- |
