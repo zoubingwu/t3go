@@ -24,13 +24,25 @@ The default **t3go 0.1.0** release targets **T3 Code 0.1.13**. Status applies to
 
 ✅ Verified · 🟡 Partial support · 🧪 Implemented, end-to-end verification pending · ❌ Unavailable in the release
 
+[T3 Code 0.1.13 registers 11 drivers](https://github.com/pingdotgg/t3code/blob/v0.1.13/apps/server/src/provider/builtInDrivers.ts). Ten target named harnesses. ACP Registry connects additional agents through a local command or a catalog distribution.
+
+| Harness / driver | t3go 0.1.0 | Task coverage |
+| --- | :---: | --- |
+| Codex | ✅ | Official iOS app over Tailscale. Protocol fixtures cover approvals, streaming, interruption and continuation after restart. |
+| Claude Agent | ✅ | Conversation and continuation tested with a protocol fixture. |
+| Cursor | ❌ | SDK task execution unavailable. |
+| Grok | 🧪 | ACP task adapter implemented. |
+| fx | 🧪 | ACP task adapter implemented. |
+| OpenCode | 🟡 | 2.x task adapter implemented. 1.x execution unavailable. |
+| Antigravity (`agy`) | 🟡 | Real CLI sign-in link and cancellation verified. Task execution and continuation tested with a fixture. |
+| Kiro | ✅ | ACP task execution tested with a protocol fixture. |
+| Pi | ✅ | Pi 1.7.0 tested with a loopback model, including file approval and continuation. |
+| Muse Code | ❌ | MSP task execution unavailable. |
+| ACP Registry | 🟡 | Local ACP command adapter implemented. Catalog distributions unavailable. |
+
 | Official T3 Code feature | t3go | What you can use |
 | --- | :---: | --- |
-| Mobile pairing and Codex tasks | ✅ | Official iOS app over Tailscale. Protocol tests cover approvals, streaming, interruption and continuation after restart. |
-| Claude Agent, Kiro and Pi tasks | ✅ | Claude and Kiro tested with agent protocol fixtures. Pi 1.7.0 tested with a loopback model, including file approval and continuation. |
-| Antigravity (`agy`) | 🟡 | Real CLI sign-in link and cancellation verified. Task execution and continuation tested with a fixture. |
-| OpenCode 2, fx, Grok and local ACP commands | 🧪 | Adapters implemented. |
-| Cursor, Muse, OpenCode 1.x and catalog-installed ACP agents | ❌ | Outside the 0.1.0 release scope. |
+| Mobile pairing | ✅ | Official iOS app over Tailscale with a single-use QR code. |
 | Project workspaces, terminal, Git diffs and GitHub PRs | ✅ | Core flows include terminal reconnect, file changes, commit, push and PR creation. GitHub protocol checks use fixtures. |
 | Other code hosts and Linear | ❌ | GitHub is the only integrated host. Local Git still works with other remotes. |
 | Bundled web UI, desktop app and T3 Connect | ❌ | Use the official mobile app with a direct tailnet connection. |
