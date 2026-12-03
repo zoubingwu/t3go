@@ -20,25 +20,25 @@ Scan the single-use QR code in the official mobile app. Projects, conversations 
 
 ## Compatibility matrix
 
-The default **t3go 0.1.0** release targets **T3 Code 0.1.13**. Status applies to the workflow named in each row.
+The default **t3go 0.1.1** release targets **T3 Code 0.1.13**. Status applies to the workflow named in each row.
 
 ✅ Verified · 🟡 Partial support · 🧪 Implemented, end-to-end verification pending · ❌ Unavailable in the release
 
 [T3 Code 0.1.13 registers 11 drivers](https://github.com/pingdotgg/t3code/blob/v0.1.13/apps/server/src/provider/builtInDrivers.ts). Ten target named harnesses. ACP Registry connects additional agents through a local command or a catalog distribution.
 
-| Harness / driver | 0.1.0 | Next release (unreleased) | Task coverage |
+| Harness / driver | 0.1.0 | 0.1.1 | Task coverage |
 | --- | :---: | :---: | --- |
 | Codex | ✅ | ✅ | Official iOS app over Tailscale. Protocol fixtures cover approvals, streaming, interruption and continuation after restart. |
 | Claude Agent | ✅ | ✅ | Conversation and continuation tested with a protocol fixture. |
 | Cursor | ❌ | ❌ | Cursor SDK integration omitted. |
 | Grok | 🧪 | 🧪 | ACP task adapter implemented. |
 | fx | 🧪 | 🧪 | ACP task adapter implemented. |
-| OpenCode | 🟡 | 🟡 | 0.1.0 supports 2.x. The next release also handles 1.x, with a loopback HTTP/SSE fixture for tasks and continuation. |
+| OpenCode | 🟡 | 🟡 | 0.1.0 supports 2.x. 0.1.1 also handles 1.x, with a loopback HTTP/SSE fixture for tasks and continuation. |
 | Antigravity (`agy`) | 🟡 | 🟡 | Real CLI sign-in link and cancellation verified. Task execution and continuation tested with a fixture. |
 | Kiro | ✅ | ✅ | ACP task execution tested with a protocol fixture. |
 | Pi | ✅ | ✅ | Pi 1.7.0 tested with a loopback model, including file approval and continuation. |
-| Muse Code | ❌ | 🟡 | The next release supports native MSP tasks, approval and questions. A protocol fixture covers streamed replies, approval and continuation after restart. Dedicated plan mode is unavailable upstream. |
-| ACP Registry | 🟡 | 🟡 | 0.1.0 supports local commands. The next release adds catalog search and binary, npm and uv installs. A local npm fixture covers search, installation and task continuation. Registry session import is unavailable. |
+| Muse Code | ❌ | 🟡 | 0.1.1 supports native MSP tasks, approval and questions. A protocol fixture covers streamed replies, approval and continuation after restart. Dedicated plan mode is unavailable upstream. |
+| ACP Registry | 🟡 | 🟡 | 0.1.0 supports local commands. 0.1.1 adds catalog search and binary, npm and uv installs. A local npm fixture covers search, installation and task continuation. Registry session import is unavailable. |
 
 | Official T3 Code feature | t3go | What you can use |
 | --- | :---: | --- |
