@@ -92,7 +92,7 @@ def matches(path, pattern):
     return re.finditer(pattern, read(path), re.MULTILINE)
 
 
-PENDING, PARTIAL, DESIGN = "待移植", "部分实现", "隐私例外"
+PENDING, PARTIAL, DESIGN = "Pending", "Partial", "Privacy exception"
 sections = {}
 
 
@@ -131,14 +131,14 @@ for i, m in enumerate(decls):
     method = methods[m[2]]
     opts = rpc[m.end() : decls[i + 1].start() if i + 1 < len(decls) else rpc.index("export const WsRpcGroup")]
     scope = re.search(r"\[" + re.escape(m[2]) + r"\]:\s*(\w+)", authorization)
-    mode = "订阅" if re.search(r"\bstream:\s*true", opts) else "请求"
+    mode = "Subscription" if re.search(r"\bstream:\s*true", opts) else "Request"
     status = PARTIAL if f'"{method}"' in go_rpc else PENDING
     add(
         "WebSocket RPC",
         method,
         status,
         link(rpcfile, m.start()),
-        mode + " · " + (scope[1] if scope and m[2] not in conditional_methods else "按请求内容鉴权"),
+        mode + " · " + (scope[1] if scope and m[2] not in conditional_methods else "Authorization depends on the request"),
     )
 
 # Resolve pinned string constants and route templates across workspace packages.
@@ -174,12 +174,12 @@ for path in production:
                 resolve(m[2]),
                 path,
                 m.start(),
-                "CLI 临时回调" if path.name == "CliTokenManager.ts" else "原始路由",
+                "Temporary CLI callback" if path.name == "CliTokenManager.ts" else "Raw route",
             )
         )
 path = server / "mcp/McpHttpServer.ts"
 routes.append(
-    ("POST/GET/DELETE", "/mcp", path, read(path).index("McpServer.layerHttp("), "MCP 会话和流式 HTTP")
+    ("POST/GET/DELETE", "/mcp", path, read(path).index("McpServer.layerHttp("), "MCP sessions and streaming HTTP")
 )
 go_http = (ROOT / "internal/server/server.go").read_text()
 for verb, route, path, pos, detail in sorted(routes):
@@ -195,8 +195,8 @@ for verb, route, path, pos, detail in sorted(routes):
         present = "s.mcpHTTP(w, r)" in go_http
     status = PARTIAL if present else PENDING
     if route == "/api/observability/v1/traces":
-        status, detail = DESIGN, "保留本地追踪，移除远程导出"
-    add("HTTP 与升级路由", verb + " " + route, status, link(path, pos), detail)
+        status, detail = DESIGN, "Local traces only; remote export is disabled"
+    add("HTTP and upgrade routes", verb + " " + route, status, link(path, pos), detail)
 
 mcp_tools = {
     tool["name"]
@@ -211,7 +211,7 @@ for path in production:
         continue
     for m in matches(path, r'Tool\.make\(\s*("[^"]+"|[\w.]+),'):
         name = resolve(m[1])
-        add("MCP 工具", name, PARTIAL if name in mcp_tools else PENDING, link(path, m.start()), path.parent.name)
+        add("MCP tools", name, PARTIAL if name in mcp_tools else PENDING, link(path, m.start()), path.parent.name)
         tool_count += 1
 assert tool_count == sum(
     read(path).count("Tool.make(") for path in production if server / "mcp/toolkits" in path.parents
@@ -222,10 +222,10 @@ turn_code = "".join(
     for p in ["threads.go", "thread_read_state.go", "thread_sidebar.go", "thread_pull_requests.go", "thread_branch_pull.go", "thread_modes.go", "codex_session.go", "checkpoint_rollback.go", "task_delivery.go", "task_wake.go", "queue_steer.go", "thread_changes.go", "thread_settle.go", "thread_command_store.go", "turn.go", "approval.go", "projects.go"]
 )
 for name, path, symbol in [
-    ("公开线程命令", orchestration, "OrchestrationV2Command"),
-    ("内部线程命令", orchestration, "OrchestrationV2InternalCommand"),
-    ("线程领域事件", orchestration, "OrchestrationV2DomainEvent"),
-    ("项目命令", contracts / "project.ts", "ProjectMutation"),
+    ("Public thread commands", orchestration, "OrchestrationV2Command"),
+    ("Internal thread commands", orchestration, "OrchestrationV2InternalCommand"),
+    ("Thread events", orchestration, "OrchestrationV2DomainEvent"),
+    ("Project commands", contracts / "project.ts", "ProjectMutation"),
 ]:
     txt = read(path)
     block = re.search(r"const " + symbol + r" = Schema\.Union\(\[(.*?)^\]\);", txt, re.MULTILINE | re.DOTALL)
@@ -240,7 +240,7 @@ for name, path, symbol in [
                 link(path, block.start(1) + m.start()),
             )
 for m in matches(contracts / "applicationEvent.ts", r'type: Schema\.Literal\("(project\.[^"]+)"\)'):
-    add("项目领域事件", m[1], PARTIAL, link(contracts / "applicationEvent.ts", m.start()))
+    add("Project events", m[1], PARTIAL, link(contracts / "applicationEvent.ts", m.start()))
 
 pages = cli_help()
 cli_root = server / "binCli.ts"
@@ -308,8 +308,8 @@ for name, (usage, flags, _) in sorted(pages.items()):
         "theme clear",
     )
     add(
-        "发布版 CLI",
-        name or "(默认启动)",
+        "Released CLI",
+        name or "(default startup)",
         PARTIAL if present else PENDING,
         command_source(name),
         "`" + usage.replace("t3 ", "t3go ", 1) + "` " + " ".join(dict.fromkeys(flags)),
@@ -330,7 +330,7 @@ hidden.extend(
     "__ssh-helper " + m[1] for m in matches(server / "cli/sshHelper.ts", r'Command\.make\("([^"_]+)"')
 )
 for name in hidden:
-    add("内部 CLI", name, PENDING, command_source(name), "上游隐藏入口")
+    add("Internal CLI", name, PENDING, command_source(name), "Hidden upstream entry point")
 # Packaged workers may dispatch before the Effect CLI registry is loaded.
 go_main = (ROOT / "main.go").read_text()
 for path in (server / "bin.ts", server / "binMain.ts"):
@@ -340,7 +340,7 @@ for path in (server / "bin.ts", server / "binMain.ts"):
             continue
         hidden.append(name)
         status = PARTIAL if f'os.Args[1] == "{name}"' in go_main else PENDING
-        add("内部 CLI", name, status, link(path, m.start()), "启动程序直接分派")
+        add("Internal CLI", name, status, link(path, m.start()), "Dispatched by the launcher")
 
 for path in cli_src:
     for m in matches(path, r'Command\.make\(\s*"([^"]+)"'):
@@ -350,11 +350,11 @@ driverfile = server / "provider/builtInDrivers.ts"
 driverblock = re.search(r"const BUILT_IN_DRIVERS[^=]*= \[(.*?)\];", read(driverfile), re.DOTALL)
 for m in re.finditer(r"(\w+Driver),", driverblock[1]):
     add(
-        "模型驱动",
+        "Agent drivers",
         m[1],
         PARTIAL if m[1] in {"CodexDriver", "ClaudeDriver"} else PENDING,
         link(driverfile, driverblock.start(1) + m.start()),
-        "已接入 Auto 模式限制查询。会话启动、事件、取消、恢复与实际权限降级待验收" if m[1] == "ClaudeDriver" else "发现、认证、运行模式、事件、取消、恢复、用量",
+        "Discovery, authentication, runtime modes, events, cancellation, resumption and usage",
     )
 forge = server / "sourceControl/sourceControlDefinitions.ts"
 excluded_forge_packages = set()
@@ -363,13 +363,13 @@ for m in matches(forge, r'import \* as (\w+) from "@t3tools/source-control-([^/]
     if not pr_checkout:
         excluded_forge_packages.add(f"source-control-{m[2]}")
     add(
-        "源码托管驱动", m[2], PARTIAL if pr_checkout else "当前范围外", link(forge, m.start()),
-        "已接入主机与账号发现、设备码登录、会话刷新、安装范围查询、星标读写、仓库查询、同步克隆、合并请求查询与编辑、评论与回复、解决讨论、表情回应、提交审阅、单个 PR 合并与生命周期操作、源分支更新与删除、工作流批准、堆叠 PR 合并及自动合并、显式刷新和写入后的刷新通知、本地与独立工作树检出和分支 PR 状态" if pr_checkout else "仅记录上游定义。当前版本的代码托管集成仅支持 GitHub",
+        "Source control drivers", m[2], PARTIAL if pr_checkout else "Out of scope", link(forge, m.start()),
+        "GitHub sign-in, repository discovery, pull requests, reviews, merge operations and checkouts" if pr_checkout else "Upstream only. The integrated host for this release is GitHub.",
     )
 migration = server / "persistence/Migrations.ts"
 add(
-    "持久化格式", "statev2.sqlite", "同版兼容", link(migration),
-    "新库直接采用 0.1.13 最终结构；同版数据目录在两端切换后可继续读写",
+    "Storage formats", "statev2.sqlite", "Same-version compatibility", link(migration),
+    "New databases use the final 0.1.13 schema. Both servers can open the current format.",
 )
 
 # Include behavior with no transport registration, and group its upstream regression suites.
@@ -377,17 +377,17 @@ tests = [p.relative_to(up) for p in (up / server).rglob("*.test.ts")]
 by_domain = defaultdict(list)
 for p in production:
     parts = p.relative_to(server).parts
-    by_domain[parts[0] if len(parts) > 1 else "(服务器根目录)"].append(p)
+    by_domain[parts[0] if len(parts) > 1 else "(server root)"].append(p)
 for domain, files in sorted(by_domain.items()):
     path = server if domain.startswith("(") else server / domain
     suites = [t for t in tests if (t.parent == server if path == server else path in t.parents)]
-    detail = "、".join(p.stem for p in files[:5])
+    detail = ", ".join(p.stem for p in files[:5])
     add(
-        "服务器运行模块",
+        "Server runtime modules",
         domain,
-        "见功能分组",
-        f"[源码目录]({GITHUB.replace('/blob/', '/tree/')}{path})",
-        f"{len(files)} 个实现文件，{len(suites)} 个上游测试文件。例：{detail}",
+        "See feature coverage",
+        f"[Source directory]({GITHUB.replace('/blob/', '/tree/')}{path})",
+        f"{len(files)} source files, {len(suites)} upstream test files. Examples: {detail}",
     )
 settings = contracts / "settings.ts"
 block = re.search(
@@ -395,11 +395,11 @@ block = re.search(
 )
 for m in re.finditer(r"^  (\w+):", block[1], re.MULTILINE):
     add(
-        "服务器设置",
+        "Server settings",
         m[1],
-        "部分实现" if m[1] in {"defaultTheme", "defaultThemeSetAt", "sourceControlHosts"} else "待验收",
+        "Partial" if m[1] in {"defaultTheme", "defaultThemeSetAt", "sourceControlHosts"} else "Awaiting verification",
         link(settings, block.start(1) + m.start()),
-        "GitHub 主机凭据、密钥遮蔽、旧文件迁移和写入回滚已对照" if m[1] == "sourceControlHosts" else "默认值、变更权限、持久化和对应功能效果",
+        "Compared GitHub credentials, secret redaction, legacy files and write rollback" if m[1] == "sourceControlHosts" else "Defaults, write permissions, persistence and observable behavior",
     )
 for pkg in sorted((up / "packages").iterdir()):
     if not pkg.is_dir() or not (pkg / "package.json").is_file():
@@ -407,11 +407,11 @@ for pkg in sorted((up / "packages").iterdir()):
     if pkg.name.endswith("-testing"):
         continue
     add(
-        "共享包与外部集成",
+        "Shared packages and integrations",
         pkg.name,
-        "当前范围外" if pkg.name in excluded_forge_packages else "见功能分组",
-        f"[包源码]({GITHUB.replace('/blob/', '/tree/')}packages/{pkg.name})",
-        "该托管驱动仅作上游记录" if pkg.name in excluded_forge_packages else "核对后端消费者；客户端共享契约也用于联调",
+        "Out of scope" if pkg.name in excluded_forge_packages else "See feature coverage",
+        f"[Package source]({GITHUB.replace('/blob/', '/tree/')}packages/{pkg.name})",
+        "Upstream-only source control driver" if pkg.name in excluded_forge_packages else "Inspect backend consumers and check shared contracts with clients",
     )
 
 relay = contracts / "relay.ts"
@@ -419,25 +419,26 @@ relay_calls = list(matches(relay, r'HttpApiEndpoint\.(\w+)\(\s*"([^"]+)",\s*("[^
 assert len(relay_calls) == read(relay).count("HttpApiEndpoint.")
 for m in relay_calls:
     add(
-        "外部 Relay 契约",
+        "External relay contracts",
         m[1].upper() + " " + resolve(m[3]),
-        "外部服务",
+        "External service",
         link(relay, m.start()),
-        m[2] + " · 按本地后端实际消费范围联调",
+        m[2] + " · Verify the routes used by the local server",
     )
 for path in sorted((up / "docs/user").glob("*.md")):
     if path.stem == "README":
         continue
     title = next(s[2:].strip() for s in path.read_text().splitlines() if s.startswith("# "))
-    add("官方用户功能指南", path.stem, "场景依据", link(path.relative_to(up)), title)
+    add("Official user guides", path.stem, "Scenario reference", link(path.relative_to(up)), title)
 # Preserve reviewed status and evidence across scans of the fixed upstream release.
 out = ROOT / "docs/feature-inventory.md"
+out.parent.mkdir(exist_ok=True)
 progress = {}
 section = ""
 workflow = []
 if out.exists():
     previous = out.read_text()
-    match = re.search(r"^## 核心流程验收\n.*?(?=^## |\Z)", previous, re.M | re.S)
+    match = re.search(r"^## Core workflow acceptance\n.*?(?=^## |\Z)", previous, re.M | re.S)
     if match:
         workflow = match[0].rstrip().splitlines()
     for line in previous.splitlines():
@@ -451,21 +452,21 @@ if out.exists():
                 raise ValueError(f"Invalid inventory row in {section}: {cells[0]}")
 
 lines = [
-    "# T3 Code 0.1.13 后端功能与实现进度",
+    "# T3 Code 0.1.13 backend feature inventory",
     "",
-    f"上游固定提交 `{PIN}`。实现目标为服务端对外接口和配套 CLI 的可观察行为兼容。代码托管仅支持 GitHub。按 HTTP、WebSocket、MCP、公开命令及 CLI 入口推进，在对应行记录实现、对照结果、提交和剩余差异。内部模块、事件、驱动和存储用于定位依赖。刷新扫描会保留验收记录。详见[兼容性总表](compatibility.md)。",
+    f"Pinned upstream commit `{PIN}`. Reviewed evidence is retained on refresh. See the [release compatibility matrix](../README.md#compatibility-matrix).",
     "",
-    "| 范围 | 项数 |",
+    "| Scope | Count |",
     "|---|---:|",
 ]
 lines.extend(f"| {name} | {len(rows)} |" for name, rows in sections.items())
 if workflow:
     lines.extend(["", *workflow])
-public_sections = {"WebSocket RPC", "HTTP 与升级路由", "MCP 工具", "公开线程命令", "项目命令", "发布版 CLI"}
+public_sections = {"WebSocket RPC", "HTTP and upgrade routes", "MCP tools", "Public thread commands", "Project commands", "Released CLI"}
 counts = Counter()
 for section, rows in sections.items():
     lines.extend(
-        ["", "## " + section, "", "| 功能或入口 | 扫描状态 | 实现进度与验收 | 说明 | 官方定义 |", "|---|---|---|---|---|"]
+        ["", "## " + section, "", "| Feature or entry point | Status | Acceptance evidence | Details | Upstream source |", "|---|---|---|---|---|"]
     )
     seen = set()
     for key, status, src, note in rows:
@@ -474,17 +475,18 @@ for section, rows in sections.items():
         status, observation = progress.pop((section, key), (status, "—"))
         if section in public_sections:
             counts[status] += 1
-        lines.append(f"| `{key}` | {status} | {observation} | {note.replace('|', '&#124;') or '按源码契约验收'} | {src} |")
+        lines.append(f"| `{key}` | {status} | {observation} | {note.replace('|', '&#124;') or 'Verify against the upstream contract'} | {src} |")
 if progress:
     raise ValueError(f"Upstream scan lost rows with local progress: {list(progress)}")
 total = sum(counts.values())
-done = counts["已实现"] + counts[DESIGN]
+done = counts["Implemented"] + counts[DESIGN]
 revision = checked("git", "-C", ROOT, "rev-parse", "--short", "HEAD")
 lines[4:4] = [
-    f"截至 `{revision}`，按 WebSocket RPC、HTTP 与升级路由、MCP 工具、公开线程命令、项目命令和发布版 CLI 合计 {total} 个入口。"
-    f"已实现 {counts['已实现']} 项，隐私例外 {counts[DESIGN]} 项，部分实现 {counts[PARTIAL]} 项，待实现 {counts[PENDING]} 项。"
-    f"按完整与例外各计 1、部分计 0.5 折算为 {(done + counts[PARTIAL] / 2) / total:.1%}，严格完成率为 {done / total:.1%}。"
-    "按功能项等权统计，用例数和内部事件不另计。",
+    f"At `{revision}`, {total} public entries across HTTP, RPC, MCP, thread/project commands and the CLI. "
+    f"Implemented: {counts['Implemented']}. Privacy exceptions: {counts[DESIGN]}. "
+    f"Partial: {counts[PARTIAL]}. Pending: {counts[PENDING]}. "
+    f"Weighted coverage (half credit for partial entries): {(done + counts[PARTIAL] / 2) / total:.1%}. "
+    f"Completed entries including privacy exceptions: {done / total:.1%}.",
     "",
 ]
 with tempfile.NamedTemporaryFile("w", dir=out.parent, delete=False) as tmp:
