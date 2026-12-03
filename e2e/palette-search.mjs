@@ -68,7 +68,7 @@ function seed(db) {
     ["u7", "Lakebed"],
     ["u8", "Lakebed UI"],
     ["u9", "Unrelated"],
-    ["u10", "file 修复"],
+    ["u10", "file \u4fee\u590d"],
     ["abcde12345", "Clipboard"],
     ["u12", "A quiet terminal"],
     ["u13", "project alpha"],
@@ -139,7 +139,7 @@ function seed(db) {
   message(
     "camel",
     "u5",
-    "JSONSchema EASMode parseLakebed123 HTTPServer café 可见修复 中文搜索 한국어 don’t ОШИБКА",
+    "JSONSchema EASMode parseLakebed123 HTTPServer café \u53ef\u89c1\u4fee\u590d \u4e2d\u6587\u641c\u7d22 한국어 don’t ОШИБКА",
   );
   message("near", "u6", "compiler fixes the rust bug .ts parser.tsx 7cafe52dad 9abcde012");
   message("gaps", "u7", "rust" + " ".repeat(17) + "compiler and rust-compiler");
@@ -195,8 +195,8 @@ const queries = [
   "café",
   "été déjà",
   "cafe open",
-  "修复",
-  "中文",
+  "\u4fee\u590d",
+  "\u4e2d\u6587",
   "한국",
   "don’t",
   "don't",
@@ -253,7 +253,7 @@ const titles = [
   "sandbox",
   "identical",
   "abcde123",
-  "file 修复",
+  "file \u4fee\u590d",
   '"old rust"',
 ];
 async function exercise(binary, i) {

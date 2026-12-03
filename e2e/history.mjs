@@ -56,7 +56,7 @@ function seed(db) {
           "assistant_message",
           {
             messageId: "m-" + key,
-            text: id === "bytes" ? "工具<>&".repeat(21000) : key,
+            text: id === "bytes" ? "\u5de5\u5177<>&".repeat(21000) : key,
             streaming: false,
           },
           run,
@@ -90,7 +90,7 @@ function seed(db) {
   for (let n = 0; n < 3; n++)
     item(db, "oversized", "big-" + n, n, "assistant_message", {
       messageId: "huge-" + n,
-      text: n === 1 ? "世".repeat(360000) : "ok",
+      text: n === 1 ? "\u4e16".repeat(360000) : "ok",
       streaming: false,
     });
   thread(db, "tools");
@@ -128,7 +128,7 @@ function seed(db) {
   ].entries())
     item(db, "tools", "tool-" + i, i + 1, "dynamic_tool", {
       toolName: "render",
-      input: " 请求".repeat(10000),
+      input: " \u8bf7\u6c42".repeat(10000),
       output,
     });
   item(db, "tools", "file", 6, "file_change", {

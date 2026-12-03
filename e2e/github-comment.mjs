@@ -384,7 +384,7 @@ async function exercise(binary, peer) {
           projectId: "local",
           repository: "Org/Repo",
           number: 17,
-          body: " line 1\n\n中文 @user \n",
+          body: " line 1\n\n\u4e2d\u6587 @user \n",
         };
         const capture = async (label, changes = {}, method = "comment") => {
           const start = calls.length;

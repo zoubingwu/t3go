@@ -51,7 +51,7 @@ export function diffContentsResponse(scenario, req, res) {
     if (scenario === "binary") return send(Buffer.from([0x61, 0, 0x62]));
     if (scenario === "invalid utf8") return send(Buffer.from([0xff]));
     if (scenario === "large") return send("a".repeat((1 << 20) + 1));
-    if (scenario === "BOM") return send("\uFEFF中文\r\n");
+    if (scenario === "BOM") return send("\uFEFF\u4e2d\u6587\r\n");
     if (scenario === "missing contents") return send("missing", 404);
     return send("side from " + req.url);
   }

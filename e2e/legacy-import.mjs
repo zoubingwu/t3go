@@ -44,7 +44,7 @@ async function seed(file, failurePoint) {
       number: 42,
       url: "https://github.com/Owner/Repo/pull/42",
     });
-    insert.run("a", " 有空格的标题 ", model, "auto", "plan", date, null, null, date, date, link);
+    insert.run("a", " \u6709\u7a7a\u683c\u7684\u6807\u9898 ", model, "auto", "plan", date, null, null, date, date, link);
     insert.run("b", "  ", "{", "bad", "bad", date, "invalid", null, date, null, null);
     insert.run("c", "Deleted", null, "auto", "default", date, null, "invalid", date, null, null);
     const msg =
@@ -63,7 +63,7 @@ async function seed(file, failurePoint) {
       contextId: "loc",
       kind: "future",
       label: "Test",
-      payload: { note: "记录" },
+      payload: { note: "\u8bb0\u5f55" },
     };
     for (let i = 115; i >= 0; i--) {
       const id = String(i).padStart(3, "0");
@@ -73,7 +73,7 @@ async function seed(file, failurePoint) {
       msg.run(
         "m" + id,
         i === 3 ? "system" : i % 3 === 0 ? "user" : "assistant",
-        " 消息 " + id + " ",
+        " \u6d88\u606f " + id + " ",
         JSON.stringify(attachments),
         JSON.stringify({ version: 1, records }),
         i % 9 === 0 ? 1 : 0,
@@ -195,7 +195,7 @@ async function run(binary, failurePoint) {
       assert.equal((await open("/api/orchestration/threads/a", false)).status, 401);
       const failedFind = await firstFrame({ base, cookie }, "orchestration.searchThread", {
         threadId: "a",
-        query: "消息",
+        query: "\u6d88\u606f",
       });
       assert.equal(failedFind._tag, "Failure");
       return { partial, shell, failure, failedFind };
@@ -222,7 +222,7 @@ async function run(binary, failurePoint) {
       const [find, ...bodies] = await Promise.all([
         firstFrame(auth, "orchestration.searchThread", {
           threadId: "a",
-          query: "消息",
+          query: "\u6d88\u606f",
           index: 114,
         }),
         ...Array.from({ length: 8 }, async () => {

@@ -41,7 +41,7 @@ function seed(db) {
       i === 6
         ? '{"partial":null}'
         : '{"content-type":"application/json","x-event":"push"}',
-      "正文",
+      "\u6b63\u6587",
       6,
       i % 2,
       outcome,

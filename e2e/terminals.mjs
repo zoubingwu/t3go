@@ -187,10 +187,10 @@ async function exercise(binary) {
           "queued write and split input",
         );
         record("queued write", "after paste");
-        const binary = Buffer.from("printf '二\\n'\n").toString("latin1");
+        const binary = Buffer.from("printf '\u4e8c\\n'\n").toString("latin1");
         await write(binary, { binary: true });
         await until(
-          async () => (await snapshot()).history.includes("二\r\n"),
+          async () => (await snapshot()).history.includes("\u4e8c\r\n"),
           "binary input",
         );
         second.stop();
@@ -255,7 +255,7 @@ async function exercise(binary) {
         const zero = await snapshot();
         record("clear", zero.history);
         assert.equal(zero.history, "");
-        await write("printf '界😀abcdef\\n'\n");
+        await write("printf '\u754c😀abcdef\\n'\n");
         const tail = await until(async () => {
           const s = await snapshot();
           return s.history.includes("abcdef") && s.history;
@@ -456,7 +456,7 @@ async function exercise(binary) {
       });
       assert.equal(s.type, "snapshot");
       assert.equal(s.snapshot.status, "running");
-      assert.ok(s.snapshot.history.includes("界😀abcdef\r\nvisible\r\n"));
+      assert.ok(s.snapshot.history.includes("\u754c😀abcdef\r\nvisible\r\n"));
       record("restart history", s.snapshot.history.replace(/READY\r\n$/, ""));
       record(
         "delete",

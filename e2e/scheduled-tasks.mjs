@@ -18,7 +18,7 @@ const [official, native] = process.argv.slice(2);
 const list = "scheduledTasks.subscribe",
   remove = "scheduledTasks.delete",
   rotate = "scheduledTasks.rotateWebhookToken";
-const hook = "task:事件/!a",
+const hook = "task:\u4e8b\u4ef6/!a",
   clock = "2026-01-01T00:00:00.000Z";
 
 function seed(db) {
@@ -437,9 +437,9 @@ async function checkMcp(db, client, result, home) {
   ).run(projectId, repo, clock, clock);
   const create = {
     projectId,
-    prompt: "日".repeat(79) + "🌎 follow up\nMore",
+    prompt: "\u65e5".repeat(79) + "🌎 follow up\nMore",
     enabled: false,
-    clientRequestId: "key/事件!",
+    clientRequestId: "key/\u4e8b\u4ef6!",
     schedule: { type: "once", runAt: "2038-11-04T12:03:02Z" },
   };
   for (const [label, args, token] of [
@@ -474,7 +474,7 @@ async function checkMcp(db, client, result, home) {
     id,
     /^scheduled-task:command:mcp:client%3A.+:schedule-task:key%2F%E4%BA%8B%E4%BB%B6!$/,
   );
-  assert.equal(task.title, "日".repeat(79));
+  assert.equal(task.title, "\u65e5".repeat(79));
   const workspace = () =>
     JSON.parse(
       db

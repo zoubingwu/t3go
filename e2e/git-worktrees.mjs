@@ -120,7 +120,7 @@ async function exercise(binary, ref) {
           await create("invalid " + i, p, "Failure");
         regs("no registrations on failure");
         refs("no branch leaks");
-        const branch = "topic/中文😀abcdefghijklmnop",
+        const branch = "topic/\u4e2d\u6587😀abcdefghijklmnop",
           target = stable(repo, branch);
         await mkdir(target, { recursive: true });
         await writeFile(path.join(target, "mine"), "existing");

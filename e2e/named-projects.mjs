@@ -91,7 +91,7 @@ async function exercise(binary, reference) {
       for (const [i, name] of [
         "  Café Æther   ",
         "ß Ŋ & Foo",
-        "中文 项目",
+        "\u4e2d\u6587 \u9879\u76ee",
         "🦦",
         "<",
         "CON",

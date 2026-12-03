@@ -23,7 +23,7 @@ async function exercise(binary, restart) {
       async (db, _, client) => {
         const rpc = (name, p = {}) => firstFrame(client, name, p);
         projectId = (await rpc("projects.ensureScratch")).value.projectId;
-        const taskId = "hook:日/test";
+        const taskId = "hook:\u65e5/test";
         const base = {
           id: taskId,
           projectId,
@@ -300,7 +300,7 @@ async function exercise(binary, restart) {
         ).run(pending);
         // The upstream scheduler caches the next deadline; another accepted window wakes it.
         const p = await firstFrame(client, "scheduledTasks.subscribe", {});
-        const t = p.tasks.find((t) => t.id === "hook:日/test");
+        const t = p.tasks.find((t) => t.id === "hook:\u65e5/test");
         const trigger = await fetch(
           client.base + t.webhook.path + "?repo=another",
           { method: "POST", body: '{"seq":3}' },

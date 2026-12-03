@@ -247,7 +247,7 @@ export function activityResponse(scenario, req, res, json) {
       [0, 1, 2].map((i) => ({
         ...remark,
         id: "long" + i,
-        body: "中🎨".repeat(5100),
+        body: "\u4e2d🎨".repeat(5100),
       })),
     );
   if (rich || scenario === "thread failure") {

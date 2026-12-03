@@ -109,7 +109,7 @@ try {
   await writeFile(file + ".1", span("e\u0301", 1, 0));
   await writeFile(
     file,
-    ["é", "Zebra", "zebra", "😀", "中", "alpha", "_a", "!z", ""]
+    ["é", "Zebra", "zebra", "😀", "\u4e2d", "alpha", "_a", "!z", ""]
       .map((n, i) => span(n, i - 0.5, 0))
       .join("\n"),
   );

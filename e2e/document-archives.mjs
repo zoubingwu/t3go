@@ -56,10 +56,10 @@ cases.push({
   label: "deflate.docx",
   ext: "docx",
   bytes: zip(
-    { "word/document.xml": "<document><p>Compressed 中文</p></document>" },
+    { "word/document.xml": "<document><p>Compressed \u4e2d\u6587</p></document>" },
     () => true,
   ),
-  expected: ["Compressed 中文"],
+  expected: ["Compressed \u4e2d\u6587"],
 });
 for (const [name, xml] of Object.entries({
   "late-declaration": ' \n<?xml version="1.0"?><p>Text</p>',

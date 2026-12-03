@@ -340,7 +340,7 @@ cat
               git("merge", "-q", "--ff-only", "FETCH_HEAD");
             }
             if (kind === "large")
-              await file("large", "很长的行\n".repeat(820000));
+              await file("large", "\u5f88\u957f\u7684\u884c\n".repeat(820000));
             if (ignoredSubdir) await file("forced", "after forced\n");
             if (lfs) await file("large", "fixture LFS data\n");
             if (multi) {

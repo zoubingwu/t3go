@@ -32,7 +32,7 @@ async function exercise(binary, reference) {
     approve = "workspace.approveLayoutCommands",
     task = "workspace.taskFolder";
   const id = { projectId: "p" },
-    create = "echo 本地",
+    create = "echo \u672c\u5730",
     remove = "echo remove";
   const rules = (a, b) => [
     { kind: "create", command: a },
@@ -77,7 +77,7 @@ async function exercise(binary, reference) {
       await run("unknown", read, { projectId: "missing" }, "Failure");
       await writeFile(
         at("p", "t3.json"),
-        '{"worktreeLayout":{"create":"  echo 本地 ","remove":"echo remove",},// comment\n}',
+        '{"worktreeLayout":{"create":"  echo \u672c\u5730 ","remove":"echo remove",},// comment\n}',
       );
       await run("trimmed commands", read, id);
       await run("read ignores approvals", read, {
@@ -101,7 +101,7 @@ async function exercise(binary, reference) {
       state("withdrawn");
       await save("duplicates last wins", [
         { kind: "create", command: create },
-        { kind: "create", command: " echo 本地 " },
+        { kind: "create", command: " echo \u672c\u5730 " },
       ]);
       state("exact UTF-8");
       await save("empty text and empty batch", [

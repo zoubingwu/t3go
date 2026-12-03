@@ -52,7 +52,7 @@ async function run(binary) {
           const share = {
             id: "link",
             host: "fixture",
-            guestName: "林",
+            guestName: "\u6797",
             createdAt: at,
             expiresAt: at,
             messages: [
@@ -137,7 +137,7 @@ async function run(binary) {
           assert.deepEqual(records.find((v) => v.id === "msg-send").attachments, [file]);
           assert.equal(
             records.find((v) => v.id === "msg-send").text,
-            "Message from guest 林, sent by the owner:\n\n/logout",
+            "Message from guest \u6797, sent by the owner:\n\n/logout",
           );
           await note("records", records);
           await note(

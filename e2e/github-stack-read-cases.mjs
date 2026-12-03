@@ -138,7 +138,7 @@ export async function stackReadCases({
           "unicode branch",
           {
             base: " 　main　 ",
-            pull_requests: [{ number: 818, head: { ref: " 　中文　 " } }],
+            pull_requests: [{ number: 818, head: { ref: " 　\u4e2d\u6587　 " } }],
           },
         ],
       ]) {

@@ -96,7 +96,7 @@ export async function candidateCases({
     { kind: "team", id: "team" },
     { kind: "user", id: "user" },
   ];
-  const labels = [" triage ", "a/b +中!"];
+  const labels = [" triage ", "a/b +\u4e2d!"];
   const methods = {
     labelCandidates: {},
     reviewerCandidates: {},

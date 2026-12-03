@@ -20,6 +20,23 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '24'
+      - name: Check repository text
+        shell: bash
+        run: |
+          node --input-type=module <<'JS'
+          import { execFileSync } from 'node:child_process';
+          import { lstatSync, readFileSync } from 'node:fs';
+
+          const han = /\p{Script=Han}/u;
+          const paths = execFileSync('git', ['ls-files', '-z'], { encoding: 'utf8' });
+          for (const path of paths.split('\0').filter(Boolean)) {
+            const bytes = lstatSync(path).isFile() ? readFileSync(path) : Buffer.alloc(0);
+            if (han.test(path) || (!bytes.includes(0) && han.test(bytes.toString('utf8')))) {
+              console.error('Use English text or Unicode escapes in fixtures:', path);
+              process.exitCode = 1;
+            }
+          }
+          JS
       - name: Validate release metadata
         run: |
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then

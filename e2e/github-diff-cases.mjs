@@ -18,7 +18,7 @@ const rows = [
     additions: 0,
   },
   {
-    filename: 'renamed\t"中"',
+    filename: 'renamed\t"\u4e2d"',
     status: "renamed",
     previous_filename: "a\nb",
     patch: "@@ -1 +1 @@\n-x\n+y\n",

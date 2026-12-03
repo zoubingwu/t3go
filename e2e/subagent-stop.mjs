@@ -555,7 +555,7 @@ async function exercise(binary, dir) {
       };
       for (const name of ["repeat", "edited", "repeat-edited"]) {
         if (name === "edited")
-          set(db, "subagents", "subagent_id", touch.subagentId, { prompt: "新任务提示" });
+          set(db, "subagents", "subagent_id", touch.subagentId, { prompt: "\u65b0\u4efb\u52a1\u63d0\u793a" });
         assert.equal((await dispatch({ ...touch, commandId: name }))._tag, "Success");
         const rows = events(db, name);
         seen[name + "-storage"] = rows.map((e) => [
@@ -584,7 +584,7 @@ async function exercise(binary, dir) {
       assert.deepEqual(restored(replay), seen.promptStream);
       assert.deepEqual(
         seen.promptStream.filter((v) => v[0] === "subagent.updated").map((v) => v[2]),
-        ["task", "新任务提示", "新任务提示"],
+        ["task", "\u65b0\u4efb\u52a1\u63d0\u793a", "\u65b0\u4efb\u52a1\u63d0\u793a"],
       );
       live.stop();
       replay.stop();
@@ -693,7 +693,7 @@ async function exercise(binary, dir) {
     });
     assert.equal(again._tag, "Success");
     const row = events(db, "after-restart")[0][3];
-    assert.equal(row.prompt, "新任务提示");
+    assert.equal(row.prompt, "\u65b0\u4efb\u52a1\u63d0\u793a");
     assert.equal(row.promptSequence, undefined);
     seen.afterRestartPrompt = row.prompt;
   });

@@ -48,7 +48,7 @@ function seed(dir) {
       VALUES (?, 'p1', ?, 'codex', 'approval-required', 'default', ?, ?, ?, ?, ?)`);
     const at = "2026-11-15T12:00:00.000Z";
     for (const id of ["active", "archived", "deleted"]) {
-      const title = "标题 " + id;
+      const title = "\u6807\u9898 " + id;
       insert.run(
         id,
         title,
@@ -260,9 +260,9 @@ async function run(binary) {
   }
 }
 const reference = await run(official);
-assert.deepEqual(reference[3].value, { archived: "标题 archived" });
+assert.deepEqual(reference[3].value, { archived: "\u6807\u9898 archived" });
 assert.deepEqual(reference[cases.length + 2].value, {
-  active: { title: "标题 active", projectId: "p1" },
+  active: { title: "\u6807\u9898 active", projectId: "p1" },
 });
 assert.deepEqual(await run(ported), reference);
 console.log(

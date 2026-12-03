@@ -19,7 +19,7 @@ const [official, go] = process.argv.slice(2).map((p) => resolve(p));
 const root = await mkdtemp(join(tmpdir(), "t3-theme-mcp-"));
 const file = {
   version: 1,
-  name: "  字体  ",
+  name: "  \u5b57\u4f53  ",
   appearance: "dark",
   canvas: "#123",
   accent: "#aabbcc",

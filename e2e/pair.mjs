@@ -115,7 +115,7 @@ fi
           "--ttl",
           "15 minutes",
           "--label",
-          "测试 手机",
+          "\u6d4b\u8bd5 \u624b\u673a",
         ],
         ["--scope", "relay:configure", "--ttl", "1H"],
         ["--ttl", "0ms"],
@@ -138,7 +138,7 @@ fi
         const ttl = Date.parse(row.expires_at) - Date.parse(row.created_at);
         const scopes = JSON.parse(row.scopes);
         assert.equal(row.subject, "one-time-token");
-        assert.equal(row.label, args.includes("--label") ? "测试 手机" : "t3 pair");
+        assert.equal(row.label, args.includes("--label") ? "\u6d4b\u8bd5 \u624b\u673a" : "t3 pair");
         assert.equal(
           ttl,
           args.includes("0ms")

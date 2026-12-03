@@ -141,7 +141,7 @@ async function exercise(binary) {
         }
       }
       async function transfers() {
-        const unicode = '😀界é\u2028\u2029\\u2028\\\\\u2029\x1e"\n<>&'.repeat(
+        const unicode = '😀\u754cé\u2028\u2029\\u2028\\\\\u2029\x1e"\n<>&'.repeat(
           3000,
         );
         // Place a four-byte scalar with only two bytes left in the first part.

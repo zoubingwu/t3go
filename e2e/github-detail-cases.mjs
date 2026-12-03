@@ -36,7 +36,7 @@ export function detailCore(repo) {
     additions: 42,
     deletions: 5,
     changedFiles: 9,
-    body: "A change\n\n正文",
+    body: "A change\n\n\u6b63\u6587",
     headRepositoryOwner: { __typename: "User", login: "owner" },
     headRepository: { viewerPermission: "ADMIN", nameWithOwner: "owner/fork" },
     headRef: { id: "H" },

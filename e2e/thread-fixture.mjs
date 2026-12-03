@@ -9,7 +9,7 @@ export function thread(
 ) {
   const t = {
     id,
-    title: "记录 " + id,
+    title: "\u8bb0\u5f55 " + id,
     createdBy: "system",
     creationSource: "server",
     projectId: "p",

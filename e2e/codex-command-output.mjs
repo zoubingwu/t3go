@@ -347,7 +347,7 @@ async function run(binary, terminalStatus) {
             "old progress\r\x1b[2Knew progress\n",
             "\x1b[1;31mred\nsecond\x1b[22;39m default",
             "abc\nxyz\x1b[1A\rA\x1b[2C!\x1b[1B\x1b[1Gend",
-            "界宽\r\x1b[2G?e\u0301",
+            "\u754c\u5bbd\r\x1b[2G?e\u0301",
             "before\x1b]0;window title\x07after\x1bPignored\x1b\\!",
             "a\x1b[38:2::125:5:200mb\x1b[48;5;123mc\x1b[0md",
             "one\nsecond\x1b[2Jafter",
@@ -355,7 +355,7 @@ async function run(binary, terminalStatus) {
             "a\nwide\x1b[1:2A?\x1b[1$K!\x1b[2Gz",
             "ab\x1b7\ncd\x1b8X",
             "a".repeat(68000) + "\n" + "b".repeat(4000),
-            "\x1b[31m" + "界".repeat(65550) + " tail\x1b[0m",
+            "\x1b[31m" + "\u754c".repeat(65550) + " tail\x1b[0m",
           ];
           for (const [index, output] of samples.entries()) {
             const nativeID = "display-" + index,

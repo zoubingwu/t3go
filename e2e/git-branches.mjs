@@ -101,7 +101,7 @@ async function exercise(binary) {
       await check("createRef", { refName: "new" });
       await check("createRef", { refName: "new" }, "Failure");
       await check("createRef", { refName: "invalid..ref" }, "Failure");
-      await check("createRef", { refName: " \tα/工具\u00a0 " });
+      await check("createRef", { refName: " \tα/\u5de5\u5177\u00a0 " });
       git("worktree", "add", "-qb", "linked", secondary);
       for (const p of [
         {},

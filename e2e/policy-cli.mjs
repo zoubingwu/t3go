@@ -148,7 +148,7 @@ async function exercise(binary) {
   const results = requests.map((args) => [args, run(args)]);
   const base = {
     schemaVersion: 1,
-    organization: '  Acme & "实验" <Ops>  ',
+    organization: '  Acme & "\u5b9e\u9a8c" <Ops>  ',
     supportUrl: "  https://example.invalid  ",
   };
   const setting = (value, locked = true) => ({ locked, value });
@@ -181,7 +181,7 @@ async function exercise(binary) {
     },
     settings: {
       "storageCleanup.logsAfterDays": setting(20),
-      threadTitleInstructions: setting("<&中文>"),
+      threadTitleInstructions: setting("<&\u4e2d\u6587>"),
     },
     ...base,
   };

@@ -261,7 +261,7 @@ async function exercise(binary) {
             ["readStar", "starred", "org/repo", 204, true],
             ["writeStar", "star", "org/repo", 204, true],
             ["otherSuccess", "star", "org/repo", 200, false],
-            ["escaped", "starred", "fo!o/空 格#?+&'%()", 204, true],
+            ["escaped", "starred", "fo!o/\u7a7a \u683c#?+&'%()", 204, true],
             ["dot", "star", "org/..", 204, false],
             ["dots", "starred", "./repo", 204, false],
             ["slashes", "star", "a/b/c", 204, false],

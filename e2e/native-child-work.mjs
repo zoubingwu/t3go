@@ -138,7 +138,7 @@ async function exercise(bin) {
             tool_calls: [
               {
                 name: "read",
-                args: { z: '"note"', a: "5", b: '{"z":0,"a":"中"}' },
+                args: { z: '"note"', a: "5", b: '{"z":0,"a":"\u4e2d"}' },
               },
               { name: "empty" },
             ],

@@ -72,7 +72,7 @@ async function exercise(binary) {
     await writeFile(path.join(work, "exact"), Buffer.alloc(max, 97));
     await writeFile(
       path.join(work, "split"),
-      Buffer.concat([Buffer.alloc(max - 1, 97), Buffer.from("世x")]),
+      Buffer.concat([Buffer.alloc(max - 1, 97), Buffer.from("\u4e16x")]),
     );
     await writeFile(
       path.join(work, "bom"),

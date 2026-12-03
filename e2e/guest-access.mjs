@@ -53,7 +53,7 @@ async function checkGuestStream(base, cookie, share, note) {
     const view = await stream.next();
     assert.equal(view.type, "view");
     assert.equal(view.view.shareId, share);
-    assert.equal(view.view.guestName, "来访");
+    assert.equal(view.view.guestName, "\u6765\u8bbf");
     note("stream view", { ...view.view, shareId: "share", expiresAt: "expiry" });
     note(
       "stream headers",
@@ -307,7 +307,7 @@ async function checkProposals({ db, c, base, request, cookie, share, note, fail,
   const repeated = Array.from({ length: 5 }, () => ["x.txt", "text/plain", "a"]);
   fail("five uploads", await post(form(repeated)), 400, "too_many_files");
   set(db, "threads", "thread_id", "shared", { settledOverride: "settled", settledAt: at });
-  const first = await send("  你好  ");
+  const first = await send("  \u4f60\u597d  ");
   assert.equal(first.code, 204);
   note("text proposal", first);
   const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]);
@@ -655,8 +655,8 @@ writeFileSync(${JSON.stringify(announced)},"ready");
           );
           note("share state", { ...state, id: "id", createdAt: "now", expiresAt: "tomorrow" });
           const joined = await Promise.all([
-            redeem(auth.base, link, "  来访  "),
-            redeem(auth.base, link, "  来访  "),
+            redeem(auth.base, link, "  \u6765\u8bbf  "),
+            redeem(auth.base, link, "  \u6765\u8bbf  "),
           ]);
           const win = joined.find((r) => r.code === 204);
           assert.ok(win, JSON.stringify(joined));

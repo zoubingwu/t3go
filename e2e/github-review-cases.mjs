@@ -257,7 +257,7 @@ export function reviewFixture() {
     const line = (position, startPosition) => ({
       path: " new.txt ",
       oldPath: "old.txt",
-      body: "  行内  ",
+      body: "  \u884c\u5185  ",
       position,
       startPosition,
     });

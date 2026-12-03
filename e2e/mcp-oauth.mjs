@@ -174,7 +174,7 @@ async function visit(binary, prior) {
         redirect_uris: ["http://[::1]/a"],
       });
     }
-    const uri = "https://" + "中".repeat(470) + ".example/cb";
+    const uri = "https://" + "\u4e2d".repeat(470) + ".example/cb";
     await register("large combined metadata", {
       redirect_uris: Array(10).fill(uri),
     });
@@ -309,7 +309,7 @@ async function visit(binary, prior) {
       const id = "sender-header-" + (linked ? "peer" : "client");
       seedActive(db, id, "preparing");
       try {
-        const sender = { environmentId: "site/a", threadId: "thread+1", title: "笔记 / title" };
+        const sender = { environmentId: "site/a", threadId: "thread+1", title: "\u7b14\u8bb0 / title" };
         for (const [header, expected] of [
           ["%20site%2Fa/thread+1%20/" + encodeURIComponent(sender.title), linked ? sender : null],
           ["site/id/%ff", null],

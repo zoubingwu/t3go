@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 
 const sha = "abcdef1234567890abcdef1234567890abcdef12";
 const number = 291;
-const branch = "feature/一 #two";
+const branch = "feature/\u4e00 #two";
 const row = (id, numbers) => ({
   id,
   ...(numbers ? { pull_requests: numbers.map((number) => ({ number })) } : {}),

@@ -717,7 +717,7 @@ async function restartAcrossInstances(
           workspaceStrategy: { type: "root" },
           initialMessage: {
             messageId: "first",
-            text: handoff && promote ? "历史".repeat(2500) : "first prompt",
+            text: handoff && promote ? "\u5386\u53f2".repeat(2500) : "first prompt",
             attachments: [],
           },
         });

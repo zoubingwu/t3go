@@ -74,7 +74,7 @@ async function exercise(binary, restart, home) {
             enableProviderUpdateChecks: false,
             backgroundActivity: { profile: "performance" },
             sourceControlWritingStyle: {
-              customInstructions: "  描述 changes  ",
+              customInstructions: "  \u63cf\u8ff0 changes  ",
               mode: "custom",
               followChangeRequestTemplates: false,
             },

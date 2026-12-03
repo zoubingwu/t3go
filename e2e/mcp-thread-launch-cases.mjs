@@ -98,7 +98,7 @@ export async function threadLaunchCases(db, auth, repo) {
     { ...base, workspaceStrategy: { type: "worktree", baseRef: "main" } },
     true,
   );
-  const seed = { ...base, clientRequestId: "幂等", runtimeMode: "auto", interactionMode: "plan" };
+  const seed = { ...base, clientRequestId: "\u5e42\u7b49", runtimeMode: "auto", interactionMode: "plan" };
   const a = await call("seed", seed);
   const session = JSON.parse(Buffer.from(full.split(".")[0], "base64url")).sid;
   const digest = createHash("sha256")

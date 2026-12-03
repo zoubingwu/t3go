@@ -73,7 +73,7 @@ try {
       ).run();
       db.prepare(
         "UPDATE orchestration_v2_projection_threads SET title=?, payload_json=json_set(payload_json,'$.title',?) WHERE thread_id='page-000'",
-      ).run("<tabs> & 线程", "<tabs> & 线程");
+      ).run("<tabs> & \u7ebf\u7a0b", "<tabs> & \u7ebf\u7a0b");
       try {
         for (const [args, cwd] of [
           [["--project", "p", "--json"], repo],
@@ -113,7 +113,7 @@ try {
           "first",
           1,
           "assistant_message",
-          { messageId: "first", text: "<开始> & answer", streaming: false },
+          { messageId: "first", text: "<\u5f00\u59cb> & answer", streaming: false },
           "show-run",
         );
         for (let i = 2; i < 107; i++)
@@ -132,7 +132,7 @@ try {
           "last",
           107,
           "assistant_message",
-          { messageId: "last", text: "消息😀".repeat(10500), streaming: false },
+          { messageId: "last", text: "\u6d88\u606f😀".repeat(10500), streaming: false },
           "show-run",
         );
         item(
@@ -141,7 +141,7 @@ try {
           "error",
           108,
           "error",
-          { failure: { class: "unknown", message: "工程失败", code: null, retryable: null } },
+          { failure: { class: "unknown", message: "\u5de5\u7a0b\u5931\u8d25", code: null, retryable: null } },
           "show-run",
         );
         for (const args of [
@@ -160,8 +160,8 @@ try {
             assert.equal(expected.status, 0, expected.stderr);
             const value = JSON.parse(expected.stdout);
             assert.equal(value.messages.length, 2);
-            assert.equal(value.messages[1].text, "消息😀".repeat(10500));
-            assert.equal(value.error, "工程失败");
+            assert.equal(value.messages[1].text, "\u6d88\u606f😀".repeat(10500));
+            assert.equal(value.error, "\u5de5\u7a0b\u5931\u8d25");
           }
           assert.equal(got.status, expected.status, got.stderr);
           assert.equal(got.stderr, expected.stderr);

@@ -49,11 +49,11 @@ function seed(db) {
   thread(db, "nested", { type: "run", threadId: "fork", runId: "child-run" });
   item(db, "large", "command", 1, "command_execution", {
     input: "echo",
-    output: "<>世\u2028\u2029&\u0001\n",
+    output: "<>\u4e16\u2028\u2029&\u0001\n",
   });
   item(db, "a", "legacy", 1, "assistant_message", {
     messageId: "m0",
-    text: "旧",
+    text: "\u65e7",
     streaming: false,
   });
   const states = [

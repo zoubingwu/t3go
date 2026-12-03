@@ -147,7 +147,7 @@ async function exercise(binary, reference) {
       await records("binding persisted", e.commandId);
       const manual = {
         commandId: "manual",
-        threadId: "s p/中文",
+        threadId: "s p/\u4e2d\u6587",
         workspaceStrategy: {
           type: "existing_worktree",
           worktreePath: linked,

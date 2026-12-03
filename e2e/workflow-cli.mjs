@@ -259,7 +259,7 @@ async function exercise(binary, dir, reference) {
       call({ action: "start", workflow: "body", idempotencyKey: key, input });
     record("bad payload", (await start("bad", {})).content[0].text);
     for (const mode of ["done", "stop", "skip", "pause", "invalid", "nothing"]) {
-      const key = "工作-" + mode;
+      const key = "\u5de5\u4f5c-" + mode;
       const responses = await Promise.all(
         Array.from({ length: mode === "done" ? 4 : 1 }, () => start(key, { mode })),
       );

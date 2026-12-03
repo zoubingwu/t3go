@@ -301,7 +301,7 @@ async function exercise(binary, reference) {
     );
     const book = JSON.stringify({
       cells: [
-        { cell_type: "markdown", source: ["Hi", " 世界"] },
+        { cell_type: "markdown", source: ["Hi", " \u4e16\u754c"] },
         {
           cell_type: "code",
           source: "display(x)",
@@ -430,7 +430,7 @@ async function exercise(binary, reference) {
       assert(responses.every((r) => r[0] === 204));
       const fallback = await putSigned(label + " default", p.attachmentId, {
         mimeType: mime,
-        fileName: '你好 📄".' + ext,
+        fileName: '\u4f60\u597d 📄".' + ext,
       });
       await putSigned(label + " inline", p.attachmentId, {
         mimeType: mime,
@@ -467,7 +467,7 @@ async function exercise(binary, reference) {
     const persist = (
       attachments,
       threadId = "Thread ##& Ä foo",
-      messageId = "消息 & 📄",
+      messageId = "\u6d88\u606f & 📄",
     ) =>
       firstFrame(c, "assets.persistChatAttachments", {
         threadId,

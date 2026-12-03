@@ -527,7 +527,7 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
       }
       await project("t3_thread_read", {});
       for (const [i, type, fields] of [
-        [1, "assistant_message", { messageId: "a", text: "😀中文ABC", streaming: false }],
+        [1, "assistant_message", { messageId: "a", text: "😀\u4e2d\u6587ABC", streaming: false }],
         [2, "system_notice", { message: "https://host/api/hooks/name/test-token" }],
         [
           3,
@@ -539,7 +539,7 @@ export async function transportChecks({ binary, base, cookie, token, home, db })
           },
         ],
         [4, "proposed_plan", { planId: "plan", markdown: "Step 1", streaming: false }],
-        [5, "assistant_message", { messageId: "b", streaming: false, text: "中文".repeat(6000) }],
+        [5, "assistant_message", { messageId: "b", streaming: false, text: "\u4e2d\u6587".repeat(6000) }],
       ])
         item(db, "list-b", "entry-" + i, i, type, fields, "list-completed");
       for (const input of [

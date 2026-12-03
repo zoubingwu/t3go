@@ -38,7 +38,7 @@ function seed(db) {
   msg("user", "Check **the build**\nNext line", {}, "r", "user_message");
   msg(
     "assistant",
-    "check the build twice: check the build\nnow.\n\nOther paragraph.\n\nΣς İ Don’t CAFÉ 你好你好 aaa",
+    "check the build twice: check the build\nnow.\n\nOther paragraph.\n\nΣς İ Don’t CAFÉ \u4f60\u597d\u4f60\u597d aaa",
   );
   msg(
     "link",
@@ -218,7 +218,7 @@ async function exercise(binary, dir) {
         ["DON'T", 1],
         ["cafe", 0],
         ["café", 1],
-        ["你好", 2],
+        ["\u4f60\u597d", 2],
         ["aa", 1],
         ["documentation", 1],
         ["hidden.example", 0],

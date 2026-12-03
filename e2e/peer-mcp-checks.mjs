@@ -643,7 +643,7 @@ export async function peerMcpChecks(
     });
     assert.equal(detail.structuredContent.text, "edited remotely");
     observations["remote queue edit and read"] = true;
-    const title = "Source / 代理 🙂";
+    const title = "Source / \u4ee3\u7406 🙂";
     await launch(auth, db, sourceId, title);
     const log = join(
       dirname(dirname(db.prepare("PRAGMA database_list").get().file)),
