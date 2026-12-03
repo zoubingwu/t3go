@@ -5,7 +5,8 @@
 - Implement the behavior observed by the official mobile client and CLI. Prioritize pairing, agent tasks, streaming, approvals, interruption and continuation, terminal access, Git and GitHub.
 - Keep the default Go build self-contained. The mobile app connects directly to the API. Keep diagnostic traces local and use the final SQLite schema for new databases.
 - `VERSION` identifies t3go. `UPSTREAM_VERSION` identifies the compatible T3 server API advertised to the client. Keep patch numbering independent.
-- Track implementation and acceptance evidence in the gitignored `docs/feature-inventory.md`. To regenerate it from the pinned upstream source and CLI, follow the [scan instructions](docs/compatibility.md#重现扫描). Keep the public README matrix aligned with what has been tested.
+- Keep the public [README compatibility matrix](README.md#compatibility-matrix) aligned with tested workflows. Track per-interface evidence in the gitignored `docs/feature-inventory.md`. Refresh it with `python3 scripts/scan-upstream.py /path/to/pinned-t3code --cli /path/to/official/t3` using a clean checkout and the matching official executable.
+- Write repository documentation, comments and examples in English. Use Unicode escapes when a test needs Han characters as input.
 
 ## Build and verify
 

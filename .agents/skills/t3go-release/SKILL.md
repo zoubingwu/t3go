@@ -1,6 +1,6 @@
 ---
 name: t3go-release
-description: Prepare or publish a t3go release, including a version bump, changelog, tagged GitHub Actions build, and release asset verification. Use for requests such as “发一个补丁版” or “发布 t3go 0.1.1”.
+description: Prepare or publish a t3go release, including a version bump, changelog, tagged GitHub Actions build, and release asset verification. Use for requests such as “ship a patch release” or “release t3go 0.1.1”.
 ---
 
 Work from the repository root. Read `VERSION`, `UPSTREAM_VERSION`, the latest GitHub Release, and the commits since its tag. Fetch origin and update main by rebase, preserving unrelated local edits.

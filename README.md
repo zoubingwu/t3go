@@ -39,4 +39,23 @@ The default **t3go 0.1.0** release targets **T3 Code 0.1.13**. Status applies to
 | Database upgrades | 🟡 | New databases use the final 0.1.13 schema. Upgrade older schemas with the official server first. |
 | Product analytics and remote telemetry export | ❌ | Omitted by design. Diagnostic traces stay on the server. |
 
-See the [full server feature matrix](docs/compatibility.md#首版功能对照) for authentication, storage, MCP, collaboration, admin tools and other differences. Release history is in the [changelog](CHANGELOG.md).
+<details>
+<summary>More server features and compatibility limits</summary>
+
+| Official T3 Code feature | t3go | Coverage and limits |
+| --- | :---: | --- |
+| CLI and background services | 🟡 | Six platform archives. Service management is tested on macOS; other platforms have different levels of runtime coverage. |
+| Projects and local Git | 🟡 | Scratch projects, multiple repositories, worktrees and file editing are supported. Some failure recovery and platform combinations remain unverified. |
+| GitHub integrations | 🟡 | PR review, issues, CI logs and reruns have fixture coverage. Azure DevOps, Bitbucket, Cursor Origin, Forgejo, GitCafe, GitLab and TanStack Source integrations are omitted. |
+| Browser tooling | 🟡 | Selected preview, input and status APIs work. Full HTML rendering and recording are unavailable. |
+| Sessions and transport | 🟡 | Session revocation, MCP OAuth, compression and subscription reconnect are tested. Mobile direct-connect uses a bearer session. |
+| Files, attachments and agent questions | 🟡 | Project files, images and text extraction from supported documents work. Attachment support varies by prompt and harness. |
+| Thread history and recovery | 🟡 | Tested flows include search, archiving, queue management and continuation after restart. Recovery and steering vary by agent. |
+| MCP, subagents and handoffs | 🟡 | Local tools, delegation, worktrees and conversation forks have protocol coverage. Cross-host and cross-agent combinations have partial coverage. |
+| Guest sharing and notifications | 🟡 | Guest messages, history and access controls have local connector coverage. Hosted sharing and mobile push delivery await end-to-end verification. |
+| Settings, secrets and managed policy | 🟡 | Settings sync, keybindings, themes and selected policy and secret sources are implemented. Managed deployments have partial coverage. |
+| Model usage and feedback | 🟡 | Selected quota checks, model discovery, title and review-guide generation work. Full usage reporting, rate refresh and triage are outside the verified scope. |
+
+</details>
+
+See the [changelog](CHANGELOG.md) for release history.
