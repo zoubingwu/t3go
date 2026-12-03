@@ -19,7 +19,7 @@ import (
 // Native provider drivers supply their own health protocol once their executable is installed.
 func probeOtherInstance(ctx context.Context, row, cfg object) {
 	driver := rawString(row, "driver")
-	executables := map[string]string{"claudeAgent": "claude", "cursor": "cursor-agent", "antigravity": "antigravity", "muse": "muse", "pi": "pi"}
+	executables := map[string]string{"claudeAgent": "claude", "cursor": "cursor-agent", "muse": "muse", "pi": "pi"}
 	binary := cmp.Or(rawString(cfg, "binaryPath"), executables[driver])
 	row["status"] = "error"
 	switch driver {
@@ -29,8 +29,6 @@ func probeOtherInstance(ctx context.Context, row, cfg object) {
 		row["message"] = "Muse Code CLI (`" + binary + "`) was not found. Install Muse Code and run `muse login` on this T3 server host."
 	case "pi":
 		row["message"] = "Pi CLI (`" + binary + "`) is not installed or not on PATH. Install with `npm install -g --ignore-scripts @earendil-works/pi-coding-agent`."
-	case "antigravity":
-		row["message"] = "Antigravity ACP runtime is not installed. Install it in this environment's provider settings or set a custom ACP executable path. The Antigravity app, IDE, and CLI are separate installations."
 	case "acpRegistry":
 		row["status"], row["message"] = "warning", "Select an ACP Registry agent or configure a local ACP executable before starting a thread."
 	case "cursor":

@@ -43,18 +43,20 @@ func (t *turn) acpPrompt(prompt string) ([]object, error) {
 
 func usesACP(driver string) bool {
 	switch driver {
-	case "kiro", "fx", "grok", "acpRegistry":
+	case "kiro", "fx", "grok", "antigravity", "acpRegistry":
 		return true
 	}
 	return false
 }
 
-func (s *Server) acpCommand(ctx context.Context, driver string, entry object, cwd, mode string) (*exec.Cmd, error) {
+func (s *Server) acpCommand(ctx context.Context, driver string, entry object, instance, cwd, mode string) (*exec.Cmd, error) {
 	switch driver {
 	case "kiro":
 		return s.kiroCommand(ctx, entry, cwd, "acp", "--agent-engine=v3", "--auth-method=cli")
 	case "fx":
 		return s.nativeProviderCommand(ctx, entry, cwd, "fx", "acp")
+	case "antigravity":
+		return s.antigravityCommand(ctx, instance, entry, cwd)
 	case "grok":
 		return s.nativeProviderCommand(ctx, entry, cwd, "grok", grokLaunchArgs(mode)...)
 	case "acpRegistry":
@@ -104,9 +106,16 @@ func (t *turn) executeACP(ctx context.Context, input string, started func()) err
 	entry := asObject(asObject(settings["providerInstances"])[instance])
 	processCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd, err := t.s.acpCommand(processCtx, t.driver, entry, t.cwd, t.s.policy.clampMode(rawString(t.thread, "runtimeMode")))
+	cmd, err := t.s.acpCommand(processCtx, t.driver, entry, instance, t.cwd, t.s.policy.clampMode(rawString(t.thread, "runtimeMode")))
 	if err != nil {
 		return err
+	}
+	if t.driver == "antigravity" {
+		cleanup, err := antigravityTemp(cmd)
+		if err != nil {
+			return err
+		}
+		defer cleanup()
 	}
 	cli, err := codex.StartStdio(cmd, true)
 	if err != nil {
@@ -140,12 +149,17 @@ func (t *turn) executeACP(ctx context.Context, input string, started func()) err
 		method, stage = "session/load", sessionResume
 		args["sessionId"] = native
 		agent := asObject(init["agentCapabilities"])
-		if agent["loadSession"] != true && asObject(agent["sessionCapabilities"])["resume"] != nil {
+		if t.driver == "antigravity" || agent["loadSession"] != true && asObject(agent["sessionCapabilities"])["resume"] != nil {
 			method = "session/resume"
 		}
 	}
 	if err = t.publishProviderSession(stage); err != nil {
 		return err
+	}
+	if t.driver == "antigravity" {
+		if _, err := cli.Call("authenticate", object{"methodId": antigravityAuth(asObject(entry["config"]))}); err != nil {
+			return err
+		}
 	}
 	session, err := acpOpenSession(cli, method, args, init, acpAuthMethod(t.driver, entry, cmd.Env))
 	if err != nil {
@@ -160,6 +174,9 @@ func (t *turn) executeACP(ctx context.Context, input string, started func()) err
 	}
 	if native == "" {
 		return fmt.Errorf("%s returned an empty session ID", t.driver)
+	}
+	if t.driver == "antigravity" {
+		t.s.rememberAntigravityModels(instance, session)
 	}
 	if err = t.configureACP(cli, native, session, init); err != nil {
 		return err

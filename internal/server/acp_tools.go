@@ -98,10 +98,11 @@ func (t *turn) acpApproval(ctx context.Context, cli *codex.Client, f codex.Frame
 	}
 	knownKind := cmp.Or(rawString(call, "kind"), rawString(tools[native], "kind"))
 	read := knownKind == "read" || knownKind == "search" || knownKind == "think"
-	if (t.driver == "fx" || t.driver == "grok") && t.s.policy.clampMode(rawString(t.thread, "runtimeMode")) == "auto" {
+	if (t.driver == "fx" || t.driver == "grok" || t.driver == "antigravity") && t.s.policy.clampMode(rawString(t.thread, "runtimeMode")) == "auto" {
 		read = false
 	}
-	if options["allow_once"] != "" && (read || t.acpFullAccess()) {
+	autoEdit := t.driver == "antigravity" && t.s.policy.clampMode(rawString(t.thread, "runtimeMode")) == "auto-accept-edits" && (knownKind == "edit" || knownKind == "move" || knownKind == "delete")
+	if options["allow_once"] != "" && (read || autoEdit || t.acpFullAccess()) {
 		return respond(options["allow_once"])
 	}
 	kind := "command"

@@ -127,6 +127,13 @@ func (t *turn) configureACP(cli *codex.Client, native string, setup, init object
 				return err
 			}
 		}
+	case "antigravity":
+		if err := a.antigravityMode(t.s.policy.clampMode(rawString(t.thread, "runtimeMode"))); err != nil {
+			return err
+		}
+		if model == "antigravity-default" {
+			model = ""
+		}
 	case "grok":
 		effort, _ := modelOption(t.selection, "reasoningEffort").(string)
 		return a.grokModel(model, effort, init["protocolVersion"] == float64(1))

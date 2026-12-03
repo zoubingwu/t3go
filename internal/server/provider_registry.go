@@ -277,6 +277,8 @@ func (s *Server) probeInstance(ctx context.Context, id string, entry object, sel
 		}
 	} else if driver == "kiro" {
 		s.probeKiro(ctx, entry, base)
+	} else if driver == "antigravity" {
+		s.probeAntigravity(ctx, id, entry, base)
 	} else if driver == "fx" {
 		s.probeFx(ctx, entry, base)
 	} else if driver == "grok" || driver == "acpRegistry" && cfg["source"] == "local" && strings.TrimSpace(rawString(cfg, "commandPath")) != "" {
