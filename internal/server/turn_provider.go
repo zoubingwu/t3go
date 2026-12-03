@@ -38,12 +38,12 @@ func (t *turn) acceptProviderTurn(native object) error {
 		started = iso(time.UnixMilli(int64(seconds * 1000)))
 	}
 	canonical := id
-	if t.driver == "kiro" {
+	if usesACP(t.driver) {
 		id += ":turn:" + strconv.Itoa(ordinal)
 		canonical = "provider-instance:" + rawString(t.selection, "instanceId") + ":" + id
 	}
 	strength := "strong"
-	if t.driver == "claudeAgent" || t.driver == "kiro" || t.driver == "opencode" {
+	if t.driver == "claudeAgent" || usesACP(t.driver) || t.driver == "opencode" {
 		strength = "weak"
 	}
 	p := object{"id": "provider-turn:provider:" + t.driver + ":native-turn:" + launchIDPart(canonical), "providerThreadId": t.run["providerThreadId"], "nodeId": t.run["rootNodeId"], "runAttemptId": t.run["activeAttemptId"], "nativeTurnRef": object{"driver": t.driver, "nativeId": id, "strength": strength}, "ordinal": ordinal, "status": "running", "startedAt": started, "completedAt": nil}

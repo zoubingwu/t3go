@@ -201,7 +201,7 @@ func (s *Server) attachmentInput(driver, text string, attachments []any) ([]obje
 			return nil, fmt.Errorf("Failed to read attachment '%s'.", id)
 		}
 		data := base64.StdEncoding.EncodeToString(b)
-		if driver == "kiro" {
+		if driver == "acp" {
 			images = append(images, object{"type": "image", "data": data, "mimeType": mime})
 		} else if driver == "claudeAgent" {
 			images = append(images, object{"type": "image", "source": object{"type": "base64", "media_type": mime, "data": data}})

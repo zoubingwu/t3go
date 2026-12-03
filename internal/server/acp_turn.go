@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -18,9 +19,9 @@ var acpInstructions string
 //go:embed kiro_runtime_info.txt
 var kiroRuntimeInfo string
 
-func (t *turn) kiroPrompt(prompt string) ([]object, error) {
+func (t *turn) acpPrompt(prompt string) ([]object, error) {
 	text := outputPrompt(prompt, t.run["outputSchema"])
-	blocks, err := t.s.attachmentInput("kiro", text, t.attachments)
+	blocks, err := t.s.attachmentInput("acp", text, t.attachments)
 	if err != nil {
 		return nil, err
 	}
@@ -34,10 +35,46 @@ func (t *turn) kiroPrompt(prompt string) ([]object, error) {
 			blocks[0]["text"] = "<t3_code_instructions>\n## T3 Code interaction mode: " + mode + "\n\n" + strings.TrimSpace(acpInstructions) + "\n</t3_code_instructions>\n\n<user_request>\n" + user + "\n</user_request>"
 		}
 	}
-	return append(blocks, object{"type": "text", "text": strings.TrimSpace(kiroRuntimeInfo)}), nil
+	if t.driver == "kiro" {
+		blocks = append(blocks, object{"type": "text", "text": strings.TrimSpace(kiroRuntimeInfo)})
+	}
+	return blocks, nil
 }
 
-func (t *turn) executeKiro(ctx context.Context, input string, started func()) error {
+func usesACP(driver string) bool {
+	switch driver {
+	case "kiro", "fx", "acpRegistry":
+		return true
+	}
+	return false
+}
+
+func (s *Server) acpCommand(ctx context.Context, driver string, entry object, cwd string) (*exec.Cmd, error) {
+	switch driver {
+	case "kiro":
+		return s.kiroCommand(ctx, entry, cwd, "acp", "--agent-engine=v3", "--auth-method=cli")
+	case "fx":
+		return s.nativeProviderCommand(ctx, entry, cwd, "fx", "acp")
+	case "acpRegistry":
+		cfg := asObject(entry["config"])
+		command := strings.TrimSpace(rawString(cfg, "commandPath"))
+		if cfg["source"] != "local" || command == "" {
+			return nil, errors.New("select a local ACP command in provider settings")
+		}
+		var args []string
+		for _, v := range arrayField(cfg, "commandArgs") {
+			arg, ok := v.(string)
+			if !ok {
+				return nil, errors.New("ACP command arguments must be strings")
+			}
+			args = append(args, arg)
+		}
+		return s.nativeProviderCommand(ctx, entry, cwd, command, args...)
+	}
+	return nil, fmt.Errorf("unknown ACP driver %q", driver)
+}
+
+func (t *turn) executeACP(ctx context.Context, input string, started func()) error {
 	settings, err := t.s.runtimeSettings()
 	if err != nil {
 		return err
@@ -49,7 +86,7 @@ func (t *turn) executeKiro(ctx context.Context, input string, started func()) er
 	entry := asObject(asObject(settings["providerInstances"])[instance])
 	processCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd, err := t.s.kiroCommand(processCtx, entry, t.cwd, "acp", "--agent-engine=v3", "--auth-method=cli")
+	cmd, err := t.s.acpCommand(processCtx, t.driver, entry, t.cwd)
 	if err != nil {
 		return err
 	}
@@ -60,12 +97,15 @@ func (t *turn) executeKiro(ctx context.Context, input string, started func()) er
 	defer cli.Close()
 	caps := object{
 		"fs": object{"readTextFile": false, "writeTextFile": false}, "terminal": false,
-		"session": object{"notices": object{}, "compaction": object{}}, "elicitation": object{"form": object{}},
-		"_meta": object{"kiro": object{"hooks": object{"enabled": true, "v2": true}}},
+		"session": object{"notices": object{}, "compaction": object{}},
+	}
+	if t.driver == "kiro" {
+		caps["_meta"] = object{"kiro": object{"hooks": object{"enabled": true, "v2": true}}}
+		caps["elicitation"] = object{"form": object{}}
 	}
 	timer := time.AfterFunc(5*time.Minute, cancel)
 	defer timer.Stop()
-	_, err = cli.Call("initialize", object{"protocolVersion": 2, "clientInfo": object{"name": "t3-code", "version": "0.0.0"}, "clientCapabilities": caps})
+	init, err := cli.Call("initialize", object{"protocolVersion": 2, "clientInfo": object{"name": "t3-code", "version": "0.0.0"}, "clientCapabilities": caps})
 	if err != nil {
 		return err
 	}
@@ -89,11 +129,15 @@ func (t *turn) executeKiro(ctx context.Context, input string, started func()) er
 	if native != "" {
 		method, stage = "session/load", sessionResume
 		args["sessionId"] = native
+		agent := asObject(init["agentCapabilities"])
+		if agent["loadSession"] != true && asObject(agent["sessionCapabilities"])["resume"] != nil {
+			method = "session/resume"
+		}
 	}
 	if err = t.publishProviderSession(stage); err != nil {
 		return err
 	}
-	session, err := cli.Call(method, args)
+	session, err := acpOpenSession(cli, method, args, init, rawString(asObject(entry["config"]), "authMethodId"))
 	if err != nil {
 		return err
 	}
@@ -105,23 +149,10 @@ func (t *turn) executeKiro(ctx context.Context, input string, started func()) er
 		native = rawString(session, "sessionId")
 	}
 	if native == "" {
-		return errors.New("Kiro returned an empty session ID")
+		return fmt.Errorf("%s returned an empty session ID", t.driver)
 	}
-	autopilot := "off"
-	if t.kiroFullAccess() {
-		autopilot = "on"
-	}
-	for _, option := range providerRows(session["configOptions"]) {
-		if option["id"] == "autopilot" && option["currentValue"] != autopilot {
-			if _, err = cli.Call("session/set_config_option", object{"sessionId": native, "configId": "autopilot", "value": autopilot}); err != nil {
-				return err
-			}
-		}
-	}
-	if model := rawString(t.selection, "model"); model != "" && model != "default" {
-		if _, err = cli.Call("session/set_config_option", object{"sessionId": native, "configId": "model", "value": model}); err != nil {
-			return err
-		}
+	if err = t.configureACP(cli, native, session); err != nil {
+		return err
 	}
 	if err = t.bindNative(native, false); err != nil {
 		return err
@@ -138,12 +169,12 @@ func (t *turn) executeKiro(ctx context.Context, input string, started func()) er
 	t.s.mu.Unlock()
 	started()
 	tools := make(map[string]object)
-	cli.Event = func(f codex.Frame) error { return t.kiroFrame(processCtx, cli, native, tools, f) }
+	cli.Event = func(f codex.Frame) error { return t.acpFrame(processCtx, cli, native, tools, f) }
 	text, delivery, err := t.promptWithHistory(nil, native, input)
 	if err != nil {
 		return err
 	}
-	prompt, err := t.kiroPrompt(text)
+	prompt, err := t.acpPrompt(text)
 	if err != nil {
 		return err
 	}
@@ -167,10 +198,10 @@ func (t *turn) executeKiro(ctx context.Context, input string, started func()) er
 	case "cancelled":
 		return errTurnInterrupted
 	}
-	return fmt.Errorf("Kiro stopped the turn: %v", result["stopReason"])
+	return fmt.Errorf("%s stopped the turn: %v", t.driver, result["stopReason"])
 }
 
-func (t *turn) kiroFrame(ctx context.Context, cli *codex.Client, native string, tools map[string]object, f codex.Frame) error {
+func (t *turn) acpFrame(ctx context.Context, cli *codex.Client, native string, tools map[string]object, f codex.Frame) error {
 	turnID := rawString(asObject(t.providerTurn["nativeTurnRef"]), "nativeId")
 
 	if len(f.ID) > 0 {
@@ -178,7 +209,7 @@ func (t *turn) kiroFrame(ctx context.Context, cli *codex.Client, native string, 
 			if f.Params["sessionId"] != native {
 				return cli.Reply(f, object{"outcome": object{"outcome": "cancelled"}})
 			}
-			return t.kiroApproval(ctx, cli, f, tools)
+			return t.acpApproval(ctx, cli, f, tools)
 		}
 		return cli.Reject(f)
 	}
@@ -187,7 +218,7 @@ func (t *turn) kiroFrame(ctx context.Context, cli *codex.Client, native string, 
 	}
 	update := asObject(f.Params["update"])
 	if update["sessionUpdate"] == "tool_call" || update["sessionUpdate"] == "tool_call_update" {
-		return t.kiroTool(native, tools, update)
+		return t.acpTool(native, tools, update)
 	}
 	if update["sessionUpdate"] != "agent_message_chunk" {
 		return nil

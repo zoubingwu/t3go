@@ -8,11 +8,11 @@ import (
 	"t3go/internal/codex"
 )
 
-func (t *turn) kiroFullAccess() bool {
+func (t *turn) acpFullAccess() bool {
 	return t.s.policy.clampMode(rawString(t.thread, "runtimeMode")) == "full-access"
 }
 
-func kiroChangedFile(update object) string {
+func acpChangedFile(update object) string {
 	for _, loc := range arrayField(update, "locations") {
 		if p := rawString(asObject(loc), "path"); p != "" {
 			return p
@@ -30,7 +30,7 @@ func kiroChangedFile(update object) string {
 }
 
 // ACP updates may carry only the new status or content for an existing tool.
-func (t *turn) kiroTool(session string, tools map[string]object, update object) error {
+func (t *turn) acpTool(session string, tools map[string]object, update object) error {
 	id := rawString(update, "toolCallId")
 	if id == "" {
 		return nil
@@ -45,7 +45,10 @@ func (t *turn) kiroTool(session string, tools map[string]object, update object) 
 			tool[field] = value
 		}
 	}
-	if path := kiroChangedFile(update); path != "" {
+	if v, ok := update["rawInput"]; ok {
+		tool["rawInput"] = v
+	}
+	if path := acpChangedFile(update); path != "" {
 		tool["fileName"] = path
 	}
 	status := rawString(tool, "status")
@@ -60,14 +63,16 @@ func (t *turn) kiroTool(session string, tools map[string]object, update object) 
 	switch tool["kind"] {
 	case "edit", "delete", "move":
 		details = object{"type": "file_change", "title": "Changed files", "fileName": cmp.Or(rawString(tool, "fileName"), rawString(tool, "title"))}
+	case "execute":
+		details = object{"type": "command_execution", "input": cmp.Or(rawString(asObject(tool["rawInput"]), "command"), rawString(tool, "title"), "Command")}
 	default:
-		return nil
+		details = object{"type": "dynamic_tool", "toolName": cmp.Or(rawString(tool, "title"), rawString(tool, "kind"), "Tool"), "input": tool["rawInput"]}
 	}
 	key := "provider-instance:" + rawString(t.selection, "instanceId") + ":" + session + ":tool:" + id
 	return t.projectNativeTool(key, id, status, details, "")
 }
 
-func (t *turn) kiroApproval(ctx context.Context, cli *codex.Client, f codex.Frame, tools map[string]object) error {
+func (t *turn) acpApproval(ctx context.Context, cli *codex.Client, f codex.Frame, tools map[string]object) error {
 	call := asObject(f.Params["toolCall"])
 	native := rawString(call, "toolCallId")
 	options := map[string]string{}
@@ -90,11 +95,14 @@ func (t *turn) kiroApproval(ctx context.Context, cli *codex.Client, f codex.Fram
 	}
 	knownKind := cmp.Or(rawString(call, "kind"), rawString(tools[native], "kind"))
 	read := knownKind == "read" || knownKind == "search" || knownKind == "think"
-	if options["allow_once"] != "" && (read || t.kiroFullAccess()) {
+	if t.driver == "fx" && t.s.policy.clampMode(rawString(t.thread, "runtimeMode")) == "auto" {
+		read = false
+	}
+	if options["allow_once"] != "" && (read || t.acpFullAccess()) {
 		return respond(options["allow_once"])
 	}
 	kind := "command"
-	switch call["kind"] {
+	switch knownKind {
 	case "edit", "delete", "move":
 		kind = "file-change"
 	case "read", "search", "fetch":

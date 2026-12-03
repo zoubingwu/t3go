@@ -18,6 +18,9 @@ var claudeCapabilities json.RawMessage
 //go:embed kiro_capabilities.json
 var kiroCapabilities json.RawMessage
 
+//go:embed acp_capabilities.json
+var acpCapabilities json.RawMessage
+
 //go:embed opencode_capabilities.json
 var openCodeCapabilities json.RawMessage
 
@@ -60,6 +63,8 @@ func (t *turn) readProviderSession(tx *sql.Tx, ts string) (object, bool, error) 
 			caps = openCodeCapabilities
 		} else if t.driver == "kiro" {
 			caps = kiroCapabilities
+		} else if usesACP(t.driver) {
+			caps = acpCapabilities
 		} else if t.driver == "claudeAgent" {
 			caps = claudeCapabilities
 		}
