@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"sync"
 	"time"
+
+	"t3go/internal/extras"
 )
 
 type Module struct {
@@ -52,12 +54,15 @@ func Load(ctx context.Context, path, name string, generation int) (Result, *Modu
 	failure := func(err error) (Result, *Module) {
 		return Result{Problem: &Problem{Message: err.Error(), File: name}}, nil
 	}
+	if extras.WorkflowLoader == "" {
+		return failure(errors.New("workflow scripting requires a t3go extras build"))
+	}
 	script, err := os.CreateTemp("", "t3go-workflow-*.mjs")
 	if err != nil {
 		return failure(err)
 	}
 	defer os.Remove(script.Name())
-	_, err = script.WriteString(loader)
+	_, err = script.WriteString(extras.WorkflowLoader)
 	closed := script.Close()
 	if err != nil {
 		return failure(err)

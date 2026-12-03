@@ -21,10 +21,9 @@ import (
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 	"github.com/google/uuid"
-)
 
-//go:embed previewaria/renderer.js
-var previewAriaRenderer string
+	"t3go/internal/extras"
+)
 
 //go:embed previewaria/snapshot.js
 var previewSnapshotScript string
@@ -137,6 +136,9 @@ func previewEval(ctx context.Context, t *chromedp.Target, world int64, expressio
 }
 
 func (p *chromePage) captureMetadata(ctx context.Context) (object, error) {
+	if extras.PreviewRenderer == "" {
+		return nil, errors.New("browser accessibility snapshots require a t3go extras build")
+	}
 	t := chromedp.FromContext(ctx).Target
 	world, err := previewWorld(ctx, t)
 	if err != nil {
@@ -147,7 +149,7 @@ func (p *chromePage) captureMetadata(ctx context.Context) (object, error) {
 	p.mu.Unlock()
 	p.snapshotSeq++
 	prefix := "t3-" + p.refPrefix + "-" + strconv.Itoa(p.snapshotSeq) + "-"
-	expr := "if(typeof playwrightAria==='undefined'){" + previewAriaRenderer + "}\n" + previewSnapshotScript + "\nt3CaptureSnapshot(" + jsJSON(prefix) + ")"
+	expr := "if(typeof playwrightAria==='undefined'){" + extras.PreviewRenderer + "}\n" + previewSnapshotScript + "\nt3CaptureSnapshot(" + jsJSON(prefix) + ")"
 	result, err := previewEval(ctx, t, world, expr)
 	if err != nil {
 		return nil, err

@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,7 +22,6 @@ import (
 	"github.com/google/uuid"
 
 	"t3go/internal/httpbody"
-	"t3go/internal/web"
 )
 
 type Config struct {
@@ -183,12 +183,19 @@ func (s *Server) descriptor() object {
 	}
 	return object{"environmentId": s.id, "label": s.label, "platform": platform, "serverVersion": s.UpstreamVersion, "databaseMigration": s.migrationHead, "orchestrationProtocolVersion": 2, "capabilities": object{"repositoryIdentity": true, "connectionProbe": true, "secretSourceCheck": true, "environmentThemes": true, "databaseStorage": true, "threadVisitedTracking": true, "threadSettlement": true, "threadPinning": true, "threadPinReorder": true, "threadActiveReorder": true, "threadSnooze": true, "threadAutoSettleOptOut": true, "linkedThreadRefreshes": true, "mcpModeLimitHeader": true, "linkFence": true, "peerLinkPairingCodes": true, "linkClientPairing": true, "linkPairingForLink": true, "linkThreadStream": true, "shellThreadFamilies": true, "shellOlderSettled": true}}
 }
-func (s *Server) routes() (http.Handler, error) {
-	static, e := web.New()
-	if e != nil {
-		return nil, e
-	}
+
+//go:embed mobilelinks/*.json
+var mobileLinks embed.FS
+
+func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
+	for _, name := range []string{"apple-app-site-association", "apple-app-site-association.json", "assetlinks.json"} {
+		mux.HandleFunc("GET /.well-known/"+name, func(w http.ResponseWriter, r *http.Request) {
+			file := strings.TrimSuffix(name, ".json") + ".json"
+			w.Header().Set("Content-Type", "application/json")
+			http.ServeFileFS(w, r, mobileLinks, "mobilelinks/"+file)
+		})
+	}
 	for _, method := range []string{"GET", "POST", "PUT", "PATCH"} {
 		mux.HandleFunc(method+" /api/hooks/{hookId}/{token}", s.receiveWebhook)
 	}
@@ -271,7 +278,7 @@ func (s *Server) routes() (http.Handler, error) {
 			http.Redirect(w, r, strings.TrimRight(s.DevURL, "/")+r.URL.RequestURI(), 302)
 			return
 		}
-		static.ServeHTTP(w, r)
+		http.NotFound(w, r)
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.EscapedPath() == "/mcp" {
@@ -316,7 +323,7 @@ func (s *Server) routes() (http.Handler, error) {
 			}
 		}
 		mux.ServeHTTP(w, r)
-	}), nil
+	})
 }
 func openBrowser(u string) error {
 	var cmd *exec.Cmd
@@ -486,10 +493,7 @@ func Serve(ctx context.Context, c Config) error {
 	s.startWorkflowCatalog()
 	s.watchSettings()
 	s.watchThemes()
-	h, e := s.routes()
-	if e != nil {
-		return e
-	}
+	h := s.routes()
 	if c.Bootstrap {
 		var exists bool
 		if e = db.db.QueryRow("SELECT EXISTS(SELECT 1 FROM projection_projects WHERE workspace_root=? AND deleted_at IS NULL)", c.Cwd).Scan(&exists); e != nil {
@@ -543,7 +547,7 @@ func Serve(ctx context.Context, c Config) error {
 	if announcement != "" {
 		fmt.Println(announcement)
 	}
-	if c.Browser {
+	if c.Browser && c.DevURL != "" {
 		go func() {
 			if err := openBrowser(link); err != nil {
 				fmt.Fprintln(os.Stderr, err)

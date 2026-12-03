@@ -1,10 +1,10 @@
 # t3go
 
-The first t3go release is `0.1.0`. Its major and minor versions track the T3 Code compatibility target, and t3go patch releases are numbered independently. Backend fixes use `0.1.1`, `0.1.2`, and so on. When t3go targets T3 Code `0.2.x`, its first release in that series will be `0.2.0`. The current Go implementation covers a subset of the server and is tested against upstream `0.1.13`. The executable embeds the web application built from that upstream version.
+The first t3go release is `0.1.0`. Its major and minor versions track the T3 Code compatibility target, and t3go patch releases are numbered independently. Backend fixes use `0.1.1`, `0.1.2`, and so on. When t3go targets T3 Code `0.2.x`, its first release in that series will be `0.2.0`. The current Go implementation covers a subset of the server and is tested against upstream `0.1.13`. The default executable serves the API used by the official mobile app.
 
 GitHub is the supported code host for this release. Local Git features, including branches, diffs and worktrees, also work with repositories hosted elsewhere. To enable device sign-in, include `github_app_client_id=<client-id>` in `T3CODE_FEATURE_FLAGS` before starting the server. Use the public client ID of a GitHub App with device flow enabled.
 
-`t3go --version`, MCP, and the local runtime file report the t3go release from `VERSION`. The environment descriptor reports `UPSTREAM_VERSION`, which also selects the web build. The upstream client uses this value to decide whether to prompt for a server update.
+`t3go --version`, MCP, and the local runtime file report the t3go release from `VERSION`. The environment descriptor reports `UPSTREAM_VERSION`, which identifies the targeted API version. The upstream client uses this value to decide whether to prompt for a server update.
 
 ## Run
 
@@ -14,9 +14,13 @@ make build
 ./t3go serve --base-dir "$HOME/.t3go" --port 3774
 ```
 
-Open the pairing URL printed by the server. The example uses a separate data directory and port so you can run it alongside T3 Code. Use `go install .` to install the command into your Go binary directory.
+With the phone and server on the same tailnet, run the pairing command in a second terminal. Scan the QR code inside the official T3 Code mobile app or paste the pairing URL into its connection screen.
 
-The Labs workflow editor loads user-authored JavaScript and TypeScript with the scripting SDK from the pinned T3 Code release. Enable it with `workflowsEnabled` in server settings and make Node.js 24 or newer available as `node` on the server’s PATH. By default the editor reads and writes `<base-dir>/workflows`. Set `T3CODE_WORKFLOWS` to select another directory or a single definition file.
+```sh
+./t3go pair --base-dir "$HOME/.t3go" --tailscale
+```
+
+The optional extras build of the Labs workflow editor loads user-authored JavaScript and TypeScript with the scripting SDK from the pinned T3 Code release. Enable it with `workflowsEnabled` in server settings and make Node.js 24 or newer available as `node` on the server’s PATH. By default the editor reads and writes `<base-dir>/workflows`. Set `T3CODE_WORKFLOWS` to select another directory or a single definition file.
 
 ## Local diagnostics
 
@@ -36,11 +40,11 @@ On databases with at least 1 GiB of freed pages and without incremental vacuum, 
 
 The running server reclaims up to 1,024 free pages per minute on incremental-vacuum databases. It prunes superseded events and content from deleted threads on a six-hour schedule, saving the last completion time across restarts.
 
-## Web build
+## Build
 
-`make build` fetches the tag in `UPSTREAM_VERSION`, verifies the pinned commit, builds the unmodified frontend with the upstream lockfile, and embeds its compressed assets in `t3go`. The server reads individual files from the embedded ZIP as the browser requests them. The current pin is `v0.1.13` at `bc0f04da94f64b5e487c598761a43b4cf06b2ac9`. The build requires Make, Git, Node.js, pnpm, zip and Go. [Upstream source](https://github.com/pingdotgg/t3code/tree/v0.1.13)
+Run `make build` with the Go toolchain to build the standalone server. Use `go install .` to install it into your Go binary directory. Pairing, discovery, attachments and WebSocket sessions are served directly by Go.
 
-The frontend assets and build timestamp are generated locally and ignored by Git. For backend development, run `make web` once, then use `go build` or `go install .` to reuse the local assets. The web build sets the upstream application version and clears the browser relay trace destination.
+For the optional workflow scripting SDK and browser accessibility snapshot renderer, `make extras` generates the two backend helpers from the pinned upstream checkout and builds with the `t3extras` tag. This target also requires Git, Node.js and pnpm.
 
 ## Compatibility
 
@@ -48,7 +52,7 @@ See the [feature checklist](docs/compatibility.md) for the scope and acceptance 
 
 Implemented paths include browser pairing, bearer sessions, WebSocket tickets, project creation and updates, thread launch in a project root, an existing worktree, or a newly provisioned worktree, Codex text and attachment turns, interactive command and file-change approvals, local trace ingestion, and diagnostic summaries. New databases start directly with the final T3 Code 0.1.13 SQLite schema. Both servers can open the same current-format database. Older schema revisions require upgrading with the official release before using t3go. At startup it imports V1 thread summaries and previews. It restores the remaining messages in the background or when a client opens the thread. Each committed batch survives a restart. The thread transcript endpoint exports visible history, including inherited fork rows, and enforces the upstream 50 MiB limit using the encoded JSONL size.
 
-The embedded client can send, reorder, edit and remove queued messages. On the default Codex path, ordinary messages wait for the current turn to finish. Stopping a thread holds its queue. A client can also stop a specific run with `run.interrupt` and choose whether later messages should proceed. If Codex has accepted the prompt, the server sends the native interrupt and records the result. If the prompt is still being prepared, the server cancels its pending start. A stop for a completed run leaves a newer active turn running. Users can resume the queue or start a selected message first. Queued images survive a restart, and a queued message can request a fresh conversation. With automatic continuation disabled, recovery cancels acknowledged work and holds unsent prompts after a process loss. Edits persist text, model selection and attachment changes. The server rechecks stored references before deleting dropped files and retries interrupted cleanup after restart. Stopping a parent also closes recorded provider-native child work, including nested children, while a user's independent run in a child thread can continue. After a server process loss, recovery records which background jobs were cancelled and preserves outstanding tasks delegated to another thread.
+The client can send, reorder, edit and remove queued messages. On the default Codex path, ordinary messages wait for the current turn to finish. Stopping a thread holds its queue. A client can also stop a specific run with `run.interrupt` and choose whether later messages should proceed. If Codex has accepted the prompt, the server sends the native interrupt and records the result. If the prompt is still being prepared, the server cancels its pending start. A stop for a completed run leaves a newer active turn running. Users can resume the queue or start a selected message first. Queued images survive a restart, and a queued message can request a fresh conversation. With automatic continuation disabled, recovery cancels acknowledged work and holds unsent prompts after a process loss. Edits persist text, model selection and attachment changes. The server rechecks stored references before deleting dropped files and retries interrupted cleanup after restart. Stopping a parent also closes recorded provider-native child work, including nested children, while a user's independent run in a child thread can continue. After a server process loss, recovery records which background jobs were cancelled and preserves outstanding tasks delegated to another thread.
 
 A Codex turn captures a Git baseline before the provider starts and a checkpoint after the turn ends. The next queued turn waits for the capture. Checkpoint commits use a private index and local Git refs. Changed tracked repositories and submodules have separate records. A server restart can finish a capture that was in progress. The turn and thread diff queries read these checkpoints and return separate patches for changed repositories.
 
@@ -89,7 +93,6 @@ Full server parity is outstanding. Major gaps include pull request status from h
 ## Verification
 
 ```sh
-make web
 go vet ./...
 go build -race -o t3go .
 node e2e/compatibility.mjs ./t3go
@@ -104,9 +107,8 @@ node e2e/document-archives.mjs /path/to/t3 /path/to/t3go /path/to/t3code-v0.1.13
 node e2e/document-upload-concurrency.mjs /path/to/t3 /path/to/t3go
 ```
 
-The theme comparison exercises the CLI and live configuration streams. The browser comparison uses Playwright from the pinned upstream checkout and runs the unmodified web app against both binaries. Set `CHROMIUM_EXECUTABLE` to use an existing Chromium installation.
+The theme comparison exercises the CLI and live configuration streams.
 
 ```sh
 node e2e/themes.mjs /path/to/t3 /path/to/t3go
-node e2e/theme-browser.mjs /path/to/t3 /path/to/t3go /path/to/t3code-v0.1.13
 ```

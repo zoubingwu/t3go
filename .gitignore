@@ -7,3 +7,5 @@
 
 /internal/workflows/loader.bundle.mjs
 /internal/server/previewaria/renderer.js
+/internal/extras/*.js
+/internal/extras/*.mjs

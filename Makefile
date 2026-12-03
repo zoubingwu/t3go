@@ -1,7 +1,8 @@
-.PHONY: build web
+.PHONY: build extras
 
-build: web
+build:
 	go build -trimpath -ldflags='-s -w' -o t3go .
 
-web:
-	./scripts/build-web.sh
+extras:
+	./scripts/build-extras.sh
+	go build -tags t3extras -trimpath -ldflags='-s -w' -o t3go .

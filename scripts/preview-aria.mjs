@@ -56,7 +56,7 @@ const builder = await rolldown({
 try {
   await builder.write({
     file: fileURLToPath(
-      new URL("../internal/server/previewaria/renderer.js", import.meta.url),
+      new URL("../internal/extras/renderer.js", import.meta.url),
     ),
     format: "iife",
     name: "playwrightAria",

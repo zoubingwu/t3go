@@ -3,7 +3,6 @@ package workflows
 
 import (
 	"context"
-	_ "embed"
 	"encoding/json"
 	"errors"
 	"os"
@@ -11,10 +10,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
-)
 
-//go:embed loader.bundle.mjs
-var loader string
+	"t3go/internal/extras"
+)
 
 type Problem struct {
 	Message string `json:"message"`
@@ -64,6 +62,9 @@ type Result struct {
 
 func Evaluate(ctx context.Context, file, name string, generation int) Result {
 	failure := func(err error) Result { return Result{Problem: &Problem{Message: err.Error(), File: name}} }
+	if extras.WorkflowLoader == "" {
+		return failure(errors.New("workflow scripting requires a t3go extras build"))
+	}
 	out, err := os.CreateTemp("", "t3go-workflow-*")
 	if err != nil {
 		return failure(err)
@@ -75,7 +76,7 @@ func Evaluate(ctx context.Context, file, name string, generation int) Result {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "node", "--input-type=module", "-", file, name, out.Name(), strconv.Itoa(generation))
-	cmd.Stdin = strings.NewReader(loader)
+	cmd.Stdin = strings.NewReader(extras.WorkflowLoader)
 	cmd.WaitDelay = time.Second
 	if err := cmd.Run(); err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {

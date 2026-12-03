@@ -44,7 +44,7 @@ const bundle = await rolldown({
 });
 try {
   await bundle.write({
-    file: join(local, "loader.bundle.mjs"),
+    file: join(local, "../extras/loader.bundle.mjs"),
     format: "esm",
     minify: true,
     codeSplitting: false,
