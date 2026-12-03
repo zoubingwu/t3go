@@ -137,7 +137,7 @@ func (s *Server) refreshProviderRegistry(ctx context.Context, input object, expl
 		go func() {
 			row := s.probeInstance(ctx, key, entry, selected, manifest)
 			if row["installed"] == true && (settings["enableProviderUpdateChecks"] != false || input["updateCheck"] == true && id == key) {
-				if install := s.npmProvider(settings, key); install != nil {
+				if install := s.providerInstallation(settings, key); install != nil {
 					row["versionAdvisory"] = install.advisory(row, install.latest(ctx))
 				}
 			}

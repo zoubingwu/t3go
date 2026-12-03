@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"maps"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -13,7 +14,7 @@ import (
 
 type providerMaintenance struct {
 	active sync.Map // instance IDs currently updating
-	locks  sync.Map // npm prefix to a one-slot command semaphore
+	locks  sync.Map // installation lock key to a one-slot command semaphore
 	gates  sync.Map // provider instance ID to a shared installation gate
 }
 
@@ -31,7 +32,7 @@ func (m *providerMaintenance) enter(ctx context.Context, id string, weight int64
 	return func() { gate.Release(weight) }, nil
 }
 
-func (s *Server) lockProviderInstall(ctx context.Context, id string, install *npmProviderInstall) (func(), error) {
+func (s *Server) lockProviderInstall(ctx context.Context, id string, install *providerInstall) (func(), error) {
 	settings, err := s.runtimeSettings()
 	if err != nil {
 		return nil, err
@@ -41,7 +42,7 @@ func (s *Server) lockProviderInstall(ctx context.Context, id string, install *np
 		if other == id {
 			continue
 		}
-		if owner := s.npmProvider(settings, other); owner != nil && owner.prefix == install.prefix {
+		if owner := s.providerInstallation(settings, other); owner != nil && owner.lockKey == install.lockKey {
 			ids = append(ids, other)
 		}
 	}
@@ -74,7 +75,7 @@ func (s *Server) updateProvider(ctx context.Context, input object) (object, erro
 	if err != nil {
 		return nil, err
 	}
-	install := s.npmProvider(settings, id)
+	install := s.providerInstallation(settings, id)
 	if install == nil || configuredProvider(settings, id).driver != driver {
 		return nil, providerUpdateError(driver, "This provider does not support one-click updates.")
 	}
@@ -125,12 +126,12 @@ func (s *Server) setUpdateState(ctx context.Context, id string, state object) ([
 	return rows, nil
 }
 
-func (s *Server) runProviderUpdate(ctx context.Context, id, driver, target string, install *npmProviderInstall) ([]object, error) {
+func (s *Server) runProviderUpdate(ctx context.Context, id, driver, target string, install *providerInstall) ([]object, error) {
 	var start any
 	state := func(status, message string, end, output any) ([]object, error) {
 		return s.setUpdateState(ctx, id, object{"status": status, "startedAt": start, "finishedAt": end, "message": message, "output": output})
 	}
-	sem, _ := s.maintenance.locks.LoadOrStore(install.prefix, make(chan struct{}, 1))
+	sem, _ := s.maintenance.locks.LoadOrStore(install.lockKey, make(chan struct{}, 1))
 	lock := sem.(chan struct{})
 	select {
 	case lock <- struct{}{}:
@@ -153,8 +154,8 @@ func (s *Server) runProviderUpdate(ctx context.Context, id, driver, target strin
 		if err != nil {
 			return false
 		}
-		fresh := s.npmProvider(settings, id)
-		return fresh != nil && fresh.prefix == install.prefix && fresh.pkg == install.pkg && fresh.npm == install.npm
+		fresh := s.providerInstallation(settings, id)
+		return fresh != nil && fresh.lockKey == install.lockKey && fresh.executable == install.executable && fresh.packageName == install.packageName
 	}
 	if !currentInstall() {
 		return state("failed", "Provider installation changed. Refresh and try again.", now(), nil)
@@ -176,7 +177,7 @@ func (s *Server) runProviderUpdate(ctx context.Context, id, driver, target strin
 	candidate := cmp.Or(target, rawString(advisory, "latestVersion"))
 	compat := s.manifest.current.Load().advisory(driver, candidate, s.UpstreamVersion)
 	if target != "" {
-		if !stableProviderVersion.MatchString(target) || compat["status"] != "supported" || compat["recommendedVersion"] != target {
+		if install.packageName == "" || !stableProviderVersion.MatchString(target) || compat["status"] != "supported" || compat["recommendedVersion"] != target {
 			return state("failed", "This version is no longer recommended or this installer cannot install a specific version. Refresh provider settings.", now(), nil)
 		}
 	} else if compat["status"] == "broken" || compat["status"] == "unsupported" {
@@ -194,8 +195,8 @@ func (s *Server) runProviderUpdate(ctx context.Context, id, driver, target strin
 	if !currentInstall() {
 		return state("failed", "Provider installation changed. Refresh and try again.", now(), nil)
 	}
-	args := install.args(cmp.Or(target, "latest"))
-	running("Running npm " + strings.Join(args, " "))
+	args := install.updateArgs(target)
+	running("Running " + filepath.Base(install.displayName) + " " + strings.Join(args, " "))
 	output, failure := runProviderInstaller(install.command(ctx, args), running)
 	end := now()
 	if failure != "" {
