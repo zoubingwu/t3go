@@ -58,6 +58,12 @@ func (t *turn) openCodexQuestion(client *codex.Client, f codex.Frame) (string, e
 		}
 		return client.Reply(f, object{"answers": wire})
 	}}
+	return t.storeLiveQuestion(live)
+}
+
+func (t *turn) storeLiveQuestion(live *liveQuestion) (string, error) {
+	req, item, node := live.request, live.item, live.node
+	nodeID := rawString(node, "id")
 	tx, err := t.s.db.Begin()
 	if err != nil {
 		return "", err

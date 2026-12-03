@@ -63,7 +63,7 @@ func (t *turn) readProviderSession(tx *sql.Tx, ts string) (object, bool, error) 
 			caps = openCodeCapabilities
 		} else if t.driver == "kiro" {
 			caps = kiroCapabilities
-		} else if usesACP(t.driver) {
+		} else if usesACP(t.driver) || t.driver == "pi" {
 			caps = acpCapabilities
 		} else if t.driver == "claudeAgent" {
 			caps = claudeCapabilities
