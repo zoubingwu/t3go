@@ -116,15 +116,17 @@ func openCodeModelOptions(provider string, variants []openCodeVariant) []object 
 	return []object{{"id": "variant", "label": "Reasoning", "type": "select", "options": options, "currentValue": selected}}
 }
 
-func probeOpenCodeServer(ctx context.Context, row, cfg object) {
+func (s *Server) probeOpenCode(ctx context.Context, instance string, entry, row object) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	row["status"] = "error"
-	client, err := configuredOpenCode(cfg)
+	client, release, err := s.openCodeConnection(ctx, instance, entry)
 	if err != nil {
 		row["message"] = err.Error()
+		row["usageLimits"] = object{"checkedAt": row["checkedAt"], "windows": []object{}, "unavailable": object{"reason": "probeFailed", "message": "OpenCode could not read workspace usage."}}
 		return
 	}
+	defer release()
 	var info struct{ Version string }
 	if err := client.get(ctx, "/api/info", &info); err != nil {
 		row["message"] = err.Error()
@@ -141,14 +143,18 @@ func probeOpenCodeServer(ctx context.Context, row, cfg object) {
 			Variants             []openCodeVariant
 		}
 	}
-	if err := client.get(ctx, "/api/model", &catalog); err != nil || catalog.Data == nil {
+	query := ""
+	if strings.TrimSpace(rawString(asObject(entry["config"]), "serverUrl")) == "" {
+		query = "?" + url.Values{"location[directory]": {s.Cwd}}.Encode()
+	}
+	if err := client.get(ctx, "/api/model"+query, &catalog); err != nil || catalog.Data == nil {
 		row["message"] = "OpenCode could not load its model list."
 		return
 	}
 	var providers struct{ Data []struct{ ID, Name string } }
 	names := map[string]string{}
 	namesCtx, done := context.WithTimeout(ctx, 3*time.Second)
-	if client.get(namesCtx, "/api/provider", &providers) == nil {
+	if client.get(namesCtx, "/api/provider"+query, &providers) == nil {
 		for _, p := range providers.Data {
 			names[p.ID] = p.Name
 		}

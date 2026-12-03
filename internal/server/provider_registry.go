@@ -277,8 +277,8 @@ func (s *Server) probeInstance(ctx context.Context, id string, entry object, sel
 		}
 	} else if driver == "kiro" {
 		s.probeKiro(ctx, entry, base)
-	} else if driver == "opencode" && strings.TrimSpace(rawString(cfg, "serverUrl")) != "" {
-		probeOpenCodeServer(ctx, base, cfg)
+	} else if driver == "opencode" {
+		s.probeOpenCode(ctx, id, entry, base)
 	} else {
 		probeOtherInstance(ctx, base, cfg)
 	}

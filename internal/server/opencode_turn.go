@@ -107,10 +107,11 @@ func (t *turn) executeOpenCode(ctx context.Context, input string, started func()
 	}
 	instance := rawString(t.selection, "instanceId")
 	entry := asObject(asObject(settings["providerInstances"])[instance])
-	client, err := configuredOpenCode(asObject(entry["config"]))
+	client, release, err := t.s.openCodeConnection(ctx, instance, entry)
 	if err != nil {
 		return err
 	}
+	defer release()
 	err = t.s.exportReaders.QueryRowContext(ctx, "SELECT coalesce(provider_session_id,?) FROM orchestration_v2_projection_provider_threads WHERE provider_thread_id=? AND provider_instance_id=?", codexSessionID(instance), t.run["providerThreadId"], instance).Scan(&t.providerSessionID)
 	if err != nil {
 		return err

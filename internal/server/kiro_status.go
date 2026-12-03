@@ -14,12 +14,16 @@ import (
 )
 
 func (s *Server) kiroCommand(ctx context.Context, entry object, cwd string, args ...string) (*exec.Cmd, error) {
+	return s.nativeProviderCommand(ctx, entry, cwd, "kiro-cli", args...)
+}
+
+func (s *Server) nativeProviderCommand(ctx context.Context, entry object, cwd, fallback string, args ...string) (*exec.Cmd, error) {
 	env := hostProviderEnvironment(map[string]string{})
 	if err := setInstanceEnvironment(env, entry); err != nil {
 		return nil, err
 	}
 	delete(env, "T3CODE_THREAD_MCP_TOKEN")
-	binary := expandHome(cmp.Or(rawString(asObject(entry["config"]), "binaryPath"), "kiro-cli"))
+	binary := expandHome(cmp.Or(rawString(asObject(entry["config"]), "binaryPath"), fallback))
 	if runtime.GOOS != "windows" {
 		path, ok := terminalShellPath(binary, s.Cwd, env["PATH"])
 		if !ok {

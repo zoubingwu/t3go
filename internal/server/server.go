@@ -33,6 +33,7 @@ type Config struct {
 	AutoPort, Browser, Bootstrap, PrivateNetworkOnly, ExplicitBase, Headless bool
 }
 type Server struct {
+	openCode         openCodeProcesses
 	chrome           previewChrome
 	mediaConnections map[string]map[*mediaSession]bool
 	previews         previewSessions
