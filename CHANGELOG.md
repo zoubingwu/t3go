@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.2 - 2026-12-03
+
+- Fix remote environment pairing from the T3 Code web client. A client on another origin can now discover the server, exchange a pairing code for a bearer token, and connect over WebSocket. Cookie sessions still require a trusted origin.
+
 ## 0.1.1 - 2026-12-03
 
 - Run Muse Code tasks over its native MSP protocol, including streamed replies, approvals and continuation after a server restart.

@@ -22,7 +22,7 @@ Scan the single-use QR code in the official mobile app. Projects, conversations 
 
 The upstream column describes the official release, including its [11 built-in drivers](https://github.com/pingdotgg/t3code/blob/v0.1.13/apps/server/src/provider/builtInDrivers.ts). ✅ means the stated workflow matches upstream behavior. A protocol fixture can establish this match. 🟡 means partial support, 🧪 implemented with compatibility still unverified, and ❌ unavailable.
 
-| Harness or feature | T3 Code 0.1.13 (upstream) | t3go 0.1.1 |
+| Harness or feature | T3 Code 0.1.13 (upstream) | t3go 0.1.2 |
 | --- | --- | --- |
 | Codex | Built-in driver | ✅ Official iOS app over Tailscale. Protocol tests cover approvals, streaming, interruption and continuation after restart. |
 | Claude Agent | Built-in driver | ✅ Conversation and continuation tested with a protocol fixture. |
@@ -36,6 +36,7 @@ The upstream column describes the official release, including its [11 built-in d
 | Muse Code | Native MSP driver without dedicated plan mode | ✅ Streamed replies, approvals and continuation after restart match the MSP fixture. The adapter also implements questions. |
 | ACP Registry | Local commands and catalog distributions | 🟡 Local commands, catalog search and binary, npm and uv installs. An npm fixture covers installation and task continuation. Session import is unavailable. |
 | Mobile pairing | QR code pairing | ✅ Single-use QR code verified with the official iOS app over Tailscale. |
+| Web client pairing | Add a remote environment by pairing link | ✅ Cross-origin discovery, token exchange and a WebSocket RPC verified against upstream. |
 | Terminal | Interactive terminal and reconnect | ✅ Terminal access and reconnect verified. |
 | Projects and local Git | Workspaces, worktrees, file editing and Git operations | ✅ Scratch projects, worktrees, file changes, diffs, commit and push. Multiple repositories are supported. Recovery coverage varies by platform. |
 | GitHub | Pull requests, reviews, issues and CI | ✅ PR creation, reviews, issues, CI logs and reruns verified against protocol fixtures. |
