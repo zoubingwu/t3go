@@ -82,10 +82,10 @@ async function stop(){if(!child||child.exitCode!==null||child.signalCode!==null)
 try{
   const url=await start();const base=url.origin;
   const req=(route,options)=>fetch(base+route,options);
-  assert.equal((await req('/')).status,200);
-  assert.match(await (await req('/projects/example')).text(),/<!doctype html>/i);
+  assert.equal((await req('/')).status,404);
+  assert.equal((await req('/projects/example')).status,404);
   const descriptor = await (await req('/.well-known/t3/environment')).json();
-  assert.equal(descriptor.serverVersion, '0.1.13');
+  assert.equal(descriptor.serverVersion, (await readFile(new URL('../UPSTREAM_VERSION', import.meta.url), 'utf8')).trim());
   const runtime = JSON.parse(await readFile(path.join(dir, 'userdata', 'server-runtime.json'), 'utf8'));
   assert.equal(runtime.serverVersion, binaryRelease(binary).version);
   assert.equal((await req('/ws')).status,426);
@@ -159,5 +159,5 @@ try{
   assert.equal(restored.runtimeRequests[0].status,'resolved');
   const retained=execFileSync(binary,['project','rename','--base-dir',dir,projectId,'Retained'],{encoding:'utf8',env});
   assert.ok(retained.includes('Retained'));assert.equal(uploads,0);
-  console.log(workspaceMode+' passed: SPA, protocol version, authentication, one-use pairing, project replay, Codex stdio approval and streaming fixture, thread persistence, local-only trace and restart.');
+  console.log(workspaceMode+' passed: API-only server, protocol version, authentication, one-use pairing, project replay, Codex stdio approval and streaming fixture, thread persistence, local-only trace and restart.');
 } finally {socket?.close();await stop();collector.close();await rm(dir,{recursive:true,force:true});}
