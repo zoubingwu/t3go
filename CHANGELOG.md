@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.3 - 2026-12-03
+
+- Run `t3go update` to install the latest stable t3go release, or `t3go update <version>` to select a version. The CLI checks the archive's SHA-256 checksum and the new binary's version before replacing the installed executable. Downgrades require `--allow-downgrade`.
+- If you use v0.1.2 or earlier, install v0.1.3 manually once to enable future CLI updates.
+- Remove unsupported commands from CLI help, including hosted T3 Connect and its device commands. Use `t3go up --lan` and `t3go pair` for direct LAN or Tailscale access.
+
 ## 0.1.2 - 2026-12-03
 
 - Fix remote environment pairing from the T3 Code web client. A client on another origin can now discover the server, exchange a pairing code for a bearer token, and connect over WebSocket. Cookie sessions still require a trusted origin.

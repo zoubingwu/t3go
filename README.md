@@ -18,13 +18,13 @@ t3go pair --base-dir "$HOME/.t3go"
 
 Scan the single-use QR code in the official mobile app. Projects, conversations and pairing data persist in the selected data directory.
 
-Builds after v0.1.2 support `t3go update` (latest stable) and `t3go update <version>`. The CLI verifies the GitHub release archive and replaces its executable. Install the first update-capable version manually. Restart a foreground server to use the new binary. For a managed macOS or Linux service, run `t3go service install` with its original `--base-dir`.
+Run `t3go update` for the latest stable release or `t3go update <version>` for a specific version. If you use v0.1.2 or earlier, install v0.1.3 manually first. Restart a foreground server to use the new binary. For a managed macOS or Linux service, run `t3go service install` with its original `--base-dir`.
 
 ## Compatibility matrix
 
 The upstream column describes the official release, including its [11 built-in drivers](https://github.com/pingdotgg/t3code/blob/v0.1.13/apps/server/src/provider/builtInDrivers.ts). ✅ means the stated workflow matches upstream behavior. A protocol fixture can establish this match. 🟡 means partial support, 🧪 implemented with compatibility still unverified, and ❌ unavailable.
 
-| Harness or feature | T3 Code 0.1.13 (upstream) | t3go 0.1.2 |
+| Harness or feature | T3 Code 0.1.13 (upstream) | t3go 0.1.3 |
 | --- | --- | --- |
 | Codex | Built-in driver | ✅ Official iOS app over Tailscale. Protocol tests cover approvals, streaming, interruption and continuation after restart. |
 | Claude Agent | Built-in driver | ✅ Conversation and continuation tested with a protocol fixture. |
@@ -50,7 +50,7 @@ The upstream column describes the official release, including its [11 built-in d
 | Browser preview | Preview, input, rendering and recording | 🟡 Selected preview, input and status APIs. Accessibility rendering requires extras. Full HTML rendering and recording are unavailable. |
 | Database upgrades | Schema migrations | 🟡 Creates databases with the final 0.1.13 schema. Upgrade older databases with the official server first. |
 | Product analytics and remote telemetry | Analytics and remote trace export | ❌ No outbound telemetry. Diagnostic traces stay on the server. |
-| CLI and background services | CLI and service management | 🟡 Six platform archives. Service management tested on macOS. |
+| CLI and background services | CLI, updater and service management | 🟡 Selected commands. Self-update from t3go releases tested on macOS, Linux and Windows. Service management tested on macOS. |
 | Sessions and transport | Authentication, compression and subscriptions | ✅ Session revocation, MCP OAuth, compression and subscription reconnect. Direct mobile connections use bearer sessions. |
 | Files and attachments | Project files, attachments and agent questions | 🟡 Project files, images and supported document extraction. Prompt attachment support varies by harness. |
 | Thread history and recovery | Search, archiving, queues and continuation | ✅ Search, archiving, queue management and continuation after restart. Recovery and steering vary by agent. |
