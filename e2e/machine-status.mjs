@@ -44,7 +44,7 @@ async function serviceStatus(binary) {
 async function checkService(expected) {
   const [ref, actual] = await Promise.all([serviceStatus(official), serviceStatus(go)]);
   assert.match(ref, expected);
-  assert.equal(actual, ref.replaceAll("`t3 ", "`t3go ").replace("this t3@0.1.13 CLI", `this t3@${goVersion} CLI`));
+  assert.equal(actual, ref.replaceAll("`t3 ", "`t3go ").replace(/`t3go update --base-dir '[^']+' /g, "`t3go update ").replace("this t3@0.1.13 CLI", `this t3@${goVersion} CLI`));
 }
 
 try {

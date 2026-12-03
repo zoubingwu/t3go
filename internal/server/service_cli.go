@@ -203,7 +203,7 @@ func ServiceCLI(ctx context.Context, args []string, version string) error {
 			fmt.Printf("  [%s] %s\n", problem, serviceProblemText(problem, install, statusHint("service restart", cmd)))
 		}
 		if newer {
-			fmt.Printf("  Next: Run `%s` to match it, or pass `--allow-downgrade` to `%s` explicitly.\n", statusHint("update", cmd, *service.InstalledVersion), install)
+			fmt.Printf("  Next: Run `%s` to match it, or pass `--allow-downgrade` to `%s` explicitly.\n", statusHint("update", &cliArgs{}, *service.InstalledVersion), install)
 		} else if !current {
 			fmt.Printf("  Next: Run `%s` to repair it.\n", install)
 		}

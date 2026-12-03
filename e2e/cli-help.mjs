@@ -20,7 +20,7 @@ function compare(args) {
   const expected = run(official, args);
   const rename = (s) => supportedHelp(s).replace(/(?<![\w.-])t3(?![\w.-])/g, "t3go").replace(/^t3go v0\.1\.13\n$/, `t3go v${version}\n`);
   const stdout = expected.stdout.startsWith("DESCRIPTION\n") || expected.stdout.startsWith("t3 v") ? rename(expected.stdout) : expected.stdout;
-  const filtered = (stdout.includes("  t3go <subcommand>") ? stdout.replace(/^  (?:app|browser|connect|feedback|install|uninstall|triage|update) +.*\n/gm, "") : stdout).replace(/^  protect +.*\n/gm, "")
+  const filtered = (stdout.includes("  t3go <subcommand>") ? stdout.replace(/^  (?:app|browser|connect|feedback|install|uninstall|triage) +.*\n/gm, "") : stdout).replace(/^  protect +.*\n/gm, "")
     .replaceAll(" Picks up a version installed by `t3go update` that was not restarted at the time.", "")
     .replace(/^(  update +)Download a newer .*$/m, "$1Download and install a verified t3go release.");
   assert.deepEqual(run(native, args), { status: expected.status, stdout: filtered, stderr: rename(expected.stderr) }, JSON.stringify(args));
@@ -41,7 +41,7 @@ try {
     const commands = page.match(/^SUBCOMMANDS\n((?:  [^\n]*\n)+)/m)?.[1] ?? "";
     for (const [, child] of commands.matchAll(/^  ([\w-]+)\s/gm)) paths.push([...path, child]);
   }
-  assert.equal(paths.length, 59);
+  assert.equal(paths.length, 60);
   for (const args of [["connect"], ["auth", "connect-device"], ["service", "protect"], ["browser"], ["app"], ["install"], ["uninstall"], ["triage"], ["feedback"]]) {
     assert.notEqual(run(native, [...args, "--help"]).status, 0, args.join(" "));
   }

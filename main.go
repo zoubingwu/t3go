@@ -42,7 +42,7 @@ func dispatchArgs(args []string) []string {
 		case rest[0] == "--log-level" && len(rest) > 1 && !strings.HasPrefix(rest[1], "-"):
 			rest = rest[2:]
 		default:
-			if len(rest) < len(args) && slices.Contains([]string{"auth", "doctor", "environment", "help", "pair", "policy", "project", "service", "status", "theme", "thread", "trace", "up", "workflow"}, rest[0]) {
+			if len(rest) < len(args) && slices.Contains([]string{"auth", "doctor", "environment", "help", "pair", "policy", "project", "service", "status", "theme", "thread", "trace", "up", "update", "workflow"}, rest[0]) {
 				return slices.Concat(rest[:1], args[:len(args)-len(rest)], rest[1:])
 			}
 			return args
@@ -72,6 +72,9 @@ func run(ctx context.Context, args []string) error {
 	}
 	if len(args) > 0 && args[0] == "service" {
 		return server.ServiceCLI(ctx, args[1:], strings.TrimSpace(version))
+	}
+	if len(args) > 0 && args[0] == "update" {
+		return server.UpdateCLI(ctx, args, strings.TrimSpace(version))
 	}
 	if len(args) > 0 && args[0] == "up" {
 		return server.UpCLI(ctx, args, strings.TrimSpace(version))

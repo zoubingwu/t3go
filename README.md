@@ -18,6 +18,8 @@ t3go pair --base-dir "$HOME/.t3go"
 
 Scan the single-use QR code in the official mobile app. Projects, conversations and pairing data persist in the selected data directory.
 
+Builds after v0.1.2 support `t3go update` (latest stable) and `t3go update <version>`. The CLI verifies the GitHub release archive and replaces its executable. Install the first update-capable version manually. Restart a foreground server to use the new binary. For a managed macOS or Linux service, run `t3go service install` with its original `--base-dir`.
+
 ## Compatibility matrix
 
 The upstream column describes the official release, including its [11 built-in drivers](https://github.com/pingdotgg/t3code/blob/v0.1.13/apps/server/src/provider/builtInDrivers.ts). ✅ means the stated workflow matches upstream behavior. A protocol fixture can establish this match. 🟡 means partial support, 🧪 implemented with compatibility still unverified, and ❌ unavailable.
