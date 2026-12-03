@@ -8,7 +8,7 @@ GitHub is the supported code host for this release. Local Git features, includin
 
 ## Compatibility matrix
 
-The API target for `t3go 0.1.0` is T3 Code `0.1.13`. The official iOS app paired over Tailscale with a macOS host running t3go. A separate client on the same tailnet opened the project, streamed terminal output, inspected a Git patch, then reconnected with its saved session and retrieved the terminal history and patch. Task execution and reconnection in the iOS app are awaiting acceptance.
+The API target for `t3go 0.1.0` is T3 Code `0.1.13`. The official iOS app paired over Tailscale with a macOS host running t3go. A separate client on the same tailnet opened the project, streamed terminal output, inspected a Git patch, then reconnected with its saved session and retrieved the terminal history and patch. The operator also confirmed that Codex worked in the official iOS app.
 
 | Harness | Implemented workflow | Acceptance evidence |
 | --- | --- | --- |
@@ -21,6 +21,10 @@ The API target for `t3go 0.1.0` is T3 Code `0.1.13`. The official iOS app paired
 | fx, Grok, local ACP commands | ACP chat, model selection, approvals and continuation | Acceptance pending |
 
 Git hosting support for this release targets GitHub. Cursor, Muse, OpenCode 1.x, catalog-installed ACP agents and T3 Connect are deferred.
+
+## Downloads and releases
+
+Download an archive for macOS, Linux or Windows (amd64 or arm64) from [GitHub Releases](https://github.com/zoubingwu/t3go/releases). Each release includes SHA-256 checksums and the notes from [CHANGELOG.md](CHANGELOG.md). Build and release automation is documented in the [repository release skill](.agents/skills/t3go-release/SKILL.md).
 
 ## Run
 
@@ -76,7 +80,7 @@ The issue detail panel can list a ticket's linked threads across projects, inclu
 
 Threads can change interaction mode, runtime permissions, model and provider instance. A live default Codex turn can receive service-tier updates. The next turn uses the selected model and interaction mode. Detaching an active Codex thread interrupts its native turn and unsubscribes that thread. Other attached threads keep their bindings.
 
-The `subagent.stop` command cancels an unbound local task and updates its cards. A task with a bound child run keeps its normal completion path. Stopping a thread also clears idle, unbound tasks owned by that thread. Requests targeting a released Claude Agent session retain their retry and failure records. The live Claude Agent adapter is outstanding.
+The `subagent.stop` command cancels an unbound local task and updates its cards. A task with a bound child run keeps its normal completion path. Stopping a thread also clears idle, unbound tasks owned by that thread. Requests targeting a released Claude Agent session retain their retry and failure records.
 
 Project settings can be saved through the settings editor or project actions. Project overrides, legacy settings and older SQLite project defaults are reconciled across restarts. Paired configuration subscribers receive settings updates from other clients and external edits to the settings file.
 
