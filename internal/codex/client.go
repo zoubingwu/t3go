@@ -83,7 +83,11 @@ func StartStdio(cmd *exec.Cmd, jsonRPC bool) (*Client, error) {
 }
 
 func (c *Client) Notify(method string, params Object) error {
-	return c.send(Object{"method": method, "params": params})
+	frame := Object{"method": method}
+	if params != nil {
+		frame["params"] = params
+	}
+	return c.send(frame)
 }
 
 func (c *Client) Reject(f Frame) error {
