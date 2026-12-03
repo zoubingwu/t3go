@@ -20,7 +20,7 @@ Scan the single-use QR code in the official mobile app. Projects, conversations 
 
 ## Compatibility matrix
 
-The upstream column describes the official release, including its [11 built-in drivers](https://github.com/pingdotgg/t3code/blob/v0.1.13/apps/server/src/provider/builtInDrivers.ts). In the t3go column, ✅ means the listed workflow was verified, 🟡 partial coverage, 🧪 implemented but awaiting end-to-end verification, and ❌ unavailable.
+The upstream column describes the official release, including its [11 built-in drivers](https://github.com/pingdotgg/t3code/blob/v0.1.13/apps/server/src/provider/builtInDrivers.ts). ✅ means the stated workflow matches upstream behavior. A protocol fixture can establish this match. 🟡 means partial support, 🧪 implemented with compatibility still unverified, and ❌ unavailable.
 
 | Harness or feature | T3 Code 0.1.13 (upstream) | t3go 0.1.1 |
 | --- | --- | --- |
@@ -29,16 +29,16 @@ The upstream column describes the official release, including its [11 built-in d
 | Cursor | Cursor SDK | ❌ Unavailable. |
 | Grok | Built-in driver | 🧪 ACP adapter. |
 | fx | Built-in driver | 🧪 ACP adapter. |
-| OpenCode | OpenCode 1.x and 2.x | 🟡 Both versions supported. An HTTP/SSE fixture covers 1.x tasks and continuation. |
-| Antigravity (`agy`) | Built-in driver | 🟡 Sign-in and cancellation verified with the CLI. Tasks and continuation tested with a fixture. |
+| OpenCode | OpenCode 1.x and 2.x | ✅ 1.x tasks and continuation match the HTTP/SSE protocol fixture. 🧪 The 2.x adapter is implemented. |
+| Antigravity (`agy`) | Built-in driver | ✅ CLI sign-in and cancellation. The ACP fixture covers approvals, file edits and continuation after restart. |
 | Kiro | Built-in driver | ✅ ACP task execution tested with a fixture. |
 | Pi | Built-in driver | ✅ Pi 1.7.0 tested with a loopback model, including file approval and continuation. |
-| Muse Code | Native MSP driver without dedicated plan mode | 🟡 Tasks, approvals and questions supported. A fixture covers streaming, approval and continuation after restart. |
+| Muse Code | Native MSP driver without dedicated plan mode | ✅ Streamed replies, approvals and continuation after restart match the MSP fixture. The adapter also implements questions. |
 | ACP Registry | Local commands and catalog distributions | 🟡 Local commands, catalog search and binary, npm and uv installs. An npm fixture covers installation and task continuation. Session import is unavailable. |
 | Mobile pairing | QR code pairing | ✅ Single-use QR code verified with the official iOS app over Tailscale. |
 | Terminal | Interactive terminal and reconnect | ✅ Terminal access and reconnect verified. |
-| Projects and local Git | Workspaces, worktrees, file editing and Git operations | 🟡 Scratch projects, multiple repositories and worktrees supported. File changes, diffs, commit and push verified. Recovery coverage varies by platform. |
-| GitHub | Pull requests, reviews, issues and CI | 🟡 PR creation verified. Protocol fixtures cover reviews, issues, CI logs and reruns. |
+| Projects and local Git | Workspaces, worktrees, file editing and Git operations | ✅ Scratch projects, worktrees, file changes, diffs, commit and push. Multiple repositories are supported. Recovery coverage varies by platform. |
+| GitHub | Pull requests, reviews, issues and CI | ✅ PR creation, reviews, issues, CI logs and reruns verified against protocol fixtures. |
 | Other code hosts | Azure DevOps, Bitbucket, Cursor Origin, Forgejo, GitCafe, GitLab and TanStack Source | ❌ GitHub is the only integrated code host. Local Git also works with other remotes. |
 | Linear issue tracking | Connect a Linear account, select a team for a project, and manage issues and comments. | ❌ The built-in issue tracker supports GitHub Issues only. |
 | Web UI, desktop app and T3 Connect | Bundled clients and hosted connectivity | ❌ Use the official mobile app over a direct tailnet connection. |
@@ -48,9 +48,9 @@ The upstream column describes the official release, including its [11 built-in d
 | Database upgrades | Schema migrations | 🟡 Creates databases with the final 0.1.13 schema. Upgrade older databases with the official server first. |
 | Product analytics and remote telemetry | Analytics and remote trace export | ❌ No outbound telemetry. Diagnostic traces stay on the server. |
 | CLI and background services | CLI and service management | 🟡 Six platform archives. Service management tested on macOS. |
-| Sessions and transport | Authentication, compression and subscriptions | 🟡 Revocation, MCP OAuth, compression and reconnect tested. Direct mobile connections use bearer sessions. |
+| Sessions and transport | Authentication, compression and subscriptions | ✅ Session revocation, MCP OAuth, compression and subscription reconnect. Direct mobile connections use bearer sessions. |
 | Files and attachments | Project files, attachments and agent questions | 🟡 Project files, images and supported document extraction. Prompt attachment support varies by harness. |
-| Thread history and recovery | Search, archiving, queues and continuation | 🟡 Search, archiving, queue management and restart tested. Recovery and steering vary by agent. |
+| Thread history and recovery | Search, archiving, queues and continuation | ✅ Search, archiving, queue management and continuation after restart. Recovery and steering vary by agent. |
 | MCP, subagents and handoffs | Tools, delegation, worktrees and forks | 🟡 Local workflows tested. Cross-host and cross-agent coverage is partial. |
 | Guest sharing and notifications | Guest access and mobile push | 🟡 Local guest messaging, history and access controls tested. Hosted sharing and push delivery await end-to-end verification. |
 | Settings, secrets and policy | Settings sync and managed configuration | 🟡 Settings, keybindings, themes and selected secret and policy sources. Managed deployments have partial coverage. |
