@@ -806,29 +806,40 @@ func (t *turn) startInWorkspace(ctx context.Context, input string) error {
 	return t.execute(ctx, input, started)
 }
 
-func supportsConversation(driver string) bool {
-	return driver == "muse" || driver == "codex" || driver == "claudeAgent" || usesACP(driver) || driver == "pi" || driver == "opencode"
+type conversationAdapter func(*turn, context.Context, string, func()) error
+
+func conversationDriver(driver string) conversationAdapter {
+	switch driver {
+	case "codex":
+		return (*turn).executeCodex
+	case "claudeAgent":
+		return (*turn).executeClaude
+	case "opencode":
+		return (*turn).executeOpenCode
+	case "pi":
+		return (*turn).executePi
+	case "muse":
+		return (*turn).executeMuse
+	}
+	if usesACP(driver) {
+		return (*turn).executeACP
+	}
+	return nil
 }
 
+func supportsConversation(driver string) bool { return conversationDriver(driver) != nil }
+
 func (t *turn) execute(ctx context.Context, input string, started func()) error {
+	adapter := conversationDriver(t.driver)
+	if adapter == nil {
+		return fmt.Errorf("no conversation adapter for %s", t.driver)
+	}
 	if err := t.prepareFork(); err != nil {
 		return err
 	}
-	if t.driver == "muse" {
-		return t.executeMuse(ctx, input, started)
-	}
-	if t.driver == "pi" {
-		return t.executePi(ctx, input, started)
-	}
-	if t.driver == "opencode" {
-		return t.executeOpenCode(ctx, input, started)
-	}
-	if usesACP(t.driver) {
-		return t.executeACP(ctx, input, started)
-	}
-	if t.driver == "claudeAgent" {
-		return t.executeClaude(ctx, input, started)
-	}
+	return adapter(t, ctx, input, started)
+}
+func (t *turn) executeCodex(ctx context.Context, input string, started func()) error {
 	for {
 		next, reopen, err := t.executeSession(ctx, input, started)
 		if !reopen {
