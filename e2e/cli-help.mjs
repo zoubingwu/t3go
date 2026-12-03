@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 
 const [official, native] = process.argv.slice(2).map((p) => resolve(p));
+const version = readFileSync(new URL("../VERSION", import.meta.url), "utf8").trim();
 const home = mkdtempSync(join(tmpdir(), "t3-help-"));
 const env = { ...process.env, HOME: home, T3CODE_HOME: home, NO_COLOR: "1", DO_NOT_TRACK: "1", T3CODE_TELEMETRY_ENABLED: "false" };
 
@@ -16,7 +17,7 @@ function run(bin, args) {
 
 function compare(args) {
   const expected = run(official, args);
-  const rename = (s) => s.replace(/(?<![\w.-])t3(?![\w.-])/g, "t3go").replace(/^t3go v0\.1\.13\n$/, "t3go v0.1.0\n");
+  const rename = (s) => s.replace(/(?<![\w.-])t3(?![\w.-])/g, "t3go").replace(/^t3go v0\.1\.13\n$/, `t3go v${version}\n`);
   const stdout = expected.stdout.startsWith("DESCRIPTION\n") || expected.stdout.startsWith("t3 v") ? rename(expected.stdout) : expected.stdout;
   assert.deepEqual(run(native, args), { status: expected.status, stdout, stderr: rename(expected.stderr) }, JSON.stringify(args));
   return expected.stdout;

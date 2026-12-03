@@ -9,6 +9,7 @@ import { promisify } from "node:util";
 const [official, go] = process.argv.slice(2).map((arg) => resolve(arg));
 assert.ok(official && go, "pass the official and Go executables");
 assert.ok(["darwin", "linux"].includes(process.platform), "this fixture uses a Unix service manager");
+const goVersion = (await readFile(new URL("../VERSION", import.meta.url), "utf8")).trim();
 const exec = promisify(execFile);
 const home = await mkdtemp(join(tmpdir(), "t3-setup-"));
 const base = join(home, "T3 home");
@@ -43,7 +44,7 @@ async function serviceStatus(binary) {
 async function checkService(expected) {
   const [ref, actual] = await Promise.all([serviceStatus(official), serviceStatus(go)]);
   assert.match(ref, expected);
-  assert.equal(actual, ref.replaceAll("`t3 ", "`t3go ").replace("this t3@0.1.13 CLI", "this t3@0.1.0 CLI"));
+  assert.equal(actual, ref.replaceAll("`t3 ", "`t3go ").replace("this t3@0.1.13 CLI", `this t3@${goVersion} CLI`));
 }
 
 try {
@@ -83,7 +84,7 @@ try {
   if (process.platform === "darwin") {
     await writeFile(join(tools, "launchctl"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
     const template = await readFile(new URL("../internal/server/service_units/darwin.unit", import.meta.url), "utf8");
-    for (const [binary, version, executable] of [[official, "0.1.13", "t3"], [go, "0.1.0", "t3go"]]) {
+    for (const [binary, version, executable] of [[official, "0.1.13", "t3"], [go, goVersion, "t3go"]]) {
       const runtime = join(base, "runtime/versions", version);
       await mkdir(runtime, { recursive: true });
       await writeFile(join(runtime, ".install-complete"), version);

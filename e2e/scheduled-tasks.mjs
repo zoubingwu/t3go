@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import {
@@ -14,6 +14,7 @@ import {
 import { thread } from "./thread-fixture.mjs";
 import { mcpClient } from "./peer-mcp-checks.mjs";
 import { outsideCall } from "./mcp-transport.mjs";
+const goVersion = (await readFile(new URL("../VERSION", import.meta.url), "utf8")).trim();
 const [official, native] = process.argv.slice(2);
 const list = "scheduledTasks.subscribe",
   remove = "scheduledTasks.delete",
@@ -346,7 +347,7 @@ async function checkMcp(db, client, result, home) {
     const response = await outsideCall(client.base, token, name, args, headers);
     const info = response._meta["io.modelcontextprotocol/serverInfo"];
     assert.equal(info.name, "T3 Code");
-    assert.ok(["0.1.13", "0.1.0"].includes(info.version));
+    assert.ok(["0.1.13", goVersion].includes(info.version));
     result["MCP " + key] = {
       ...response,
       _meta: {
