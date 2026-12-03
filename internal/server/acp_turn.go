@@ -43,18 +43,20 @@ func (t *turn) acpPrompt(prompt string) ([]object, error) {
 
 func usesACP(driver string) bool {
 	switch driver {
-	case "kiro", "fx", "acpRegistry":
+	case "kiro", "fx", "grok", "acpRegistry":
 		return true
 	}
 	return false
 }
 
-func (s *Server) acpCommand(ctx context.Context, driver string, entry object, cwd string) (*exec.Cmd, error) {
+func (s *Server) acpCommand(ctx context.Context, driver string, entry object, cwd, mode string) (*exec.Cmd, error) {
 	switch driver {
 	case "kiro":
 		return s.kiroCommand(ctx, entry, cwd, "acp", "--agent-engine=v3", "--auth-method=cli")
 	case "fx":
 		return s.nativeProviderCommand(ctx, entry, cwd, "fx", "acp")
+	case "grok":
+		return s.nativeProviderCommand(ctx, entry, cwd, "grok", grokLaunchArgs(mode)...)
 	case "acpRegistry":
 		cfg := asObject(entry["config"])
 		command := strings.TrimSpace(rawString(cfg, "commandPath"))
@@ -83,7 +85,11 @@ func acpInitialize(cli *codex.Client, driver string) (object, error) {
 		caps["_meta"] = object{"kiro": object{"hooks": object{"enabled": true, "v2": true}}}
 		caps["elicitation"] = object{"form": object{}}
 	}
-	return cli.Call("initialize", object{"protocolVersion": 2, "clientInfo": object{"name": "t3-code", "version": "0.0.0"}, "clientCapabilities": caps})
+	params := object{"protocolVersion": 2, "clientInfo": object{"name": "t3-code", "version": "0.0.0"}, "clientCapabilities": caps}
+	if driver == "grok" {
+		params["_meta"] = object{"clientType": "extension"}
+	}
+	return cli.Call("initialize", params)
 }
 
 func (t *turn) executeACP(ctx context.Context, input string, started func()) error {
@@ -98,7 +104,7 @@ func (t *turn) executeACP(ctx context.Context, input string, started func()) err
 	entry := asObject(asObject(settings["providerInstances"])[instance])
 	processCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	cmd, err := t.s.acpCommand(processCtx, t.driver, entry, t.cwd)
+	cmd, err := t.s.acpCommand(processCtx, t.driver, entry, t.cwd, t.s.policy.clampMode(rawString(t.thread, "runtimeMode")))
 	if err != nil {
 		return err
 	}
@@ -141,7 +147,7 @@ func (t *turn) executeACP(ctx context.Context, input string, started func()) err
 	if err = t.publishProviderSession(stage); err != nil {
 		return err
 	}
-	session, err := acpOpenSession(cli, method, args, init, rawString(asObject(entry["config"]), "authMethodId"))
+	session, err := acpOpenSession(cli, method, args, init, acpAuthMethod(t.driver, entry, cmd.Env))
 	if err != nil {
 		return err
 	}
@@ -155,7 +161,7 @@ func (t *turn) executeACP(ctx context.Context, input string, started func()) err
 	if native == "" {
 		return fmt.Errorf("%s returned an empty session ID", t.driver)
 	}
-	if err = t.configureACP(cli, native, session); err != nil {
+	if err = t.configureACP(cli, native, session, init); err != nil {
 		return err
 	}
 	if err = t.bindNative(native, false); err != nil {
@@ -168,7 +174,11 @@ func (t *turn) executeACP(ctx context.Context, input string, started func()) err
 	t.s.mu.Lock()
 	t.interrupt = func() error {
 		time.AfterFunc(3*time.Second, cancel)
-		return cli.Notify("session/cancel", object{"sessionId": native})
+		params := object{"sessionId": native}
+		if t.driver == "grok" {
+			params["_meta"] = object{"cancelTrigger": "ctrl_c"}
+		}
+		return cli.Notify("session/cancel", params)
 	}
 	t.s.mu.Unlock()
 	started()
@@ -182,7 +192,13 @@ func (t *turn) executeACP(ctx context.Context, input string, started func()) err
 	if err != nil {
 		return err
 	}
-	result, err := cli.Call("session/prompt", object{"sessionId": native, "prompt": prompt})
+	params := object{"sessionId": native, "prompt": prompt}
+	var result object
+	if t.driver == "grok" {
+		result, err = grokPrompt(cli, params, rawString(t.run, "id"))
+	} else {
+		result, err = cli.Call("session/prompt", params)
+	}
 	select {
 	case <-t.stopRequested:
 		return errTurnInterrupted

@@ -157,6 +157,11 @@ func (c *Client) Reply(f Frame, result Object) error {
 	return c.send(Object{"id": f.ID, "result": result})
 }
 func (c *Client) Call(method string, p Object) (Object, error) {
+	return c.CallUntil(method, p, nil)
+}
+
+// CallUntil lets a provider finish the request with a protocol-specific notification.
+func (c *Client) CallUntil(method string, p Object, completion func(Frame) (Object, error)) (Object, error) {
 	c.next++
 	id := c.next
 	if err := c.send(Object{"id": id, "method": method, "params": p}); err != nil {
@@ -168,6 +173,11 @@ func (c *Client) Call(method string, p Object) (Object, error) {
 			return nil, e
 		}
 		if f.Method != "" {
+			if completion != nil && len(f.ID) == 0 {
+				if result, err := completion(f); result != nil || err != nil {
+					return result, err
+				}
+			}
 			if e = c.handle(f); e != nil {
 				return nil, e
 			}

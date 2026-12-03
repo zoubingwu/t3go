@@ -15,6 +15,12 @@ func acpOpenSession(cli *codex.Client, method string, args, init object, authID 
 	if !errors.As(err, &failure) || failure.Code != -32000 {
 		return session, err
 	}
+	if init["authMethods"] == nil && authID != "" {
+		if _, err = cli.Call("authenticate", object{"methodId": authID}); err != nil {
+			return nil, err
+		}
+		return cli.Call(method, args)
+	}
 	for _, auth := range providerRows(init["authMethods"]) {
 		id := rawString(auth, "id")
 		if id == "" || (authID != "" && authID != id) {
@@ -107,7 +113,7 @@ func (a *acpOptions) fxMode(requested string) error {
 	return err
 }
 
-func (t *turn) configureACP(cli *codex.Client, native string, setup object) error {
+func (t *turn) configureACP(cli *codex.Client, native string, setup, init object) error {
 	a := acpOptions{cli: cli, session: native, setup: setup}
 	model := rawString(t.selection, "model")
 	switch t.driver {
@@ -121,6 +127,9 @@ func (t *turn) configureACP(cli *codex.Client, native string, setup object) erro
 				return err
 			}
 		}
+	case "grok":
+		effort, _ := modelOption(t.selection, "reasoningEffort").(string)
+		return a.grokModel(model, effort, init["protocolVersion"] == float64(1))
 	case "fx":
 		if err := a.fxMode(t.s.policy.clampMode(rawString(t.thread, "runtimeMode"))); err != nil {
 			return err

@@ -19,14 +19,12 @@ import (
 // Native provider drivers supply their own health protocol once their executable is installed.
 func probeOtherInstance(ctx context.Context, row, cfg object) {
 	driver := rawString(row, "driver")
-	executables := map[string]string{"claudeAgent": "claude", "cursor": "cursor-agent", "grok": "grok", "antigravity": "antigravity", "muse": "muse", "pi": "pi"}
+	executables := map[string]string{"claudeAgent": "claude", "cursor": "cursor-agent", "antigravity": "antigravity", "muse": "muse", "pi": "pi"}
 	binary := cmp.Or(rawString(cfg, "binaryPath"), executables[driver])
 	row["status"] = "error"
 	switch driver {
 	case "claudeAgent":
 		row["message"] = "Claude Agent CLI (`" + binary + "`) was not found on PATH."
-	case "grok":
-		row["message"] = "Grok CLI (`" + binary + "`) is not installed or not on PATH."
 	case "muse":
 		row["message"] = "Muse Code CLI (`" + binary + "`) was not found. Install Muse Code and run `muse login` on this T3 server host."
 	case "pi":

@@ -13,7 +13,7 @@ func (s *Server) probeLocalACP(ctx context.Context, driver string, entry, row ob
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
 	row["status"] = "error"
-	cmd, err := s.acpCommand(ctx, driver, entry, s.Cwd)
+	cmd, err := s.acpCommand(ctx, driver, entry, s.Cwd, "")
 	if err != nil {
 		row["message"] = err.Error()
 		return
@@ -33,14 +33,18 @@ func (s *Server) probeLocalACP(ctx context.Context, driver string, entry, row ob
 	if version := rawString(asObject(init["agentInfo"]), "version"); version != "" {
 		row["version"] = version
 	}
-	setup, err := acpOpenSession(cli, "session/new", object{"cwd": s.Cwd, "mcpServers": []object{}}, init, rawString(asObject(entry["config"]), "authMethodId"))
+	setup, err := acpOpenSession(cli, "session/new", object{"cwd": s.Cwd, "mcpServers": []object{}}, init, acpAuthMethod(driver, entry, cmd.Env))
 	if err != nil {
 		row["message"] = err.Error()
 		return
 	}
 	opts := acpOptions{setup: setup}
 	models := []object{{"slug": "default", "name": "Default", "isCustom": false, "isDefault": true, "capabilities": object{"optionDescriptors": []object{}}}}
-	seen := map[string]bool{"default": true}
+	if driver == "grok" {
+		models[0]["slug"], models[0]["name"] = "grok-build", "Grok Build"
+		row["auth"] = object{"status": "authenticated"}
+	}
+	seen := map[string]bool{rawString(models[0], "slug"): true}
 	add := func(id, name string) {
 		if id == "" || seen[id] {
 			return
@@ -56,6 +60,9 @@ func (s *Server) probeLocalACP(ctx context.Context, driver string, entry, row ob
 		for _, child := range providerRows(opt["options"]) {
 			add(rawString(child, "value"), rawString(child, "name"))
 		}
+	}
+	if driver == "grok" {
+		models = grokCatalog(setup, models)
 	}
 	row["models"], row["status"] = models, "ready"
 	delete(row, "message")
