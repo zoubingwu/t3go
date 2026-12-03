@@ -58,7 +58,7 @@ func (s *Server) guestLiveFrames(item object, share string) ([]object, bool) {
 
 func (s *Server) guestStream(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	claims, reason := s.authorizeGuest(r.Context(), guestSessionToken(r), false)
+	claims, reason := s.authorizeGuest(r.Context(), s.guestSessionToken(r), false)
 	if reason != "" {
 		guestError(w, reason)
 		return

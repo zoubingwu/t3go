@@ -229,7 +229,7 @@ func (s *Server) guestCommandOutput(w http.ResponseWriter, r *http.Request, clai
 		_, err := fmt.Fprintf(w, "data: %s\n\n", jsJSON(frame))
 		return err == nil && flush() == nil
 	}, func() bool { _, err := fmt.Fprint(w, ": ping\n\n"); return err == nil && flush() == nil }, func() bool {
-		_, reason := s.authorizeGuest(r.Context(), guestSessionToken(r), false)
+		_, reason := s.authorizeGuest(r.Context(), s.guestSessionToken(r), false)
 		return reason == ""
 	})
 }

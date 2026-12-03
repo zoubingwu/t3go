@@ -39,6 +39,7 @@ type Server struct {
 	editors          editorCache
 	codexInstall     codexInstaller
 	localOrigin      string
+	browserOrigins   map[string]bool
 	hooks            scheduledHooks
 	activeSchedules  sync.Map // Task IDs reserved for dispatch.
 	workflows        workflowCatalog
@@ -285,6 +286,9 @@ func (s *Server) routes() http.Handler {
 			s.mcpHTTP(w, r)
 			return
 		}
+		if s.browserCORS(w, r) {
+			return
+		}
 		if r.Method == http.MethodPost && strings.HasPrefix(r.URL.EscapedPath(), uploadPrefix) {
 			s.serveUpload(w, r)
 			return
@@ -292,35 +296,6 @@ func (s *Server) routes() http.Handler {
 		if strings.HasPrefix(r.URL.EscapedPath(), "/api/assets/") && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 			s.serveAsset(w, r)
 			return
-		}
-		if s.DevURL == "" && publicMcpOAuthRoute(r.URL.Path) {
-			w.Header().Set("Access-Control-Allow-Origin", "*")
-			if r.Method == http.MethodOptions {
-				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-				w.Header().Set("Access-Control-Allow-Headers", "authorization,b3,traceparent,content-type,dpop,x-t3-orchestration-protocol")
-				w.Header().Set("Access-Control-Max-Age", "600")
-				w.WriteHeader(http.StatusNoContent)
-				return
-			}
-			mux.ServeHTTP(w, r)
-			return
-		}
-		if o := r.Header.Get("Origin"); o != "" {
-			u, e := url.Parse(o)
-			same := e == nil && (u.Scheme == "http" || u.Scheme == "https") && strings.EqualFold(u.Host, r.Host)
-			if !same && o != "t3code://app" && o != "t3code-dev://app" {
-				http.Error(w, "Forbidden", 403)
-				return
-			}
-			w.Header().Set("Access-Control-Allow-Origin", o)
-			w.Header().Set("Access-Control-Allow-Credentials", "true")
-			w.Header().Add("Vary", "Origin")
-			if r.Method == "OPTIONS" {
-				w.Header().Set("Access-Control-Allow-Headers", "authorization, b3, traceparent, content-type, dpop, x-t3-orchestration-protocol")
-				w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-				w.WriteHeader(204)
-				return
-			}
 		}
 		mux.ServeHTTP(w, r)
 	})
@@ -389,7 +364,7 @@ func Serve(ctx context.Context, c Config) error {
 	if e != nil {
 		return e
 	}
-	s := &Server{hubRefresh: make(chan struct{}, 1), secrets: secretResolver{access: make(chan struct{}, 1)}, providers: providerRegistry{refresh: make(chan struct{}, 1), changed: make(chan struct{}, 1)}, featureFlags: readFeatureFlags(), clones: projectClones{actions: make(chan struct{}, 1)}, settlement: settlementWorker{full: make(chan struct{}, 1), targeted: make(chan struct{}, 1), pending: map[string]bool{}, running: map[string]bool{}}, effectWake: make(chan struct{}, 1), captureSlots: make(chan struct{}, 4), titleSlots: make(chan struct{}, 4), terminals: newTerminalManager(dir, c.Version), browseStats: make(chan struct{}, 2), exportSlots: make(chan struct{}, 2), ctx: ctx, runs: map[string]*turn{}, approvals: map[string]*approval{}, Config: c, store: db, dir: dir, started: now(), label: hostLabel(c.Cwd), subs: make(map[*streamSubscription]struct{})}
+	s := &Server{browserOrigins: trustedBrowserOrigins(c.DevURL), hubRefresh: make(chan struct{}, 1), secrets: secretResolver{access: make(chan struct{}, 1)}, providers: providerRegistry{refresh: make(chan struct{}, 1), changed: make(chan struct{}, 1)}, featureFlags: readFeatureFlags(), clones: projectClones{actions: make(chan struct{}, 1)}, settlement: settlementWorker{full: make(chan struct{}, 1), targeted: make(chan struct{}, 1), pending: map[string]bool{}, running: map[string]bool{}}, effectWake: make(chan struct{}, 1), captureSlots: make(chan struct{}, 4), titleSlots: make(chan struct{}, 4), terminals: newTerminalManager(dir, c.Version), browseStats: make(chan struct{}, 2), exportSlots: make(chan struct{}, 2), ctx: ctx, runs: map[string]*turn{}, approvals: map[string]*approval{}, Config: c, store: db, dir: dir, started: now(), label: hostLabel(c.Cwd), subs: make(map[*streamSubscription]struct{})}
 	s.manifest.load(dir)
 	s.taskWake = make(chan struct{}, 1)
 	s.linkedRefreshes.wake = make(chan struct{}, 1)

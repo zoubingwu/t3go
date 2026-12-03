@@ -26,7 +26,7 @@ func (s *Server) guestRead(w http.ResponseWriter, r *http.Request) {
 		guestBadRequest(w)
 		return
 	}
-	claims, reason := s.authorizeGuest(r.Context(), guestSessionToken(r), false)
+	claims, reason := s.authorizeGuest(r.Context(), s.guestSessionToken(r), false)
 	if reason != "" {
 		guestError(w, reason)
 		return

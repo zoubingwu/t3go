@@ -74,7 +74,6 @@ func (s *Server) issueUpload(p object) (object, error) {
 }
 
 func (s *Server) serveUpload(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
 	payload := s.assetPayload(strings.TrimPrefix(r.URL.EscapedPath(), uploadPrefix))
 	c := uploadClaims{Type: "image"}
 	if json.Unmarshal(payload, &c) != nil || c.Version != 1 || c.Kind != "attachment-upload" || c.Expires <= time.Now().UnixMilli() || !attachmentID.MatchString(c.ID) || (c.Type != "image" && c.Type != "file") {

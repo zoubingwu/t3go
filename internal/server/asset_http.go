@@ -23,7 +23,6 @@ func assetMissing(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) serveAsset(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
 	token, _, ok := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/api/assets/"), "/")
 	if !ok {
 		assetMissing(w, r)

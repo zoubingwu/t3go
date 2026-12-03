@@ -143,7 +143,7 @@ func (s *Server) storeGuestUpload(ctx context.Context, thread string, file *mult
 
 func (s *Server) guestSubmit(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	token := guestSessionToken(r)
+	token := s.guestSessionToken(r)
 	if _, reason := s.authorizeGuest(r.Context(), token, false); reason != "" {
 		guestError(w, reason)
 		return

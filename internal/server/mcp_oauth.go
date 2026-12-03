@@ -25,14 +25,6 @@ var mcpChallenge = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
 const resourceDiscovery = "/.well-known/oauth-protected-resource"
 const issuerDiscovery = "/.well-known/oauth-authorization-server"
 
-func publicMcpOAuthRoute(path string) bool {
-	switch path {
-	case resourceDiscovery, resourceDiscovery + "/mcp", issuerDiscovery, "/oauth/mcp/register", "/oauth/mcp/authorize", "/oauth/mcp/approval", "/oauth/mcp/decision", "/oauth/mcp/token", "/oauth/mcp/revoke":
-		return true
-	}
-	return false
-}
-
 func mcpRequestOrigin(r *http.Request) string {
 	scheme := "http"
 	if r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" {

@@ -114,6 +114,11 @@ func (s *Server) authenticateFor(r *http.Request, audience string) (claims, bool
 	if audience != "" && r.URL.Query().Has("wsTicket") {
 		token = r.URL.Query().Get("wsTicket")
 		kind = "websocket"
+	} else if cookie, err := r.Cookie(s.cookieName()); err == nil && cookie.Value != "" {
+		if !s.cookieOriginAllowed(r) {
+			return claims{}, false
+		}
+		token = cookie.Value
 	} else if h := r.Header.Get("Authorization"); h != "" {
 		p, v, ok := strings.Cut(h, " ")
 		if !ok || !strings.EqualFold(p, "Bearer") {
@@ -121,8 +126,6 @@ func (s *Server) authenticateFor(r *http.Request, audience string) (claims, bool
 		}
 		token = v
 		method = "bearer-access-token"
-	} else if c, e := r.Cookie(s.cookieName()); e == nil {
-		token = c.Value
 	}
 	c, ok := parseSigned(s.key, token)
 	if !ok || c.Kind != kind || (kind == "websocket" && c.Audience != "" && c.Audience != audience) {

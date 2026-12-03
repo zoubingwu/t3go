@@ -235,7 +235,10 @@ func (s *Server) dispatchGuest(cmd object) string {
 	return "rejected"
 }
 
-func guestSessionToken(r *http.Request) string {
+func (s *Server) guestSessionToken(r *http.Request) string {
+	if !s.cookieOriginAllowed(r) {
+		return ""
+	}
 	if share := r.URL.Query().Get("share"); share != "" {
 		if cookie, err := r.Cookie(guestCookiePrefix + share); err == nil {
 			return cookie.Value
@@ -246,7 +249,7 @@ func guestSessionToken(r *http.Request) string {
 
 func (s *Server) guestSession(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if _, reason := s.authorizeGuest(r.Context(), guestSessionToken(r), false); reason != "" {
+	if _, reason := s.authorizeGuest(r.Context(), s.guestSessionToken(r), false); reason != "" {
 		guestError(w, reason)
 		return
 	}
