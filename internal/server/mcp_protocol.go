@@ -217,13 +217,47 @@ func (s *Server) mcpToolAvailable(ctx context.Context, name, threadID string) bo
 		return s.mcpWatchVisible(ctx, threadID)
 	case "orchestrator_capabilities":
 		return true
-	case "t3_submit_output", "create_threads", "delegate_task", "task_status", "task_cancel", "t3_worktree_handoff", "t3_worktree_status":
+	case "tool_search", "t3_submit_output", "create_threads", "delegate_task", "task_status", "task_cancel", "t3_worktree_handoff", "t3_worktree_status":
 		return threadID != ""
 	case "t3_pending_request", "t3_thread_organize", "t3_thread_update", "t3_thread_configure", "t3_thread_transfer", "t3_thread_interrupt", "t3_thread_search", "t3_attachment_prepare_upload", "t3_attachment_discard", "t3_thread_send_attachments", "schedule_task", "run_scheduled_task_now", "list_scheduled_tasks", "delete_scheduled_task", "t3_theme_read", "t3_theme_set", "t3_environment_read", "t3_environment_preferences_update", "t3_worktree_list", "t3_thread_launch", "t3_thread_wait", "t3_thread_send", "t3_thread_read", "t3_thread_list", "t3_queue", "t3_project_list", "t3_project_read", "t3_project_clone", "t3_project_create", "t3_project_update", "t3_project_delete", "list_thread_pull_requests":
 		return true
 	default:
 		return threadID != "" && isPreviewTool(name) || mcpIssueTool(name) || isMcpPullLinkWrite(name) || mcpForgeTool(name) && s.mcpForgeVisible(ctx, threadID)
 	}
+}
+
+func (s *Server) visibleMCPTools(ctx context.Context, thread string) []object {
+	tools := mcpThreadTools()
+	if s.mcpForgeVisible(ctx, thread) {
+		tools = mcpTools()
+	}
+	if s.linksEnabled() {
+		at := slices.IndexFunc(tools, func(tool object) bool { return tool["name"] == "t3_queue" })
+		tools = slices.Insert(slices.Clone(tools), at, mcpLinkTools()...)
+	}
+	if thread == "" {
+		at := slices.IndexFunc(tools, func(t object) bool { return t["name"] == "t3_queue" })
+		tools = slices.Insert(slices.Clone(tools), at+1, workflowToolSchema())
+	} else {
+		tools = append(slices.Clone(previewTools()), tools...)
+		tools = append(tools, submitOutputToolSchema())
+		at := slices.IndexFunc(tools, func(t object) bool { return t["name"] == "t3_worktree_list" })
+		tools = slices.Insert(slices.Clone(tools), at, worktreeThreadTools()...)
+	}
+	if s.mcpWatchVisible(ctx, thread) {
+		at := slices.IndexFunc(tools, func(t object) bool { return t["name"] == "list_thread_pull_requests" })
+		if at < 0 {
+			at = len(tools) - 1
+		}
+		tools = slices.Insert(slices.Clone(tools), at+1, pullWatchTools()...)
+	}
+	at := slices.IndexFunc(tools, func(t object) bool { return t["name"] == "t3_queue" })
+	catalog := delegationTools()
+	if thread == "" {
+		catalog = catalog[:1]
+	}
+	tools = slices.Insert(slices.Clone(tools), at, catalog...)
+	return append(slices.Clone(tools), mcpIssueTools()...)
 }
 
 func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params object, stateless bool, body []byte, caller mcpCaller, session *legacyMCPSession) {
@@ -259,37 +293,11 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 	case method == "prompts/list" && !stateless:
 		result["prompts"] = []any{}
 	case method == "tools/list":
-		tools := mcpThreadTools()
-		if s.mcpForgeVisible(r.Context(), caller.thread) {
-			tools = mcpTools()
+		tools := s.visibleMCPTools(r.Context(), caller.thread)
+		if caller.namespace != "" && r.Header.Get("T3-Tool-Exposure") == "deferred" {
+			tools = s.mcpExposure.list(caller.namespace, tools)
 		}
-		if s.linksEnabled() {
-			at := slices.IndexFunc(tools, func(tool object) bool { return tool["name"] == "t3_queue" })
-			tools = slices.Insert(slices.Clone(tools), at, mcpLinkTools()...)
-		}
-		if caller.thread == "" {
-			at := slices.IndexFunc(tools, func(t object) bool { return t["name"] == "t3_queue" })
-			tools = slices.Insert(slices.Clone(tools), at+1, workflowToolSchema())
-		} else {
-			tools = append(slices.Clone(previewTools()), tools...)
-			tools = append(tools, submitOutputToolSchema())
-			at := slices.IndexFunc(tools, func(t object) bool { return t["name"] == "t3_worktree_list" })
-			tools = slices.Insert(slices.Clone(tools), at, worktreeThreadTools()...)
-		}
-		if s.mcpWatchVisible(r.Context(), caller.thread) {
-			at := slices.IndexFunc(tools, func(t object) bool { return t["name"] == "list_thread_pull_requests" })
-			if at < 0 {
-				at = len(tools) - 1
-			}
-			tools = slices.Insert(slices.Clone(tools), at+1, pullWatchTools()...)
-		}
-		at := slices.IndexFunc(tools, func(t object) bool { return t["name"] == "t3_queue" })
-		catalog := delegationTools()
-		if caller.thread == "" {
-			catalog = catalog[:1]
-		}
-		tools = slices.Insert(slices.Clone(tools), at, catalog...)
-		result["tools"] = mcpCatalogue(append(slices.Clone(tools), mcpIssueTools()...), stateless)
+		result["tools"] = mcpCatalogue(tools, stateless)
 	case method == "tools/call":
 		name, ok := params["name"].(string)
 		if !ok {
@@ -305,6 +313,16 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 			var issue string
 			if invalid := mcpToolArguments(name, args, body); invalid != "" {
 				issue = "Invalid parameters for tool '" + name + "': " + invalid
+			} else if name == "tool_search" {
+				matches := s.mcpExposure.search(caller.namespace, rawString(args, "query"), s.visibleMCPTools(r.Context(), caller.thread))
+				result = mcpToolResult(jsJSON(object{"tools": matches}))
+				if !stateless && len(matches) > 0 {
+					rpc.w.Header().Set("Content-Type", "text/event-stream")
+					if err := writeMCPEvent(rpc.w, object{"jsonrpc": "2.0", "method": "notifications/tools/list_changed", "params": object{}}); err == nil {
+						_ = writeMCPEvent(rpc.w, object{"jsonrpc": "2.0", "id": rpc.id, "result": result})
+					}
+					return
+				}
 			} else if isPreviewTool(name) {
 				result = s.mcpPreview(r.Context(), caller, name, args)
 			} else if mcpIssueTool(name) {

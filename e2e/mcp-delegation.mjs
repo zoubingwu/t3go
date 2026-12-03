@@ -105,6 +105,114 @@ async function createTopLevelThreads(call, rpc, db, task) {
   assert.equal(recorded[1].nodeId, record.parentNodeId);
 }
 
+async function discoverTools(config, call) {
+  const listTools = async (extra = {}) =>
+    fetch(config.url, {
+      method: "POST",
+      headers: {
+        ...config.http_headers,
+        ...extra,
+        accept: "application/json, text/event-stream",
+        "content-type": "application/json",
+        "mcp-method": "tools/list",
+        "mcp-protocol-version": "2026-07-28",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/list",
+        params: {
+          _meta: {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientCapabilities": {},
+          },
+        },
+      }),
+    }).then((r) => r.json());
+  const list = await listTools();
+  const deferred = { "t3-tool-exposure": "deferred" };
+  const visible = async () => (await listTools(deferred)).result.tools;
+  const initial = await visible();
+  assert.deepEqual(
+    initial.map((t) => t.name),
+    [
+      "orchestrator_capabilities",
+      "delegate_task",
+      "task_status",
+      "tool_search",
+    ],
+  );
+  assert.ok(!list.result.tools.some((t) => t.name === "tool_search"));
+  const legacyHeaders = {
+    ...config.http_headers,
+    ...deferred,
+    accept: "application/json, text/event-stream",
+    "content-type": "application/json",
+  };
+  const legacyRequest = (method, params) =>
+    fetch(config.url, {
+      method: "POST",
+      headers: legacyHeaders,
+      body: JSON.stringify({ jsonrpc: "2.0", id: 2, method, params }),
+    });
+  const init = await legacyRequest("initialize", {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "fixture", version: "1" },
+  });
+  legacyHeaders["mcp-session-id"] = init.headers.get("mcp-session-id");
+  legacyHeaders["mcp-protocol-version"] = "2025-06-18";
+  const loaded = await legacyRequest("tools/call", {
+    name: "tool_search",
+    arguments: { query: "create_threads" },
+  });
+  const frames = (await loaded.text())
+    .split("\n")
+    .filter((line) => line.startsWith("data: "))
+    .map((line) => JSON.parse(line.slice(6)));
+  assert.equal(frames[0].method, "notifications/tools/list_changed");
+  assert.equal(
+    frames.at(-1).result.structuredContent.tools[0].name,
+    "create_threads",
+  );
+  assert.ok((await visible()).some((t) => t.name === "create_threads"));
+  const found = await call("tool_search", { query: "T3_PROJECT_READ" });
+  assert.deepEqual(found.tools[0], {
+    name: "t3_project_read",
+    description: list.result.tools.find((t) => t.name === "t3_project_read")
+      .description,
+  });
+  const exposed = await visible();
+  assert.deepEqual(
+    exposed.map((t) => t.name),
+    [
+      "orchestrator_capabilities",
+      "delegate_task",
+      "task_status",
+      "create_threads",
+      "t3_project_read",
+      "tool_search",
+    ],
+  );
+  const worktrees = await call("tool_search", { query: "worktree" });
+  assert.deepEqual(
+    worktrees.tools.map((t) => t.name),
+    [
+      "t3_worktree_handoff",
+      "t3_worktree_status",
+      "t3_worktree_list",
+      "delegate_task",
+      "create_threads",
+    ],
+  );
+  assert.deepEqual(
+    await call("tool_search", { query: "nonexistent_fixture_993" }),
+    { tools: [] },
+  );
+  assert.equal((await call("t3_project_read", { projectId: "p" })).id, "p");
+  return list.result.tools;
+}
+
 async function exercise(binary) {
   const dir = await realpath(await mkdtemp(join(tmpdir(), "t3-mcp-delegate-")));
   const env = await peerProvider(dir);
@@ -173,29 +281,9 @@ async function exercise(binary) {
             assert.equal(reply.isError, false, JSON.stringify(reply.content));
             return reply.structuredContent;
           };
-          const list = await fetch(config.url, {
-            method: "POST",
-            headers: {
-              ...config.http_headers,
-              accept: "application/json, text/event-stream",
-              "content-type": "application/json",
-              "mcp-method": "tools/list",
-              "mcp-protocol-version": "2026-07-28",
-            },
-            body: JSON.stringify({
-              jsonrpc: "2.0",
-              id: 1,
-              method: "tools/list",
-              params: {
-                _meta: {
-                  "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-                  "io.modelcontextprotocol/clientCapabilities": {},
-                },
-              },
-            }),
-          }).then((r) => r.json());
+          const listed = await discoverTools(config, call);
           const names = ["orchestrator_capabilities", "delegate_task", "task_status", "task_cancel", "create_threads"];
-          assert.deepEqual(list.result.tools.filter(t => names.includes(t.name)).map(t => t.name), names);
+          assert.deepEqual(listed.filter(t => names.includes(t.name)).map(t => t.name), names);
           const caps = await call("orchestrator_capabilities", { search: "fixture" });
           assert.equal(caps.parentThreadId, "agent");
           assert.equal(caps.inheritedModel, "fixture");

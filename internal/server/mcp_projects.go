@@ -128,6 +128,9 @@ func mcpToolArguments(name string, args object, body []byte) string {
 	keys := []string{"environmentId", "cursor", "limit"}
 	required := ""
 	switch name {
+	case "tool_search":
+		required = "query"
+		keys = []string{required}
 	case "t3_workflow":
 		keys = workflowFields
 	case "t3_environment_links", "t3_worktree_status":
@@ -265,6 +268,12 @@ func mcpToolArguments(name string, args object, body []byte) string {
 				if !isString {
 					message += " | null"
 				}
+			}
+		case name == "tool_search" && k == "query":
+			if query, ok := value.(string); !ok {
+				message = "Expected string"
+			} else if jsLength(query) > 500 {
+				message = "Expected a value with a length of at most 500"
 			}
 		case k == "cursor" && name == "list_thread_pull_requests":
 			if _, ok := value.(string); !ok {

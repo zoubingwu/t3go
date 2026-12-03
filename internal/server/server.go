@@ -52,10 +52,11 @@ type Server struct {
 	appLogin          githubAppLogin
 	mcpThreads        mcpThreadRegistry
 	mcpEndpoint       string
-	linkAnswers       sync.Map            // Card ID to completion channel while an answer is in progress.
-	peerMcpSessions   sync.Map            // Outbound transport sessions, keyed by environment ID and origin.
-	mcpUploadOwners   sync.Map            // Pending upload ID to mcpUploadOwner.
-	handoffThreads    sync.Map            // One worktree handoff per calling thread.
+	linkAnswers       sync.Map // Card ID to completion channel while an answer is in progress.
+	peerMcpSessions   sync.Map // Outbound transport sessions, keyed by environment ID and origin.
+	mcpUploadOwners   sync.Map // Pending upload ID to mcpUploadOwner.
+	handoffThreads    sync.Map // One worktree handoff per calling thread.
+	mcpExposure       mcpToolExposure
 	mcpSessions       sync.Map            // Transport session IDs live until DELETE or restart.
 	mcpCodes          map[string]mcpGrant // guarded by accessWrites
 	mcpKey            []byte
