@@ -112,6 +112,13 @@ try {
     }, { PI_CODING_AGENT_DIR: profile });
   }
   assert.equal(requests.length, 4);
+  for (const request of requests) {
+    const system = request.messages.filter(m => m.role === "system").map(m => JSON.stringify(m.content)).join("\n");
+    assert.match(system, /## T3 Code orchestration/);
+    assert.match(system, /<pull_request_linking>/);
+    assert.match(system, /request_secret/);
+    assert.doesNotMatch(system, /html_preview|html_render/);
+  }
   assert.ok(requests[1].messages.some(m => m.role === "assistant" && JSON.stringify(m.content).includes("First Pi reply")));
   console.log("Pi model discovery, streaming, file-change approval, service restart, continuation and interruption passed.");
 } finally {

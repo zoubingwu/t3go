@@ -37,6 +37,8 @@ for await (const line of createInterface({ input: process.stdin })) {
       result = { session: { sessionId: params.sessionId, modelId: "fixture" } };
     }
     if (method === "turn/start") {
+      assert.match(params.input[0].text, /Muse Code harness/);
+      assert.match(params.input[0].text, /<pull_request_linking>/);
       pending = { sessionId: params.sessionId, turnId: params.commandId };
       result = { turnId: pending.turnId };
       if (!resumed) write({ method: "approval/requested", params: {

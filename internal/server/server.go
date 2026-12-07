@@ -82,6 +82,7 @@ type Server struct {
 	effectWake        chan struct{}
 	taskWake          chan struct{}
 	codexSession      codexSessionState
+	acpInstructions   sync.Map // Thread ID to ACP prompt delivery state.
 	terminals         *terminalManager
 	approvals         map[string]*approval
 	questions         sync.Map // Runtime request ID to a live provider callback.

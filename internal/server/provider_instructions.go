@@ -15,6 +15,33 @@ var browserInstructions string
 var orchestrationInstructionText string
 
 var orchestrationSections = strings.Split(strings.TrimSpace(orchestrationInstructionText), "\n\n---\n\n")
+var orchestrationInstructions = strings.Join(orchestrationSections, "\n\n")
+
+//go:embed harness_runtime_info.txt
+var harnessRuntimeTemplate string
+
+//go:embed pull_request_instructions.txt
+var pullRequestInstructions string
+
+func harnessRuntimeInfo(name, model, effort string) string {
+	label := name + " harness"
+	model = strings.Join(strings.Fields(model), " ")
+	if model != "" && model != "auto" && model != "default" {
+		label += ", as " + model
+	}
+	if effort = strings.Join(strings.Fields(effort), " "); effort != "" {
+		label += " with " + effort + " reasoning effort"
+	}
+	return strings.TrimSpace(strings.Replace(harnessRuntimeTemplate, "{{harness}}", label, 1)) + "\n\n" + strings.TrimSpace(pullRequestInstructions)
+}
+
+func (t *turn) runtimeInstructions(harness, model, effort string) string {
+	info := harnessRuntimeInfo(harness, model, effort)
+	if workspace := t.workspaceInstructions(); workspace != "" {
+		info += "\n\n" + workspace
+	}
+	return info
+}
 
 func (t *turn) codexAdditionalContext(params object, browser bool) codexContextEntries {
 	application := func(text string) codexContextEntry {

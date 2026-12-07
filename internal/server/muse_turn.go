@@ -135,7 +135,7 @@ func (t *turn) executeMuse(ctx context.Context, input string, started func()) er
 		}
 		break
 	}
-	parts = append([]object{{"type": "text", "text": harnessRuntimeInfo("Muse Code", model, effort)}}, parts...)
+	parts = append([]object{{"type": "text", "text": t.runtimeInstructions("Muse Code", model, effort)}}, parts...)
 	params["input"] = parts
 	if effort != "" {
 		params["reasoningEffort"] = effort

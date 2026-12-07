@@ -11,6 +11,14 @@ import (
 	"time"
 )
 
+func (t *turn) openCodeInstructions(hasMCP bool) string {
+	runtime := t.runtimeInstructions("OpenCode", rawString(t.selection, "model"), "")
+	if hasMCP {
+		return runtime + "\n\n" + orchestrationInstructions
+	}
+	return runtime
+}
+
 // The local server reaches this thread's MCP endpoint through loopback.
 func (t *turn) openCodeMcp(ctx context.Context, client openCodeServer) (string, func()) {
 	if !client.local {

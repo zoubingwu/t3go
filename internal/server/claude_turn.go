@@ -11,18 +11,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/google/uuid"
 )
 
-func (t *turn) claudeProcess(ctx context.Context, sessionArgs []string, privateDir, native string) (*exec.Cmd, error) {
-	settings, err := t.s.runtimeSettings()
-	if err != nil {
-		return nil, err
-	}
-	instance := asObject(asObject(settings["providerInstances"])[rawString(t.selection, "instanceId")])
+func (t *turn) claudeProcess(ctx context.Context, instance object, sessionArgs []string, privateDir, native string) (*exec.Cmd, error) {
 	cfg := asObject(instance["config"])
 	env, _, err := claudeEnvironment(t.cwd, cfg, instance)
 	if err != nil {
@@ -77,6 +73,29 @@ func (t *turn) claudeProcess(ctx context.Context, sessionArgs []string, privateD
 	return cmd, cmd.Err
 }
 
+func (t *turn) claudeInstructions(config object) (string, error) {
+	parts := []string{t.runtimeInstructions("Claude Code", "", ""), orchestrationInstructions}
+	launch := rawString(config, "launchArgs")
+	if file, specified := claudeLaunchArg(launch, "append-system-prompt-file"); specified {
+		if file == "" {
+			return "", errors.New("Claude's --append-system-prompt-file requires a file path.")
+		}
+		path := resolveFrom(t.cwd, expandHome(file))
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return "", fmt.Errorf("Claude could not read the --append-system-prompt-file at %s: %w", path, err)
+		}
+		text := strings.TrimSuffix(strings.TrimSuffix(string(content), "\n"), "\r")
+		if text != "" {
+			parts = append(parts, text)
+		}
+	}
+	if inline, _ := claudeLaunchArg(launch, "append-system-prompt"); inline != "" {
+		parts = append(parts, inline)
+	}
+	return strings.Join(parts, "\n\n"), nil
+}
+
 // Register thread tools over the CLI control channel before delivering user input.
 func claudeSetupRequest(lines *bufio.Scanner, send func(object) error, cancel context.CancelFunc, request object, timeout time.Duration) error {
 	id := uuid.NewString()
@@ -114,6 +133,15 @@ func (t *turn) claudePrompt(text string) (any, error) {
 }
 
 func (t *turn) executeClaude(ctx context.Context, input string, started func()) error {
+	settings, err := t.s.runtimeSettings()
+	if err != nil {
+		return err
+	}
+	instance := asObject(asObject(settings["providerInstances"])[rawString(t.selection, "instanceId")])
+	instructions, err := t.claudeInstructions(asObject(instance["config"]))
+	if err != nil {
+		return &turnStartFailure{err, "provider-session-open-failure", "Provider session failed to open"}
+	}
 	var cursor string
 	var hasHistory bool
 	if err := t.s.exportReaders.QueryRowContext(ctx, `SELECT provider_session_id,
@@ -160,7 +188,7 @@ func (t *turn) executeClaude(ctx context.Context, input string, started func()) 
 	}
 	leaveInstall = sync.OnceFunc(leaveInstall)
 	defer leaveInstall()
-	cmd, err := t.claudeProcess(processCtx, sessionArgs, dir, native)
+	cmd, err := t.claudeProcess(processCtx, instance, sessionArgs, dir, native)
 	if err != nil {
 		return &turnStartFailure{err, "provider-session-open-failure", "Provider session failed to open"}
 	}
@@ -191,7 +219,7 @@ func (t *turn) executeClaude(ctx context.Context, input string, started func()) 
 	lines := bufio.NewScanner(out)
 	lines.Buffer(make([]byte, 65536), 32<<20)
 	servers := object{"t3-code": object{"type": "http", "url": t.s.mcpEndpoint, "headers": object{"Authorization": "Bearer " + token}, "timeout": (65 * time.Minute).Milliseconds()}}
-	if err = claudeSetupRequest(lines, send, cancel, object{"subtype": "initialize"}, 5*time.Minute); err != nil {
+	if err = claudeSetupRequest(lines, send, cancel, object{"subtype": "initialize", "appendSystemPrompt": instructions}, 5*time.Minute); err != nil {
 		return &turnStartFailure{err, "provider-session-open-failure", "Provider session failed to open"}
 	}
 	if err = claudeSetupRequest(lines, send, cancel, object{"subtype": "mcp_set_servers", "servers": servers}, 90*time.Second); err != nil {

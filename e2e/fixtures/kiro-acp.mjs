@@ -169,6 +169,22 @@ for await (const line of incoming) {
       break;
     case "session/prompt": {
       await readThread(threadServer);
+      const texts = p.prompt.map((block) => block.text).filter(Boolean);
+      const prompt = texts[0]?.match(/<user_request>\n([\s\S]*?)\n<\/user_request>/)?.[1] ?? texts[0];
+      log({
+        prompt,
+        mode: texts[0]?.match(/T3 Code interaction mode: (\w+)/)?.[1] ?? null,
+        runtime: texts.some((text) => text.startsWith("<runtime_info>")),
+      });
+      if (prompt === "Compact fixture context") {
+        send({
+          method: "session/update",
+          params: {
+            sessionId,
+            update: { sessionUpdate: "compaction_update", status: "completed", compactionId: "fixture" },
+          },
+        });
+      }
       const second = p.prompt.some((x) => x.text?.includes("Second question"));
       if (second) await editFile(sessionId);
       const answer = second ? "Second reply" : "First reply";

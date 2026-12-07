@@ -27,6 +27,12 @@ var openCodeHTTP = &http.Client{CheckRedirect: func(*http.Request, []*http.Reque
 	return http.ErrUseLastResponse
 }}
 
+type openCodeHTTPError int
+
+func (e openCodeHTTPError) Error() string {
+	return fmt.Sprintf("the OpenCode server returned HTTP %d", e)
+}
+
 func configuredOpenCode(cfg object) (openCodeServer, error) {
 	u, err := url.Parse(strings.TrimSpace(rawString(cfg, "serverUrl")))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
@@ -65,7 +71,7 @@ func (s openCodeServer) request(ctx context.Context, method, path string, body i
 	if resp.StatusCode == http.StatusUnauthorized {
 		return nil, errors.New("The OpenCode server rejected the server password.")
 	}
-	return nil, fmt.Errorf("the OpenCode server returned HTTP %d", resp.StatusCode)
+	return nil, openCodeHTTPError(resp.StatusCode)
 }
 
 func (s openCodeServer) get(ctx context.Context, path string, out any) error {

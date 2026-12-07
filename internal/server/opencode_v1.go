@@ -196,11 +196,7 @@ func (t *turn) legacyOpenCodePrompt(text string, local bool) (string, object, er
 	if agent == "" && t.thread["interactionMode"] == "plan" {
 		agent = "plan"
 	}
-	system := harnessRuntimeInfo("OpenCode", rawString(t.selection, "model"), "")
-	if local {
-		system = strings.TrimSpace(acpInstructions) + "\n\n" + system
-	}
-	body := object{"messageID": id, "parts": parts, "system": system, "model": object{"providerID": provider, "modelID": model}}
+	body := object{"messageID": id, "parts": parts, "system": t.openCodeInstructions(local), "model": object{"providerID": provider, "modelID": model}}
 	if agent != "" {
 		body["agent"] = agent
 	}

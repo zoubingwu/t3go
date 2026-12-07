@@ -190,6 +190,8 @@ let threadServer;
 let pending;
 let onBranch = false;
 let slow = false;
+let instructions = "";
+const checkInstructions = process.env.T3GO_CLAUDE_CHECK_INSTRUCTIONS === "1";
 for await (const line of createInterface({ input: process.stdin })) {
   const frame = JSON.parse(line);
   if (
@@ -224,6 +226,8 @@ for await (const line of createInterface({ input: process.stdin })) {
     continue;
   }
   if (frame.type === "control_request") {
+    if (frame.request.subtype === "initialize")
+      instructions = frame.request.appendSystemPrompt ?? "";
     if (frame.request.subtype === "mcp_set_servers")
       threadServer = frame.request.servers["t3-code"];
     emit({
@@ -283,6 +287,11 @@ for await (const line of createInterface({ input: process.stdin })) {
     toolResult("shell", stdout, { stdout, stderr: "", interrupted: false });
   } else {
     if (frame.type !== "user") continue;
+    if (checkInstructions) {
+      for (const expected of ["Claude Code harness", "## T3 Code orchestration", "<pull_request_linking>", "request_secret", "Fixture instructions from file.\n\nFixture inline instructions."]) {
+        if (!instructions.includes(expected)) throw new Error("Missing Claude instruction: " + expected);
+      }
+    }
     const content = frame.message.content;
     const prompt =
       typeof content === "string"

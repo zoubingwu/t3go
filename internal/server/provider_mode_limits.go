@@ -56,6 +56,11 @@ func providerArgs(text string) []string {
 }
 
 func claudeSettingsArg(text string) (string, bool) {
+	value, found := claudeLaunchArg(text, "settings")
+	return strings.Trim(value, jsWhitespace), found
+}
+
+func claudeLaunchArg(text, option string) (string, bool) {
 	args := providerArgs(text)
 	var value string
 	var found bool
@@ -73,11 +78,11 @@ func claudeSettingsArg(text string) (string, bool) {
 			i++
 			v = args[i]
 		}
-		if key == "settings" {
+		if key == option {
 			value, found = v, true
 		}
 	}
-	return strings.Trim(value, jsWhitespace), found
+	return value, found
 }
 
 func readClaudeModeFile(path string, strict bool) (object, bool) {

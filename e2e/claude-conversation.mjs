@@ -207,9 +207,11 @@ async function exercise(binary) {
       new URL("./fixtures/claude-conversation.mjs", import.meta.url),
     );
     const binaryPath = join(dir, "claude");
+    const promptPath = join(dir, "claude-instructions.txt");
+    await writeFile(promptPath, "Fixture instructions from file.\n");
     await writeFile(
       binaryPath,
-      '#!/bin/sh\nexec "' + process.execPath + '" "' + script + '" "$@"\n',
+      '#!/bin/sh\nexport T3GO_CLAUDE_CHECK_INSTRUCTIONS=1\nexec "' + process.execPath + '" "' + script + '" "$@"\n',
       { mode: 0o755 },
     );
     await writeFile(
@@ -219,7 +221,10 @@ async function exercise(binary) {
           claudeAgent: {
             driver: "claudeAgent",
             enabled: true,
-            config: { binaryPath },
+            config: {
+              binaryPath,
+              launchArgs: `--append-system-prompt-file "${promptPath}" --append-system-prompt "Fixture inline instructions."`,
+            },
           },
         },
       }),

@@ -200,6 +200,7 @@ func (s *Server) cleanDeletedThread(thread, kind string) error {
 		defer s.terminals.mu.Unlock()
 		s.terminals.closeThread(thread, true)
 	case "thread-content.purge":
+		s.acpInstructions.Delete(thread)
 		return withMaintenanceDB(s.ctx, filepath.Join(s.dir, "statev2.sqlite"), "rw", func(conn *sql.Conn) error {
 			if _, err := conn.ExecContext(s.ctx, "PRAGMA busy_timeout=5000"); err != nil {
 				return err

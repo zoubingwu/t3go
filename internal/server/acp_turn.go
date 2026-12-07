@@ -2,7 +2,6 @@ package server
 
 import (
 	"context"
-	_ "embed"
 	"errors"
 	"fmt"
 	"os"
@@ -12,46 +11,6 @@ import (
 
 	"t3go/internal/codex"
 )
-
-//go:embed acp_instructions.txt
-var acpInstructions string
-
-//go:embed harness_runtime_info.txt
-var harnessRuntimeTemplate string
-
-func harnessRuntimeInfo(name, model, effort string) string {
-	label := name + " harness"
-	model = strings.Join(strings.Fields(model), " ")
-	if model != "" && model != "auto" && model != "default" {
-		label += ", as " + model
-	}
-	if effort = strings.Join(strings.Fields(effort), " "); effort != "" {
-		label += " with " + effort + " reasoning effort"
-	}
-	return strings.TrimSpace(strings.Replace(harnessRuntimeTemplate, "{{harness}}", label, 1))
-}
-
-func (t *turn) acpPrompt(prompt string) ([]object, error) {
-	text := outputPrompt(prompt, t.run["outputSchema"])
-	blocks, err := t.s.attachmentInput("acp", text, t.attachments)
-	if err != nil {
-		return nil, err
-	}
-	if len(blocks) > 0 && blocks[0]["type"] == "text" {
-		user := rawString(blocks[0], "text")
-		if !strings.HasPrefix(strings.TrimSpace(user), "/") {
-			mode := "Default\n\nPrefer making reasonable assumptions and carrying out the user's request. Ask a concise question only when a missing user decision would materially change the result. Treat this mode as active until T3 Code supplies a different interaction-mode instruction."
-			if t.thread["interactionMode"] == "plan" {
-				mode = "Plan\n\nInvestigate with read-only actions and do not edit files or otherwise execute the implementation. Resolve discoverable facts before asking questions. When the requirements are decision complete, return a concrete implementation plan and do not start implementing it. Treat this mode as active until T3 Code supplies a different interaction-mode instruction."
-			}
-			blocks[0]["text"] = "<t3_code_instructions>\n## T3 Code interaction mode: " + mode + "\n\n" + strings.TrimSpace(acpInstructions) + "\n</t3_code_instructions>\n\n<user_request>\n" + user + "\n</user_request>"
-		}
-	}
-	if t.driver == "kiro" {
-		blocks = append(blocks, object{"type": "text", "text": harnessRuntimeInfo("Kiro", "", "")})
-	}
-	return blocks, nil
-}
 
 func usesACP(driver string) bool {
 	switch driver {
@@ -143,13 +102,29 @@ func (t *turn) executeACP(ctx context.Context, input string, started func()) err
 	if err != nil {
 		return err
 	}
-	token, release := t.s.threadMcpCredential(t.thread, instance)
+	threadID := rawString(t.thread, "id")
+	browser, device := t.s.threadToolCapabilities(t.thread)
+	token, release := t.s.mcpThreads.acquire(threadID, instance, browser, device)
 	defer release()
 	self, err := os.Executable()
 	if err != nil {
 		return err
 	}
 	native := t.native
+	instructions := acpInstructionState{native: native, providerSession: t.providerSessionID}
+	if cached, ok := t.s.acpInstructions.LoadAndDelete(threadID); ok && native != "" {
+		previous := cached.(acpInstructionState)
+		if previous.native == native && previous.providerSession == t.providerSessionID {
+			instructions = previous
+		}
+	}
+	cli.Event = func(f codex.Frame) error {
+		instructions.observeCompaction(f)
+		if len(f.ID) > 0 {
+			return cli.Reject(f)
+		}
+		return nil
+	}
 	bridge := object{
 		"name": "t3-code", "command": self, "args": []string{"acp-mcp-bridge"},
 		"env": []object{
@@ -190,6 +165,7 @@ func (t *turn) executeACP(ctx context.Context, input string, started func()) err
 	if native == "" {
 		return fmt.Errorf("%s returned an empty session ID", t.driver)
 	}
+	instructions.native = native
 	if t.driver == "antigravity" {
 		t.s.rememberAntigravityModels(instance, antigravityAuth(asObject(entry["config"])), session)
 	}
@@ -215,12 +191,15 @@ func (t *turn) executeACP(ctx context.Context, input string, started func()) err
 	t.s.mu.Unlock()
 	started()
 	tools := make(map[string]object)
-	cli.Event = func(f codex.Frame) error { return t.acpFrame(processCtx, cli, native, tools, f) }
+	cli.Event = func(f codex.Frame) error {
+		instructions.observeCompaction(f)
+		return t.acpFrame(processCtx, cli, native, tools, f)
+	}
 	text, delivery, err := t.promptWithHistory(nil, native, input)
 	if err != nil {
 		return err
 	}
-	prompt, err := t.acpPrompt(text)
+	prompt, err := t.acpPrompt(text, &instructions, browser)
 	if err != nil {
 		return err
 	}
@@ -246,6 +225,7 @@ func (t *turn) executeACP(ctx context.Context, input string, started func()) err
 	}
 	switch result["stopReason"] {
 	case "end_turn", "max_tokens", "max_turn_requests":
+		t.s.acpInstructions.Store(threadID, instructions)
 		return nil
 	case "cancelled":
 		return errTurnInterrupted
