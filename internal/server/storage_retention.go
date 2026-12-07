@@ -333,6 +333,11 @@ func (s *Server) cleanOneCheckout(ctx context.Context, row retainedCheckout, pro
 			return "kept", "Contains a project checkout."
 		}
 	}
+	release, err := s.worktreeLeases.acquire(ctx, reservationPath(row.path))
+	if err != nil {
+		return "kept", "Worktree cleanup was canceled."
+	}
+	defer release()
 	info, err := os.Lstat(row.path)
 	if err != nil || !info.IsDir() || gitRead(ctx, path, "symbolic-ref", "--short", "HEAD") != branch {
 		return "kept", "Worktree or branch changed."
