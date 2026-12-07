@@ -397,8 +397,7 @@ func checkoutCleanupReason(ctx context.Context, row retainedCheckout, rules obje
 			return "Worktree exceeded its settled retention."
 		}
 	}
-	if rules["worktreeOnMerge"] == true &&
-		(asObject(t["linkedPullRequest"])["state"] == "merged" || asObject(t["branchPullRequest"])["state"] == "merged") {
+	if rules["worktreeOnMerge"] == true && checkoutHasMergedPullRequest(t) {
 		defaultRef := gitRead(ctx, row.project, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
 		if defaultRef != "" && gitRun(ctx, row.path, 10*time.Second, "merge-base", "--is-ancestor", "HEAD", defaultRef).code == 0 {
 			return "Worktree branch was merged."
@@ -411,6 +410,15 @@ func checkoutCleanupReason(ctx context.Context, row retainedCheckout, rules obje
 		}
 	}
 	return ""
+}
+
+func checkoutHasMergedPullRequest(thread object) bool {
+	if slices.ContainsFunc(storedPullLinks(thread), func(v any) bool {
+		return visiblePullLink(v) && asObject(asObject(v)["snapshot"])["state"] == "merged"
+	}) {
+		return true
+	}
+	return asObject(thread["linkedPullRequest"])["state"] == "merged" || asObject(thread["branchPullRequest"])["state"] == "merged"
 }
 
 func (s *Server) checkoutStillIdle(ctx context.Context, row retainedCheckout, path string) bool {

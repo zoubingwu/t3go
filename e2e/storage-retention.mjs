@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, symlink, utimes, writeFile, realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { connect, until, withServer } from "./server-fixture.mjs";
+import { binaryRelease, connect, until, withServer } from "./server-fixture.mjs";
 import { thread } from "./thread-fixture.mjs";
 import { set } from "./queue-fixture.mjs";
 
@@ -29,6 +29,8 @@ for (const binary of process.argv.slice(2)) {
     git("-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", "commit", "--allow-empty", "-m", "Initial");
     git("worktree", "add", "-b", "clean", clean);
     git("worktree", "add", "-b", "dirty", dirty);
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
     await writeFile(join(dirty, "local-change"), "keep this");
     await withServer(binary, dir, async (db, _get, auth) => {
       const ws = await connect(auth);
@@ -57,6 +59,29 @@ for (const binary of process.argv.slice(2)) {
         assert.ok(existsSync(target));
         assert.ok(!existsSync(clean), JSON.stringify(report));
         assert.ok(existsSync(join(dirty, "local-change")));
+        if (binaryRelease(binary).banner.startsWith("t3go ")) {
+          await request("server.updateSettings", { patch: { storageCleanup: { worktreeAfterDays: null, worktreeOnMerge: true } } });
+          const current = new Date().toISOString();
+          for (const [id, source] of [["merged", "manual"], ["dismissed", "stack-dismissed"]]) {
+            const path = join(dir, "worktrees", id);
+            git("worktree", "add", "-b", id, path);
+            thread(db, id);
+            set(db, "threads", "thread_id", id, {
+              worktreePath: path, branch: id, updatedAt: current, createdAt: current,
+              pullRequests: [{
+                host: "github.com", repository: "example/project", number: 1,
+                url: "https://github.com/example/project/pull/1", source, linkedAt: current, stack: null,
+                snapshot: {
+                  state: "merged", title: "Fixture", headBranch: id, baseBranch: "main", isDraft: false,
+                  updatedAt: current, syncedAt: current, mergedAt: current, closedAt: null,
+                },
+              }],
+            });
+          }
+          const mergedReport = await request("server.runStorageCleanup", {});
+          assert.ok(!existsSync(join(dir, "worktrees", "merged")), JSON.stringify(mergedReport));
+          assert.ok(existsSync(join(dir, "worktrees", "dismissed")));
+        }
       } finally {
         ws.close();
       }
