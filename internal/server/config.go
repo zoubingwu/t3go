@@ -18,11 +18,10 @@ func (s *Server) settingsPath() string { return filepath.Join(s.dir, "settings.j
 func (s *Server) settings() (object, error) {
 	s.hostFiles.RLock()
 	defer s.hostFiles.RUnlock()
-	raw, _ := readSettingsData(s.settingsPath())
+	raw, _ := s.readEffectiveSettings()
 	if raw == nil {
-		raw = object{}
+		raw = s.policy.applyManagedSettings(object{})
 	}
-	raw = s.policy.applyManagedSettings(raw)
 	s.applyModeCeiling(raw)
 	var result object
 	if e := json.Unmarshal(defaults, &result); e != nil {

@@ -37,7 +37,7 @@ func (s *Server) generatorConfig(input object) (object, object, error) {
 	}
 	s.hostFiles.RLock()
 	defer s.hostFiles.RUnlock()
-	raw, err := readSettingsData(s.settingsPath())
+	raw, err := s.readEffectiveSettings()
 	readError := textGeneratorError("Couldn't read this environment's settings.")
 	if err != nil {
 		return nil, nil, readError

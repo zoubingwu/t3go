@@ -181,7 +181,7 @@ func (s *Server) answerSecretRequest(ctx context.Context, input object) error {
 		}
 		ref := asObject(answer["reference"])
 		s.hostFiles.RLock()
-		raw, _ := readSettingsData(s.settingsPath())
+		raw, _ := s.readEffectiveSettings()
 		s.hostFiles.RUnlock()
 		providers := asObject(raw["secretProviders"])
 		reference = s.secrets.read(ctx, providers, ref, true)

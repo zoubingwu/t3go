@@ -62,7 +62,7 @@ func (s *Server) githubStoredToken(host, value string) string {
 
 func (s *Server) githubSettingsCredential(ctx context.Context, host string) (string, string, *githubFailure) {
 	s.hostFiles.RLock()
-	raw, _ := readSettingsData(s.settingsPath())
+	raw, _ := s.readEffectiveSettings()
 	settings := githubHostSettings(raw)
 	choice := asObject(githubHostValue(asObject(settings["hosts"]), host))
 	if choice["enabled"] == false {

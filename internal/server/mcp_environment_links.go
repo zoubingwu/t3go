@@ -32,7 +32,7 @@ var mcpLinkTools = sync.OnceValue(func() []object {
 })
 
 func (s *Server) linksEnabled() bool {
-	settings, _ := readSettingsData(s.settingsPath())
+	settings, _ := s.readEffectiveSettings()
 	return settings["linkedEnvironmentsEnabled"] == true
 }
 

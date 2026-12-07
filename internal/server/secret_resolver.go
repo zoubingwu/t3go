@@ -78,7 +78,7 @@ func (r *secretResolver) read(ctx context.Context, providers, ref object, fresh 
 
 func (s *Server) checkSecretSource(ctx context.Context, ref object) object {
 	s.hostFiles.RLock()
-	raw, _ := readSettingsData(s.settingsPath())
+	raw, _ := s.readEffectiveSettings()
 	s.hostFiles.RUnlock()
 	providers := asObject(raw["secretProviders"])
 	if s.secrets.read(ctx, providers, ref, true) != "" {
@@ -95,7 +95,7 @@ func (s *Server) reloadSettingsSecrets(ctx context.Context) {
 		return
 	}
 	s.hostFiles.RLock()
-	raw, err := readSettingsData(s.settingsPath())
+	raw, err := s.readEffectiveSettings()
 	s.hostFiles.RUnlock()
 	if err != nil {
 		s.secrets.values.Clear()

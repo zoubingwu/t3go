@@ -104,11 +104,10 @@ func providerEnvError(err error, id, name string) error {
 func (s *Server) runtimeSettings() (object, error) {
 	s.hostFiles.RLock()
 	defer s.hostFiles.RUnlock()
-	raw, err := readSettingsData(s.settingsPath())
+	raw, err := s.readEffectiveSettings()
 	if err != nil {
 		return nil, err
 	}
-	raw = s.policy.applyManagedSettings(raw)
 	s.applyModeCeiling(raw)
 	instances, err := s.instanceSettings(asObject(raw["providerInstances"]), false)
 	if err == nil {

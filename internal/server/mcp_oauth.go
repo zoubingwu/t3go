@@ -167,7 +167,7 @@ func (s *Server) mcpRegister(w http.ResponseWriter, r *http.Request) {
 	}
 	c := mcpPublicClient{Version: 1, Name: mcpRegistrationName(rawString(m, "client_name")), Redirects: uris}
 	if m["software_id"] == "t3code-peer-link" {
-		settings, err := readSettingsData(s.settingsPath())
+		settings, err := s.readEffectiveSettings()
 		if err != nil || settings["linkedEnvironmentsEnabled"] != true {
 			fail("invalid_client_metadata", `Linked environments is off on that machine. Turn it on in its Settings → Labs, or without a desktop, set "linkedEnvironmentsEnabled": true in userdata/settings.json in its T3 home (~/.t3 by default).`)
 			return

@@ -56,7 +56,7 @@ func (s *Server) appSessionLiteral(fields object) string {
 func (s *Server) readAppSession() string {
 	s.hostFiles.RLock()
 	defer s.hostFiles.RUnlock()
-	raw, _ := readSettingsData(s.settingsPath())
+	raw, _ := s.readEffectiveSettings()
 	return s.appSessionLiteral(githubHostSettings(raw))
 }
 
