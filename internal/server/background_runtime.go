@@ -171,9 +171,13 @@ func (t *turn) observeClaudeCache(usage object) {
 	} else if queueNumber(cached, "ephemeral_1h_input_tokens") > 0 {
 		ttl = time.Hour
 	}
-	t.cacheExpires = time.Time{}
-	if ttl > 0 {
-		t.cacheExpires = time.Now().Add(ttl)
+	observedAt := time.Now()
+	switch {
+	case ttl > 0:
+		t.cacheExpires = observedAt.Add(ttl)
+	case queueNumber(usage, "cache_creation_input_tokens") > 0 ||
+		queueNumber(usage, "cache_read_input_tokens") == 0 || !observedAt.Before(t.cacheExpires):
+		t.cacheExpires = time.Time{}
 	}
 	t.cacheInput = queueNumber(usage, "input_tokens") + queueNumber(usage, "cache_creation_input_tokens") + queueNumber(usage, "cache_read_input_tokens")
 }
