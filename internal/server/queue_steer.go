@@ -299,6 +299,7 @@ func (s *Server) deliverQueuedSteer(effect, thread string, req object) error {
 	if len(msgs) == 0 || session == nil || msgs[0]["runId"] != run["id"] || req["providerSessionId"] != provider["providerSessionId"] || req["providerThreadId"] != provider["id"] || req["providerTurnId"] != "provider-turn:provider:codex:native-turn:"+launchIDPart(session.turn) {
 		return errors.New("The provider turn ended before the steering message was delivered.")
 	}
+	notes := session.modelContext.unsent(s.codexAppNotes(tx, thread))
 	if err = tx.Commit(); err != nil {
 		return err
 	}
@@ -313,7 +314,13 @@ func (s *Server) deliverQueuedSteer(effect, thread string, req object) error {
 			return err
 		}
 	}
-	err = session.client.Control(ctx, "turn/steer", object{"threadId": session.native, "expectedTurnId": session.turn, "input": input})
+	// turn/steer cannot carry additionalContext. Keep new app notes in user input.
+	steer := make([]object, 0, len(notes)+len(input))
+	for _, note := range notes {
+		steer = append(steer, object{"type": "text", "text": codexContextText(note.key, note.entry())})
+	}
+	params := object{"threadId": session.native, "expectedTurnId": session.turn, "input": append(steer, input...)}
+	err = session.client.ControlWithAck(ctx, "turn/steer", params, func() { session.modelContext.acknowledge(notes) })
 	if err == nil && msg["delegatedCompletion"] != nil {
 		_, err = s.changeThreadSidebar(object{"type": "notification.delivery.accept", "commandId": "command:mailbox-accepted:" + effect, "threadId": thread, "messageId": msg["id"]})
 	}

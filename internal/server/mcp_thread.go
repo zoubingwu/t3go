@@ -114,9 +114,10 @@ func (m *mcpThreadRegistry) acquire(thread, provider string, browser, device boo
 	}
 }
 
-func (s *Server) codexMcpConfig(thread object, instance string, stdio object) (object, func()) {
+func (s *Server) codexMcpConfig(thread object, instance string, stdio object) (object, bool, func()) {
 	id := rawString(thread, "id")
-	token, release := s.threadMcpCredential(thread, instance)
+	browser, device := s.threadToolCapabilities(thread)
+	token, release := s.mcpThreads.acquire(id, instance, browser, device)
 	direct := []string{"t3_thread_wait", "delegate_task"}
 	regular := object{"url": s.mcpEndpoint, "tool_timeout_sec": 3900, "http_headers": object{"Authorization": "Bearer " + token}}
 	blocking := maps.Clone(regular)
@@ -130,10 +131,15 @@ func (s *Server) codexMcpConfig(thread object, instance string, stdio object) (o
 			config["mcp_servers."+name+".env.T3CODE_THREAD_ID"] = id
 		}
 	}
-	return config, release
+	return config, browser, release
 }
 
 func (s *Server) threadMcpCredential(thread object, instance string) (string, func()) {
+	browser, device := s.threadToolCapabilities(thread)
+	return s.mcpThreads.acquire(rawString(thread, "id"), instance, browser, device)
+}
+
+func (s *Server) threadToolCapabilities(thread object) (browser, device bool) {
 	settings, _ := s.settings()
 	overrides := asObject(asObject(settings[projectOverrides])[rawString(thread, "projectId")])
 	flag := func(key string) bool {
@@ -142,6 +148,5 @@ func (s *Server) threadMcpCredential(thread object, instance string) (string, fu
 		}
 		return settings[key] == true
 	}
-	id := rawString(thread, "id")
-	return s.mcpThreads.acquire(id, instance, flag("enableAgentBrowserAccess"), settings["enableDeviceSupport"] == true && flag("enableAgentDeviceAccess"))
+	return flag("enableAgentBrowserAccess"), settings["enableDeviceSupport"] == true && flag("enableAgentDeviceAccess")
 }

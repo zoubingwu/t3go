@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"t3go/internal/codex"
@@ -893,7 +894,9 @@ func (t *turn) executeSession(ctx context.Context, input string, started func())
 		return "", false, e
 	}
 	config, _ := client.Call("config/read", object{"cwd": t.cwd, "includeLayers": false})
-	mcp, releaseMcp := t.s.codexMcpConfig(t.thread, rawString(t.selection, "instanceId"), asObject(asObject(config["config"])["mcp_servers"]))
+	mcp, browser, releaseMcp := t.s.codexMcpConfig(
+		t.thread, rawString(t.selection, "instanceId"), asObject(asObject(config["config"])["mcp_servers"]),
+	)
 	p["config"] = mcp
 	defer releaseMcp()
 	result, e := client.Call(method, p)
@@ -923,7 +926,7 @@ func (t *turn) executeSession(ctx context.Context, input string, started func())
 	t.fork = nil
 	retired := map[string]bool{}
 	for {
-		problem := t.executeAttempt(ctx, client, native, maps.Clone(params), input, started, retired)
+		problem, retiredProcess := t.executeAttempt(ctx, client, native, maps.Clone(params), input, started, retired, browser)
 		previous := rawString(asObject(t.providerTurn["nativeTurnRef"]), "nativeId")
 		previousThread := t.run["providerThreadId"]
 		next, again, err := t.takeRestart(problem)
@@ -933,8 +936,8 @@ func (t *turn) executeSession(ctx context.Context, input string, started func())
 		if !again {
 			return "", false, problem
 		}
-		if rawString(t.selection, "instanceId") != instance {
-			if previousThread != t.run["providerThreadId"] {
+		if retiredProcess || rawString(t.selection, "instanceId") != instance {
+			if !retiredProcess && previousThread != t.run["providerThreadId"] {
 				client.Event = nil
 				_, err := client.Call("thread/unsubscribe", object{"threadId": native})
 				if err != nil {
@@ -951,27 +954,36 @@ func (t *turn) executeSession(ctx context.Context, input string, started func())
 	}
 }
 
-func (t *turn) executeAttempt(ctx context.Context, client *codex.Client, native string, params object, input string, started func(), retired map[string]bool) error {
+func (t *turn) executeAttempt(
+	ctx context.Context, client *codex.Client, native string, params object,
+	input string, started func(), retired map[string]bool, browser bool,
+) (error, bool) {
 	var e error
 	params["threadId"] = native
 	params["cwd"] = t.cwd
 	params["model"] = t.selection["model"]
 	prompt, delivery, e := t.promptWithHistory(client, native, input)
 	if e != nil {
-		return e
+		return e, false
 	}
 	params["input"], e = t.s.codexInput(outputPrompt(prompt, t.run["outputSchema"]), t.attachments)
 	if e != nil {
-		return e
+		return e, false
 	}
 	params["summary"] = "auto"
 	applyCodexSelection(params, t.selection, rawString(t.thread, "interactionMode"))
+	notes := t.s.codexAppNotes(t.s.exportReaders, rawString(t.thread, "id"))
+	modelContext := newCodexTurnContext(t.codexAdditionalContext(params, browser), notes)
+	params["additionalContext"] = modelContext.sent
 	accept := func(turn object) error {
 		id := rawString(turn, "id")
 		t.s.mu.Lock()
 		t.interrupt = func() error { return client.Interrupt(native, id) }
 		if t.session == nil {
-			t.session = &liveCodexControl{client: client, native: native, turn: id, provider: rawString(t.run, "providerThreadId"), sessionID: t.providerSessionID, ended: make(chan struct{}), work: make(map[string]bool)}
+			t.session = &liveCodexControl{
+				client: client, native: native, turn: id, provider: rawString(t.run, "providerThreadId"),
+				sessionID: t.providerSessionID, ended: make(chan struct{}), work: make(map[string]bool), modelContext: modelContext,
+			}
 		}
 		t.s.mu.Unlock()
 		if t.native != "" && t.providerTurn == nil {
@@ -999,7 +1011,7 @@ func (t *turn) executeAttempt(ctx context.Context, client *codex.Client, native 
 			t.s.watchInterrupt(ctx, rawString(t.thread, "id"), rawString(t.providerTurn, "id"))
 		}
 	}
-	done := false
+	var done, compacted, restoreAfterTurn bool
 	var pending error
 	client.RestartRejected = func(id, message string) {
 		if asObject(t.providerTurn["nativeTurnRef"])["nativeId"] == id {
@@ -1052,11 +1064,16 @@ func (t *turn) executeAttempt(ctx context.Context, client *codex.Client, native 
 		case "item/agentMessage/delta":
 			return t.codexReplyNotification(f)
 		case "item/started", "item/completed":
-			if asObject(f.Params["item"])["type"] == "agentMessage" {
+			kind := asObject(f.Params["item"])["type"]
+			if f.Method == "item/completed" && kind == "contextCompaction" && f.Params["threadId"] == native {
+				compacted = true
+			}
+			if kind == "agentMessage" {
 				return t.codexReplyNotification(f)
 			}
 		case "turn/completed":
 			done = true
+			restoreAfterTurn = compacted
 			turn, _ := f.Params["turn"].(map[string]any)
 			status := str(turn, "status")
 			if (status == "interrupted" || status == "failed" || status == "completed") && str(turn, "id") == asObject(t.providerTurn["nativeTurnRef"])["nativeId"] {
@@ -1074,22 +1091,32 @@ func (t *turn) executeAttempt(ctx context.Context, client *codex.Client, native 
 	}
 	reply, e := client.Call("turn/start", params)
 	if e != nil {
-		return e
+		return e, false
 	}
 	if delivery != nil {
 		if err := t.saveHandoffDelivery(delivery, native, "inline"); err != nil {
-			return err
+			return err, false
 		}
 	}
 	if e = accept(asObject(reply["turn"])); e != nil {
-		return e
+		return e, false
 	}
 	for !done {
 		if e = client.Read(); e != nil {
-			return e
+			return e, false
 		}
 	}
-	return pending
+	if restoreAfterTurn && ctx.Err() == nil {
+		// Injecting during the turn would make Codex sample again.
+		_, err := client.CallWithTimeout("thread/inject_items", object{
+			"threadId": native, "items": modelContext.restoreItems(),
+		}, 10*time.Second)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, "Could not restore Codex context after compaction.")
+			return pending, errors.Is(err, context.DeadlineExceeded)
+		}
+	}
+	return pending, false
 }
 
 func turnWorkspace(tx *sql.Tx, thread object) (string, error) {
