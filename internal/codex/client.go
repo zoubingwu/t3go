@@ -3,6 +3,7 @@ package codex
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"time"
 )
 
 type Object = map[string]any
@@ -41,7 +43,7 @@ type Client struct {
 	InterruptAck    func()
 	RestartRejected func(string, string)
 	controlID       int
-	controls        map[string]chan error
+	controls        map[string]controlRequest
 	closed          chan struct{}
 }
 
@@ -79,7 +81,7 @@ func StartStdio(cmd *exec.Cmd, jsonRPC bool) (*Client, error) {
 	}
 	reader := bufio.NewScanner(stdout)
 	reader.Buffer(make([]byte, 65536), 32<<20)
-	return &Client{jsonRPC: jsonRPC, cmd: cmd, in: stdin, out: reader, controls: make(map[string]chan error), closed: make(chan struct{})}, nil
+	return &Client{jsonRPC: jsonRPC, cmd: cmd, in: stdin, out: reader, controls: make(map[string]controlRequest), closed: make(chan struct{})}, nil
 }
 
 func (c *Client) Notify(method string, params Object) error {
@@ -171,6 +173,22 @@ func (c *Client) Reply(f Frame, result Object) error {
 }
 func (c *Client) Call(method string, p Object) (Object, error) {
 	return c.CallUntil(method, p, nil)
+}
+
+// CallWithTimeout is for the single reader after a turn finishes. A timeout
+// retires the app-server so no later call can consume an abandoned response.
+func (c *Client) CallWithTimeout(method string, p Object, timeout time.Duration) (Object, error) {
+	killed := make(chan struct{})
+	timer := time.AfterFunc(timeout, func() {
+		_ = c.cmd.Process.Kill()
+		close(killed)
+	})
+	result, err := c.Call(method, p)
+	if !timer.Stop() {
+		<-killed
+		return nil, context.DeadlineExceeded
+	}
+	return result, err
 }
 
 // CallUntil lets a provider finish the request with a protocol-specific notification.

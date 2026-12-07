@@ -17,11 +17,22 @@ func (e *RequestError) Error() string { return e.Message }
 
 // Control sends a request while the turn loop continues reading notifications.
 func (c *Client) Control(ctx context.Context, method string, params Object) error {
+	return c.ControlWithAck(ctx, method, params, nil)
+}
+
+type controlRequest struct {
+	result chan error
+	onAck  func()
+}
+
+// ControlWithAck applies a successful acknowledgement in wire order, before
+// the reader handles a following turn/completed notification.
+func (c *Client) ControlWithAck(ctx context.Context, method string, params Object, onAck func()) error {
 	c.mu.Lock()
 	c.controlID++
 	id := fmt.Sprintf("control-%d", c.controlID)
 	result := make(chan error, 1)
-	c.controls[id] = result
+	c.controls[id] = controlRequest{result: result, onAck: onAck}
 	c.mu.Unlock()
 	defer func() { c.mu.Lock(); delete(c.controls, id); c.mu.Unlock() }()
 	if err := c.send(Object{"id": id, "method": method, "params": params}); err != nil {
@@ -43,14 +54,16 @@ func (c *Client) controlReply(f Frame) {
 		return
 	}
 	c.mu.Lock()
-	reply := c.controls[id]
+	reply, ok := c.controls[id]
 	delete(c.controls, id)
 	c.mu.Unlock()
-	if reply != nil {
+	if ok {
 		var err error
 		if f.Error != nil {
 			err = &RequestError{Message: f.Error.Message, Code: f.Error.Code}
+		} else if reply.onAck != nil {
+			reply.onAck()
 		}
-		reply <- err
+		reply.result <- err
 	}
 }

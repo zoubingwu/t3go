@@ -28,6 +28,7 @@ type liveCodexControl struct {
 	native, turn, provider, sessionID string
 	work                              map[string]bool
 	ended                             chan struct{}
+	modelContext                      *codexTurnContext
 }
 
 func runningModelTarget(tx *sql.Tx, thread string) (object, object, error) {

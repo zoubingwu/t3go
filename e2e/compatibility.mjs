@@ -53,7 +53,7 @@ for await (const line of readline.createInterface({input:process.stdin})) {
     continue;
   }
   if(id===undefined)continue;
-  if(method==='thread/start'||method==='turn/start')appendFileSync(process.env.T3GO_CWD_LOG,JSON.stringify([method,params.cwd])+'\\n');
+  if(method==='thread/start'||method==='turn/start')appendFileSync(process.env.T3GO_CWD_LOG,JSON.stringify([method,params.cwd,params.additionalContext])+'\\n');
   const results={initialize:{},'account/read':{account:{type:'apiKey'}},'model/list':{data:[{model:'fixture',displayName:'Fixture',isDefault:true}]},'thread/start':{thread:{id:'local-native'}},'thread/resume':{thread:{id:'local-native'}},'turn/start':{turn:{id:'local-turn'}}};
   if (!Object.hasOwn(results,method)) {emit({id,error:{code:-32601,message:'Unexpected method'}});continue}
   if(method==='turn/start' && (params.approvalPolicy!=='untrusted'||params.sandboxPolicy?.type!=='readOnly')) throw Error('incorrect permission mode');
@@ -134,6 +134,16 @@ try{
   for(const [,wireDirectory] of callsByDirectory){
     assert.equal(await realpath(wireDirectory),await realpath(actualCwd));
   }
+  const [, , context] = callsByDirectory[1];
+  assert.equal(context.t3_code_runtime.kind, 'application');
+  assert.match(context.t3_code_runtime.value, /Codex harness, as fixture/);
+  assert.match(context.t3_code_runtime.value, /use them, not gh or cafe/);
+  assert.match(context.t3_code_orchestration_01.value, /delegate_task/);
+  assert.match(context.t3_code_orchestration_02.value, /t3_thread_launch/);
+  assert.match(context.t3_code_orchestration_03.value, /preview_\*/);
+  assert.doesNotMatch(JSON.stringify(context), /request_secret|html_preview|html_render/);
+  assert.match(context.t3_code_tools.value, /preview_status/);
+  assert.ok(Object.values(context).every(({ value }) => Buffer.byteLength(value) < 4000));
   assert.deepEqual(projection.messages.map(m=>m.text),['hello','local reply']);
   assert.equal(projection.runtimeRequests[0].status,'resolved');assert.equal(projection.runs.length,1);assert.equal(projection.runs[0].status,'completed');
   const span={name:'compatibility check',spanId:'11'.repeat(8),traceId:'22'.repeat(16),startTimeUnixNano:'1700000000000000000',endTimeUnixNano:'1700000000002000000',attributes:[{key:'url.full',value:{stringValue:'http://localhost/ws?wsTicket=PRIVATE'}}]};
