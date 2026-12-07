@@ -108,11 +108,22 @@ func mapGithubSecrets(fields object, visit func(string, any) any) object {
 	return out
 }
 
-func patchGithubSettings(raw object, patch object) error {
+func patchSourceControlSettings(raw object, patch object) error {
 	for kind := range patch {
-		if kind != "github" {
+		if kind != "github" && kind != "gitlab" {
 			return fmt.Errorf("unsupported source control host: %s", kind)
 		}
+	}
+	if fields := asObject(patch["gitlab"]); fields != nil {
+		hosts := asObject(raw["sourceControlHosts"])
+		if hosts == nil {
+			hosts = object{}
+			raw["sourceControlHosts"] = hosts
+		}
+		next := object{}
+		maps.Copy(next, asObject(hosts["gitlab"]))
+		maps.Copy(next, fields)
+		hosts["gitlab"] = next
 	}
 	fields := asObject(patch["github"])
 	if fields == nil {
@@ -238,7 +249,9 @@ func (c *socket) clientSettings(settings object) object {
 		return value
 	}
 	if fields := githubHostSettings(settings); fields != nil {
-		out["sourceControlHosts"] = object{"github": mapGithubSecrets(fields, legacy)}
+		hosts := maps.Clone(asObject(settings["sourceControlHosts"]))
+		hosts["github"] = mapGithubSecrets(fields, legacy)
+		out["sourceControlHosts"] = hosts
 	}
 	if entries := asObject(settings["textGenerators"]); len(entries) > 0 {
 		out["textGenerators"] = mapGeneratorKeys(entries, legacy)

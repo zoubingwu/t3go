@@ -82,7 +82,7 @@ func (s *Server) writeAppSession(from, next *githubAppSession) error {
 			}
 			signIns[githubAppHost] = string(encoded)
 		}
-		return patchGithubSettings(raw, object{"github": object{"signIns": signIns}})
+		return patchSourceControlSettings(raw, object{"github": object{"signIns": signIns}})
 	})
 	return err
 }

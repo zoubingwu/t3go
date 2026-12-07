@@ -53,13 +53,18 @@ func (s *Server) settings() (object, error) {
 		}
 		result["textGenerators"] = generators
 	}
+	hosts := object{}
+	if fields := asObject(asObject(raw["sourceControlHosts"])["gitlab"]); fields != nil {
+		hosts["gitlab"] = fields
+	}
 	if fields := githubHostSettings(raw); fields != nil {
 		visible, err := s.visibleGithubSettings(fields)
 		if err != nil {
 			return nil, err
 		}
-		result["sourceControlHosts"] = object{"github": visible}
+		hosts["github"] = visible
 	}
+	result["sourceControlHosts"] = hosts
 	s.restrictModelSelections(result)
 	return result, nil
 }
@@ -162,7 +167,7 @@ func (s *Server) updateSettings(patch, mutation object) (object, error) {
 				continue
 			}
 			if k == "sourceControlHosts" {
-				if e := patchGithubSettings(raw, asObject(v)); e != nil {
+				if e := patchSourceControlSettings(raw, asObject(v)); e != nil {
 					return e
 				}
 				continue
