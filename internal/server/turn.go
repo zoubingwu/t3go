@@ -1132,7 +1132,7 @@ func (t *turn) executeAttempt(
 		}
 	}
 	if pending == nil && ctx.Err() == nil {
-		t.sampleCodexPrompt(client, native)
+		return pending, t.sampleCodexPrompt(client, native)
 	}
 	return pending, false
 }

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"os/exec"
 	"runtime"
@@ -23,15 +24,16 @@ func (t *turn) promptSuggestions() bool {
 	return err == nil && settings["promptSuggestionsEnabled"] == true
 }
 
-func (t *turn) sampleCodexPrompt(client *codex.Client, native string) {
+func (t *turn) sampleCodexPrompt(client *codex.Client, native string) bool {
 	if !t.promptSuggestions() || t.providerTurn == nil {
-		return
+		return false
 	}
 	result, err := client.CallWithTimeout("thread/sample", object{"threadId": native,
 		"expectedTurnId": asObject(t.providerTurn["nativeTurnRef"])["nativeId"], "prompt": predictionPrompt, "effort": "low"}, 3*time.Second)
 	if err == nil {
 		t.savePromptSuggestion(rawString(result, "text"))
 	}
+	return errors.Is(err, context.DeadlineExceeded)
 }
 
 func (t *turn) savePromptSuggestion(text string) {
