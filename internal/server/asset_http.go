@@ -23,7 +23,7 @@ func assetMissing(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) serveAsset(w http.ResponseWriter, r *http.Request) {
-	token, _, ok := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/api/assets/"), "/")
+	token, filename, ok := strings.Cut(strings.TrimPrefix(r.URL.EscapedPath(), "/api/assets/"), "/")
 	if !ok {
 		assetMissing(w, r)
 		return
@@ -45,6 +45,10 @@ func (s *Server) serveAsset(w http.ResponseWriter, r *http.Request) {
 	}
 	if c.Kind == "environment-theme-background" {
 		s.serveThemeBackground(w, r, c.ThemeId)
+		return
+	}
+	if c.Kind == "media-file-exact" {
+		s.serveMediaFile(w, r, payload, filename)
 		return
 	}
 	if c.Kind == "tool-output-image" {

@@ -26,7 +26,7 @@ The upstream column describes the official release, including its [11 built-in d
 
 | Harness or feature | T3 Code 0.1.13 (upstream) | t3go 0.1.3 |
 | --- | --- | --- |
-| Codex | Built-in driver | ✅ Official iOS app over Tailscale. Protocol tests cover context delivery, approvals, streaming, interruption and continuation after restart. |
+| Codex | Built-in driver | ✅ Official iOS app over Tailscale. Protocol tests cover context delivery, approvals, streaming, interruption, continuation after restart, and answering asynchronous questions after a turn ends and the server restarts. |
 | Claude Agent | Built-in driver | ✅ Conversation, system instruction delivery and continuation tested with a protocol fixture. |
 | Cursor | Cursor SDK | ❌ Unavailable. |
 | Grok | Built-in driver | 🧪 ACP adapter. |
@@ -52,7 +52,7 @@ The upstream column describes the official release, including its [11 built-in d
 | Product analytics and remote telemetry | Analytics and remote trace export | ❌ No outbound telemetry. Diagnostic traces stay on the server. |
 | CLI and background services | CLI, updater and service management | 🟡 Selected commands. Self-update from t3go releases tested on macOS, Linux and Windows. Service management tested on macOS. |
 | Sessions and transport | Authentication, compression and subscriptions | ✅ Session revocation, MCP OAuth, compression and subscription reconnect. Direct mobile connections use bearer sessions. |
-| Files and attachments | Project files, attachments and agent questions | 🟡 Project files, images and supported document extraction. Prompt attachment support varies by harness. |
+| Files and attachments | Project files, attachments and agent questions | 🟡 Project files, images and supported document extraction. Protocol tests cover signed URLs for local Markdown images, including images outside the workspace. Prompt attachment support varies by harness. |
 | Thread history and recovery | Search, archiving, queues and continuation | ✅ Search, archiving, queue management and continuation after restart. Recovery and steering vary by agent. |
 | MCP, subagents and handoffs | Tools, delegation, worktrees and forks | 🟡 Local workflows tested. Cross-host and cross-agent coverage is partial. |
 | Guest sharing and notifications | Guest access and mobile push | 🟡 Local guest messaging, history and access controls tested. Hosted sharing and push delivery await end-to-end verification. |
