@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "organization": "Fixture",
+  "settings": {
+    "defaultModelSelection": {
+      "locked": true,
+      "value": { "instanceId": "codex", "model": "locked" }
+    },
+    "defaultRuntimeMode": { "locked": false, "value": "auto" },
+    "workflowsEnabled": { "locked": true, "value": false },
+    "sourceControlWritingStyle": {
+      "locked": false,
+      "value": {
+        "mode": "custom",
+        "customInstructions": "Organization style",
+        "followChangeRequestTemplates": false
+      }
+    },
+    "textGenerators.fixture": {
+      "locked": true,
+      "value": {
+        "kind": "openaiCompatible",
+        "label": "Fixture",
+        "baseUrl": "http://127.0.0.1:18491/api",
+        "apiKey": "",
+        "enabled": true
+      }
+    }
+  }
+}

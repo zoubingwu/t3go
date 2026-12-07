@@ -141,16 +141,41 @@ func restoreManagedTarget(raw, before object, path []string) object {
 	return removeManagedPath(raw, path)
 }
 
+func preserveSparseManagedDefault(stored, before, after, fallback any, hadStored, hasAfter bool) (any, bool) {
+	if !hasAfter {
+		return stored, hadStored && reflect.DeepEqual(stored, fallback)
+	}
+	if !hadStored && reflect.DeepEqual(before, after) {
+		return nil, false
+	}
+	merged, defaults := asObject(after), asObject(fallback)
+	if merged == nil || defaults == nil || asObject(before) == nil {
+		return after, true
+	}
+	merged = maps.Clone(merged)
+	for name, childDefault := range defaults {
+		original, had := asObject(stored)[name]
+		current, present := merged[name]
+		next, keep := preserveSparseManagedDefault(original, asObject(before)[name], current, childDefault, had, present)
+		if keep {
+			merged[name] = next
+		} else {
+			delete(merged, name)
+		}
+	}
+	return merged, hadStored || len(merged) > 0
+}
+
 func (s *Server) protectManagedWrite(stored, before, after object) (object, error) {
 	for _, entry := range s.policy.managedSettings() {
 		if !entry.locked {
 			original, had := policyGet(stored, entry.parts)
 			oldEffective, _ := policyGet(before, entry.parts)
 			next, has := policyGet(after, entry.parts)
-			if has && !had && reflect.DeepEqual(oldEffective, next) {
+			if value, keep := preserveSparseManagedDefault(original, oldEffective, next, entry.value, had, has); keep {
+				after = policySet(after, entry.parts, value)
+			} else {
 				after = removeManagedPath(after, entry.parts)
-			} else if had && !has && reflect.DeepEqual(original, entry.value) {
-				after = policySet(after, entry.parts, original)
 			}
 			continue
 		}

@@ -1,5 +1,7 @@
-// Run inside an isolated Linux container with the fixture policy mounted at /etc/t3code/policy.json.
+// In an isolated Linux container, mount fixtures/managed-settings-policy.json at /etc/t3code/policy.json.
 import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,9 +12,23 @@ const dir = await mkdtemp(join(tmpdir(), "t3-managed-settings-"));
 const file = join(dir, "userdata", "settings.json");
 const storedModel = { instanceId: "codex", model: "stored" };
 const lock = { instanceId: "codex", model: "locked" };
+const style = { customInstructions: "User style" };
+const mock = createServer((req, res) => {
+  assert.equal(req.url, "/api/models");
+  res.end(JSON.stringify({ data: [{ id: "policy-model" }] }));
+});
+mock.listen(18491, "127.0.0.1");
+await once(mock, "listening");
 try {
   await mkdir(join(dir, "userdata"));
-  await writeFile(file, JSON.stringify({ defaultModelSelection: storedModel }));
+  await writeFile(
+    file,
+    JSON.stringify({
+      defaultModelSelection: storedModel,
+      workflowsEnabled: true,
+      sourceControlWritingStyle: style,
+    }),
+  );
   for (const restart of [false, true]) {
     await withServer(binary, dir, async (_, _get, auth) => {
       const socket = await connect(auth);
@@ -26,7 +42,15 @@ try {
         assert.deepEqual(config.settings.defaultModelSelection, lock);
         assert.equal(config.settings.defaultRuntimeMode, restart ? "full-access" : "auto");
         assert.ok(config.managedPolicy.lockedSettings.includes("defaultModelSelection"));
+        assert.deepEqual(config.settings.sourceControlWritingStyle, {
+          ...style,
+          mode: "custom",
+          followChangeRequestTemplates: restart,
+        });
+        const definitions = await success("workflows.getDefinition", {});
+        const discovered = await socket.call("server.listTextGeneratorModels", { id: "fixture" });
         if (restart) return;
+
         const conflicting = { instanceId: "codex", model: "other" };
         for (const patch of [
           { defaultModelSelection: storedModel },
@@ -49,11 +73,25 @@ try {
         const disk = JSON.parse(await readFile(file, "utf8"));
         assert.deepEqual(disk.defaultModelSelection, storedModel);
         assert.equal(disk.defaultRuntimeMode, "full-access");
+        assert.deepEqual(disk.sourceControlWritingStyle, style);
+        assert.equal(disk.workflowsEnabled, true);
+        assert.match(definitions.problems[0]?.message ?? "", /Workflows are off/);
+        assert.equal(discovered._tag, "Success", JSON.stringify(discovered));
+        assert.ok(discovered.value.models.some((model) => model.id === "policy-model"));
+        await success("server.updateSettings", {
+          patch: { sourceControlWritingStyle: { followChangeRequestTemplates: true } },
+        });
+        const edited = JSON.parse(await readFile(file, "utf8"));
+        assert.deepEqual(edited.sourceControlWritingStyle, {
+          ...style,
+          followChangeRequestTemplates: true,
+        });
       } finally {
         socket.close();
       }
     });
   }
 } finally {
+  mock.close();
   await rm(dir, { recursive: true, force: true });
 }
