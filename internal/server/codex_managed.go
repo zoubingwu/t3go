@@ -145,12 +145,17 @@ func (s *Server) prepareManagedCodexCommand(ctx context.Context, id string, inst
 	if err != nil {
 		return nil, err
 	}
-	_, home, err := s.managedCodexHomes(id, asObject(instance["config"]))
+	shared, home, err := s.managedCodexHomes(id, asObject(instance["config"]))
 	if err != nil {
 		return nil, err
 	}
 	if err = os.MkdirAll(home, 0700); err != nil {
 		return nil, err
+	}
+	if shared != home {
+		if err = linkManagedCodexSessions(shared, home); err != nil {
+			return nil, err
+		}
 	}
 	env := hostProviderEnvironment(map[string]string{})
 	if err = setInstanceEnvironment(env, instance); err != nil {
@@ -189,4 +194,21 @@ func (s *Server) managedCodexHomes(id string, cfg object) (string, string, error
 		return "", "", errors.New("The Codex shadow home must differ from the shared home.")
 	}
 	return shared, shadow, nil
+}
+
+func linkManagedCodexSessions(shared, home string) error {
+	target := filepath.Join(shared, "sessions")
+	link := filepath.Join(home, "sessions")
+	if _, err := os.Lstat(link); !errors.Is(err, os.ErrNotExist) {
+		// Earlier Go versions could create a real directory here. Keep it available for resume.
+		return err
+	}
+	if err := os.MkdirAll(target, 0700); err != nil {
+		return err
+	}
+	err := os.Symlink(target, link)
+	if errors.Is(err, os.ErrExist) {
+		return nil
+	}
+	return err
 }

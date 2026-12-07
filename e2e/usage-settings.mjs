@@ -36,8 +36,12 @@ try {
     usage,
   ];
   await writeFile(join(sessions, "rollout-fixture.jsonl"), rows.map((r) => JSON.stringify(r)).join("\n") + "\n");
-  const managedSessions = join(dir, "userdata", "providers", "codex", "managed", "shadow", "sessions", ...day.split("-"));
+  const managedHome = join(dir, "managed-home");
+  const shadowHome = join(dir, "managed-shadow");
+  const managedSessions = join(managedHome, "sessions", ...day.split("-"));
+  const shadowSessions = join(shadowHome, "sessions", ...day.split("-"));
   await mkdir(managedSessions, { recursive: true });
+  await mkdir(shadowSessions, { recursive: true });
   const managedRows = [
     { type: "session_meta", payload: { id: "managed-session" } },
     { type: "turn_context", payload: { model: "managed-fixture-model" } },
@@ -45,6 +49,9 @@ try {
   ];
   await writeFile(join(managedSessions, "rollout-managed-fixture.jsonl"),
     managedRows.map((r) => JSON.stringify(r)).join("\n") + "\n");
+  await writeFile(join(shadowSessions, "rollout-shadow-fixture.jsonl"),
+    [managedRows[0], { ...managedRows[1], payload: { model: "shadow-fixture-model" } }, usage]
+      .map((r) => JSON.stringify(r)).join("\n") + "\n");
   await withServer(bin, dir, async (_, _get, auth) => {
     const ws = await connect(auth, ["httpUsageLimitSources"]);
     try {
@@ -58,7 +65,7 @@ try {
       const source = { kind: "http", url: "http://127.0.0.1:" + quota.address().port + "/limits", managementKey: "fixture-key" };
       const settings = await call("server.updateSettings", { patch: {
         usageLimitSources: { fixture: source, second: source },
-        providerInstances: { managed: { driver: "codex", config: { setupMode: "managed" } } },
+        providerInstances: { managed: { driver: "codex", config: { setupMode: "managed", homePath: managedHome, shadowHomePath: shadowHome } } },
         usageModelAliases: { "fixture-model": "alias" },
         usagePriceOverrides: { alias: {
           inputCostPerMillionTokens: 10, cacheReadCostPerMillionTokens: 1, outputCostPerMillionTokens: 20,
@@ -83,7 +90,7 @@ try {
       assert.equal(bucket.totals.uncachedInputTokens, 40);
       assert.equal(bucket.totals.cachedInputTokens, 60);
       assert.ok(Math.abs(bucket.costUsd - 0.00086) < 1e-9);
-      assert.deepEqual((await call("server.getUsageSummary", { ...params, modelFilter: { exclude: [{ model: "fixture-model" }, { model: "managed-fixture-model" }] } })).buckets, []);
+      assert.deepEqual((await call("server.getUsageSummary", { ...params, modelFilter: { exclude: [{ model: "fixture-model" }, { model: "managed-fixture-model" }, { model: "shadow-fixture-model" }] } })).buckets, []);
       const removed = await call("server.updateSettings", { patch: { usageLimitSources: { fixture: null, second: null } } });
       assert.deepEqual(removed.usageLimitSources, {});
     } finally {

@@ -57,14 +57,10 @@ func (s *Server) usageRoots(settings object) []usageRoot {
 					fromEnv = rawString(row, "value")
 				}
 			}
-			base := expandHome(cmp.Or(rawString(cfg, "homePath"), fromEnv, filepath.Join(home, spec.home)))
 			if spec.driver == "codex" && cfg["setupMode"] == "managed" {
-				_, effective, err := s.managedCodexHomes(id, cfg)
-				if err != nil {
-					continue
-				}
-				base = effective
+				fromEnv = ""
 			}
+			base := expandHome(cmp.Or(strings.TrimSpace(rawString(cfg, "homePath")), fromEnv, filepath.Join(home, spec.home)))
 			root := usageRoot{spec.provider, realOrClean(filepath.Join(base, spec.folder))}
 			if !seen[root] {
 				seen[root] = true
