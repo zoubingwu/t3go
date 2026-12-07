@@ -59,6 +59,7 @@ func readSettingsData(path string) (object, error) {
 	if style, ok := raw["sourceControlWritingStyle"]; ok {
 		raw["sourceControlWritingStyle"] = decodeLegacyWritingStyle(style)
 	}
+	normalizeStoredModelSettings(raw)
 	if e = decodeStoredProjectSettings(raw); e != nil {
 		return nil, &rpcFailure{object{"_tag": "ServerSettingsError", "settingsPath": path, "operation": "read-file", "cause": object{"name": "SchemaError", "message": e.Error()}}}
 	}
