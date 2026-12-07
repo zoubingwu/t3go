@@ -30,7 +30,7 @@ func managedFill(current, defaults any) any {
 		if value, present := result[name]; present {
 			result[name] = managedFill(value, fallback)
 		} else {
-			result[name] = fallback
+			result[name] = cloneManagedValue(fallback)
 		}
 	}
 	return result
@@ -44,7 +44,7 @@ func (d *policyDocument) fillManagedDefaults(raw object) object {
 		if present, ok := policyGet(raw, entry.parts); ok {
 			raw = policySet(raw, entry.parts, managedFill(present, entry.value))
 		} else {
-			raw = policySet(raw, entry.parts, entry.value)
+			raw = policySet(raw, entry.parts, cloneManagedValue(entry.value))
 		}
 	}
 	return raw
@@ -68,7 +68,7 @@ func (d *policyDocument) applyManagedSettings(raw object) object {
 	for _, entry := range d.managedSettings() {
 		if entry.locked {
 			for _, path := range managedTargets(result, entry) {
-				result = policySet(result, path, entry.value)
+				result = policySet(result, path, cloneManagedValue(entry.value))
 			}
 		}
 	}
@@ -194,19 +194,24 @@ func (s *Server) protectManagedWrite(stored, before, after object) (object, erro
 func cloneManagedSettings(raw object) object {
 	out := maps.Clone(raw)
 	for k, v := range raw {
-		if child := asObject(v); child != nil {
-			out[k] = cloneManagedSettings(child)
-		} else if list, ok := v.([]any); ok {
-			items := slices.Clone(list)
-			for i, value := range items {
-				if child := asObject(value); child != nil {
-					items[i] = cloneManagedSettings(child)
-				}
-			}
-			out[k] = items
-		}
+		out[k] = cloneManagedValue(v)
 	}
 	return out
+}
+
+func cloneManagedValue(value any) any {
+	switch v := value.(type) {
+	case object:
+		return cloneManagedSettings(v)
+	case []any:
+		result := slices.Clone(v)
+		for i, item := range v {
+			result[i] = cloneManagedValue(item)
+		}
+		return result
+	default:
+		return value
+	}
 }
 
 func (d *policyDocument) lockedSettingPaths() []string {
