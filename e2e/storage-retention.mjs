@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { connect, until, withServer } from "./server-fixture.mjs";
 import { thread } from "./thread-fixture.mjs";
 import { set } from "./queue-fixture.mjs";
+import { bindSession } from "./provider-session-fixture.mjs";
 
 for (const binary of process.argv.slice(2)) {
   const dir = await realpath(await mkdtemp("/tmp/t3-retention-"));
@@ -129,6 +130,9 @@ for (const binary of process.argv.slice(2)) {
           thread(db, id);
           set(db, "threads", "thread_id", id, { worktreePath: path, branch: id, updatedAt: current, createdAt: current });
         }
+        bindSession(db, "merged", "retained", "ready", false);
+        set(db, "provider_sessions", "provider_session_id", "retained", { cwd: join(dir, "worktrees", "merged") });
+        db.prepare("DELETE FROM orchestration_v2_projection_provider_session_bindings WHERE provider_session_id='retained'").run();
         await request("server.updateSettings", { patch: { storageCleanup: { worktreeAfterDays: null, worktreeOnMerge: true } } });
         const mergedReport = await request("server.runStorageCleanup", {});
         assert.ok(!existsSync(join(dir, "worktrees", "merged")), JSON.stringify({ mergedReport, requests }));

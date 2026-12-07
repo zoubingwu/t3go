@@ -493,7 +493,9 @@ func (s *Server) checkoutStillIdle(ctx context.Context, row retainedCheckout, pa
 	err := s.db.QueryRowContext(ctx, `SELECT
 		EXISTS(SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id=? AND status IN ('queued','starting','running','preparing','waiting')) OR
 		EXISTS(SELECT 1 FROM orchestration_v2_projection_runtime_requests WHERE thread_id=? AND status='pending') OR
-		EXISTS(SELECT 1 FROM orchestration_v2_projection_provider_sessions WHERE status NOT IN ('stopped','error','idle') AND json_extract(payload_json,'$.cwd')=?)`,
+		EXISTS(SELECT 1 FROM orchestration_v2_projection_provider_sessions p
+			JOIN orchestration_v2_projection_provider_session_bindings b ON b.provider_session_id=p.provider_session_id
+			WHERE p.status NOT IN ('stopped','error','idle') AND json_extract(p.payload_json,'$.cwd')=?)`,
 		id, id, path).Scan(&busy)
 	if err != nil || busy {
 		return false
