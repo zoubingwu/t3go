@@ -6,6 +6,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { connect, withServer } from "./server-fixture.mjs";
+import { outsideCall } from "./mcp-transport.mjs";
+import { mcpClient } from "./peer-mcp-checks.mjs";
 
 const [binary] = process.argv.slice(2);
 const dir = await mkdtemp(join(tmpdir(), "t3-managed-settings-"));
@@ -13,6 +15,7 @@ const file = join(dir, "userdata", "settings.json");
 const storedModel = { instanceId: "codex", model: "stored" };
 const lock = { instanceId: "codex", model: "locked" };
 const style = { customInstructions: "User style" };
+const provider = { driver: "codex", enabled: false, config: { binaryPath: "/fixture-codex", setupMode: "managed" } };
 const mock = createServer((req, res) => {
   assert.equal(req.url, "/api/models");
   res.end(JSON.stringify({ data: [{ id: "policy-model" }] }));
@@ -27,6 +30,8 @@ try {
       defaultModelSelection: storedModel,
       workflowsEnabled: true,
       sourceControlWritingStyle: style,
+      backgroundActivity: { schemaVersion: 1, profile: "performance", overrides: {} },
+      providerInstances: { managed: provider },
     }),
   );
   for (const restart of [false, true]) {
@@ -41,6 +46,15 @@ try {
         const config = await success("server.getConfig", {});
         assert.deepEqual(config.settings.defaultModelSelection, lock);
         assert.equal(config.settings.defaultRuntimeMode, restart ? "full-access" : "auto");
+        assert.equal(config.settings.enableProviderUpdateChecks, restart);
+        assert.equal(config.settings.automaticGitFetchInterval, 0);
+        assert.deepEqual(config.settings.backgroundActivity, {
+          schemaVersion: 1, profile: "custom", baseProfile: "performance",
+          overrides: { automaticGitFetchInterval: 0 },
+        });
+        assert.deepEqual(config.settings.providerInstances.managed, {
+          ...provider, config: { setupMode: "managed" },
+        });
         assert.ok(config.managedPolicy.lockedSettings.includes("defaultModelSelection"));
         assert.deepEqual(config.settings.sourceControlWritingStyle, {
           ...style,
@@ -52,20 +66,22 @@ try {
         if (restart) return;
 
         const conflicting = { instanceId: "codex", model: "other" };
-        for (const patch of [
-          { defaultModelSelection: storedModel },
-          { projectSettingsOverrides: { p: { defaultModelSelection: conflicting } } },
+        for (const [path, patch] of [
+          ["defaultModelSelection", { defaultModelSelection: storedModel }],
+          ["defaultModelSelection", { projectSettingsOverrides: { p: { defaultModelSelection: conflicting } } }],
+          ["automaticGitFetchInterval", { automaticGitFetchInterval: 10000 }],
         ]) {
           const result = await socket.call("server.updateSettings", { patch });
           assert.equal(result._tag, "Failure");
           assert.equal(result.cause[0].error.operation, "write-managed-setting");
-          assert.equal(result.cause[0].error.managedSetting, "defaultModelSelection");
+          assert.equal(result.cause[0].error.managedSetting, path);
         }
         const allowed = await success("server.updateSettings", {
           patch: {
             defaultModelSelection: lock,
             defaultRuntimeMode: "full-access",
             branchNamePrefix: "fixture",
+            providerInstances: { managed: provider },
           },
         });
         assert.deepEqual(allowed.defaultModelSelection, lock);
@@ -75,13 +91,22 @@ try {
         assert.equal(disk.defaultRuntimeMode, "full-access");
         assert.deepEqual(disk.sourceControlWritingStyle, style);
         assert.equal(disk.workflowsEnabled, true);
+        assert.equal(disk.backgroundActivity.profile, "performance");
+        assert.notEqual(disk.automaticGitFetchInterval, 0);
         assert.match(definitions.problems[0]?.message ?? "", /Workflows are off/);
         assert.equal(discovered._tag, "Success", JSON.stringify(discovered));
         assert.ok(discovered.value.models.some((model) => model.id === "policy-model"));
+        const token = await mcpClient(auth, "full-access");
+        const preferences = await outsideCall(auth.base, token, "t3_environment_preferences_update", {
+          enableProviderUpdateChecks: true,
+        });
+        assert.equal(preferences.isError, false, preferences.content[0].text);
+        assert.equal(preferences.structuredContent.enableProviderUpdateChecks, true);
         await success("server.updateSettings", {
           patch: { sourceControlWritingStyle: { followChangeRequestTemplates: true } },
         });
         const edited = JSON.parse(await readFile(file, "utf8"));
+        assert.equal(edited.enableProviderUpdateChecks, true);
         assert.deepEqual(edited.sourceControlWritingStyle, {
           ...style,
           followChangeRequestTemplates: true,

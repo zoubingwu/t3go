@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -91,7 +92,14 @@ func (c *Config) LoadManagedPolicy() error {
 	if err != nil || doc == nil {
 		return err
 	}
-	for _, entry := range doc.managedSettings() {
+	settings := doc.managedSettings()
+	canonicalBackgroundLocked := slices.ContainsFunc(settings, func(entry policySetting) bool {
+		return entry.locked && entry.parts[0] == "backgroundActivity"
+	})
+	for _, entry := range settings {
+		if entry.locked && canonicalBackgroundLocked && isBackgroundAlias(entry.path) {
+			return &policyFileError{doc.path, "lock backgroundActivity without also locking its legacy alias settings." + entry.path}
+		}
 		switch entry.parts[0] {
 		case "agentFeedback", "cloudSpeechCredentials", "deviceHosts", "easDeviceHosts", "simlockDeviceHosts",
 			"enableAgentDeviceAccess", "enableDeviceSupport", "simlockDeviceHostsEnabled", "speechModelId", "speechAcceleration",

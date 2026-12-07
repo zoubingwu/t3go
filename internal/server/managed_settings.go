@@ -79,14 +79,28 @@ func managedTargets(raw object, entry policySetting) [][]string {
 
 func (d *policyDocument) applyManagedSettings(raw object) object {
 	result := d.fillManagedDefaults(raw)
+	background := object{}
 	for _, entry := range d.managedSettings() {
-		if entry.locked {
-			for _, path := range managedTargets(result, entry) {
-				result = policySet(result, path, cloneManagedValue(entry.value))
-			}
+		if !entry.locked {
+			continue
+		}
+		if isBackgroundAlias(entry.path) {
+			background[entry.path] = entry.value
+			continue
+		}
+		for _, path := range managedTargets(result, entry) {
+			result = policySet(result, path, cloneManagedValue(entry.value))
 		}
 	}
+	if len(background) != 0 {
+		result = maps.Clone(result)
+		applyBackgroundSettings(result, background, policyContract.Defaults)
+	}
 	return result
+}
+
+func isBackgroundAlias(path string) bool {
+	return path == "backgroundActivityProfile" || slices.Contains(legacyBackgroundIntervals, path)
 }
 
 func matchesManagedValue(actual, expected any) bool {
@@ -196,7 +210,9 @@ func (s *Server) protectManagedWrite(stored, before, after object) (object, erro
 		for _, path := range managedTargets(after, entry) {
 			next, present := policyGet(after, path)
 			previous, _ := policyGet(before, path)
-			if present && !reflect.DeepEqual(previous, next) && !matchesManagedValue(next, entry.value) {
+			// Background aliases can be regenerated from the user's saved profile.
+			// Explicit alias edits were already checked before normalization.
+			if !isBackgroundAlias(entry.path) && present && !reflect.DeepEqual(previous, next) && !matchesManagedValue(next, entry.value) {
 				return nil, s.managedSettingError(entry.path)
 			}
 			after = restoreManagedTarget(after, stored, path)

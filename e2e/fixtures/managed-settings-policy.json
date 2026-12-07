@@ -1,13 +1,24 @@
 {
   "schemaVersion": 1,
   "organization": "Fixture",
+  "limits": { "maxRuntimeMode": "full-access" },
   "settings": {
     "defaultModelSelection": {
       "locked": true,
       "value": { "instanceId": "codex", "model": "locked" }
     },
     "defaultRuntimeMode": { "locked": false, "value": "auto" },
+    "automaticGitFetchInterval": { "locked": true, "value": 0 },
+    "enableProviderUpdateChecks": { "locked": false, "value": false },
     "workflowsEnabled": { "locked": true, "value": false },
+    "providerInstances.managed": {
+      "locked": true,
+      "value": {
+        "driver": "codex",
+        "enabled": false,
+        "config": { "binaryPath": "/fixture-codex", "setupMode": "managed" }
+      }
+    },
     "sourceControlWritingStyle": {
       "locked": false,
       "value": {
