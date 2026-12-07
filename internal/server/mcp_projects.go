@@ -131,6 +131,8 @@ func mcpToolArguments(name string, args object, body []byte) string {
 	case "tool_search":
 		required = "query"
 		keys = []string{required}
+	case "request_secret":
+		keys = strings.Fields("label reason url placeholder delivery fields value timeoutMs clientRequestId")
 	case "preview_evaluate":
 		required = "expression"
 		keys = strings.Fields("tabId expression awaitPromise")
@@ -239,6 +241,8 @@ func mcpToolArguments(name string, args object, body []byte) string {
 		return "Unknown " + label + " " + strings.Join(unknown, ", ") + more + ". Accepted arguments: " + accepted + "."
 	}
 	switch name {
+	case "request_secret":
+		return ""
 	case "preview_dialog", "preview_resize", "preview_set_appearance", "preview_evaluate":
 		if _, ok := args[required]; !ok {
 			return "Missing key\n  at [" + jsJSON(required) + "]"

@@ -788,6 +788,11 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		scope = "access:read"
 	case "peerLinks.link", "peerLinks.unlink", "peerLinks.answerRequest", "peerLinks.pairClient", "peerLinks.pairLink":
 		scope = "access:write"
+	case "secrets.answerRequest":
+		scope = "orchestration:operate"
+		if asObject(f.Payload["answer"])["type"] == "reference" && !c.allowed(f.ID, "providers:manage") {
+			return
+		}
 	case "workflows.saveDefinition", "workflows.deleteDefinition", "workspace.approveLayoutCommands", "terminal.open", "terminal.write", "terminal.resize", "terminal.clear", "terminal.close":
 		scope = "terminal:operate"
 	case "issues.react", "issues.setState", "issues.create", "issues.comment", "issues.update", "pullRequests.setFilesViewed", "pullRequests.requestReviewers", "pullRequests.setLabels", "pullRequests.runAction", "pullRequests.submitReview", "pullRequests.update", "pullRequests.comment", "pullRequests.updateComment", "pullRequests.replyToThread", "pullRequests.setThreadResolution", "pullRequests.setReaction", "sourceControl.star", "projectClone.start", "projectClone.cancel", "projectClone.retry", "sourceControl.publishRepository", "sourceControl.cloneRepository", "git.preparePullRequestThread", "workspace.addTaskFolderRepository", "vcs.createWorktree", "vcs.removeWorktree", "vcs.pull", "vcs.createRef", "vcs.switchRef", "vcs.init":
@@ -939,6 +944,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		v, e = c.linkPeer(ctx, f.Payload)
 	case "peerLinks.answerRequest":
 		e = c.answerLinkRequest(ctx, f.Payload)
+	case "secrets.answerRequest":
+		e = c.answerSecretRequest(ctx, f.Payload)
 	case "peerLinks.unlink":
 		v, e = c.unlinkPeer(ctx, rawString(f.Payload, "environmentId"))
 	case "guestShare.create":

@@ -217,7 +217,7 @@ func (s *Server) mcpToolAvailable(ctx context.Context, name, threadID string) bo
 		return s.mcpWatchVisible(ctx, threadID)
 	case "orchestrator_capabilities":
 		return true
-	case "tool_search", "t3_submit_output", "create_threads", "delegate_task", "task_status", "task_cancel", "t3_worktree_handoff", "t3_worktree_status":
+	case "tool_search", "t3_submit_output", "create_threads", "delegate_task", "task_status", "task_cancel", "t3_worktree_handoff", "t3_worktree_status", "request_secret":
 		return threadID != ""
 	case "t3_pending_request", "t3_thread_organize", "t3_thread_update", "t3_thread_configure", "t3_thread_transfer", "t3_thread_interrupt", "t3_thread_search", "t3_attachment_prepare_upload", "t3_attachment_discard", "t3_thread_send_attachments", "schedule_task", "run_scheduled_task_now", "list_scheduled_tasks", "delete_scheduled_task", "t3_theme_read", "t3_theme_set", "t3_environment_read", "t3_environment_preferences_update", "t3_worktree_list", "t3_thread_launch", "t3_thread_wait", "t3_thread_send", "t3_thread_read", "t3_thread_list", "t3_queue", "t3_project_list", "t3_project_read", "t3_project_clone", "t3_project_create", "t3_project_update", "t3_project_delete", "list_thread_pull_requests":
 		return true
@@ -240,7 +240,7 @@ func (s *Server) visibleMCPTools(ctx context.Context, thread string) []object {
 		tools = slices.Insert(slices.Clone(tools), at+1, workflowToolSchema())
 	} else {
 		tools = append(slices.Clone(previewTools()), tools...)
-		tools = append(tools, submitOutputToolSchema())
+		tools = append(tools, submitOutputToolSchema(), secretRequestSchema())
 		at := slices.IndexFunc(tools, func(t object) bool { return t["name"] == "t3_worktree_list" })
 		tools = slices.Insert(slices.Clone(tools), at, worktreeThreadTools()...)
 	}
@@ -325,6 +325,8 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 				}
 			} else if isPreviewTool(name) {
 				result = s.mcpPreview(r.Context(), caller, name, args)
+			} else if name == "request_secret" {
+				result = s.mcpRequestSecret(r.Context(), caller, args)
 			} else if mcpIssueTool(name) {
 				result = s.mcpIssue(r.Context(), caller, name, args)
 			} else if name == "t3_workflow" {

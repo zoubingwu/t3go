@@ -295,6 +295,7 @@ func (s *Server) config() (object, error) {
 	cfg["featureFlags"] = object{"secretProviders": s.secretProviders, "tanstackSource": false}
 	cfg["secretProviderSettings"] = true
 	cfg["secretReferences"] = true
+	cfg["secretRequestReferences"] = true
 	cfg["shellThreadFamilies"] = true
 	cfg["shellOlderSettled"] = true
 	cfg["threadLinkMetadata"] = true
