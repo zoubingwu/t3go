@@ -22,6 +22,7 @@ func (s *Server) settings() (object, error) {
 	if raw == nil {
 		raw = object{}
 	}
+	raw = s.policy.applyManagedSettings(raw)
 	s.applyModeCeiling(raw)
 	var result object
 	if e := json.Unmarshal(defaults, &result); e != nil {
@@ -109,6 +110,12 @@ func (s *Server) changeSettings(change func(object) error) (object, error) {
 			return nil, e
 		}
 	}
+	var stored, effective object
+	if s.policy != nil && len(s.policy.settings) != 0 {
+		stored = cloneManagedSettings(raw)
+		raw = cloneManagedSettings(s.policy.fillManagedDefaults(raw))
+		effective = cloneManagedSettings(raw)
+	}
 	before := githubHostSettings(raw)
 	var beforeProjects object
 	if s.policy.allowedDrivers() != nil {
@@ -120,6 +127,15 @@ func (s *Server) changeSettings(change func(object) error) (object, error) {
 	beforeSecretProviders := asObject(raw["secretProviders"])
 	if e = change(raw); e != nil {
 		return nil, e
+	}
+	if stored != nil {
+		raw, e = s.protectManagedWrite(stored, effective, raw)
+		if e != nil {
+			return nil, e
+		}
+		before, beforeInstances = githubHostSettings(stored), asObject(stored["providerInstances"])
+		beforeGenerators, beforeUsageLimits = asObject(stored["textGenerators"]), asObject(stored["usageLimitSources"])
+		beforeSecretProviders = asObject(stored["secretProviders"])
 	}
 	if e = s.vetDriverChanges(raw, beforeInstances, beforeProjects); e != nil {
 		return nil, e
@@ -136,12 +152,20 @@ func (s *Server) changeSettings(change func(object) error) (object, error) {
 
 func (s *Server) updateSettings(patch, mutation object) (object, error) {
 	return s.changeSettings(func(raw object) error {
+		if err := s.checkManagedPatch(patch); err != nil {
+			return err
+		}
 		if err := s.patchInstances(raw, patch, mutation); err != nil {
 			return err
 		}
 		var spec object
 		if e := json.Unmarshal(defaults, &spec); e != nil {
 			return e
+		}
+		for _, entry := range s.policy.managedSettings() {
+			if !entry.locked {
+				spec = policySet(spec, entry.parts, entry.value)
+			}
 		}
 		applyEnvironmentPreferences(raw, patch, spec)
 		if err := applyModelSettings(raw, patch, spec); err != nil {
@@ -277,7 +301,7 @@ func (s *Server) config() (object, error) {
 		cfg["shellRevealInFileManager"], cfg["shellRevealInFileManagerKind"] = true, revealKind
 	}
 	if s.policy != nil {
-		summary := object{"organization": s.policy.data["organization"], "lockedSettings": []string{}}
+		summary := object{"organization": s.policy.data["organization"], "lockedSettings": s.policy.lockedSettingPaths()}
 		for _, k := range []string{"supportUrl", "limits"} {
 			if v, ok := s.policy.data[k]; ok {
 				summary[k] = v

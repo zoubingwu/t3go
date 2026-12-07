@@ -108,6 +108,7 @@ func (s *Server) runtimeSettings() (object, error) {
 	if err != nil {
 		return nil, err
 	}
+	raw = s.policy.applyManagedSettings(raw)
 	s.applyModeCeiling(raw)
 	instances, err := s.instanceSettings(asObject(raw["providerInstances"]), false)
 	if err == nil {

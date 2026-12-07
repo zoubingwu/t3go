@@ -91,8 +91,14 @@ func (c *Config) LoadManagedPolicy() error {
 	if err != nil || doc == nil {
 		return err
 	}
-	if len(doc.settings) > 0 {
-		return &policyFileError{doc.path, "this server cannot enforce managed settings"}
+	for _, entry := range doc.managedSettings() {
+		switch entry.parts[0] {
+		case "agentFeedback", "cloudSpeechCredentials", "deviceHosts", "easDeviceHosts", "simlockDeviceHosts",
+			"enableAgentDeviceAccess", "enableDeviceSupport", "simlockDeviceHostsEnabled", "speechModelId", "speechAcceleration",
+			"speechModelUnloadTimeout", "defaultTheme", "defaultThemeSetAt", "defaultAppearance", "defaultAppearanceSetAt",
+			"sourceControlHosts", "secretProviders":
+			return &policyFileError{doc.path, "this server cannot enforce settings." + entry.path}
+		}
 	}
 	for _, f := range policyFields(doc.limits) {
 		if f.name == "providers" {
