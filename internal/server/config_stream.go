@@ -21,6 +21,9 @@ func isThemeEvent(e object) bool { return e["type"] == "environmentThemesUpdated
 
 func (s *Server) publishConfig(event object) {
 	if event["type"] == "settingsUpdated" {
+		s.requestStorageRetention()
+	}
+	if event["type"] == "settingsUpdated" {
 		select {
 		case s.providers.changed <- struct{}{}:
 		default:

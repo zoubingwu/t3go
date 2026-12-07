@@ -650,6 +650,8 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					topic = "git-branch"
 				case "orchestration.subscribePromptSuggestion":
 					topic = "prompt-suggestion"
+				case "server.getStorageCleanupReport":
+					topic = "storage-retention"
 				case "server.getDatabaseStorage":
 					topic = "database-storage"
 				case "workflows.counts", "workflows.subscribe":
@@ -670,7 +672,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					entry := &liveSubscription{stop: stop}
 					if topic == "preview-events" || topic == "preview-discovery" || topic == "scheduledTasks" || topic == "workflows.counts" || topic == "workflows.subscribe" || topic == "access" || topic == "pull-refreshes" || topic == "linked-thread-refreshes" {
 						entry.acks = make(chan struct{}, 1)
-					} else if topic == "command-output" || topic == "worktree-setup" || topic == "peer-thread" || topic == "project-clones" || topic == "thread-find" || topic == "database-storage" || topic == "prompt-suggestion" || topic == "terminal" || topic == "git-branch" || topic == "git-status" || topic == "config" || topic == "shell" || strings.HasPrefix(topic, "thread/") {
+					} else if topic == "command-output" || topic == "worktree-setup" || topic == "peer-thread" || topic == "project-clones" || topic == "thread-find" || topic == "database-storage" || topic == "storage-retention" || topic == "prompt-suggestion" || topic == "terminal" || topic == "git-branch" || topic == "git-status" || topic == "config" || topic == "shell" || strings.HasPrefix(topic, "thread/") {
 						entry.acks = make(chan struct{}, 8)
 					}
 					id := string(f.ID)
@@ -710,6 +712,8 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 							c.terminalStream(sub, f, entry.acks)
 						} else if topic == "prompt-suggestion" {
 							c.streamPromptSuggestion(sub, f, entry.acks)
+						} else if topic == "storage-retention" {
+							c.streamRetention(sub, f, entry.acks)
 						} else if topic == "database-storage" {
 							c.streamStorage(sub, f, entry.acks)
 						} else if topic == "pull-refreshes" {
@@ -833,6 +837,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		scope = "filesystem:read"
 	case "projects.writeFile":
 		scope = "filesystem:write"
+	case "server.runStorageCleanup":
+		scope = "settings:write"
 	case "server.reclaimDatabaseSpace":
 		scope = "environment:maintain"
 	case "server.getTraceDiagnostics", "server.getUsageSummary", "server.refreshUsageRates":
@@ -1125,6 +1131,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		}
 	case "server.upsertKeybinding", "server.removeKeybinding":
 		v, e = c.editKeys(f.keyEdit, f.Tag == "server.upsertKeybinding")
+	case "server.runStorageCleanup":
+		v, e = c.runStorageRetention(ctx, "manual")
 	case "server.getUsageSummary":
 		v, e = c.usageSummary(ctx, f.Payload)
 	case "server.refreshUsageRates":
