@@ -56,7 +56,7 @@ The upstream column describes the official release, including its [11 built-in d
 | Thread history and recovery | Search, archiving, queues and continuation | ✅ Search, archiving, queue management and continuation after restart. Recovery and steering vary by agent. |
 | MCP, subagents and handoffs | Tools, delegation, worktrees and forks | 🟡 Local workflows tested. Cross-host and cross-agent coverage is partial. |
 | Guest sharing and notifications | Guest access and mobile push | 🟡 Local guest messaging, history and access controls tested. Hosted sharing and push delivery await end-to-end verification. |
-| Settings, secrets and policy | Settings sync, private secret requests and managed configuration | 🟡 Settings, keybindings, themes and selected secret and policy sources. Private secret requests tested through the client RPC with file delivery and one-use references. Managed deployments have partial coverage. |
+| Settings, secrets and policy | Settings sync, private secret requests and managed configuration | 🟡 Protocol tests cover environment and project defaults, model picker preferences, provider settings, and restore after restart. Private secret requests tested through the client RPC with file delivery and one-use references. Managed deployments have partial coverage. |
 | Model usage and feedback | Usage reports, rate refresh and feedback triage | 🟡 Selected quota checks, model discovery, titles and review guides. Full reporting, rate refresh and triage remain unverified. |
 
 See the [changelog](CHANGELOG.md) for release history.

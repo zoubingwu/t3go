@@ -29,7 +29,7 @@ func (s *Server) settings() (object, error) {
 	}
 	for k, v := range raw {
 		if _, known := result[k]; (known || k == "defaultThreadEnvMode") && !slices.Contains(protectedSettings, k) {
-			if k == "sourceControlWritingStyle" || k == "backgroundActivity" {
+			if k == "sourceControlWritingStyle" || k == "backgroundActivity" || k == "storageCleanup" {
 				if fields := asObject(v); fields != nil {
 					maps.Copy(asObject(result[k]), fields)
 					continue
@@ -38,6 +38,8 @@ func (s *Server) settings() (object, error) {
 			result[k] = v
 		}
 	}
+	result["idleCompaction"] = idleCompactionMode(raw)
+	result["compactIdleThreads"] = result["idleCompaction"] == "beforeCacheExpires"
 	instances, err := s.instanceSettings(asObject(raw["providerInstances"]), true)
 	if err != nil {
 		return nil, err
@@ -130,6 +132,9 @@ func (s *Server) updateSettings(patch, mutation object) (object, error) {
 			return e
 		}
 		applyEnvironmentPreferences(raw, patch, spec)
+		if err := applyModelSettings(raw, patch, spec); err != nil {
+			return err
+		}
 		preferences := storageContracts.Nodes[storageContracts.Roots["EnvironmentPreferencesPatch"]].Fields
 		projectPatch := false
 		for k, v := range patch {
@@ -140,8 +145,7 @@ func (s *Server) updateSettings(patch, mutation object) (object, error) {
 				projectPatch = true
 				continue
 			}
-			expected, known := spec[k]
-			if !known || slices.Contains([]string{"projectSettingsFolded", "defaultTheme", "defaultAppearance", "defaultThemeSetAt", "defaultAppearanceSetAt"}, k) {
+			if _, known := spec[k]; !known || slices.Contains([]string{"projectSettingsFolded", "previousWorktreesDirectories", "defaultTheme", "defaultAppearance", "defaultThemeSetAt", "defaultAppearanceSetAt", "textGenerationModelSelection", "favorites", "providerModelPreferences", "worktreeCleanup", "idleCompaction", "compactIdleThreads"}, k) {
 				continue
 			}
 			if k == "secretProviders" {
@@ -166,31 +170,21 @@ func (s *Server) updateSettings(patch, mutation object) (object, error) {
 			if slices.Contains(protectedSettings, k) {
 				return errors.New("unsupported setting: " + k)
 			}
-			if k == "worktreeSubmodules" && v == nil {
-				delete(raw, k)
-				continue
+			v, err := standardSettingPatch(raw, spec, k, v)
+			if err != nil {
+				return err
 			}
-			if slices.Contains([]string{"worktreeSubmodules", "defaultProjectScripts", "sidebarAutoSettleAfterDays", "reviewGuideModelSelection", "sourceControlWriterModelSelection"}, k) {
-				var err error
-				v, err = projectSettingValue(k, v, settingPath(`["patch"]`, k))
-				if err != nil {
-					return err
-				}
-			} else {
-				switch expected.(type) {
-				case string, bool, float64:
-					if reflect.TypeOf(v) != reflect.TypeOf(expected) {
-						return errors.New("invalid setting: " + k)
-					}
-				default:
-					return errors.New("unsupported structured setting: " + k)
-				}
-			}
-			if reflect.DeepEqual(expected, v) {
+			if k == "storageCleanup" && len(asObject(v)) == 0 || reflect.DeepEqual(spec[k], v) {
 				delete(raw, k)
 			} else {
 				raw[k] = v
 			}
+		}
+		if err := applyWorktreeCleanup(raw, patch, spec); err != nil {
+			return err
+		}
+		if err := applyIdleCompaction(raw, patch); err != nil {
+			return err
 		}
 		if projectPatch {
 			return applyProjectPatch(raw, patch)
