@@ -157,14 +157,9 @@ func (s *Server) updateSettings(patch, mutation object) (object, error) {
 		if err := s.patchInstances(raw, patch, mutation); err != nil {
 			return err
 		}
-		var spec object
-		if e := json.Unmarshal(defaults, &spec); e != nil {
+		spec, e := s.policy.settingsWriteDefaults()
+		if e != nil {
 			return e
-		}
-		for _, entry := range s.policy.managedSettings() {
-			if !entry.locked {
-				spec = policySet(spec, entry.parts, entry.value)
-			}
 		}
 		applyEnvironmentPreferences(raw, patch, spec)
 		if err := applyModelSettings(raw, patch, spec); err != nil {

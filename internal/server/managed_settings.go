@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"maps"
 	"reflect"
 	"slices"
@@ -48,6 +49,19 @@ func (d *policyDocument) fillManagedDefaults(raw object) object {
 		}
 	}
 	return raw
+}
+
+func (d *policyDocument) settingsWriteDefaults() (object, error) {
+	var spec object
+	if err := json.Unmarshal(defaults, &spec); err != nil {
+		return nil, err
+	}
+	for _, entry := range d.managedSettings() {
+		if !entry.locked {
+			spec = policySet(spec, entry.parts, cloneManagedValue(entry.value))
+		}
+	}
+	return spec, nil
 }
 
 func managedTargets(raw object, entry policySetting) [][]string {

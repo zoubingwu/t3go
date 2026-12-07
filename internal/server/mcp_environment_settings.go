@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	_ "embed"
-	"encoding/json"
 	"maps"
 	"reflect"
 	"strings"
@@ -83,8 +82,11 @@ func (s *Server) mcpEnvironmentSettings(ctx context.Context, caller mcpCaller, n
 			if denied != nil {
 				return context.Canceled
 			}
-			var standard object
-			if err := json.Unmarshal(defaults, &standard); err != nil {
+			if err := s.checkManagedPatch(args); err != nil {
+				return err
+			}
+			standard, err := s.policy.settingsWriteDefaults()
+			if err != nil {
 				return err
 			}
 			applyEnvironmentPreferences(raw, args, standard)
