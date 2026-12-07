@@ -297,6 +297,7 @@ func (s *Server) cleanRetainedWorktrees(ctx context.Context, settings object, cl
 			owners[realOrClean(row.path)]++
 		}
 	}
+	mergeBases := map[string]retainedMergeBase{}
 	for _, row := range list {
 		if ctx.Err() != nil {
 			break
@@ -307,14 +308,14 @@ func (s *Server) cleanRetainedWorktrees(ctx context.Context, settings object, cl
 		}
 		entry := cleanupEntry("worktree", "kept", "")
 		entry["path"], entry["projectPath"], entry["threadId"], entry["threadTitle"] = row.path, row.project, row.thread["id"], row.thread["title"]
-		outcome, reason := s.cleanOneCheckout(ctx, row, projects, owners, rules, clock)
+		outcome, reason := s.cleanOneCheckout(ctx, row, projects, owners, rules, clock, mergeBases)
 		entry["outcome"], entry["reason"] = outcome, reason
 		entries = append(entries, entry)
 	}
 	return entries
 }
 
-func (s *Server) cleanOneCheckout(ctx context.Context, row retainedCheckout, projects []string, owners map[string]int, rules object, clock time.Time) (string, string) {
+func (s *Server) cleanOneCheckout(ctx context.Context, row retainedCheckout, projects []string, owners map[string]int, rules object, clock time.Time, mergeBases map[string]retainedMergeBase) (string, string) {
 	t, path := row.thread, workspaceRoot(row.path)
 	id, branch := rawString(t, "id"), rawString(t, "branch")
 	if path == "" || row.project == "" || branch == "" {
@@ -345,7 +346,8 @@ func (s *Server) cleanOneCheckout(ctx context.Context, row retainedCheckout, pro
 	if task, err := s.findTask(path); err != nil || task != nil {
 		return "kept", "Task folder requires constituent checkout cleanup."
 	}
-	reason := checkoutCleanupReason(ctx, row, rules, clock)
+	head := gitRead(ctx, path, "rev-parse", "HEAD")
+	reason := s.checkoutCleanupReason(ctx, row, rules, clock, head, mergeBases)
 	if reason == "" {
 		return "kept", "No rules apply."
 	}
@@ -373,13 +375,16 @@ func (s *Server) cleanOneCheckout(ctx context.Context, row retainedCheckout, pro
 	if status.code != 0 || status.outputClipped || strings.TrimSpace(status.stdout) != "" {
 		return "kept", "Worktree has local changes or could not be inspected."
 	}
+	if gitRead(ctx, path, "rev-parse", "HEAD") != head || gitRead(ctx, path, "symbolic-ref", "--short", "HEAD") != branch {
+		return "kept", "Worktree or branch changed."
+	}
 	if err := removeGitWorktree(ctx, row.project, path, false); err != nil {
 		return "failed", "Git could not remove the worktree."
 	}
 	return "removed", reason
 }
 
-func checkoutCleanupReason(ctx context.Context, row retainedCheckout, rules object, clock time.Time) string {
+func (s *Server) checkoutCleanupReason(ctx context.Context, row retainedCheckout, rules object, clock time.Time, head string, mergeBases map[string]retainedMergeBase) string {
 	t := row.thread
 	if t["deletedAt"] != nil {
 		if rules["worktreeOnDelete"] == true {
@@ -397,14 +402,10 @@ func checkoutCleanupReason(ctx context.Context, row retainedCheckout, rules obje
 			return "Worktree exceeded its settled retention."
 		}
 	}
-	if rules["worktreeOnMerge"] == true && checkoutHasMergedPullRequest(t) {
-		defaultRef := gitRead(ctx, row.project, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD")
-		if defaultRef != "" && gitRun(ctx, row.path, 10*time.Second, "merge-base", "--is-ancestor", "HEAD", defaultRef).code == 0 {
-			return "Worktree branch was merged."
-		}
+	if rules["worktreeOnMerge"] == true && head != "" && s.checkoutMerged(ctx, row, head, mergeBases) {
+		return "Worktree branch was merged."
 	}
 	if rules["worktreeUnchanged"] == true && (t["settledAt"] != nil || t["archivedAt"] != nil) {
-		head := gitRead(ctx, row.path, "rev-parse", "HEAD")
 		if head != "" && head == gitRead(ctx, row.project, "rev-parse", "HEAD") {
 			return "Worktree has no commits beyond the project branch."
 		}
@@ -412,13 +413,78 @@ func checkoutCleanupReason(ctx context.Context, row retainedCheckout, rules obje
 	return ""
 }
 
-func checkoutHasMergedPullRequest(thread object) bool {
-	if slices.ContainsFunc(storedPullLinks(thread), func(v any) bool {
-		return visiblePullLink(v) && asObject(asObject(v)["snapshot"])["state"] == "merged"
-	}) {
-		return true
+type retainedMergeBase struct {
+	branch, commit, remoteURL string
+}
+
+func readRetainedMergeBase(ctx context.Context, project string) retainedMergeBase {
+	remotes := strings.Fields(gitRead(ctx, project, "remote"))
+	if len(remotes) == 0 {
+		return retainedMergeBase{}
 	}
-	return asObject(thread["linkedPullRequest"])["state"] == "merged" || asObject(thread["branchPullRequest"])["state"] == "merged"
+	remote := remotes[0]
+	if slices.Contains(remotes, "origin") {
+		remote = "origin"
+	}
+	prefix := "refs/remotes/" + remote + "/"
+	ref := gitRead(ctx, project, "symbolic-ref", "--quiet", prefix+"HEAD")
+	branch, ok := strings.CutPrefix(ref, prefix)
+	opts := gitOptions{env: gitFetchEnvironment}
+	if !ok {
+		reply := gitExec(ctx, project, 20*time.Second, opts, "ls-remote", "--symref", "--", remote, "HEAD")
+		for line := range strings.SplitSeq(reply.stdout, "\n") {
+			if name, found := strings.CutPrefix(line, "ref: refs/heads/"); found {
+				if value, found := strings.CutSuffix(name, "\tHEAD"); found {
+					branch = value
+					break
+				}
+			}
+		}
+	}
+	if branch == "" || gitRun(ctx, project, 5*time.Second, "check-ref-format", "refs/heads/"+branch).code != 0 {
+		return retainedMergeBase{}
+	}
+	ref = prefix + branch
+	fetched := gitExec(ctx, project, 20*time.Second, opts, "fetch", "--no-tags", "--", remote, "+refs/heads/"+branch+":"+ref)
+	if fetched.code != 0 {
+		return retainedMergeBase{}
+	}
+	return retainedMergeBase{branch, gitRead(ctx, project, "rev-parse", "--verify", ref), gitRead(ctx, project, "remote", "get-url", remote)}
+}
+
+func (s *Server) checkoutMerged(ctx context.Context, row retainedCheckout, head string, bases map[string]retainedMergeBase) bool {
+	base, ok := bases[row.project]
+	if !ok {
+		base = readRetainedMergeBase(ctx, row.project)
+		bases[row.project] = base
+	}
+	if base.commit == "" {
+		return false
+	}
+	branch := rawString(row.thread, "branch")
+	if branch == base.branch {
+		return false
+	}
+	repo, ok := githubRemote(base.remoteURL)
+	if !ok {
+		return false
+	}
+	token, err := s.githubToken(ctx, repo.host)
+	if err != nil {
+		return false
+	}
+	pulls, err := s.githubListPRs(ctx, repo, token, branch, "all", 10, false)
+	if err != nil || len(pulls) == 0 || slices.ContainsFunc(pulls, func(pr *forgePull) bool {
+		return pr.summary["state"] == "open"
+	}) {
+		return false
+	}
+	pr := pulls[0]
+	if pr.summary["state"] != "merged" {
+		return false
+	}
+	integrated := gitRun(ctx, row.path, 10*time.Second, "merge-base", "--is-ancestor", head, base.commit).code == 0
+	return integrated || pr.summary["headBranch"] == branch && pr.summary["baseBranch"] == base.branch && pr.sha == head
 }
 
 func (s *Server) checkoutStillIdle(ctx context.Context, row retainedCheckout, path string) bool {

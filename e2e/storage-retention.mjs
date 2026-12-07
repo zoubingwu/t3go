@@ -1,15 +1,49 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { once } from "node:events";
+import { createServer } from "node:http";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, symlink, utimes, writeFile, realpath } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { binaryRelease, connect, until, withServer } from "./server-fixture.mjs";
+import { connect, until, withServer } from "./server-fixture.mjs";
 import { thread } from "./thread-fixture.mjs";
 import { set } from "./queue-fixture.mjs";
 
 for (const binary of process.argv.slice(2)) {
-  const dir = await realpath(await mkdtemp(join(tmpdir(), "t3-storage-retention-")));
+  const dir = await realpath(await mkdtemp("/tmp/t3-retention-"));
+  const heads = new Map(), requests = [];
+  const api = createServer(async (req, res) => {
+    const chunks = [];
+    for await (const chunk of req) chunks.push(chunk);
+    const { variables = {}, operationName } = chunks.length ? JSON.parse(Buffer.concat(chunks)) : {};
+    requests.push([req.url, operationName, variables]);
+    const url = new URL(req.url, "http://fixture");
+    res.setHeader("Content-Type", "application/json");
+    if (url.pathname.endsWith("/pulls")) {
+      const key = url.searchParams.get("head")?.replace(/^.*:/, "");
+      const pr = heads.get(key);
+      res.end(JSON.stringify(pr && url.searchParams.get("state") !== "open" ? [{
+        number: pr.number, title: pr.title, html_url: pr.url, state: "closed", draft: false,
+        updated_at: pr.updatedAt, closed_at: pr.closedAt, merged_at: pr.mergedAt,
+        base: { ref: pr.baseRefName, repo: { full_name: "example/project" } },
+        head: { ref: pr.headRefName, sha: pr.headRefOid, repo: { name: "project", full_name: "example/project", owner: { type: "User", login: "example" } } },
+      }] : []));
+      return;
+    }
+    if (!operationName) {
+      res.end(JSON.stringify({ full_name: "example/project", default_branch: "main", html_url: "https://github.com/example/project", ssh_url: "git@github.com:example/project.git" }));
+      return;
+    }
+    const data = {};
+    for (const [key, branch] of Object.entries(variables)) {
+      if (!/^_\d+_head$/.test(key)) continue;
+      const fixture = heads.get(branch);
+      const states = variables[key.replace(/head$/, "states")];
+      const nodes = fixture && states.includes("MERGED") ? [fixture] : [];
+      data[key.replace(/head$/, "repository")] = { pullRequests: { nodes } };
+    }
+    res.end(JSON.stringify({ data }));
+  });
   try {
     const logs = join(dir, "userdata", "logs");
     await mkdir(logs, { recursive: true });
@@ -24,14 +58,29 @@ for (const binary of process.argv.slice(2)) {
     await symlink(target, join(logs, "outside.log.1"));
     const repo = join(dir, "repo"), clean = join(dir, "worktrees", "clean"), dirty = join(dir, "worktrees", "dirty");
     await mkdir(repo);
-    const git = (...args) => execFileSync("git", args, { cwd: repo, stdio: "ignore" });
+    const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+    const commit = (cwd, name) => git("-C", cwd, "-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", "commit", "--allow-empty", "-m", name);
     git("init", "-b", "main");
-    git("-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", "commit", "--allow-empty", "-m", "Initial");
+    commit(repo, "Initial");
     git("worktree", "add", "-b", "clean", clean);
     git("worktree", "add", "-b", "dirty", dirty);
+    const remote = join(dir, "origin.git");
+    git("clone", "--bare", repo, remote);
+    git("remote", "add", "origin", "git@github.com:example/project.git");
     git("update-ref", "refs/remotes/origin/main", "HEAD");
     git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
     await writeFile(join(dirty, "local-change"), "keep this");
+    const gh = join(dir, "gh"), ssh = join(dir, "git-ssh");
+    await writeFile(gh, '#!/bin/sh\ncase "$1 $2" in "config get") echo "$T3_RETENTION_SOCKET";; *) exit 1;; esac\n', { mode: 0o755 });
+    await writeFile(ssh, '#!/bin/sh\nexec git upload-pack "$T3_RETENTION_REMOTE"\n', { mode: 0o755 });
+    const socket = join(dir, "github.sock");
+    api.listen(socket);
+    await once(api, "listening");
+    const env = {
+      PATH: dir + ":/usr/bin:/bin", GH_TOKEN: "fixture", GITHUB_TOKEN: "", GH_REPO: "", GH_HOST: "",
+      GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_ALLOW_PROTOCOL: "ssh:file",
+      GIT_SSH_COMMAND: ssh, GIT_SSH_VARIANT: "ssh", T3_RETENTION_SOCKET: socket, T3_RETENTION_REMOTE: remote,
+    };
     await withServer(binary, dir, async (db, _get, auth) => {
       const ws = await connect(auth);
       try {
@@ -59,35 +108,38 @@ for (const binary of process.argv.slice(2)) {
         assert.ok(existsSync(target));
         assert.ok(!existsSync(clean), JSON.stringify(report));
         assert.ok(existsSync(join(dirty, "local-change")));
-        if (binaryRelease(binary).banner.startsWith("t3go ")) {
-          await request("server.updateSettings", { patch: { storageCleanup: { worktreeAfterDays: null, worktreeOnMerge: true } } });
-          const current = new Date().toISOString();
-          for (const [id, source] of [["merged", "manual"], ["dismissed", "stack-dismissed"]]) {
-            const path = join(dir, "worktrees", id);
-            git("worktree", "add", "-b", id, path);
-            thread(db, id);
-            set(db, "threads", "thread_id", id, {
-              worktreePath: path, branch: id, updatedAt: current, createdAt: current,
-              pullRequests: [{
-                host: "github.com", repository: "example/project", number: 1,
-                url: "https://github.com/example/project/pull/1", source, linkedAt: current, stack: null,
-                snapshot: {
-                  state: "merged", title: "Fixture", headBranch: id, baseBranch: "main", isDraft: false,
-                  updatedAt: current, syncedAt: current, mergedAt: current, closedAt: null,
-                },
-              }],
-            });
-          }
-          const mergedReport = await request("server.runStorageCleanup", {});
-          assert.ok(!existsSync(join(dir, "worktrees", "merged")), JSON.stringify(mergedReport));
-          assert.ok(existsSync(join(dir, "worktrees", "dismissed")));
+        const current = new Date().toISOString();
+        for (const id of ["merged", "advanced"]) {
+          const path = join(dir, "worktrees", id);
+          git("worktree", "add", "-b", id, path);
+          commit(path, "PR head");
+          const head = git("-C", path, "rev-parse", "HEAD");
+          assert.notEqual(git("-C", path, "merge-base", "HEAD", "refs/remotes/origin/main"), head);
+          git("--git-dir", remote, "update-ref", "refs/heads/" + id, git("rev-parse", "main"));
+          git("update-ref", "refs/remotes/origin/" + id, head);
+          git("branch", "--set-upstream-to=origin/" + id, id);
+          if (id === "advanced") commit(path, "Local commit after the merge");
+          heads.set(id, {
+            number: id === "merged" ? 1 : 2, title: "Fixture", url: "https://github.com/example/project/pull/" + (id === "merged" ? 1 : 2),
+            state: "MERGED", mergedAt: current, closedAt: current, updatedAt: current, isDraft: false,
+            headRefName: id, baseRefName: "main", headRefOid: head, isCrossRepository: false,
+            headRepository: { name: "project", nameWithOwner: "example/project" },
+            headRepositoryOwner: { __typename: "User", login: "example" },
+          });
+          thread(db, id);
+          set(db, "threads", "thread_id", id, { worktreePath: path, branch: id, updatedAt: current, createdAt: current });
         }
+        await request("server.updateSettings", { patch: { storageCleanup: { worktreeAfterDays: null, worktreeOnMerge: true } } });
+        const mergedReport = await request("server.runStorageCleanup", {});
+        assert.ok(!existsSync(join(dir, "worktrees", "merged")), JSON.stringify({ mergedReport, requests }));
+        assert.ok(existsSync(join(dir, "worktrees", "advanced")));
       } finally {
         ws.close();
       }
-    });
-    console.log(binary + " removes expired logs and retains an edited checkout");
+    }, env);
+    console.log(binary + " matched log, dirty-checkout and squash-merge retention");
   } finally {
+    api.close();
     await rm(dir, { recursive: true, force: true });
   }
 }
