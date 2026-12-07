@@ -25,6 +25,15 @@ func (t *turn) codexReplyNotification(f codex.Frame) error {
 	if id == "" {
 		return nil
 	}
+	if f.Method == "item/completed" && item["delivery"] == "async" {
+		if questions := arrayField(item, "questions"); len(questions) != 0 {
+			if err := t.openCodexAsyncQuestion(id, questions); err != nil {
+				return err
+			}
+			t.replies = slices.DeleteFunc(t.replies, func(r *assistantReply) bool { return r.native == id })
+			return nil
+		}
+	}
 	r := t.providerReply(id)
 	if phase := rawString(item, "phase"); phase == "commentary" || phase == "final_answer" {
 		r.phase = phase

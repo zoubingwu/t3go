@@ -26,7 +26,7 @@ The upstream column describes the official release, including its [11 built-in d
 
 | Harness or feature | T3 Code 0.1.13 (upstream) | t3go 0.1.3 |
 | --- | --- | --- |
-| Codex | Built-in driver | ✅ Official iOS app over Tailscale. Protocol tests cover context delivery, approvals, streaming, interruption and continuation after restart. |
+| Codex | Built-in driver | ✅ Official iOS app over Tailscale. Protocol tests cover context delivery, approvals, streaming, interruption, continuation after restart, and answering asynchronous questions after a turn ends and the server restarts. |
 | Claude Agent | Built-in driver | ✅ Conversation, system instruction delivery and continuation tested with a protocol fixture. |
 | Cursor | Cursor SDK | ❌ Unavailable. |
 | Grok | Built-in driver | 🧪 ACP adapter. |

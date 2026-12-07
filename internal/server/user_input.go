@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strconv"
 	"strings"
 
 	"t3go/internal/codex"
@@ -22,8 +23,7 @@ func questionText(v object, key, fallback string) string {
 	return cmp.Or(strings.Trim(rawString(v, key), jsWhitespace), fallback)
 }
 
-func (t *turn) openCodexQuestion(client *codex.Client, f codex.Frame) (string, error) {
-	native := rawString(f.Params, "itemId")
+func (t *turn) codexQuestionRecords(native string) (object, object, object) {
 	req, item, node := t.providerApprovalRecords(native, "strong", "user_input", "", t.run["rootNodeId"])
 	nodeID := "node:provider:codex:native-item:" + launchIDPart(native)
 	req["nodeId"] = nodeID
@@ -31,6 +31,11 @@ func (t *turn) openCodexQuestion(client *codex.Client, f codex.Frame) (string, e
 	item["nodeId"], item["id"], item["type"] = nodeID, t.toolItemID(native), "user_input_request"
 	delete(item, "requestKind")
 	delete(item, "prompt")
+	return req, item, node
+}
+
+func (t *turn) openCodexQuestion(client *codex.Client, f codex.Frame) (string, error) {
+	req, item, node := t.codexQuestionRecords(rawString(f.Params, "itemId"))
 	nativeIDs := map[string]string{}
 	questions := []object{}
 	for i, val := range arrayField(f.Params, "questions") {
@@ -61,9 +66,64 @@ func (t *turn) openCodexQuestion(client *codex.Client, f codex.Frame) (string, e
 	return t.storeLiveQuestion(live)
 }
 
+func (t *turn) openCodexAsyncQuestion(native string, input []any) error {
+	req, item, node := t.codexQuestionRecords(native)
+	req["responseCapability"] = object{"type": "message"}
+	req["nativeRequestRef"] = object{"driver": "codex", "strength": "strong", "nativeId": "async:" + native}
+	item["responseMode"] = "message"
+	questions := make([]object, 0, len(input))
+	for i, value := range input {
+		q := asObject(value)
+		options := []object{}
+		for j, value := range arrayField(q, "options") {
+			label, ok := value.(string)
+			if ok {
+				options = append(options, object{"label": cmp.Or(strings.Trim(label, jsWhitespace), fmt.Sprintf("Option %d", j+1)), "description": label})
+			}
+		}
+		questions = append(questions, object{"id": strconv.Itoa(i), "header": "Question", "question": questionText(q, "title", "Choose an answer."), "options": options})
+	}
+	item["questions"] = questions
+	tx, err := t.s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = t.checkStart(tx); err != nil {
+		return err
+	}
+	var exists bool
+	err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_runtime_requests
+		WHERE thread_id=? AND node_id=? AND provider_turn_id=? AND kind='user_input'
+		AND json_extract(payload_json,'$.responseCapability.type')='message')`,
+		t.thread["id"], node["id"], req["providerTurnId"]).Scan(&exists)
+	if err != nil || exists {
+		return err
+	}
+	if err = t.writeQuestion(tx, req, item, node); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	t.changed()
+	return nil
+}
+
+func (t *turn) writeQuestion(tx *sql.Tx, req, item, node object) error {
+	ts := rawString(req, "createdAt")
+	meta := changeMeta(t.id, node["id"], t.run["providerInstanceId"], t.driver)
+	thread := rawString(t.thread, "id")
+	for _, change := range []threadChange{{"node.updated", ts, node, meta, nil}, {"turn-item.updated", ts, item, meta, nil}, {"runtime-request.updated", ts, req, meta, nil}} {
+		if err := storeSystemThreadChange(tx, thread, change); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (t *turn) storeLiveQuestion(live *liveQuestion) (string, error) {
-	req, item, node := live.request, live.item, live.node
-	nodeID := rawString(node, "id")
+	req := live.request
 	tx, err := t.s.db.Begin()
 	if err != nil {
 		return "", err
@@ -72,13 +132,8 @@ func (t *turn) storeLiveQuestion(live *liveQuestion) (string, error) {
 	if err = t.checkStart(tx); err != nil {
 		return "", err
 	}
-	ts := rawString(req, "createdAt")
-	meta := changeMeta(t.id, nodeID, t.run["providerInstanceId"], t.driver)
-	thread := rawString(t.thread, "id")
-	for _, change := range []threadChange{{"node.updated", ts, node, meta, nil}, {"turn-item.updated", ts, item, meta, nil}, {"runtime-request.updated", ts, req, meta, nil}} {
-		if err = storeSystemThreadChange(tx, thread, change); err != nil {
-			return "", err
-		}
+	if err = t.writeQuestion(tx, req, live.item, live.node); err != nil {
+		return "", err
 	}
 	id := rawString(req, "id")
 	t.s.questions.Store(id, live)
