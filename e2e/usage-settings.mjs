@@ -1,13 +1,26 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { once } from "node:events";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { connect, withServer } from "./server-fixture.mjs";
+import { connect, until, withServer } from "./server-fixture.mjs";
 
 const bin = process.argv[2];
 const dir = await mkdtemp(join(tmpdir(), "t3-usage-"));
 const time = new Date();
 const day = time.toISOString().slice(0, 10);
+const quota = createServer((req, res) => {
+  if (req.headers.authorization !== "Bearer fixture-key") {
+    res.writeHead(401).end();
+    return;
+  }
+  res.end(JSON.stringify({ version: 1, accounts: [{ id: "fixture", label: "Local quota", windows: [
+    { id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 42 },
+  ] }] }));
+});
+quota.listen(0, "127.0.0.1");
+await once(quota, "listening");
 try {
   const sessions = join(dir, ".codex", "sessions", ...day.split("-"));
   await mkdir(sessions, { recursive: true });
@@ -30,7 +43,9 @@ try {
         assert.equal(reply._tag, "Success", JSON.stringify(reply));
         return reply.value;
       };
-      const source = { kind: "http", url: "http://127.0.0.1:1/limits", managementKey: "fixture-key", enabled: false };
+      const events = ws.stream("subscribeServerConfig", { usageLimitSources: true });
+      await until(() => events.list.some((event) => event.type === "snapshot"), "config stream");
+      const source = { kind: "http", url: "http://127.0.0.1:" + quota.address().port + "/limits", managementKey: "fixture-key" };
       const settings = await call("server.updateSettings", { patch: {
         usageLimitSources: { fixture: source },
         usageModelAliases: { "fixture-model": "alias" },
@@ -39,6 +54,9 @@ try {
         } },
       } });
       assert.notEqual(settings.usageLimitSources.fixture.managementKey, source.managementKey);
+      const snapshot = await until(() => events.list.find((v) =>
+        v.type === "usageLimitSourcesUpdated" && v.payload.sources.length)?.payload.sources[0], "quota snapshot");
+      assert.equal(snapshot.quotaAccounts[0].windows[0].usedPercent, 42);
       assert.ok(!(await readFile(join(dir, "userdata/settings.json"), "utf8")).includes(source.managementKey));
       const params = { sinceDay: day, untilDay: day, timeZone: "UTC" };
       const summary = await call("server.getUsageSummary", params);
@@ -58,5 +76,6 @@ try {
     }
   });
 } finally {
+  quota.close();
   await rm(dir, { recursive: true, force: true });
 }

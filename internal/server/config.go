@@ -263,12 +263,16 @@ func (s *Server) config() (object, error) {
 	host, _ := os.Hostname()
 	editors, revealKind := s.availableEditors()
 	s.mu.Lock()
+	usage := s.usageLimitSnapshots
 	providers := s.providers.ordered
 	if providers == nil {
 		providers = []object{}
 	}
 	s.mu.Unlock()
 	cfg := object{"environment": s.descriptor(), "auth": s.authDescriptor(), "cwd": s.Cwd, "hostname": host, "keybindingsConfigPath": filepath.Join(s.dir, "keybindings.json"), "keybindings": keys.Keys, "issues": keys.Issues, "providers": providers, "availableEditors": editors, "remoteOpenTargets": []any{}, "directEndpoints": []any{}, "observability": object{"logsDirectoryPath": filepath.Join(s.dir, "logs"), "localTracingEnabled": true, "otlpTracesEnabled": false, "otlpMetricsEnabled": false, "otlpLogsEnabled": false, "relayTracingAllowed": false}, "settings": settings, "newProjectsRoot": filepath.Join(s.Base, "projects"), "serverTime": now()}
+	if usage != nil {
+		cfg["usageLimitSources"] = usage
+	}
 	if revealKind != "" {
 		cfg["shellRevealInFileManager"], cfg["shellRevealInFileManagerKind"] = true, revealKind
 	}
