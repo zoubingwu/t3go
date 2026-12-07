@@ -648,6 +648,8 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					topic = "terminal"
 				case "subscribeVcsBranch":
 					topic = "git-branch"
+				case "orchestration.subscribePromptSuggestion":
+					topic = "prompt-suggestion"
 				case "server.getDatabaseStorage":
 					topic = "database-storage"
 				case "workflows.counts", "workflows.subscribe":
@@ -668,7 +670,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					entry := &liveSubscription{stop: stop}
 					if topic == "preview-events" || topic == "preview-discovery" || topic == "scheduledTasks" || topic == "workflows.counts" || topic == "workflows.subscribe" || topic == "access" || topic == "pull-refreshes" || topic == "linked-thread-refreshes" {
 						entry.acks = make(chan struct{}, 1)
-					} else if topic == "command-output" || topic == "worktree-setup" || topic == "peer-thread" || topic == "project-clones" || topic == "thread-find" || topic == "database-storage" || topic == "terminal" || topic == "git-branch" || topic == "git-status" || topic == "config" || topic == "shell" || strings.HasPrefix(topic, "thread/") {
+					} else if topic == "command-output" || topic == "worktree-setup" || topic == "peer-thread" || topic == "project-clones" || topic == "thread-find" || topic == "database-storage" || topic == "prompt-suggestion" || topic == "terminal" || topic == "git-branch" || topic == "git-status" || topic == "config" || topic == "shell" || strings.HasPrefix(topic, "thread/") {
 						entry.acks = make(chan struct{}, 8)
 					}
 					id := string(f.ID)
@@ -706,6 +708,8 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 							c.streamProjectClones(sub, f, entry.acks)
 						} else if topic == "terminal" {
 							c.terminalStream(sub, f, entry.acks)
+						} else if topic == "prompt-suggestion" {
+							c.streamPromptSuggestion(sub, f, entry.acks)
 						} else if topic == "database-storage" {
 							c.streamStorage(sub, f, entry.acks)
 						} else if topic == "pull-refreshes" {

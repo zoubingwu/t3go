@@ -17,6 +17,8 @@ import (
 )
 
 type turn struct {
+	cacheExpires           time.Time
+	cacheInput             float64
 	fork                   *nativeFork
 	id                     string
 	cancel                 context.CancelFunc
@@ -207,6 +209,12 @@ func (s *Server) beginWorkspaceTurn(cmd object, prep *launchWorkspace, claim obj
 	}
 	if limits != nil {
 		if err := limits.checkWrite(tx, cmd); err != nil {
+			return nil, err
+		}
+	}
+	if previous := rawString(cmd, "backgroundAfterRun"); previous != "" {
+		ready, err := backgroundTurnReady(tx, id, previous, cmd)
+		if err != nil || !ready {
 			return nil, err
 		}
 	}
@@ -432,6 +440,9 @@ func (s *Server) recordTurn(tx *sql.Tx, cmd object, prep *launchWorkspace, prece
 	}
 	rid := uuid.NewString()
 	r := object{"id": rid, "threadId": id, "ordinal": ordinal, "providerInstanceId": instance, "modelSelection": model, "providerThreadId": thread["activeProviderThreadId"], "userMessageId": mid, "rootNodeId": nil, "activeAttemptId": nil, "status": "starting", "requestedAt": ts, "startedAt": nil, "completedAt": nil, "checkpointId": nil, "contextHandoffId": nil}
+	if previous := rawString(cmd, "restartContinuationOfRunId"); previous != "" {
+		r["restartContinuationOfRunId"] = previous
+	}
 	if cmd["freshContext"] == true {
 		r["freshContext"] = true
 		thread["activeProviderThreadId"] = nil
@@ -506,6 +517,7 @@ func (s *Server) startTurn(t *turn, input string, prep *launchWorkspace) {
 	t.stopRequested = make(chan struct{})
 	t.done = make(chan struct{})
 	s.runs[id] = t
+	s.promptSuggestions.Delete(id)
 	s.mu.Unlock()
 	s.jobs.Add(1)
 	go func() {
@@ -648,6 +660,9 @@ func (t *turn) finish(state string, problem error) error {
 	t.changed()
 	control.notifyChildren(t.s)
 	t.s.settlement.wakeThread(rawString(t.thread, "id"))
+	if state == "completed" {
+		t.scheduleIdleCompact()
+	}
 	return nil
 }
 func (t *turn) finishExecution(tx *sql.Tx, state string, handoffErr *handoffStartError) error {
@@ -1115,6 +1130,9 @@ func (t *turn) executeAttempt(
 			fmt.Fprintln(os.Stderr, "Could not restore Codex context after compaction.")
 			return pending, errors.Is(err, context.DeadlineExceeded)
 		}
+	}
+	if pending == nil && ctx.Err() == nil {
+		t.sampleCodexPrompt(client, native)
 	}
 	return pending, false
 }

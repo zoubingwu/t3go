@@ -29,8 +29,13 @@ func (s *claudeTextStream) consume(frame object) error {
 	switch frame["type"] {
 	case "stream_event":
 		return s.event(asObject(frame["event"]))
+	case "prompt_suggestion":
+		if s.turn.promptSuggestions() {
+			s.turn.savePromptSuggestion(rawString(frame, "suggestion"))
+		}
 	case "assistant":
 		msg := asObject(frame["message"])
+		s.turn.observeClaudeCache(asObject(msg["usage"]))
 		if id := rawString(frame, "uuid"); id != "" {
 			asObject(s.turn.providerTurn["nativeTurnRef"])["nativeId"] = id
 		}
