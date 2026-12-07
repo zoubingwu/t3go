@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -30,20 +30,17 @@ try {
       });
       const stream = ws.stream("orchestration.subscribePromptSuggestion", { threadId: "t" });
       await until(() => existsSync(env.T3GO_FIXTURE_SAMPLE_TIMEOUT), "first prompt sample");
+      const runs = db.prepare("SELECT run_id, status FROM orchestration_v2_projection_runs WHERE thread_id='t' ORDER BY ordinal");
+      assert.deepEqual(runs.all().map((run) => run.status), ["completed"]);
       await call("orchestration.dispatchCommand", {
         type: "message.dispatch", threadId: "t", commandId: "restart", messageId: "replacement",
         text: "Replace this attempt", attachments: [], createdBy: "user", creationSource: "web",
         dispatchMode: { type: "start_immediately" }, deliveryIntent: "restart",
       });
       const suggestion = await until(() => stream.list.find((item) => item?.text === text), "prompt suggestion");
-      const run = db.prepare("SELECT run_id, status FROM orchestration_v2_projection_runs WHERE thread_id='t'");
-      await until(() => run.get()?.status === "completed", "replacement completed");
-      assert.equal(suggestion.runId, run.get().run_id);
-      const frames = readFileSync(env.T3GO_FIXTURE_LOG, "utf8").trim().split("\n").map(JSON.parse);
-      const calls = frames.map(([method]) => method);
-      const firstSample = calls.indexOf("thread/sample");
-      assert.ok(calls.slice(firstSample + 1, calls.lastIndexOf("turn/start")).includes("initialize"), JSON.stringify(calls));
-      assert.equal(frames.filter(([method]) => method === "turn/start").length, 2);
+      await until(() => runs.all()[1]?.status === "completed", "follow-up completed");
+      assert.deepEqual(runs.all().map((run) => run.status), ["completed", "completed"]);
+      assert.equal(suggestion.runId, runs.all()[1].run_id);
     } finally {
       ws.close();
     }

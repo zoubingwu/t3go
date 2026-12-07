@@ -31,6 +31,7 @@ type turn struct {
 	cwd                    string
 	native, driver         string
 	replies                []*assistantReply
+	finishPromptSample     func(bool)
 
 	startEffect, providerSessionID string
 	fileChangeStarts               map[string]string
@@ -525,6 +526,11 @@ func (s *Server) startTurn(t *turn, input string, prep *launchWorkspace) {
 		defer close(t.done)
 		defer cancel()
 		defer func() {
+			if t.finishPromptSample != nil {
+				t.finishPromptSample(false)
+			}
+		}()
+		defer func() {
 			s.mu.Lock()
 			if s.runs[id] == t {
 				delete(s.runs, id)
@@ -561,6 +567,10 @@ func (s *Server) startTurn(t *turn, input string, prep *launchWorkspace) {
 		if finishErr := t.finish(state, err); finishErr != nil {
 			fmt.Fprintln(os.Stderr, "persist provider turn:", finishErr)
 		} else if s.ctx.Err() == nil {
+			if t.finishPromptSample != nil {
+				t.finishPromptSample(state == "completed")
+				t.finishPromptSample = nil
+			}
 			lock := s.lockQueue(id)
 			defer lock.Unlock()
 			if nextErr := s.advanceAfterRun(id, queueStart{ended: rawString(t.run, "id")}); nextErr != nil {
@@ -871,11 +881,21 @@ func (t *turn) executeSession(ctx context.Context, input string, started func())
 	if err != nil {
 		return "", false, err
 	}
-	client, e := t.s.openCodex(ctx, instance)
+	processCtx, closeProcess := context.WithCancel(t.s.ctx)
+	stopTurnCancel := context.AfterFunc(ctx, closeProcess)
+	defer stopTurnCancel()
+	client, e := t.s.openCodex(processCtx, instance)
 	if e != nil {
+		closeProcess()
 		return "", false, &turnStartFailure{e, "provider-session-open-failure", "Provider session failed to open"}
 	}
-	defer client.Close()
+	closeClient := func() { client.Close(); closeProcess() }
+	retainForSample := false
+	defer func() {
+		if !retainForSample {
+			closeClient()
+		}
+	}()
 	params, e := codex.Mode(str(t.thread, "runtimeMode"))
 	if e != nil {
 		return "", false, e
@@ -949,6 +969,10 @@ func (t *turn) executeSession(ctx context.Context, input string, started func())
 			return "", false, err
 		}
 		if !again {
+			if problem == nil && !retiredProcess && t.providerTurn != nil && t.promptSuggestions() && stopTurnCancel() {
+				retainForSample = true
+				t.finishPromptSample = t.codexPromptSample(client, native, closeClient)
+			}
 			return "", false, problem
 		}
 		if retiredProcess || rawString(t.selection, "instanceId") != instance {
@@ -1130,9 +1154,6 @@ func (t *turn) executeAttempt(
 			fmt.Fprintln(os.Stderr, "Could not restore Codex context after compaction.")
 			return pending, errors.Is(err, context.DeadlineExceeded)
 		}
-	}
-	if pending == nil && ctx.Err() == nil {
-		return pending, t.sampleCodexPrompt(client, native)
 	}
 	return pending, false
 }

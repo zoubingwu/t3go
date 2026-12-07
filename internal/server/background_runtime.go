@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
-	"errors"
 	"os"
 	"os/exec"
 	"runtime"
@@ -24,16 +23,33 @@ func (t *turn) promptSuggestions() bool {
 	return err == nil && settings["promptSuggestionsEnabled"] == true
 }
 
-func (t *turn) sampleCodexPrompt(client *codex.Client, native string) bool {
-	if !t.promptSuggestions() || t.providerTurn == nil {
-		return false
+func (t *turn) codexPromptSample(client *codex.Client, native string, closeClient func()) func(bool) {
+	s := t.s
+	thread, run := rawString(t.thread, "id"), t.id
+	params := object{"threadId": native, "expectedTurnId": asObject(t.providerTurn["nativeTurnRef"])["nativeId"], "prompt": predictionPrompt, "effort": "low"}
+	return func(completed bool) {
+		s.mu.Lock()
+		current := completed && s.runs[thread] == t
+		if current {
+			s.promptSuggestions.Store(thread, t)
+		}
+		s.mu.Unlock()
+		if !current {
+			closeClient()
+			return
+		}
+		client.Event = nil
+		client.InterruptAck, client.RestartRejected = nil, nil
+		s.jobs.Go(func() {
+			defer closeClient()
+			defer s.promptSuggestions.CompareAndDelete(thread, t)
+			result, err := client.CallWithTimeout("thread/sample", params, 3*time.Second)
+			text := strings.TrimSpace(rawString(result, "text"))
+			if err == nil && text != "" && !strings.HasPrefix(text, "Delegated task") {
+				s.promptSuggestions.CompareAndSwap(thread, t, object{"runId": run, "text": utf16Prefix(text, 1024)})
+			}
+		})
 	}
-	result, err := client.CallWithTimeout("thread/sample", object{"threadId": native,
-		"expectedTurnId": asObject(t.providerTurn["nativeTurnRef"])["nativeId"], "prompt": predictionPrompt, "effort": "low"}, 3*time.Second)
-	if err == nil {
-		t.savePromptSuggestion(rawString(result, "text"))
-	}
-	return errors.Is(err, context.DeadlineExceeded)
 }
 
 func (t *turn) savePromptSuggestion(text string) {
@@ -43,8 +59,8 @@ func (t *turn) savePromptSuggestion(text string) {
 	}
 	t.s.mu.Lock()
 	defer t.s.mu.Unlock()
-	if t.s.runs[rawString(t.thread, "id")] == t {
-		t.s.promptSuggestions.Store(rawString(t.thread, "id"), object{"runId": t.id, "text": utf16Prefix(text, 1024)})
+	if thread := rawString(t.thread, "id"); t.s.runs[thread] == t {
+		t.s.promptSuggestions.Store(thread, object{"runId": t.id, "text": utf16Prefix(text, 1024)})
 	}
 }
 
@@ -63,9 +79,10 @@ func (c *socket) streamPromptSuggestion(ctx context.Context, f rpcFrame, acks <-
 	defer ticker.Stop()
 	for {
 		value, _ := c.promptSuggestions.Load(id)
-		encoded := jsonValue(value)
+		suggestion, _ := value.(object)
+		encoded := jsonValue(suggestion)
 		if encoded != last {
-			if !window.acquire(ctx, acks) || c.write(object{"_tag": "Chunk", "requestId": f.ID, "values": []any{value}}) != nil {
+			if !window.acquire(ctx, acks) || c.write(object{"_tag": "Chunk", "requestId": f.ID, "values": []any{suggestion}}) != nil {
 				return
 			}
 			last = encoded
