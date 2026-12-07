@@ -10,11 +10,12 @@ const bin = process.argv[2];
 const dir = await mkdtemp(join(tmpdir(), "t3-usage-"));
 const time = new Date();
 const day = time.toISOString().slice(0, 10);
-const quota = createServer((req, res) => {
+const quota = createServer(async (req, res) => {
   if (req.headers.authorization !== "Bearer fixture-key") {
     res.writeHead(401).end();
     return;
   }
+  await new Promise((resolve) => setTimeout(resolve, 7000));
   res.end(JSON.stringify({ version: 1, accounts: [{ id: "fixture", label: "Local quota", windows: [
     { id: "weekly", kind: "weekly", label: "Weekly", usedPercent: 42 },
   ] }] }));
@@ -56,7 +57,7 @@ try {
       await until(() => events.list.some((event) => event.type === "snapshot"), "config stream");
       const source = { kind: "http", url: "http://127.0.0.1:" + quota.address().port + "/limits", managementKey: "fixture-key" };
       const settings = await call("server.updateSettings", { patch: {
-        usageLimitSources: { fixture: source },
+        usageLimitSources: { fixture: source, second: source },
         providerInstances: { managed: { driver: "codex", config: { setupMode: "managed" } } },
         usageModelAliases: { "fixture-model": "alias" },
         usagePriceOverrides: { alias: {
@@ -65,8 +66,9 @@ try {
       } });
       assert.notEqual(settings.usageLimitSources.fixture.managementKey, source.managementKey);
       const snapshot = await until(() => events.list.find((v) =>
-        v.type === "usageLimitSourcesUpdated" && v.payload.sources.length)?.payload.sources[0], "quota snapshot");
-      assert.equal(snapshot.quotaAccounts[0].windows[0].usedPercent, 42);
+        v.type === "usageLimitSourcesUpdated" && v.payload.sources.length === 2)?.payload.sources, "quota snapshot");
+      assert.deepEqual(snapshot.map((row) => row.id), ["fixture", "second"]);
+      assert.deepEqual(snapshot.map((row) => row.quotaAccounts?.[0].windows[0].usedPercent), [42, 42]);
       assert.ok(!(await readFile(join(dir, "userdata/settings.json"), "utf8")).includes(source.managementKey));
       const params = { sinceDay: day, untilDay: day, timeZone: "UTC" };
       const summary = await call("server.getUsageSummary", params);
@@ -82,7 +84,7 @@ try {
       assert.equal(bucket.totals.cachedInputTokens, 60);
       assert.ok(Math.abs(bucket.costUsd - 0.00086) < 1e-9);
       assert.deepEqual((await call("server.getUsageSummary", { ...params, modelFilter: { exclude: [{ model: "fixture-model" }, { model: "managed-fixture-model" }] } })).buckets, []);
-      const removed = await call("server.updateSettings", { patch: { usageLimitSources: { fixture: null } } });
+      const removed = await call("server.updateSettings", { patch: { usageLimitSources: { fixture: null, second: null } } });
       assert.deepEqual(removed.usageLimitSources, {});
     } finally {
       ws.close();

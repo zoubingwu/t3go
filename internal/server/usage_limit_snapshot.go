@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -23,9 +24,7 @@ func (s *Server) watchUsageLimits() {
 			sources := asObject(settings["usageLimitSources"])
 			key := jsonValue(sources)
 			if key != previous && (len(sources) != 0 || previous != "") {
-				ctx, cancel := context.WithTimeout(s.ctx, 12*time.Second)
-				next := s.readUsageLimitSources(ctx, settings)
-				cancel()
+				next := s.readUsageLimitSources(s.ctx, settings)
 				current, err := s.runtimeSettings()
 				if err == nil && key == jsonValue(current["usageLimitSources"]) {
 					s.mu.Lock()
@@ -47,56 +46,72 @@ func (s *Server) watchUsageLimits() {
 }
 
 func (s *Server) readUsageLimitSources(ctx context.Context, settings object) []object {
-	results := []object{}
 	sources := asObject(settings["usageLimitSources"])
-	for _, id := range slices.Sorted(maps.Keys(sources)) {
+	ids := slices.DeleteFunc(slices.Sorted(maps.Keys(sources)), func(id string) bool {
 		cfg := asObject(sources[id])
-		if cfg["enabled"] == false {
-			continue
+		return cfg["enabled"] == false || cfg["kind"] != "http" && cfg["kind"] != "cliproxy"
+	})
+	results := make([]object, len(ids))
+	var workers sync.WaitGroup
+	slots := make(chan struct{}, 4)
+	for i, id := range ids {
+		select {
+		case <-ctx.Done():
+			workers.Wait()
+			return results[:i]
+		case slots <- struct{}{}:
 		}
-		row := object{"id": id, "kind": cfg["kind"], "label": cmp.Or(rawString(cfg, "label"), id), "checkedAt": now(), "accounts": []object{}}
-		key := rawString(cfg, "managementKey")
-		if ref := asObject(cfg["managementKey"]); ref != nil {
-			key = s.secrets.read(ctx, asObject(settings["secretProviders"]), ref, false)
-			if key == "" {
-				row["error"] = "Could not resolve the quota source token."
-			}
-		} else if key == secretMarker {
-			value, err := s.readSlot("usage-limit-source-" + slotPart(id))
-			if err != nil {
-				row["error"] = "Could not read the quota source token."
-			}
-			key = string(value)
-		}
-		address := rawString(cfg, "url")
-		if row["error"] == nil {
-			switch cfg["kind"] {
-			case "http":
-				if accounts, ok := readHTTPQuota(ctx, address, key); ok {
-					row["quotaAccounts"] = accounts
-				} else {
-					row["error"] = "Could not read the HTTP quota source."
-				}
-			case "cliproxy":
-				u, err := url.Parse(address)
-				if err == nil && u.Host != "" && u.User == nil {
-					row["origin"] = u.Scheme + "://" + u.Host
-					row["endpoint"] = row["origin"].(string) + strings.TrimRight(managementPanel.ReplaceAllString(u.Path, "/"), "/")
-				}
-				if key == "" {
-					row["error"] = "No management key configured."
-				} else if accounts, err := (quotaHub{address: address, key: key}).accounts(ctx); err == nil {
-					row["accounts"] = readHubCodexLimits(ctx, quotaHub{address: address, key: key}, accounts)
-				} else {
-					row["error"] = "Could not read the hub accounts."
-				}
-			default:
-				continue
-			}
-		}
-		results = append(results, row)
+		workers.Go(func() {
+			defer func() { <-slots }()
+			ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+			defer cancel()
+			results[i] = s.readUsageLimitSource(ctx, settings, id, asObject(sources[id]))
+		})
 	}
+	workers.Wait()
 	return results
+}
+
+func (s *Server) readUsageLimitSource(ctx context.Context, settings object, id string, cfg object) object {
+	row := object{"id": id, "kind": cfg["kind"], "label": cmp.Or(rawString(cfg, "label"), id), "checkedAt": now(), "accounts": []object{}}
+	key := rawString(cfg, "managementKey")
+	if ref := asObject(cfg["managementKey"]); ref != nil {
+		key = s.secrets.read(ctx, asObject(settings["secretProviders"]), ref, false)
+		if key == "" {
+			row["error"] = "Could not resolve the quota source token."
+		}
+	} else if key == secretMarker {
+		value, err := s.readSlot("usage-limit-source-" + slotPart(id))
+		if err != nil {
+			row["error"] = "Could not read the quota source token."
+		}
+		key = string(value)
+	}
+	address := rawString(cfg, "url")
+	if row["error"] == nil {
+		switch cfg["kind"] {
+		case "http":
+			if accounts, ok := readHTTPQuota(ctx, address, key); ok {
+				row["quotaAccounts"] = accounts
+			} else {
+				row["error"] = "Could not read the HTTP quota source."
+			}
+		case "cliproxy":
+			u, err := url.Parse(address)
+			if err == nil && u.Host != "" && u.User == nil {
+				row["origin"] = u.Scheme + "://" + u.Host
+				row["endpoint"] = row["origin"].(string) + strings.TrimRight(managementPanel.ReplaceAllString(u.Path, "/"), "/")
+			}
+			if key == "" {
+				row["error"] = "No management key configured."
+			} else if accounts, err := (quotaHub{address: address, key: key}).accounts(ctx); err == nil {
+				row["accounts"] = readHubCodexLimits(ctx, quotaHub{address: address, key: key}, accounts)
+			} else {
+				row["error"] = "Could not read the hub accounts."
+			}
+		}
+	}
+	return row
 }
 
 func readHTTPQuota(ctx context.Context, address, key string) ([]object, bool) {
