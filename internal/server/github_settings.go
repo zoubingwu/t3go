@@ -238,10 +238,18 @@ func (s *Server) clientSecretReader(readErr *error) func(string, any) any {
 }
 
 func (c *socket) clientSettings(settings object) object {
-	if c.secretReferences || settings == nil {
+	if settings == nil {
 		return settings
 	}
 	out := maps.Clone(settings)
+	if !c.httpUsageLimitSources {
+		entries := maps.Clone(asObject(settings["usageLimitSources"]))
+		maps.DeleteFunc(entries, func(_ string, v any) bool { return asObject(v)["kind"] != "cliproxy" })
+		out["usageLimitSources"] = entries
+	}
+	if c.secretReferences {
+		return out
+	}
 	legacy := func(_ string, value any) any {
 		if secretReference(value) {
 			return secretMarker
@@ -252,6 +260,9 @@ func (c *socket) clientSettings(settings object) object {
 		hosts := maps.Clone(asObject(settings["sourceControlHosts"]))
 		hosts["github"] = mapGithubSecrets(fields, legacy)
 		out["sourceControlHosts"] = hosts
+	}
+	if entries := asObject(out["usageLimitSources"]); len(entries) > 0 {
+		out["usageLimitSources"] = mapUsageLimitKeys(entries, legacy)
 	}
 	if entries := asObject(settings["textGenerators"]); len(entries) > 0 {
 		out["textGenerators"] = mapGeneratorKeys(entries, legacy)
@@ -349,7 +360,7 @@ func (s *Server) migrateGithubSettings(raw object, write bool, updating bool) er
 	return nil
 }
 
-func (s *Server) persistSettings(raw, before, beforeInstances, beforeGenerators, beforeSecretProviders object) error {
+func (s *Server) persistSettings(raw, before, beforeInstances, beforeGenerators, beforeSecretProviders, beforeUsageLimits object) error {
 	s.hostFiles.Lock()
 	defer s.hostFiles.Unlock()
 	fields := githubHostSettings(raw)
@@ -357,6 +368,7 @@ func (s *Server) persistSettings(raw, before, beforeInstances, beforeGenerators,
 	remember := func(slot string, v any) any { replaced[slot] = v; return v }
 	mapGithubSecrets(before, remember)
 	mapGeneratorKeys(beforeGenerators, remember)
+	mapUsageLimitKeys(beforeUsageLimits, remember)
 	changes := map[string]settingsSlotChange{}
 	prepareInstanceSecrets(raw, beforeInstances, changes)
 	canonicalKey := func(slot string, v any) any {
@@ -388,6 +400,9 @@ func (s *Server) persistSettings(raw, before, beforeInstances, beforeGenerators,
 	canonical := mapGithubSecrets(fields, canonicalKey)
 	if generators := asObject(raw["textGenerators"]); len(generators) > 0 {
 		raw["textGenerators"] = mapGeneratorKeys(generators, canonicalKey)
+	}
+	if entries := asObject(raw["usageLimitSources"]); len(entries) > 0 {
+		raw["usageLimitSources"] = mapUsageLimitKeys(entries, canonicalKey)
 	}
 	for slot, old := range replaced {
 		if _, ok := old.(string); ok {

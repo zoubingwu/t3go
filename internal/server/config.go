@@ -46,6 +46,12 @@ func (s *Server) settings() (object, error) {
 	}
 	result["providerInstances"] = instances
 	result["secretProviders"] = visibleSecretProviders(asObject(raw["secretProviders"]))
+	if entries := asObject(raw["usageLimitSources"]); len(entries) > 0 {
+		result["usageLimitSources"] = mapUsageLimitKeys(entries, s.clientSecretReader(&err))
+		if err != nil {
+			return nil, err
+		}
+	}
 	if !s.generatorsRestricted() {
 		generators, err := s.visibleGenerators(asObject(raw["textGenerators"]))
 		if err != nil {
@@ -110,6 +116,7 @@ func (s *Server) changeSettings(change func(object) error) (object, error) {
 	}
 	beforeInstances := asObject(raw["providerInstances"])
 	beforeGenerators := asObject(raw["textGenerators"])
+	beforeUsageLimits := asObject(raw["usageLimitSources"])
 	beforeSecretProviders := asObject(raw["secretProviders"])
 	if e = change(raw); e != nil {
 		return nil, e
@@ -117,7 +124,7 @@ func (s *Server) changeSettings(change func(object) error) (object, error) {
 	if e = s.vetDriverChanges(raw, beforeInstances, beforeProjects); e != nil {
 		return nil, e
 	}
-	if e = s.persistSettings(raw, before, beforeInstances, beforeGenerators, beforeSecretProviders); e != nil {
+	if e = s.persistSettings(raw, before, beforeInstances, beforeGenerators, beforeSecretProviders, beforeUsageLimits); e != nil {
 		return nil, e
 	}
 	settings, e := s.settings()
@@ -155,6 +162,12 @@ func (s *Server) updateSettings(patch, mutation object) (object, error) {
 			}
 			if k == "secretProviders" {
 				if err := s.patchSecretProviders(raw, asObject(v)); err != nil {
+					return err
+				}
+				continue
+			}
+			if k == "usageLimitSources" {
+				if err := patchUsageLimits(raw, v); err != nil {
 					return err
 				}
 				continue
