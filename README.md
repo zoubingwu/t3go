@@ -52,7 +52,7 @@ The upstream column describes the official release, including its [11 built-in d
 | Product analytics and remote telemetry | Analytics and remote trace export | ❌ No outbound telemetry. Diagnostic traces stay on the server. |
 | CLI and background services | CLI, updater and service management | 🟡 Selected commands. Self-update from t3go releases tested on macOS, Linux and Windows. Service management tested on macOS. |
 | Sessions and transport | Authentication, compression and subscriptions | ✅ Session revocation, MCP OAuth, compression and subscription reconnect. Direct mobile connections use bearer sessions. |
-| Files and attachments | Project files, attachments and agent questions | 🟡 Project files, images and supported document extraction. Prompt attachment support varies by harness. |
+| Files and attachments | Project files, attachments and agent questions | 🟡 Project files, images and supported document extraction. Protocol tests cover signed URLs for local Markdown images, including images outside the workspace. Prompt attachment support varies by harness. |
 | Thread history and recovery | Search, archiving, queues and continuation | ✅ Search, archiving, queue management and continuation after restart. Recovery and steering vary by agent. |
 | MCP, subagents and handoffs | Tools, delegation, worktrees and forks | 🟡 Local workflows tested. Cross-host and cross-agent coverage is partial. |
 | Guest sharing and notifications | Guest access and mobile push | 🟡 Local guest messaging, history and access controls tested. Hosted sharing and push delivery await end-to-end verification. |

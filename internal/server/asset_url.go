@@ -171,6 +171,9 @@ func (s *Server) issueAssetURL(res object) (object, error) {
 	if res["_tag"] == "tool-output-image" {
 		return s.issueToolImage(res)
 	}
+	if res["_tag"] == "media-file" {
+		return s.issueMediaFile(res)
+	}
 	if res["_tag"] != "project-favicon" {
 		return nil, fmt.Errorf("unsupported asset resource %q", res["_tag"])
 	}
@@ -250,35 +253,40 @@ func (s *Server) openFavicon(root, path string, external bool) (*os.File, string
 	if err != nil {
 		return nil, "", err
 	}
+	f, err := s.openResolvedAssetFile(root, canonical, external)
+	return f, canonical, err
+}
+
+func (s *Server) openResolvedAssetFile(root, canonical string, external bool) (*os.File, error) {
 	if !filepath.IsAbs(canonical) || s.internalFile(canonical) {
-		return nil, "", os.ErrNotExist
+		return nil, os.ErrNotExist
 	}
 	var f *os.File
 	before, err := os.Stat(canonical)
 	if err != nil || !before.Mode().IsRegular() {
-		return nil, "", os.ErrNotExist
+		return nil, os.ErrNotExist
 	}
 	if external {
 		f, err = os.OpenFile(canonical, os.O_RDONLY|nofollowFlag|nonblockFlag, 0)
 	} else {
 		rel, e := filepath.Rel(root, canonical)
 		if e != nil || !filepath.IsLocal(rel) {
-			return nil, "", os.ErrNotExist
+			return nil, os.ErrNotExist
 		}
 		dir, e := os.OpenRoot(root)
 		if e != nil {
-			return nil, "", e
+			return nil, e
 		}
 		defer dir.Close()
 		f, err = dir.OpenFile(rel, os.O_RDONLY|nofollowFlag|nonblockFlag, 0)
 	}
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
 	info, err := f.Stat()
 	if err != nil || !os.SameFile(before, info) {
 		f.Close()
-		return nil, "", os.ErrNotExist
+		return nil, os.ErrNotExist
 	}
-	return f, canonical, nil
+	return f, nil
 }

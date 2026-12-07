@@ -18,9 +18,14 @@ func fileInode(path string, info os.FileInfo) (uint64, bool) {
 	if err != nil || !os.SameFile(st, info) {
 		return 0, false
 	}
+	_, inode, ok := assetFileIdentity(f, st)
+	return inode, ok
+}
+
+func assetFileIdentity(f *os.File, _ os.FileInfo) (uint64, uint64, bool) {
 	var props windows.ByHandleFileInformation
 	if windows.GetFileInformationByHandle(windows.Handle(f.Fd()), &props) != nil {
-		return 0, false
+		return 0, 0, false
 	}
-	return uint64(props.FileIndexHigh)<<32 | uint64(props.FileIndexLow), true
+	return uint64(props.VolumeSerialNumber), uint64(props.FileIndexHigh)<<32 | uint64(props.FileIndexLow), true
 }
