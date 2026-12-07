@@ -47,7 +47,7 @@ The upstream column describes the official release, including its [11 built-in d
 | Web UI, desktop app and T3 Connect | Bundled clients and hosted connectivity | ❌ Use the official mobile app over a direct tailnet connection. |
 | Voice and device control | Voice transcription and device host | ❌ Unavailable. |
 | Workflow scripting | Workflow scripting SDK | 🟡 Requires the optional extras build. |
-| Browser preview | Preview, input, rendering and recording | 🟡 Selected preview, input and status APIs. Accessibility rendering requires extras. Full HTML rendering and recording are unavailable. |
+| Browser preview | Preview, input, rendering and recording | 🟡 MCP dialog handling, viewport sizing, color scheme and page evaluation tested with Chromium. Accessibility rendering requires extras. Full HTML rendering and recording are unavailable. |
 | Database upgrades | Schema migrations | 🟡 Creates databases with the final 0.1.13 schema. Upgrade older databases with the official server first. |
 | Product analytics and remote telemetry | Analytics and remote trace export | ❌ No outbound telemetry. Diagnostic traces stay on the server. |
 | CLI and background services | CLI, updater and service management | 🟡 Selected commands. Self-update from t3go releases tested on macOS, Linux and Windows. Service management tested on macOS. |
@@ -56,7 +56,7 @@ The upstream column describes the official release, including its [11 built-in d
 | Thread history and recovery | Search, archiving, queues and continuation | ✅ Search, archiving, queue management and continuation after restart. Recovery and steering vary by agent. |
 | MCP, subagents and handoffs | Tools, delegation, worktrees and forks | 🟡 Local workflows tested. Cross-host and cross-agent coverage is partial. |
 | Guest sharing and notifications | Guest access and mobile push | 🟡 Local guest messaging, history and access controls tested. Hosted sharing and push delivery await end-to-end verification. |
-| Settings, secrets and policy | Settings sync and managed configuration | 🟡 Settings, keybindings, themes and selected secret and policy sources. Managed deployments have partial coverage. |
+| Settings, secrets and policy | Settings sync, private secret requests and managed configuration | 🟡 Settings, keybindings, themes and selected secret and policy sources. Private secret requests tested through the client RPC with file delivery and one-use references. Managed deployments have partial coverage. |
 | Model usage and feedback | Usage reports, rate refresh and feedback triage | 🟡 Selected quota checks, model discovery, titles and review guides. Full reporting, rate refresh and triage remain unverified. |
 
 See the [changelog](CHANGELOG.md) for release history.

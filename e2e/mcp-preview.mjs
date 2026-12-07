@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, realpath, rm, symlink } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { connect, until, withServer } from "./server-fixture.mjs";
 import { outsideCall } from "./mcp-transport.mjs";
 import { peerProvider } from "./peer-mcp-checks.mjs";
@@ -114,6 +115,10 @@ async function exercise(binary) {
             "preview_status",
             "preview_snapshot",
             "preview_navigate",
+            "preview_evaluate",
+            "preview_resize",
+            "preview_set_appearance",
+            "preview_dialog",
             "t3_preview_list",
             "t3_preview_close",
           ])
@@ -149,6 +154,51 @@ async function exercise(binary) {
           });
           assert.deepEqual(opened.viewport, { width: 1280, height: 800 });
           assert.equal(opened.visible, false);
+          const toolIcon = { _tag: "website", pageUrl: address };
+          const evalPage = async (expression) => {
+            const result = await ok("preview_evaluate", { tabId, expression });
+            assert.deepEqual(result.toolIcon, toolIcon);
+            return result.value;
+          };
+          assert.deepEqual(await evalPage("Promise.resolve({ title: document.title })"), {
+            title: "Project preview",
+          });
+          assert.equal(await evalPage("undefined"), null);
+          assert.equal((await call("preview_evaluate", { tabId, expression: "'x'.repeat(70000)" })).isError, true);
+          assert.equal((await call("preview_resize", { tabId, mode: "freeform", width: 410 })).isError, true);
+          const mobile = await ok("preview_resize", {
+            tabId, mode: "preset", preset: "iphone-12-pro", orientation: "landscape",
+          });
+          assert.deepEqual(mobile, {
+            tabId,
+            setting: { _tag: "preset", presetId: "iphone-12-pro", width: 844, height: 390 },
+            viewport: { width: 844, height: 390 },
+            toolIcon,
+          });
+          assert.deepEqual(await evalPage("[innerWidth, innerHeight]"), [844, 390]);
+          assert.deepEqual((await ok("preview_resize", {
+            tabId, mode: "freeform", width: 520, height: 640,
+          })).viewport, { width: 520, height: 640 });
+          assert.deepEqual((await ok("preview_resize", { tabId, mode: "fill" })).viewport, opened.viewport);
+          const dark = "matchMedia('(prefers-color-scheme: dark)').matches";
+          const naturalAppearance = await evalPage(dark);
+          assert.deepEqual(await ok("preview_set_appearance", { tabId, colorScheme: "dark" }), {
+            tabId, colorScheme: "dark", toolIcon,
+          });
+          assert.equal(await evalPage(dark), true);
+          await ok("preview_set_appearance", { tabId, colorScheme: "light" });
+          assert.equal(await evalPage(dark), false);
+          await ok("preview_set_appearance", { tabId, colorScheme: "system" });
+          assert.equal(await evalPage(dark), naturalAppearance);
+          await evalPage("void setTimeout(() => window.answer = prompt('Fixture prompt', 'initial'), 0)");
+          let dialog;
+          for (let i = 0; i < 50 && !dialog; i++) {
+            ({ dialog } = await ok("preview_status", { tabId }));
+            if (!dialog) await delay(50);
+          }
+          assert.deepEqual(dialog, { type: "prompt", message: "Fixture prompt", defaultValue: "initial" });
+          assert.equal((await ok("preview_dialog", { tabId, accept: true, promptText: "accepted" })).dialog, null);
+          assert.equal(await evalPage("window.answer"), "accepted");
           const page = await call("preview_snapshot");
           assert.equal(page.isError, false, JSON.stringify(page.content[0]));
           const snapshot = page.structuredContent;

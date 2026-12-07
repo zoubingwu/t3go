@@ -68,8 +68,10 @@ func (s *Server) startStorage(cancel context.CancelFunc, supervised bool) {
 	s.publishStorageLocked()
 	m.mu.Unlock()
 	s.jobs.Go(s.scheduledCompaction)
+	s.sweepRequestSecrets()
 	s.jobs.Go(func() {
 		for waitStorage(s.ctx, time.Minute) {
+			s.sweepRequestSecrets()
 			if err := s.incrementalReclaim(); err != nil && s.ctx.Err() == nil {
 				fmt.Fprintln(os.Stderr, "Database space reclamation failed:", err)
 			}

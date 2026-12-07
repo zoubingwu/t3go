@@ -90,6 +90,7 @@ type Server struct {
 	jobs              sync.WaitGroup
 	closing           bool
 	secrets           secretResolver
+	requestSecrets    secretRequestState
 	textModels        sync.Map
 	manifest          modelManifestCache
 	credits           sync.Map

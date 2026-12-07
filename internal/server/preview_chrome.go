@@ -104,8 +104,10 @@ type chromePage struct {
 	ready                           chan struct{}
 	err                             error // Published by closing ready.
 	mu                              sync.Mutex
+	settingMu                       sync.Mutex
 	viewers                         map[*chromeViewer]bool
 	controller                      *chromeViewer
+	dialog                          *page.EventJavascriptDialogOpening
 	generation                      int
 	width, height                   int
 	fillWidth, fillHeight           int
@@ -210,6 +212,10 @@ func (p *chromePage) run(initial object) {
 	err = chromedp.Listen(tab, func(event any) {
 		p.recordBrowserEvent(event)
 		switch v := event.(type) {
+		case *page.EventJavascriptDialogOpening:
+			p.updateDialog(v)
+		case *page.EventJavascriptDialogClosed:
+			p.updateDialog(nil)
 		case *page.EventScreencastFrame:
 			// Chromium limits outstanding unacknowledged frames to two.
 			select {
@@ -323,6 +329,8 @@ func (p *chromePage) changeSettings(tab, request object) {
 }
 
 func (p *chromePage) applySettings(ctx context.Context) error {
+	p.settingMu.Lock()
+	defer p.settingMu.Unlock()
 	p.mu.Lock()
 	tab := p.setting
 	width, height := p.fillWidth, p.fillHeight
