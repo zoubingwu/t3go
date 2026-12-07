@@ -47,7 +47,7 @@ The upstream column describes the official release, including its [11 built-in d
 | Web UI, desktop app and T3 Connect | Bundled clients and hosted connectivity | ❌ Use the official mobile app over a direct tailnet connection. |
 | Voice and device control | Voice transcription and device host | ❌ Unavailable. |
 | Workflow scripting | Workflow scripting SDK | 🟡 Requires the optional extras build. |
-| Browser preview | Preview, input, rendering and recording | 🟡 MCP dialog handling, viewport sizing, color scheme and page evaluation tested with Chromium. Accessibility rendering requires extras. Full HTML rendering and recording are unavailable. |
+| Browser preview | Preview, input, rendering and recording | 🟡 Selected preview, input and status APIs. Server-side preview downloads Chrome Headless Shell on first use. Accessibility rendering requires extras. Full HTML rendering and recording are unavailable. |
 | Database upgrades | Schema migrations | 🟡 Creates databases with the final 0.1.13 schema. Upgrade older databases with the official server first. |
 | Product analytics and remote telemetry | Analytics and remote trace export | ❌ No outbound telemetry. Diagnostic traces stay on the server. |
 | CLI and background services | CLI, updater and service management | 🟡 Selected commands. Self-update from t3go releases tested on macOS, Linux and Windows. Service management tested on macOS. |

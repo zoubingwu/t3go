@@ -224,15 +224,8 @@ func (p *chromePage) agentInteraction(ctx context.Context, op string, args objec
 	if err != nil {
 		return mcpTextError(err.Error())
 	}
-	location, err := chromedp.Run(ctx, chromedp.Location())
-	if err != nil {
-		location = ""
-	}
-	return previewActionResult(location, result)
-}
-
-func previewActionResult(location string, result object) object {
-	if len(location) <= 4096 && (strings.HasPrefix(location, "http://") || strings.HasPrefix(location, "https://")) {
+	location, e := chromedp.Run(ctx, chromedp.Location())
+	if e == nil && len(location) <= 4096 && (strings.HasPrefix(location, "http://") || strings.HasPrefix(location, "https://")) {
 		result["toolIcon"] = object{"_tag": "website", "pageUrl": location}
 	}
 	return mcpToolResult(jsJSON(result))
