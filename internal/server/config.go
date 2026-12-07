@@ -94,7 +94,7 @@ func (s *Server) initProjectSettings() error {
 	return s.migrateGithubSettings(raw, changed, false)
 }
 
-func (s *Server) changeSettings(change func(object) error) (object, error) {
+func (s *Server) changeSettings(patch object, change func(object) error) (object, error) {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
 	raw, e := readSettingsData(s.settingsPath())
@@ -128,7 +128,7 @@ func (s *Server) changeSettings(change func(object) error) (object, error) {
 		return nil, e
 	}
 	if stored != nil {
-		raw, e = s.protectManagedWrite(stored, effective, raw)
+		raw, e = s.protectManagedWrite(stored, effective, raw, patch)
 		if e != nil {
 			return nil, e
 		}
@@ -150,10 +150,7 @@ func (s *Server) changeSettings(change func(object) error) (object, error) {
 }
 
 func (s *Server) updateSettings(patch, mutation object) (object, error) {
-	return s.changeSettings(func(raw object) error {
-		if err := s.checkManagedPatch(patch); err != nil {
-			return err
-		}
+	return s.changeSettings(patch, func(raw object) error {
 		if err := s.patchInstances(raw, patch, mutation); err != nil {
 			return err
 		}
@@ -239,7 +236,7 @@ func (s *Server) saveProjectSettings(id, op string, m object) error {
 	if len(values) == 0 && op != "project.delete" {
 		return nil
 	}
-	_, e := s.changeSettings(func(raw object) error {
+	_, e := s.changeSettings(nil, func(raw object) error {
 		entries := asObject(raw[projectOverrides])
 		if entries == nil {
 			entries = object{}

@@ -8,6 +8,10 @@
       "value": { "instanceId": "codex", "model": "locked" }
     },
     "defaultRuntimeMode": { "locked": false, "value": "auto" },
+    "backgroundActivity": {
+      "locked": true,
+      "value": { "schemaVersion": 1, "profile": "balanced", "overrides": {} }
+    },
     "automaticGitFetchInterval": { "locked": true, "value": 0 },
     "enableProviderUpdateChecks": { "locked": false, "value": false },
     "workflowsEnabled": { "locked": true, "value": false },

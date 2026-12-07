@@ -79,28 +79,14 @@ func managedTargets(raw object, entry policySetting) [][]string {
 
 func (d *policyDocument) applyManagedSettings(raw object) object {
 	result := d.fillManagedDefaults(raw)
-	background := object{}
 	for _, entry := range d.managedSettings() {
-		if !entry.locked {
-			continue
+		if entry.locked {
+			for _, path := range managedTargets(result, entry) {
+				result = policySet(result, path, cloneManagedValue(entry.value))
+			}
 		}
-		if isBackgroundAlias(entry.path) {
-			background[entry.path] = entry.value
-			continue
-		}
-		for _, path := range managedTargets(result, entry) {
-			result = policySet(result, path, cloneManagedValue(entry.value))
-		}
-	}
-	if len(background) != 0 {
-		result = maps.Clone(result)
-		applyBackgroundSettings(result, background, policyContract.Defaults)
 	}
 	return result
-}
-
-func isBackgroundAlias(path string) bool {
-	return path == "backgroundActivityProfile" || slices.Contains(legacyBackgroundIntervals, path)
 }
 
 func matchesManagedValue(actual, expected any) bool {
@@ -122,8 +108,8 @@ func (s *Server) managedSettingError(path string) error {
 		"managedSetting": path, "managedBy": s.policy.data["organization"]}}
 }
 
-func (s *Server) checkManagedPatch(patch object) error {
-	for _, lock := range s.policy.managedSettings() {
+func (s *Server) checkManagedWrite(entries []policySetting, patch, before, after object) error {
+	for _, lock := range entries {
 		if !lock.locked {
 			continue
 		}
@@ -138,6 +124,13 @@ func (s *Server) checkManagedPatch(patch object) error {
 				if mode != lock.value && !(legacy == false && lock.value == "off") {
 					return s.managedSettingError(lock.path)
 				}
+			}
+		}
+		for _, path := range managedTargets(after, lock) {
+			next, present := policyGet(after, path)
+			previous, _ := policyGet(before, path)
+			if present && !reflect.DeepEqual(previous, next) && !matchesManagedValue(next, lock.value) {
+				return s.managedSettingError(lock.path)
 			}
 		}
 	}
@@ -194,8 +187,12 @@ func preserveSparseManagedDefault(stored, before, after, fallback any, hadStored
 	return merged, hadStored || len(merged) > 0
 }
 
-func (s *Server) protectManagedWrite(stored, before, after object) (object, error) {
-	for _, entry := range s.policy.managedSettings() {
+func (s *Server) protectManagedWrite(stored, before, after, patch object) (object, error) {
+	entries := s.policy.managedSettings()
+	if err := s.checkManagedWrite(entries, patch, before, after); err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
 		if !entry.locked {
 			original, had := policyGet(stored, entry.parts)
 			oldEffective, _ := policyGet(before, entry.parts)
@@ -208,13 +205,6 @@ func (s *Server) protectManagedWrite(stored, before, after object) (object, erro
 			continue
 		}
 		for _, path := range managedTargets(after, entry) {
-			next, present := policyGet(after, path)
-			previous, _ := policyGet(before, path)
-			// Background aliases can be regenerated from the user's saved profile.
-			// Explicit alias edits were already checked before normalization.
-			if !isBackgroundAlias(entry.path) && present && !reflect.DeepEqual(previous, next) && !matchesManagedValue(next, entry.value) {
-				return nil, s.managedSettingError(entry.path)
-			}
 			after = restoreManagedTarget(after, stored, path)
 		}
 	}

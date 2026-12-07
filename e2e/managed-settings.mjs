@@ -31,6 +31,7 @@ try {
       workflowsEnabled: true,
       sourceControlWritingStyle: style,
       backgroundActivity: { schemaVersion: 1, profile: "performance", overrides: {} },
+      automaticGitFetchInterval: 15000,
       providerInstances: { managed: provider },
     }),
   );
@@ -49,8 +50,7 @@ try {
         assert.equal(config.settings.enableProviderUpdateChecks, restart);
         assert.equal(config.settings.automaticGitFetchInterval, 0);
         assert.deepEqual(config.settings.backgroundActivity, {
-          schemaVersion: 1, profile: "custom", baseProfile: "performance",
-          overrides: { automaticGitFetchInterval: 0 },
+          schemaVersion: 1, profile: "balanced", overrides: {},
         });
         assert.deepEqual(config.settings.providerInstances.managed, {
           ...provider, config: { setupMode: "managed" },
@@ -69,7 +69,7 @@ try {
         for (const [path, patch] of [
           ["defaultModelSelection", { defaultModelSelection: storedModel }],
           ["defaultModelSelection", { projectSettingsOverrides: { p: { defaultModelSelection: conflicting } } }],
-          ["automaticGitFetchInterval", { automaticGitFetchInterval: 10000 }],
+          ["backgroundActivity", { automaticGitFetchInterval: 10000 }],
         ]) {
           const result = await socket.call("server.updateSettings", { patch });
           assert.equal(result._tag, "Failure");
@@ -92,7 +92,7 @@ try {
         assert.deepEqual(disk.sourceControlWritingStyle, style);
         assert.equal(disk.workflowsEnabled, true);
         assert.equal(disk.backgroundActivity.profile, "performance");
-        assert.notEqual(disk.automaticGitFetchInterval, 0);
+        assert.equal(disk.automaticGitFetchInterval, 15000);
         assert.match(definitions.problems[0]?.message ?? "", /Workflows are off/);
         assert.equal(discovered._tag, "Success", JSON.stringify(discovered));
         assert.ok(discovered.value.models.some((model) => model.id === "policy-model"));

@@ -64,7 +64,7 @@ var errAppSessionChanged = errors.New("GitHub App session changed")
 
 // Compare the token under the settings writer lock so a late refresh cannot undo sign-out.
 func (s *Server) writeAppSession(from, next *githubAppSession) error {
-	_, err := s.changeSettings(func(raw object) error {
+	_, err := s.changeSettings(nil, func(raw object) error {
 		fields := githubHostSettings(raw)
 		if from != nil {
 			current := parseAppSession(s.appSessionLiteral(fields))

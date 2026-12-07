@@ -77,13 +77,10 @@ func (s *Server) mcpEnvironmentSettings(ctx context.Context, caller mcpCaller, n
 			return denied
 		}
 		var denied object
-		settings, err = s.changeSettings(func(raw object) error {
+		settings, err = s.changeSettings(args, func(raw object) error {
 			denied = s.checkEnvironmentWrite(ctx, caller, false)
 			if denied != nil {
 				return context.Canceled
-			}
-			if err := s.checkManagedPatch(args); err != nil {
-				return err
 			}
 			standard, err := s.policy.settingsWriteDefaults()
 			if err != nil {
