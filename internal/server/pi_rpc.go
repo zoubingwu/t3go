@@ -24,7 +24,12 @@ import (
 // Pi loads this upstream extension into its own runtime for approvals and thread-scoped MCP.
 //
 //go:embed pi_extension.ts
-var piExtension []byte
+var piExtensionSource string
+
+var piExtension = []byte(strings.NewReplacer(
+	`"__T3_ORCHESTRATION_INSTRUCTIONS__"`, jsJSON(orchestrationInstructions),
+	`"__T3_PULL_REQUEST_LINKING_INSTRUCTIONS__"`, jsJSON(strings.TrimSpace(pullRequestInstructions)),
+).Replace(piExtensionSource))
 
 func piLaunchArgs(config object) ([]string, error) {
 	args := providerArgs(rawString(config, "launchArgs"))

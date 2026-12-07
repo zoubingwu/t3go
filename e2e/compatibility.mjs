@@ -142,7 +142,7 @@ try{
   assert.match(context.t3_code_orchestration_02.value, /t3_thread_launch/);
   assert.match(context.t3_code_orchestration_03.value, /preview_\*/);
   assert.match(context.t3_code_orchestration_02.value, /request_secret/);
-  assert.doesNotMatch(JSON.stringify(context), /html_preview|html_render/);
+  assert.doesNotMatch(JSON.stringify(context), /html_preview|html_render|device_open|preview_recording_start|send_to_user|t3_background_wait|t3_feedback/);
   assert.match(context.t3_code_tools.value, /preview_status/);
   assert.ok(Object.values(context).every(({ value }) => Buffer.byteLength(value) < 4000));
   assert.deepEqual(projection.messages.map(m=>m.text),['hello','local reply']);

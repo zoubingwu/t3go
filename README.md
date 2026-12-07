@@ -26,14 +26,14 @@ The upstream column describes the official release, including its [11 built-in d
 
 | Harness or feature | T3 Code 0.1.13 (upstream) | t3go 0.1.3 |
 | --- | --- | --- |
-| Codex | Built-in driver | ✅ Official iOS app over Tailscale. Protocol tests cover approvals, streaming, interruption and continuation after restart. |
-| Claude Agent | Built-in driver | ✅ Conversation and continuation tested with a protocol fixture. |
+| Codex | Built-in driver | ✅ Official iOS app over Tailscale. Protocol tests cover context delivery, approvals, streaming, interruption and continuation after restart. |
+| Claude Agent | Built-in driver | ✅ Conversation, system instruction delivery and continuation tested with a protocol fixture. |
 | Cursor | Cursor SDK | ❌ Unavailable. |
 | Grok | Built-in driver | 🧪 ACP adapter. |
 | fx | Built-in driver | 🧪 ACP adapter. |
-| OpenCode | OpenCode 1.x and 2.x | ✅ 1.x tasks and continuation match the HTTP/SSE protocol fixture. 🧪 The 2.x adapter is implemented. |
+| OpenCode | OpenCode 1.x and 2.x | ✅ HTTP/SSE fixtures cover tasks, continuation and instruction delivery on 1.x and 2.x. Other 2.x workflows have partial coverage. |
 | Antigravity (`agy`) | Built-in driver | ✅ CLI sign-in and cancellation. The ACP fixture covers approvals, file edits and continuation after restart. |
-| Kiro | Built-in driver | ✅ ACP task execution tested with a fixture. |
+| Kiro | Built-in driver | ✅ ACP task execution and instruction delivery across turns, mode changes and compaction tested with a fixture. |
 | Pi | Built-in driver | ✅ Pi 1.7.0 tested with a loopback model, including file approval and continuation. |
 | Muse Code | Native MSP driver without dedicated plan mode | ✅ Streamed replies, approvals and continuation after restart match the MSP fixture. The adapter also implements questions. |
 | ACP Registry | Local commands and catalog distributions | 🟡 Local commands, catalog search and binary, npm and uv installs. An npm fixture covers installation and task continuation. Session import is unavailable. |

@@ -17,12 +17,55 @@ const quote = (s) => "'" + s.replaceAll("'", "'\\''") + "'";
 const launcher = (driver) => "#!/bin/sh\nexec " + quote(process.execPath) + " " + quote(fixture) + " " + driver + ' "$@"\n';
 let stream;
 let resumed = false;
+let openCodeInstructionsApplied = 0;
 const helper = createServer(async (req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
   let data = "";
   for await (const chunk of req) data += chunk;
   const body = data ? JSON.parse(data) : {};
   const json = (v) => { res.setHeader("Content-Type", "application/json"); res.end(JSON.stringify(v)); };
+  if (path.startsWith("/v2/")) {
+    switch (path.slice(3)) {
+      case "/api/info":
+        return json({ version: "2.2.6" });
+      case "/api/session":
+        assert.equal(body.model.providerID, "fixture");
+        resumed = false;
+        return json({ data: { id: "ses_fixture2" } });
+      case "/api/session/ses_fixture2":
+        resumed = true;
+        return json({});
+      case "/api/session/ses_fixture2/model":
+      case "/api/session/ses_fixture2/agent":
+        return json({});
+      case "/api/experimental/session/ses_fixture2/instructions/entries/t3-code":
+        assert.equal(req.method, "PUT");
+        assert.match(body.value, /OpenCode harness, as fixture\/agent/);
+        assert.match(body.value, /<pull_request_linking>/);
+        assert.doesNotMatch(body.value, /## T3 Code orchestration/);
+        openCodeInstructionsApplied++;
+        return res.writeHead(204).end();
+      case "/api/event":
+        stream = res;
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        return res.flushHeaders();
+      case "/api/session/ses_fixture2/prompt": {
+        assert.equal(openCodeInstructionsApplied, resumed ? 2 : 1);
+        assert.equal(body.text, resumed ? "Continue" : "Start");
+        res.writeHead(204).end();
+        const sessionID = "ses_fixture2";
+        const event = (type, data) =>
+          stream.write("data: " + JSON.stringify({ type, data: { sessionID, ...data } }) + "\n\n");
+        event("session.text.delta", {
+          assistantMessageID: "assistant_" + body.id,
+          ordinal: 0,
+          delta: resumed ? "continued" : "first reply",
+        });
+        event("session.execution.succeeded", {});
+        return;
+      }
+    }
+  }
   if (path === "/global/health") return json({ version: "1.15.13", healthy: true });
   if (path === "/provider") return json({ connected: ["fixture"], all: [{ id: "fixture", models: { agent: { id: "agent", name: "Agent" } } }] });
   if (path === "/session" || (path === "/session/ses_fixture" && req.method === "PATCH")) {
@@ -38,6 +81,8 @@ const helper = createServer(async (req, res) => {
   }
   if (path === "/session/ses_fixture/prompt_async") {
     assert.deepEqual(body.model, { providerID: "fixture", modelID: "agent" });
+    assert.match(body.system, /OpenCode harness, as fixture\/agent/);
+    assert.doesNotMatch(body.system, /## T3 Code orchestration/);
     res.writeHead(204).end();
     const sessionID = "ses_fixture", messageID = "assistant_" + body.messageID, partID = "part_" + body.messageID;
     const emit = (type, properties) => stream.write("data: " + JSON.stringify({ type, properties }) + "\n\n");
@@ -65,6 +110,7 @@ try {
   const providers = [
     ["muse", "muse", "fixture", { binaryPath: join(bin, "muse") }],
     ["opencode", "opencode", "fixture/agent", { serverUrl: "http://127.0.0.1:" + helper.address().port }],
+    ["opencode2", "opencode", "fixture/agent", { serverUrl: "http://127.0.0.1:" + helper.address().port + "/v2" }],
     ["catalog-agent", "acpRegistry", "default", { source: "registry", agentId: "catalog-agent" }],
   ];
   for (const resume of [false, true]) {
@@ -110,7 +156,7 @@ try {
       } finally { client.close(); }
     });
   }
-  console.log("Passed Muse, OpenCode 1.x and ACP Registry tasks and restart");
+  console.log("Passed Muse, OpenCode 1.x, OpenCode 2.x and ACP Registry tasks and restart");
 } finally {
   helper.closeAllConnections(); helper.close();
   await rm(root, { recursive: true, force: true });

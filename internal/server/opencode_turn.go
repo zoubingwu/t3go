@@ -139,6 +139,14 @@ func (t *turn) executeOpenCode(ctx context.Context, input string, started func()
 	if err != nil {
 		return err
 	}
+	if !client.legacy {
+		path := "/api/experimental/session/" + url.PathEscape(native) + "/instructions/entries/t3-code"
+		err = client.send(setup, http.MethodPut, path, object{"value": t.openCodeInstructions(mcp != "")}, nil)
+		// Older OpenCode 2 servers still accept prompts without an instruction entry.
+		if err != nil && !errors.Is(err, openCodeHTTPError(http.StatusNotFound)) {
+			return err
+		}
+	}
 	if err = t.bindNative(native, false); err != nil {
 		return err
 	}

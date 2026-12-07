@@ -190,6 +190,46 @@ async function exercise(binary, runtimeMode) {
                 .nativeId,
               nativeTurn + ":assistant:0",
             );
+            if (i && runtimeMode === "full-access") {
+              for (const [index, text] of [
+                "Ordinary follow-up",
+                "Compact fixture context",
+                "First after compaction",
+                "/help",
+                "First plan question",
+                "Plan follow-up",
+              ].entries()) {
+                if (text === "/help") {
+                  await call("orchestration.dispatchCommand", {
+                    type: "thread.interaction-mode.set",
+                    threadId,
+                    commandId: "plan",
+                    interactionMode: "plan",
+                  });
+                }
+                const messageId = "follow-up-" + index;
+                await call("orchestration.dispatchCommand", {
+                  type: "message.dispatch",
+                  threadId,
+                  commandId: messageId,
+                  messageId,
+                  text,
+                  attachments: [],
+                  createdBy: "user",
+                  creationSource: "web",
+                  dispatchMode: { type: "start_immediately" },
+                });
+                await until(() => {
+                  const run = timeline.list.find((v) =>
+                    v.event?.type === "run.updated" &&
+                    v.event.payload.userMessageId === messageId &&
+                    ["completed", "failed"].includes(v.event.payload.status),
+                  );
+                  if (run) assert.equal(run.event.payload.status, "completed", JSON.stringify(run));
+                  return run;
+                }, "Kiro follow-up " + text);
+              }
+            }
           } finally {
             c.close();
           }
@@ -198,7 +238,22 @@ async function exercise(binary, runtimeMode) {
       );
     }
     const calls = (await readFile(log, "utf8")).trim().split("\n").map(JSON.parse);
-    assert.equal(calls.filter((c) => c.threadRead).length, 2);
+    const prompts = [
+      ["First question", "Default", true],
+      ["Second question", "Default", true],
+    ];
+    if (runtimeMode === "full-access") {
+      prompts.push(
+        ["Ordinary follow-up", null, false],
+        ["Compact fixture context", null, false],
+        ["First after compaction", "Default", true],
+        ["/help", null, false],
+        ["First plan question", "Plan", false],
+        ["Plan follow-up", null, false],
+      );
+    }
+    assert.deepEqual(calls.filter((c) => c.prompt).map((c) => [c.prompt, c.mode, c.runtime]), prompts);
+    assert.equal(calls.filter((c) => c.threadRead).length, prompts.length);
     const writes = calls.filter((c) => c.configId === "autopilot");
     if (runtimeMode === "full-access") assert.equal(writes.length, 0);
     else assert.ok(writes.length > 0 && writes.every((c) => c.value === "off"));
@@ -212,7 +267,7 @@ async function exercise(binary, runtimeMode) {
     );
     console.log("Kiro stream, restart, MCP and file edit passed:", runtimeMode, binary);
   } finally {
-    await rm(dir, { recursive: true, force: true });
+    await rm(dir, { recursive: true, force: true, maxRetries: 5 });
   }
 }
 for (const binary of process.argv.slice(2)) {
