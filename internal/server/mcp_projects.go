@@ -133,18 +133,6 @@ func mcpToolArguments(name string, args object, body []byte) string {
 		keys = []string{required}
 	case "request_secret":
 		keys = strings.Fields("label reason url placeholder delivery fields value timeoutMs clientRequestId")
-	case "preview_evaluate":
-		required = "expression"
-		keys = strings.Fields("tabId expression awaitPromise")
-	case "preview_dialog":
-		required = "accept"
-		keys = strings.Fields("tabId accept promptText")
-	case "preview_resize":
-		required = "mode"
-		keys = strings.Fields("tabId mode width height preset orientation timeoutMs")
-	case "preview_set_appearance":
-		required = "colorScheme"
-		keys = strings.Fields("tabId colorScheme")
 	case "t3_workflow":
 		keys = workflowFields
 	case "t3_environment_links", "t3_worktree_status":
@@ -240,25 +228,7 @@ func mcpToolArguments(name string, args object, body []byte) string {
 		}
 		return "Unknown " + label + " " + strings.Join(unknown, ", ") + more + ". Accepted arguments: " + accepted + "."
 	}
-	switch name {
-	case "request_secret":
-		return ""
-	case "preview_dialog", "preview_resize", "preview_set_appearance", "preview_evaluate":
-		if _, ok := args[required]; !ok {
-			return "Missing key\n  at [" + jsJSON(required) + "]"
-		}
-		if id := args["tabId"]; id != nil {
-			tabID, ok := id.(string)
-			if !ok || tabID == "" || jsLength(tabID) > 128 || strings.Trim(tabID, jsWhitespace) != tabID {
-				return "Expected a trimmed tab ID of 1 to 128 characters."
-			}
-		}
-		if timeout := args["timeoutMs"]; timeout != nil {
-			ms, ok := timeout.(float64)
-			if !ok || ms < 1 || ms > 60_000 || float64(int(ms)) != ms {
-				return "timeoutMs must be an integer between 1 and 60000."
-			}
-		}
+	if name == "request_secret" {
 		return ""
 	}
 	if name == "t3_workflow" {
