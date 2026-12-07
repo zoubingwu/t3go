@@ -24,6 +24,11 @@ var previewTools = sync.OnceValue(func() []object {
 	if err := json.Unmarshal(previewToolSchema, &catalog); err != nil {
 		panic(err)
 	}
+	for _, tool := range catalog {
+		if tool["name"] == "preview_dialog" {
+			tool["outputSchema"] = catalog[0]["outputSchema"]
+		}
+	}
 	return catalog
 })
 
@@ -108,6 +113,7 @@ func (m *previewSessions) agentStatus(thread, owner string, target *chromePage) 
 			role = "agent"
 		}
 		visible, gen, w, h := len(p.viewers) > 0, p.generation, p.width, p.height
+		dialog := previewDialogState(p.dialog)
 		p.mu.Unlock()
 		nav := asObject(tab["navStatus"])
 		row := object{"tabId": p.id, "url": nil, "ownedByCaller": p.owner == owner, "owner": role, "visible": visible}
@@ -124,7 +130,7 @@ func (m *previewSessions) agentStatus(thread, owner string, target *chromePage) 
 			result["title"] = title
 		}
 		result["loading"] = nav["_tag"] == "Loading"
-		result["dialog"], result["fileChooser"], result["downloads"] = nil, nil, []object{}
+		result["dialog"], result["fileChooser"], result["downloads"] = dialog, nil, []object{}
 		result["control"] = object{"owner": role, "ownedByCaller": p.owner == owner, "generation": gen}
 		result["viewportSetting"], result["viewport"] = tab["viewport"], object{"width": w, "height": h}
 	}
@@ -302,6 +308,17 @@ func (p *chromePage) performAgentRequest(browser context.Context, owner, op stri
 	}
 	if op == "snapshot" {
 		return p.snapshotResult(browser, args)
+	}
+	switch op {
+	case "evaluate":
+		return p.evaluatePreview(browser, args)
+	case "resize", "set_appearance":
+		return p.changeAgentPreview(browser, op, args)
+	case "dialog":
+		if err := p.resolveDialog(browser, args); err != nil {
+			return mcpTextError(err.Error())
+		}
+		return mcpToolResult(jsJSON(s.previews.agentStatus(thread, owner, p)))
 	}
 	if raw != "" && (!isNew || args["target"] != nil) {
 		start := now()

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/chromedp/cdproto/page"
 	"github.com/coder/websocket"
 )
 
@@ -230,6 +231,7 @@ func (v *chromeViewer) read(ctx context.Context, ws *websocket.Conn) {
 func (v *chromeViewer) write(ctx context.Context, ws *websocket.Conn) {
 	p := v.page
 	lastGen, w, h := -1, 0, 0
+	var lastDialog *page.EventJavascriptDialogOpening
 	var lastFrame uint64
 	waiting := false
 	write := func(t websocket.MessageType, b []byte) bool {
@@ -260,12 +262,13 @@ func (v *chromeViewer) write(ctx context.Context, ws *websocket.Conn) {
 			controller = "another-viewer"
 		}
 		gen, width, height, seq, frame := p.generation, p.width, p.height, p.frameSeq, p.frame
+		dialog := p.dialog
 		p.mu.Unlock()
-		if lastGen != gen {
-			if !send(object{"type": "control", "controller": controller, "generation": gen, "canOperate": v.operate, "dialog": nil}) {
+		if lastGen != gen || lastDialog != dialog {
+			if !send(object{"type": "control", "controller": controller, "generation": gen, "canOperate": v.operate, "dialog": previewDialogState(dialog)}) {
 				return
 			}
-			lastGen = gen
+			lastGen, lastDialog = gen, dialog
 		}
 		if w != width || h != height {
 			if !send(object{"type": "viewport", "width": width, "height": height}) {

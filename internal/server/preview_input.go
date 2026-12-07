@@ -27,6 +27,8 @@ func (p *chromePage) handleInput(ctx context.Context, cmd chromeViewerInput) {
 		mods = 0
 	}
 	switch msg["type"] {
+	case "dialog":
+		_ = p.resolveDialog(ctx, msg)
 	case "navigate":
 		raw, err := normalizePreviewURL(str(msg, "url"))
 		if err == nil {
