@@ -81,6 +81,10 @@ try {
       const summary = await call("server.getUsageSummary", params);
       assert.equal(summary.contractVersion, 6);
       assert.deepEqual(summary.buckets.map((b) => b.model).sort(), ["alias", "managed-fixture-model"]);
+      const timeZone = "America/New_York";
+      const localDay = new Intl.DateTimeFormat("sv-SE", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(time);
+      const local = await call("server.getUsageSummary", { sinceDay: localDay, untilDay: localDay, timeZone });
+      assert.deepEqual(local.buckets.map((b) => b.model).sort(), ["alias", "managed-fixture-model"]);
       const managed = summary.buckets.find((b) => b.model === "managed-fixture-model");
       assert.equal(managed.records, 1);
       assert.equal(managed.totals.outputTokens, 20);

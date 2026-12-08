@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	_ "time/tzdata"
 )
 
 type usageRoot struct{ provider, dir string }
