@@ -104,7 +104,7 @@ func providerEnvError(err error, id, name string) error {
 func (s *Server) runtimeSettings() (object, error) {
 	s.hostFiles.RLock()
 	defer s.hostFiles.RUnlock()
-	raw, err := readSettingsData(s.settingsPath())
+	raw, err := s.readEffectiveSettings()
 	if err != nil {
 		return nil, err
 	}

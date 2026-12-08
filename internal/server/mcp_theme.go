@@ -170,7 +170,7 @@ func (s *Server) mcpSetTheme(ctx context.Context, caller mcpCaller, args object,
 	}
 	r := object{"published": file != nil}
 	var denied object
-	_, err := s.changeSettings(func(raw object) error {
+	_, err := s.changeSettings(nil, func(raw object) error {
 		if denied = s.checkEnvironmentWrite(ctx, caller, false); denied != nil {
 			return context.Canceled
 		}

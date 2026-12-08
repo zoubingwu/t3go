@@ -67,6 +67,9 @@ func (t *turn) claudeProcess(ctx context.Context, instance object, sessionArgs [
 	delete(env, "T3CODE_THREAD_MCP_TOKEN")
 	env["T3CODE_THREAD_ID"] = rawString(t.thread, "id")
 	env["CLAUDE_CODE_ENABLE_TELEMETRY"] = "0"
+	if t.promptSuggestions() {
+		env["CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION"] = "1"
+	}
 	cmd := exec.CommandContext(ctx, binary, args...)
 	isolateWorktreeProcess(cmd)
 	cmd.Dir, cmd.Env = t.cwd, processEntries(env)
@@ -296,6 +299,10 @@ func (t *turn) executeClaude(ctx context.Context, input string, started func()) 
 			_ = in.Close()
 			timer := time.AfterFunc(3*time.Second, cancel)
 			for lines.Scan() {
+				var trailing object
+				if terminalErr == nil && json.Unmarshal(lines.Bytes(), &trailing) == nil && trailing["type"] == "prompt_suggestion" && trailing["session_id"] == native {
+					_ = stream.consume(trailing)
+				}
 			}
 			timer.Stop()
 			if terminalErr != nil {

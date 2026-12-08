@@ -18,9 +18,9 @@ func (s *Server) settingsPath() string { return filepath.Join(s.dir, "settings.j
 func (s *Server) settings() (object, error) {
 	s.hostFiles.RLock()
 	defer s.hostFiles.RUnlock()
-	raw, _ := readSettingsData(s.settingsPath())
+	raw, _ := s.readEffectiveSettings()
 	if raw == nil {
-		raw = object{}
+		raw = s.policy.applyManagedSettings(object{})
 	}
 	s.applyModeCeiling(raw)
 	var result object
@@ -46,6 +46,12 @@ func (s *Server) settings() (object, error) {
 	}
 	result["providerInstances"] = instances
 	result["secretProviders"] = visibleSecretProviders(asObject(raw["secretProviders"]))
+	if entries := asObject(raw["usageLimitSources"]); len(entries) > 0 {
+		result["usageLimitSources"] = mapUsageLimitKeys(entries, s.clientSecretReader(&err))
+		if err != nil {
+			return nil, err
+		}
+	}
 	if !s.generatorsRestricted() {
 		generators, err := s.visibleGenerators(asObject(raw["textGenerators"]))
 		if err != nil {
@@ -53,13 +59,18 @@ func (s *Server) settings() (object, error) {
 		}
 		result["textGenerators"] = generators
 	}
+	hosts := object{}
+	if fields := asObject(asObject(raw["sourceControlHosts"])["gitlab"]); fields != nil {
+		hosts["gitlab"] = fields
+	}
 	if fields := githubHostSettings(raw); fields != nil {
 		visible, err := s.visibleGithubSettings(fields)
 		if err != nil {
 			return nil, err
 		}
-		result["sourceControlHosts"] = object{"github": visible}
+		hosts["github"] = visible
 	}
+	result["sourceControlHosts"] = hosts
 	s.restrictModelSelections(result)
 	return result, nil
 }
@@ -83,7 +94,7 @@ func (s *Server) initProjectSettings() error {
 	return s.migrateGithubSettings(raw, changed, false)
 }
 
-func (s *Server) changeSettings(change func(object) error) (object, error) {
+func (s *Server) changeSettings(patch object, change func(object) error) (object, error) {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
 	raw, e := readSettingsData(s.settingsPath())
@@ -98,6 +109,12 @@ func (s *Server) changeSettings(change func(object) error) (object, error) {
 			return nil, e
 		}
 	}
+	var stored, effective object
+	if s.policy != nil && len(s.policy.settings) != 0 {
+		stored = cloneManagedSettings(raw)
+		raw = cloneManagedSettings(s.policy.fillManagedDefaults(raw))
+		effective = cloneManagedSettings(raw)
+	}
 	before := githubHostSettings(raw)
 	var beforeProjects object
 	if s.policy.allowedDrivers() != nil {
@@ -105,14 +122,24 @@ func (s *Server) changeSettings(change func(object) error) (object, error) {
 	}
 	beforeInstances := asObject(raw["providerInstances"])
 	beforeGenerators := asObject(raw["textGenerators"])
+	beforeUsageLimits := asObject(raw["usageLimitSources"])
 	beforeSecretProviders := asObject(raw["secretProviders"])
 	if e = change(raw); e != nil {
 		return nil, e
 	}
+	if stored != nil {
+		raw, e = s.protectManagedWrite(stored, effective, raw, patch)
+		if e != nil {
+			return nil, e
+		}
+		before, beforeInstances = githubHostSettings(stored), asObject(stored["providerInstances"])
+		beforeGenerators, beforeUsageLimits = asObject(stored["textGenerators"]), asObject(stored["usageLimitSources"])
+		beforeSecretProviders = asObject(stored["secretProviders"])
+	}
 	if e = s.vetDriverChanges(raw, beforeInstances, beforeProjects); e != nil {
 		return nil, e
 	}
-	if e = s.persistSettings(raw, before, beforeInstances, beforeGenerators, beforeSecretProviders); e != nil {
+	if e = s.persistSettings(raw, before, beforeInstances, beforeGenerators, beforeSecretProviders, beforeUsageLimits); e != nil {
 		return nil, e
 	}
 	settings, e := s.settings()
@@ -123,12 +150,12 @@ func (s *Server) changeSettings(change func(object) error) (object, error) {
 }
 
 func (s *Server) updateSettings(patch, mutation object) (object, error) {
-	return s.changeSettings(func(raw object) error {
+	return s.changeSettings(patch, func(raw object) error {
 		if err := s.patchInstances(raw, patch, mutation); err != nil {
 			return err
 		}
-		var spec object
-		if e := json.Unmarshal(defaults, &spec); e != nil {
+		spec, e := s.policy.settingsWriteDefaults()
+		if e != nil {
 			return e
 		}
 		applyEnvironmentPreferences(raw, patch, spec)
@@ -154,6 +181,12 @@ func (s *Server) updateSettings(patch, mutation object) (object, error) {
 				}
 				continue
 			}
+			if k == "usageLimitSources" {
+				if err := patchUsageLimits(raw, v); err != nil {
+					return err
+				}
+				continue
+			}
 			if k == "textGenerators" {
 				patchGenerators(raw, asObject(v))
 				continue
@@ -162,7 +195,7 @@ func (s *Server) updateSettings(patch, mutation object) (object, error) {
 				continue
 			}
 			if k == "sourceControlHosts" {
-				if e := patchGithubSettings(raw, asObject(v)); e != nil {
+				if e := patchSourceControlSettings(raw, asObject(v)); e != nil {
 					return e
 				}
 				continue
@@ -193,17 +226,21 @@ func (s *Server) updateSettings(patch, mutation object) (object, error) {
 	})
 }
 
-func (s *Server) saveProjectSettings(id, op string, m object) error {
+func projectSettingChanges(op string, m object) object {
 	values := object{}
 	for from, to := range map[string]string{"scripts": "defaultProjectScripts", "autoPull": "defaultAutoPull", "defaultModelSelection": "defaultModelSelection", "defaultThreadEnvMode": "defaultThreadEnvMode"} {
 		if v, ok := m[from]; ok && (op == "project.update" || op == "project.create" && from == "scripts") {
 			values[to] = v
 		}
 	}
+	return values
+}
+
+func (s *Server) saveProjectSettings(id, op string, values object) error {
 	if len(values) == 0 && op != "project.delete" {
 		return nil
 	}
-	_, e := s.changeSettings(func(raw object) error {
+	_, e := s.changeSettings(nil, func(raw object) error {
 		entries := asObject(raw[projectOverrides])
 		if entries == nil {
 			entries = object{}
@@ -245,17 +282,21 @@ func (s *Server) config() (object, error) {
 	host, _ := os.Hostname()
 	editors, revealKind := s.availableEditors()
 	s.mu.Lock()
+	usage := s.usageLimitSnapshots
 	providers := s.providers.ordered
 	if providers == nil {
 		providers = []object{}
 	}
 	s.mu.Unlock()
 	cfg := object{"environment": s.descriptor(), "auth": s.authDescriptor(), "cwd": s.Cwd, "hostname": host, "keybindingsConfigPath": filepath.Join(s.dir, "keybindings.json"), "keybindings": keys.Keys, "issues": keys.Issues, "providers": providers, "availableEditors": editors, "remoteOpenTargets": []any{}, "directEndpoints": []any{}, "observability": object{"logsDirectoryPath": filepath.Join(s.dir, "logs"), "localTracingEnabled": true, "otlpTracesEnabled": false, "otlpMetricsEnabled": false, "otlpLogsEnabled": false, "relayTracingAllowed": false}, "settings": settings, "newProjectsRoot": filepath.Join(s.Base, "projects"), "serverTime": now()}
+	if usage != nil {
+		cfg["usageLimitSources"] = usage
+	}
 	if revealKind != "" {
 		cfg["shellRevealInFileManager"], cfg["shellRevealInFileManagerKind"] = true, revealKind
 	}
 	if s.policy != nil {
-		summary := object{"organization": s.policy.data["organization"], "lockedSettings": []string{}}
+		summary := object{"organization": s.policy.data["organization"], "lockedSettings": s.policy.lockedSettingPaths()}
 		for _, k := range []string{"supportUrl", "limits"} {
 			if v, ok := s.policy.data[k]; ok {
 				summary[k] = v

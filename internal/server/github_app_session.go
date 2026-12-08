@@ -56,7 +56,7 @@ func (s *Server) appSessionLiteral(fields object) string {
 func (s *Server) readAppSession() string {
 	s.hostFiles.RLock()
 	defer s.hostFiles.RUnlock()
-	raw, _ := readSettingsData(s.settingsPath())
+	raw, _ := s.readEffectiveSettings()
 	return s.appSessionLiteral(githubHostSettings(raw))
 }
 
@@ -64,7 +64,7 @@ var errAppSessionChanged = errors.New("GitHub App session changed")
 
 // Compare the token under the settings writer lock so a late refresh cannot undo sign-out.
 func (s *Server) writeAppSession(from, next *githubAppSession) error {
-	_, err := s.changeSettings(func(raw object) error {
+	_, err := s.changeSettings(nil, func(raw object) error {
 		fields := githubHostSettings(raw)
 		if from != nil {
 			current := parseAppSession(s.appSessionLiteral(fields))
@@ -82,7 +82,7 @@ func (s *Server) writeAppSession(from, next *githubAppSession) error {
 			}
 			signIns[githubAppHost] = string(encoded)
 		}
-		return patchGithubSettings(raw, object{"github": object{"signIns": signIns}})
+		return patchSourceControlSettings(raw, object{"github": object{"signIns": signIns}})
 	})
 	return err
 }

@@ -66,6 +66,15 @@ func readSettingsData(path string) (object, error) {
 	return raw, nil
 }
 
+// Runtime readers consult policy without persisting its overlay to the user's file.
+func (s *Server) readEffectiveSettings() (object, error) {
+	raw, err := readSettingsData(s.settingsPath())
+	if err != nil {
+		return nil, err
+	}
+	return s.policy.applyManagedSettings(raw), nil
+}
+
 func settingsFileTarget(path string) (string, error) {
 	// Readlink still resolves the intended file when a dotfiles target is missing.
 	for hop := 0; hop <= 40; hop++ {

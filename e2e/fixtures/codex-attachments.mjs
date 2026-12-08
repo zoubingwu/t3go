@@ -157,6 +157,13 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     const start = Number(params.cursor || 0);
     const end = start + Math.min(params.limit, 1);
     result = {data: turns.slice(start, end), nextCursor: end < turns.length ? String(end) : null, backwardsCursor: null};
+  } else if (method === "thread/sample" && process.env.T3GO_FIXTURE_SUGGESTION) {
+    const gate = process.env.T3GO_FIXTURE_SAMPLE_TIMEOUT;
+    if (gate && !existsSync(gate)) {
+      writeFileSync(gate, "");
+      continue;
+    }
+    result = { text: process.env.T3GO_FIXTURE_SUGGESTION };
   } else if (method === "turn/start") {
     if (process.env.T3GO_FIXTURE_HISTORY) {
       const file = process.env.T3GO_FIXTURE_HISTORY;
@@ -187,6 +194,8 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
       });
       continue;
     }
+    const gate = process.env.T3GO_FIXTURE_INTERRUPT_GATE;
+    while (gate && !existsSync(gate)) await delay(15);
     interrupted.add(params.turnId);
   } else if (method === "account/read") {
     const gate = process.env.T3GO_FIXTURE_HEALTH_GATE;

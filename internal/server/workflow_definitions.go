@@ -156,7 +156,7 @@ func (s *Server) watchWorkflowFiles() {
 // Caller holds the catalog lock. A settings change starts a fresh catalog.
 func (s *Server) currentWorkflowFiles() *workflowFiles {
 	w := &s.workflows
-	settings, _ := readSettingsData(s.settingsPath())
+	settings, _ := s.readEffectiveSettings()
 	if settings["workflowsEnabled"] != true {
 		if w.active != nil {
 			w.runs.Range(func(_, job any) bool { job.(*workflowJob).cancel(); return true })

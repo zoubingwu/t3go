@@ -146,7 +146,7 @@ func githubSelectedAccount(accounts []object, hosts object) object {
 
 func (s *Server) discoverGitHub(ctx context.Context, item object) {
 	s.hostFiles.RLock()
-	raw, _ := readSettingsData(s.settingsPath())
+	raw, _ := s.readEffectiveSettings()
 	hosts := asObject(githubHostSettings(raw)["hosts"])
 	s.hostFiles.RUnlock()
 	auth := discoveryAuth("unknown", "", "", str(item, "installHint"))

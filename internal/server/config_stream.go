@@ -11,6 +11,7 @@ const pendingThemeCatalogs = 5
 
 type configSubscription struct {
 	themes       bool
+	usageLimits  bool
 	ready        chan struct{}
 	events       []object
 	queuedThemes int
@@ -19,6 +20,9 @@ type configSubscription struct {
 func isThemeEvent(e object) bool { return e["type"] == "environmentThemesUpdated" }
 
 func (s *Server) publishConfig(event object) {
+	if event["type"] == "settingsUpdated" {
+		s.requestStorageRetention()
+	}
 	if event["type"] == "settingsUpdated" {
 		select {
 		case s.providers.changed <- struct{}{}:
@@ -29,10 +33,17 @@ func (s *Server) publishConfig(event object) {
 		default:
 		}
 		s.settlement.update(asObject(asObject(event["payload"])["settings"]))
+		select {
+		case s.usageLimitsWake <- struct{}{}:
+		default:
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for q := range s.configSubs {
+		if event["type"] == "usageLimitSourcesUpdated" && !q.usageLimits {
+			continue
+		}
 		if isThemeEvent(event) {
 			if !q.themes {
 				continue
@@ -60,6 +71,9 @@ func (s *Server) publishConfig(event object) {
 func (c *socket) config() (object, error) {
 	cfg, err := c.Server.config()
 	if err == nil {
+		if !c.httpUsageLimitSources && cfg["usageLimitSources"] != nil {
+			cfg["usageLimitSources"] = c.visibleUsageLimitSnapshots(providerRows(cfg["usageLimitSources"]))
+		}
 		cfg["settings"] = c.clientSettings(asObject(cfg["settings"]))
 	}
 	return cfg, err
@@ -69,7 +83,7 @@ func (c *socket) streamConfig(ctx context.Context, f rpcFrame, acks <-chan struc
 	if !c.allowed(f.ID, "orchestration:read") {
 		return
 	}
-	q := &configSubscription{themes: f.Payload["environmentThemes"] == true, ready: make(chan struct{}, 1)}
+	q := &configSubscription{themes: f.Payload["environmentThemes"] == true, usageLimits: f.Payload["usageLimitSources"] == true, ready: make(chan struct{}, 1)}
 	if q.themes {
 		c.themes.mu.Lock()
 		c.refreshThemesLocked()
@@ -109,7 +123,10 @@ func (c *socket) streamConfig(ctx context.Context, f rpcFrame, acks <-chan struc
 			previous = next
 			event = object{"version": 1, "type": kind, "payload": object{"providers": rows}}
 		}
-		if event["type"] == "settingsUpdated" && !c.secretReferences {
+		if event["type"] == "usageLimitSourcesUpdated" && !c.httpUsageLimitSources {
+			event = object{"version": 1, "type": "usageLimitSourcesUpdated", "payload": object{"sources": c.visibleUsageLimitSnapshots(providerRows(asObject(event["payload"])["sources"]))}}
+		}
+		if event["type"] == "settingsUpdated" && (!c.secretReferences || !c.httpUsageLimitSources) {
 			payload := maps.Clone(asObject(event["payload"]))
 			payload["settings"] = c.clientSettings(asObject(payload["settings"]))
 			event = maps.Clone(event)
@@ -138,4 +155,14 @@ func (c *socket) streamConfig(ctx context.Context, f rpcFrame, acks <-chan struc
 			}
 		}
 	}
+}
+
+func (c *socket) visibleUsageLimitSnapshots(rows []object) []object {
+	out := []object{}
+	for _, row := range rows {
+		if c.httpUsageLimitSources || row["kind"] == "cliproxy" {
+			out = append(out, row)
+		}
+	}
+	return out
 }

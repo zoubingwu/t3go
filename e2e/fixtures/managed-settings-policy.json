@@ -1,0 +1,46 @@
+{
+  "schemaVersion": 1,
+  "organization": "Fixture",
+  "limits": { "maxRuntimeMode": "full-access" },
+  "settings": {
+    "defaultModelSelection": {
+      "locked": true,
+      "value": { "instanceId": "codex", "model": "locked" }
+    },
+    "defaultRuntimeMode": { "locked": false, "value": "auto" },
+    "defaultProjectScripts": { "locked": true, "value": [] },
+    "backgroundActivity": {
+      "locked": true,
+      "value": { "schemaVersion": 1, "profile": "balanced", "overrides": {} }
+    },
+    "automaticGitFetchInterval": { "locked": true, "value": 0 },
+    "enableProviderUpdateChecks": { "locked": false, "value": false },
+    "workflowsEnabled": { "locked": true, "value": false },
+    "providerInstances.managed": {
+      "locked": true,
+      "value": {
+        "driver": "codex",
+        "enabled": false,
+        "config": { "binaryPath": "/fixture-codex", "setupMode": "managed" }
+      }
+    },
+    "sourceControlWritingStyle": {
+      "locked": false,
+      "value": {
+        "mode": "custom",
+        "customInstructions": "Organization style",
+        "followChangeRequestTemplates": false
+      }
+    },
+    "textGenerators.fixture": {
+      "locked": true,
+      "value": {
+        "kind": "openaiCompatible",
+        "label": "Fixture",
+        "baseUrl": "http://127.0.0.1:18491/api",
+        "apiKey": "",
+        "enabled": true
+      }
+    }
+  }
+}

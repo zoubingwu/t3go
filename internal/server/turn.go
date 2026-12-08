@@ -17,6 +17,8 @@ import (
 )
 
 type turn struct {
+	cacheExpires           time.Time
+	cacheInput             float64
 	fork                   *nativeFork
 	id                     string
 	cancel                 context.CancelFunc
@@ -29,6 +31,7 @@ type turn struct {
 	cwd                    string
 	native, driver         string
 	replies                []*assistantReply
+	finishPromptSample     func(bool)
 
 	startEffect, providerSessionID string
 	fileChangeStarts               map[string]string
@@ -207,6 +210,12 @@ func (s *Server) beginWorkspaceTurn(cmd object, prep *launchWorkspace, claim obj
 	}
 	if limits != nil {
 		if err := limits.checkWrite(tx, cmd); err != nil {
+			return nil, err
+		}
+	}
+	if previous := rawString(cmd, "backgroundAfterRun"); previous != "" {
+		ready, err := backgroundTurnReady(tx, id, previous, cmd)
+		if err != nil || !ready {
 			return nil, err
 		}
 	}
@@ -432,6 +441,9 @@ func (s *Server) recordTurn(tx *sql.Tx, cmd object, prep *launchWorkspace, prece
 	}
 	rid := uuid.NewString()
 	r := object{"id": rid, "threadId": id, "ordinal": ordinal, "providerInstanceId": instance, "modelSelection": model, "providerThreadId": thread["activeProviderThreadId"], "userMessageId": mid, "rootNodeId": nil, "activeAttemptId": nil, "status": "starting", "requestedAt": ts, "startedAt": nil, "completedAt": nil, "checkpointId": nil, "contextHandoffId": nil}
+	if previous := rawString(cmd, "restartContinuationOfRunId"); previous != "" {
+		r["restartContinuationOfRunId"] = previous
+	}
 	if cmd["freshContext"] == true {
 		r["freshContext"] = true
 		thread["activeProviderThreadId"] = nil
@@ -506,12 +518,18 @@ func (s *Server) startTurn(t *turn, input string, prep *launchWorkspace) {
 	t.stopRequested = make(chan struct{})
 	t.done = make(chan struct{})
 	s.runs[id] = t
+	s.promptSuggestions.Delete(id)
 	s.mu.Unlock()
 	s.jobs.Add(1)
 	go func() {
 		defer s.jobs.Done()
 		defer close(t.done)
 		defer cancel()
+		defer func() {
+			if t.finishPromptSample != nil {
+				t.finishPromptSample(false)
+			}
+		}()
 		defer func() {
 			s.mu.Lock()
 			if s.runs[id] == t {
@@ -549,6 +567,10 @@ func (s *Server) startTurn(t *turn, input string, prep *launchWorkspace) {
 		if finishErr := t.finish(state, err); finishErr != nil {
 			fmt.Fprintln(os.Stderr, "persist provider turn:", finishErr)
 		} else if s.ctx.Err() == nil {
+			if t.finishPromptSample != nil {
+				t.finishPromptSample(state == "completed")
+				t.finishPromptSample = nil
+			}
 			lock := s.lockQueue(id)
 			defer lock.Unlock()
 			if nextErr := s.advanceAfterRun(id, queueStart{ended: rawString(t.run, "id")}); nextErr != nil {
@@ -648,6 +670,9 @@ func (t *turn) finish(state string, problem error) error {
 	t.changed()
 	control.notifyChildren(t.s)
 	t.s.settlement.wakeThread(rawString(t.thread, "id"))
+	if state == "completed" {
+		t.scheduleIdleCompact()
+	}
 	return nil
 }
 func (t *turn) finishExecution(tx *sql.Tx, state string, handoffErr *handoffStartError) error {
@@ -803,6 +828,11 @@ func (t *turn) startInWorkspace(ctx context.Context, input string) error {
 		defer done()
 		started = func() { done(); release() }
 	}
+	t.s.retention.liveWorkspaces.Store(t, reservationPath(t.cwd))
+	defer func() {
+		t.s.retention.liveWorkspaces.Delete(t)
+		t.s.retryDeletedWorktreeRetention(rawString(t.thread, "id"))
+	}()
 	t.s.prepareCheckpoint(ctx, t)
 	return t.execute(ctx, input, started)
 }
@@ -856,11 +886,21 @@ func (t *turn) executeSession(ctx context.Context, input string, started func())
 	if err != nil {
 		return "", false, err
 	}
-	client, e := t.s.openCodex(ctx, instance)
+	processCtx, closeProcess := context.WithCancel(t.s.ctx)
+	stopTurnCancel := context.AfterFunc(ctx, closeProcess)
+	defer stopTurnCancel()
+	client, e := t.s.openCodex(processCtx, instance)
 	if e != nil {
+		closeProcess()
 		return "", false, &turnStartFailure{e, "provider-session-open-failure", "Provider session failed to open"}
 	}
-	defer client.Close()
+	closeClient := func() { client.Close(); closeProcess() }
+	retainForSample := false
+	defer func() {
+		if !retainForSample {
+			closeClient()
+		}
+	}()
 	params, e := codex.Mode(str(t.thread, "runtimeMode"))
 	if e != nil {
 		return "", false, e
@@ -934,6 +974,10 @@ func (t *turn) executeSession(ctx context.Context, input string, started func())
 			return "", false, err
 		}
 		if !again {
+			if problem == nil && !retiredProcess && t.providerTurn != nil && t.promptSuggestions() && stopTurnCancel() {
+				retainForSample = true
+				t.finishPromptSample = t.codexPromptSample(client, native, closeClient)
+			}
 			return "", false, problem
 		}
 		if retiredProcess || rawString(t.selection, "instanceId") != instance {

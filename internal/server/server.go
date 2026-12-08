@@ -32,23 +32,27 @@ type Config struct {
 	AutoPort, Browser, Bootstrap, PrivateNetworkOnly, ExplicitBase, Headless bool
 }
 type Server struct {
-	openCode         openCodeProcesses
-	chrome           previewChrome
-	mediaConnections map[string]map[*mediaSession]bool
-	previews         previewSessions
-	editors          editorCache
-	codexInstall     codexInstaller
-	localOrigin      string
-	browserOrigins   map[string]bool
-	hooks            scheduledHooks
-	activeSchedules  sync.Map // Task IDs reserved for dispatch.
-	workflows        workflowCatalog
-	commandTails     commandTails
-	guestImages      guestReplyImages
-	guestKey         cachedSigningSecret
-	connector        atomic.Pointer[liveConnector]
-	relayProbes      pullReadMemoryCache[relayProbeKey, relayVersion]
-	discoveryEnv     discoveryEnv
+	usageLimitsWake     chan struct{}
+	usageLimitSnapshots []object
+	openCode            openCodeProcesses
+	chrome              previewChrome
+	mediaConnections    map[string]map[*mediaSession]bool
+	previews            previewSessions
+	editors             editorCache
+	codexInstall        codexInstaller
+	localOrigin         string
+	browserOrigins      map[string]bool
+	hooks               scheduledHooks
+	activeSchedules     sync.Map // Task IDs reserved for dispatch.
+	workflows           workflowCatalog
+	commandTails        commandTails
+	guestImages         guestReplyImages
+	guestKey            cachedSigningSecret
+	connector           atomic.Pointer[liveConnector]
+	relayProbes         pullReadMemoryCache[relayProbeKey, relayVersion]
+	discoveryEnv        discoveryEnv
+	promptSuggestions   sync.Map
+	retention           retentionState
 	featureFlags
 	appLogin          githubAppLogin
 	mcpThreads        mcpThreadRegistry
@@ -184,7 +188,7 @@ func (s *Server) descriptor() object {
 	if kind := environmentMachine(); kind != "" {
 		platform["machine"] = kind
 	}
-	return object{"environmentId": s.id, "label": s.label, "platform": platform, "serverVersion": s.UpstreamVersion, "databaseMigration": s.migrationHead, "orchestrationProtocolVersion": 2, "capabilities": object{"repositoryIdentity": true, "connectionProbe": true, "secretSourceCheck": true, "environmentThemes": true, "databaseStorage": true, "threadVisitedTracking": true, "threadSettlement": true, "threadPinning": true, "threadPinReorder": true, "threadActiveReorder": true, "threadSnooze": true, "threadAutoSettleOptOut": true, "linkedThreadRefreshes": true, "mcpModeLimitHeader": true, "linkFence": true, "peerLinkPairingCodes": true, "linkClientPairing": true, "linkPairingForLink": true, "linkThreadStream": true, "shellThreadFamilies": true, "shellOlderSettled": true}}
+	return object{"environmentId": s.id, "label": s.label, "platform": platform, "serverVersion": s.UpstreamVersion, "databaseMigration": s.migrationHead, "orchestrationProtocolVersion": 2, "capabilities": object{"repositoryIdentity": true, "connectionProbe": true, "secretSourceCheck": true, "environmentThemes": true, "databaseStorage": true, "storageCleanup": true, "storageCleanupRun": true, "projectWorktreeCleanup": true, "settledWorktreeCleanup": true, "worktreesDirectory": true, "usageLimitSources": true, "usagePriceOverrides": true, "threadRestartContinuation": true, "usageModelAliases": true, "threadVisitedTracking": true, "threadSettlement": true, "threadPinning": true, "threadPinReorder": true, "threadActiveReorder": true, "threadSnooze": true, "threadAutoSettleOptOut": true, "linkedThreadRefreshes": true, "mcpModeLimitHeader": true, "linkFence": true, "peerLinkPairingCodes": true, "linkClientPairing": true, "linkPairingForLink": true, "linkThreadStream": true, "shellThreadFamilies": true, "shellOlderSettled": true}}
 }
 
 //go:embed mobilelinks/*.json
@@ -369,6 +373,7 @@ func Serve(ctx context.Context, c Config) error {
 	s := &Server{browserOrigins: trustedBrowserOrigins(c.DevURL), hubRefresh: make(chan struct{}, 1), secrets: secretResolver{access: make(chan struct{}, 1)}, providers: providerRegistry{refresh: make(chan struct{}, 1), changed: make(chan struct{}, 1)}, featureFlags: readFeatureFlags(), clones: projectClones{actions: make(chan struct{}, 1)}, settlement: settlementWorker{full: make(chan struct{}, 1), targeted: make(chan struct{}, 1), pending: map[string]bool{}, running: map[string]bool{}}, effectWake: make(chan struct{}, 1), captureSlots: make(chan struct{}, 4), titleSlots: make(chan struct{}, 4), terminals: newTerminalManager(dir, c.Version), browseStats: make(chan struct{}, 2), exportSlots: make(chan struct{}, 2), ctx: ctx, runs: map[string]*turn{}, approvals: map[string]*approval{}, Config: c, store: db, dir: dir, started: now(), label: hostLabel(c.Cwd), subs: make(map[*streamSubscription]struct{})}
 	s.manifest.load(dir)
 	s.taskWake = make(chan struct{}, 1)
+	s.usageLimitsWake = make(chan struct{}, 1)
 	s.linkedRefreshes.wake = make(chan struct{}, 1)
 	s.linkedRefreshes.changed = make(chan struct{})
 	if e = os.MkdirAll(s.terminals.dir, 0700); e != nil {
@@ -441,6 +446,7 @@ func Serve(ctx context.Context, c Config) error {
 	origin := "http://" + net.JoinHostPort(display, strconv.Itoa(s.Port))
 	s.localOrigin = origin
 	defer func() {
+		s.recordUpdateContinuations()
 		if err := s.recoverRuntimeQueues(context.WithoutCancel(ctx), "shutdown"); err != nil {
 			fmt.Fprintln(os.Stderr, "recover runtime queues:", err)
 		}
@@ -451,6 +457,7 @@ func Serve(ctx context.Context, c Config) error {
 	s.seedProviderSnapshots()
 	s.jobs.Add(1)
 	go s.watchProviders(ctx)
+	s.jobs.Go(s.watchUsageLimits)
 	defer func() {
 		s.mu.Lock()
 		s.closing = true
@@ -467,6 +474,9 @@ func Serve(ctx context.Context, c Config) error {
 	}
 	s.startIdentityWorkers()
 	s.startStorage(cancel, supervised)
+	s.startStorageRetention()
+	s.jobs.Go(s.watchKeepAwake)
+	s.jobs.Go(s.resumeAfterUpdate)
 	s.startWorkflowCatalog()
 	s.watchSettings()
 	s.watchThemes()

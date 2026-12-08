@@ -15,7 +15,7 @@ func (s *Server) pruneWorkflowHistory() {
 		return
 	}
 	kept := 500
-	if settings, err := readSettingsData(s.settingsPath()); err == nil {
+	if settings, err := s.readEffectiveSettings(); err == nil {
 		if n, ok := settings["workflowSkippedRunsKept"].(float64); ok && n >= 0 && n <= 10000 && float64(int(n)) == n {
 			kept = int(n)
 		}

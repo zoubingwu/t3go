@@ -120,6 +120,8 @@ func (s *Server) dispatchThreadCascade(input object, caller *queueCaller) (objec
 	if len(plans) > 0 {
 		if c.op == "thread.archive" {
 			s.settlement.wakeFull()
+		} else if c.op == "thread.delete" {
+			s.requestStorageRetention()
 		}
 		s.wakeEffects()
 		s.signalStream("shell", false)
