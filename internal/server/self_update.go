@@ -19,13 +19,14 @@ import (
 	"time"
 
 	"golang.org/x/mod/semver"
+	"golang.org/x/term"
 )
 
 var releasesURL = "https://github.com/zoubingwu/t3go/releases"
 
 const maxUpdateSize = 128 << 20
 
-func getReleaseFile(ctx context.Context, url string, out io.Writer, limit int64) error {
+func getReleaseFile(ctx context.Context, url string, out io.Writer, limit int64, showProgress bool) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
@@ -37,6 +38,15 @@ func getReleaseFile(ctx context.Context, url string, out io.Writer, limit int64)
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("download %s: %s", url, resp.Status)
+	}
+	if showProgress && term.IsTerminal(int(os.Stderr.Fd())) {
+		progress := &releaseDownloadProgress{total: resp.ContentLength}
+		progress.render()
+		defer func() {
+			progress.render()
+			fmt.Fprintln(os.Stderr)
+		}()
+		out = io.MultiWriter(out, progress)
 	}
 	n, err := io.Copy(out, io.LimitReader(resp.Body, limit+1))
 	if n > limit {
@@ -172,7 +182,7 @@ func stageCLIRelease(ctx context.Context, stage, next, tag string) error {
 	}
 	assetURL := releasesURL + "/download/" + tag + "/"
 	var sums strings.Builder
-	if err := getReleaseFile(ctx, assetURL+"SHA256SUMS", &sums, 16384); err != nil {
+	if err := getReleaseFile(ctx, assetURL+"SHA256SUMS", &sums, 16384, false); err != nil {
 		return err
 	}
 	archive, err := os.CreateTemp(stage, "archive-")
@@ -181,7 +191,7 @@ func stageCLIRelease(ctx context.Context, stage, next, tag string) error {
 	}
 	defer archive.Close()
 	hash := sha256.New()
-	if err := getReleaseFile(ctx, assetURL+name, io.MultiWriter(archive, hash), maxUpdateSize); err != nil {
+	if err := getReleaseFile(ctx, assetURL+name, io.MultiWriter(archive, hash), maxUpdateSize, true); err != nil {
 		return err
 	}
 	expected := hex.EncodeToString(hash.Sum(nil)) + "  " + name
