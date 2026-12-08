@@ -50,7 +50,7 @@ The upstream column describes the official release, including its [11 built-in d
 | Browser preview | Preview, input, rendering and recording | 🟡 Selected preview, input and status APIs. Server-side preview downloads Chrome Headless Shell on first use. Accessibility rendering requires extras. Full HTML rendering and recording are unavailable. |
 | Database upgrades | Schema migrations | 🟡 Creates databases with the final 0.1.13 schema. Upgrade older databases with the official server first. |
 | Product analytics and remote telemetry | Analytics and remote trace export | ❌ No outbound telemetry. Diagnostic traces stay on the server. |
-| CLI and background services | CLI, updater and service management | 🟡 Selected commands. Self-update from t3go releases tested on macOS, Linux and Windows. Service management tested on macOS. |
+| CLI and background services | CLI, updater and service management | 🟡 Selected commands. Self-update from t3go releases tested on macOS, Linux and Windows. Terminal download progress tested with a local release fixture on macOS. Service management tested on macOS. |
 | Sessions and transport | Authentication, compression and subscriptions | ✅ Session revocation, MCP OAuth, compression and subscription reconnect. Direct mobile connections use bearer sessions. |
 | Files and attachments | Project files, attachments and agent questions | 🟡 Project files, images and supported document extraction. Protocol tests cover signed URLs for local Markdown images, including images outside the workspace. Prompt attachment support varies by harness. |
 | Thread history and recovery | Search, archiving, queues and continuation | ✅ Search, archiving, queue management and continuation after restart. Recovery and steering vary by agent. |

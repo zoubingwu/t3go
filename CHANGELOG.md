@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5 - 2026-12-08
+
+- Show download progress in the terminal during `t3go update`. The progress bar displays the percentage and downloaded size. When the total size is unavailable, the CLI shows the amount downloaded so far.
+
 ## 0.1.4 - 2026-12-08
 
 - Align runtime instructions for supported agent harnesses. Answer Codex asynchronous questions after a turn finishes or the server restarts.
