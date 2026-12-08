@@ -9,6 +9,7 @@ import { binaryRelease, connect, until, withServer } from "./server-fixture.mjs"
 import { thread } from "./thread-fixture.mjs";
 import { set } from "./queue-fixture.mjs";
 import { bindSession } from "./provider-session-fixture.mjs";
+import { peerProvider } from "./peer-mcp-checks.mjs";
 
 for (const binary of process.argv.slice(2)) {
   const dir = await realpath(await mkdtemp("/tmp/t3-retention-"));
@@ -84,10 +85,13 @@ for (const binary of process.argv.slice(2)) {
     const socket = join(dir, "github.sock");
     api.listen(socket);
     await once(api, "listening");
+    const provider = native ? await peerProvider(dir) : {};
     const env = {
-      PATH: dir + ":/usr/bin:/bin", GH_TOKEN: "fixture", GITHUB_TOKEN: "", GH_REPO: "", GH_HOST: "",
+      ...provider,
+      PATH: join(dir, "bin") + ":" + dir + ":/usr/bin:/bin", GH_TOKEN: "fixture", GITHUB_TOKEN: "", GH_REPO: "", GH_HOST: "",
       GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null", GIT_ALLOW_PROTOCOL: "ssh:file",
       GIT_SSH_COMMAND: ssh, GIT_SSH_VARIANT: "ssh", T3_RETENTION_SOCKET: socket, T3_RETENTION_REMOTE: remote,
+      T3GO_FIXTURE_INTERRUPT_GATE: join(dir, "interrupt-release"),
     };
     await withServer(binary, dir, async (db, _get, auth) => {
       const ws = await connect(auth);
@@ -157,6 +161,10 @@ for (const binary of process.argv.slice(2)) {
         assert.ok(!existsSync(join(dir, "worktrees", "merged")), JSON.stringify({ mergedReport, requests }));
         assert.ok(existsSync(join(dir, "worktrees", "advanced")));
         if (native) assert.ok(existsSync(join(dir, "worktrees", "shared")), JSON.stringify({ mergedReport, requests }));
+        if (native) {
+          await request("server.updateSettings", { patch: { storageCleanup: { worktreeOnMerge: false, worktreeOnDelete: true } } });
+          await checkDeletionWaitsForProvider(db, request, git, dir, env);
+        }
       } finally {
         ws.close();
       }
@@ -166,4 +174,29 @@ for (const binary of process.argv.slice(2)) {
     api.close();
     await rm(dir, { recursive: true, force: true });
   }
+}
+
+async function checkDeletionWaitsForProvider(db, request, git, dir, env) {
+  const id = "deleting", path = join(dir, "worktrees", id);
+  git("worktree", "add", "-b", id, path);
+  thread(db, id);
+  set(db, "threads", "thread_id", id, { worktreePath: path, branch: id });
+  await request("orchestration.dispatchCommand", {
+    type: "message.dispatch", threadId: id, commandId: "start-delete-fixture", messageId: "active",
+    text: "Wait for shutdown", attachments: [], createdBy: "user", creationSource: "web",
+    dispatchMode: { type: "start_immediately" },
+  });
+  const running = db.prepare("SELECT 1 FROM orchestration_v2_projection_provider_turns WHERE thread_id=? AND status='running'");
+  await until(() => running.get(id), "active provider turn");
+  await request("orchestration.dispatchCommand", { type: "thread.delete", threadId: id, commandId: "delete-active" });
+  const pending = db.prepare("SELECT 1 FROM orchestration_v2_effect_outbox WHERE thread_id=? AND status NOT IN ('succeeded','cancelled')");
+  assert.ok(pending.get(id), "shutdown still pending");
+  await request("server.runStorageCleanup", {});
+  assert.ok(existsSync(path), "shutdown effects prevent removal");
+  await writeFile(env.T3GO_FIXTURE_INTERRUPT_GATE, "");
+  await until(() => !pending.get(id), "delete effects finished");
+  await request("server.runStorageCleanup", {});
+  assert.ok(existsSync(path), "live provider prevents removal after detach acknowledgement");
+  await writeFile(env.T3GO_FIXTURE_GATE, "");
+  await until(() => !existsSync(path), "automatic cleanup after provider exit");
 }

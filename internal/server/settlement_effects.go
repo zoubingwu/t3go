@@ -110,7 +110,7 @@ func (s *Server) completeLocalEffects() (time.Duration, error) {
 				defer func() { <-s.titleSlots; s.wakeEffects() }()
 				problem := s.generateConversationTitle(thread, command, payload)
 				if s.ctx.Err() == nil {
-					if err := s.finishLocalEffect(id, owner, attempt, problem); err != nil && s.ctx.Err() == nil {
+					if err := s.finishLocalEffect(id, owner, thread, attempt, problem); err != nil && s.ctx.Err() == nil {
 						fmt.Fprintln(os.Stderr, "finish thread title:", err)
 					}
 				}
@@ -135,7 +135,7 @@ func (s *Server) completeLocalEffects() (time.Duration, error) {
 						fmt.Fprintln(os.Stderr, "record rollback failure:", failErr)
 					}
 				}
-				if finishErr := s.finishLocalEffect(id, owner, attempt, err); finishErr != nil && s.ctx.Err() == nil {
+				if finishErr := s.finishLocalEffect(id, owner, thread, attempt, err); finishErr != nil && s.ctx.Err() == nil {
 					fmt.Fprintln(os.Stderr, "finish rollback:", finishErr)
 				}
 			})
@@ -150,7 +150,7 @@ func (s *Server) completeLocalEffects() (time.Duration, error) {
 				if problem == nil {
 					problem = s.captureRun(thread, request)
 				}
-				if finishErr := s.finishLocalEffect(id, owner, attempt, problem); finishErr != nil {
+				if finishErr := s.finishLocalEffect(id, owner, thread, attempt, problem); finishErr != nil {
 					if s.ctx.Err() == nil {
 						fmt.Fprintln(os.Stderr, "finish checkpoint:", finishErr)
 					}
@@ -228,14 +228,14 @@ func (s *Server) completeLocalEffects() (time.Duration, error) {
 				err = s.cleanupEffectAttachments(thread, request)
 			}
 		}
-		if err = s.finishLocalEffect(id, owner, attempt, err); err != nil {
+		if err = s.finishLocalEffect(id, owner, thread, attempt, err); err != nil {
 			return time.Second, err
 		}
 	}
 	return time.Second, nil
 }
 
-func (s *Server) finishLocalEffect(id, owner string, attempt int, cause error) error {
+func (s *Server) finishLocalEffect(id, owner, thread string, attempt int, cause error) error {
 	ts := now()
 	var err error
 	switch {
@@ -246,6 +246,9 @@ func (s *Server) finishLocalEffect(id, owner string, attempt int, cause error) e
 	default:
 		delay := 100 * time.Millisecond << max(0, attempt-1)
 		_, err = s.db.ExecContext(s.ctx, "UPDATE orchestration_v2_effect_outbox SET status='pending',lease_owner=NULL,available_at=?,updated_at=?,last_error=? WHERE effect_id=? AND lease_owner=?", iso(time.Now().Add(delay)), ts, cause.Error(), id, owner)
+	}
+	if err == nil && cause == nil {
+		s.retryDeletedWorktreeRetention(thread)
 	}
 	return err
 }

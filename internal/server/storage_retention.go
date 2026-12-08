@@ -12,13 +12,16 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 type retentionState struct {
-	mu     sync.Mutex
-	wake   chan struct{}
-	report *retentionPublication
+	mu             sync.Mutex
+	wake           chan struct{}
+	report         *retentionPublication
+	retry          atomic.Bool
+	liveWorkspaces sync.Map // Active turns keyed by pointer with their resolved working directories.
 }
 
 type retentionPublication struct {
@@ -38,7 +41,7 @@ func (s *Server) startStorageRetention() {
 		var before string
 		for {
 			state := s.storageRetentionFingerprint()
-			if state != before {
+			if s.retention.retry.Swap(false) || state != before {
 				_, _ = s.runStorageRetention(s.ctx, "automatic")
 				before = state
 			}
@@ -57,6 +60,17 @@ func (s *Server) requestStorageRetention() {
 	select {
 	case s.retention.wake <- struct{}{}:
 	default:
+	}
+}
+
+func (s *Server) retryDeletedWorktreeRetention(thread string) {
+	var deletedWorktree bool
+	err := s.exportReaders.QueryRowContext(s.ctx, `SELECT EXISTS(
+		SELECT 1 FROM orchestration_v2_projection_threads WHERE thread_id=? AND deleted_at IS NOT NULL
+		AND json_type(payload_json,'$.worktreePath')='text')`, thread).Scan(&deletedWorktree)
+	if err == nil && deletedWorktree {
+		s.retention.retry.Store(true)
+		s.requestStorageRetention()
 	}
 }
 
@@ -522,15 +536,24 @@ func (s *Server) checkoutStillIdle(ctx context.Context, row retainedCheckout, pa
 	err := s.db.QueryRowContext(ctx, `SELECT
 		EXISTS(SELECT 1 FROM orchestration_v2_projection_runs WHERE thread_id=? AND status IN ('queued','starting','running','preparing','waiting')) OR
 		EXISTS(SELECT 1 FROM orchestration_v2_projection_runtime_requests WHERE thread_id=? AND status='pending') OR
+		(? AND EXISTS(SELECT 1 FROM orchestration_v2_effect_outbox WHERE thread_id=? AND status NOT IN ('succeeded','cancelled'))) OR
 		EXISTS(SELECT 1 FROM orchestration_v2_projection_provider_sessions p
 			JOIN orchestration_v2_projection_provider_session_bindings b ON b.provider_session_id=p.provider_session_id
 			WHERE p.status NOT IN ('stopped','error','idle') AND json_extract(p.payload_json,'$.cwd')=?)`,
-		id, id, path).Scan(&busy)
+		id, id, row.thread["deletedAt"] != nil, id, path).Scan(&busy)
 	if err != nil || busy {
 		return false
 	}
 	thread, err := threadRow(s.db, id)
 	if err != nil || thread["updatedAt"] != row.thread["updatedAt"] || thread["worktreePath"] != row.path {
+		return false
+	}
+	// Deletion cancels the projections before the provider returns.
+	s.retention.liveWorkspaces.Range(func(_, cwd any) bool {
+		busy = inDirectory(path, cwd.(string))
+		return !busy
+	})
+	if busy {
 		return false
 	}
 	s.terminals.mu.Lock()

@@ -194,6 +194,8 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
       });
       continue;
     }
+    const gate = process.env.T3GO_FIXTURE_INTERRUPT_GATE;
+    while (gate && !existsSync(gate)) await delay(15);
     interrupted.add(params.turnId);
   } else if (method === "account/read") {
     const gate = process.env.T3GO_FIXTURE_HEALTH_GATE;

@@ -828,6 +828,11 @@ func (t *turn) startInWorkspace(ctx context.Context, input string) error {
 		defer done()
 		started = func() { done(); release() }
 	}
+	t.s.retention.liveWorkspaces.Store(t, reservationPath(t.cwd))
+	defer func() {
+		t.s.retention.liveWorkspaces.Delete(t)
+		t.s.retryDeletedWorktreeRetention(rawString(t.thread, "id"))
+	}()
 	t.s.prepareCheckpoint(ctx, t)
 	return t.execute(ctx, input, started)
 }
