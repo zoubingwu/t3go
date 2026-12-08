@@ -226,13 +226,17 @@ func (s *Server) updateSettings(patch, mutation object) (object, error) {
 	})
 }
 
-func (s *Server) saveProjectSettings(id, op string, m object) error {
+func projectSettingChanges(op string, m object) object {
 	values := object{}
 	for from, to := range map[string]string{"scripts": "defaultProjectScripts", "autoPull": "defaultAutoPull", "defaultModelSelection": "defaultModelSelection", "defaultThreadEnvMode": "defaultThreadEnvMode"} {
 		if v, ok := m[from]; ok && (op == "project.update" || op == "project.create" && from == "scripts") {
 			values[to] = v
 		}
 	}
+	return values
+}
+
+func (s *Server) saveProjectSettings(id, op string, values object) error {
 	if len(values) == 0 && op != "project.delete" {
 		return nil
 	}

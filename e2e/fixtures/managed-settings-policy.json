@@ -8,6 +8,7 @@
       "value": { "instanceId": "codex", "model": "locked" }
     },
     "defaultRuntimeMode": { "locked": false, "value": "auto" },
+    "defaultProjectScripts": { "locked": true, "value": [] },
     "backgroundActivity": {
       "locked": true,
       "value": { "schemaVersion": 1, "profile": "balanced", "overrides": {} }

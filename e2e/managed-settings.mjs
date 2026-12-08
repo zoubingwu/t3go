@@ -5,7 +5,7 @@ import { createServer } from "node:http";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { connect, withServer } from "./server-fixture.mjs";
+import { binaryRelease, connect, withServer } from "./server-fixture.mjs";
 import { outsideCall } from "./mcp-transport.mjs";
 import { mcpClient } from "./peer-mcp-checks.mjs";
 
@@ -36,7 +36,7 @@ try {
     }),
   );
   for (const restart of [false, true]) {
-    await withServer(binary, dir, async (_, _get, auth) => {
+    await withServer(binary, dir, async (db, _get, auth) => {
       const socket = await connect(auth);
       try {
         const success = async (method, input) => {
@@ -64,6 +64,23 @@ try {
         const definitions = await success("workflows.getDefinition", {});
         const discovered = await socket.call("server.listTextGeneratorModels", { id: "fixture" });
         if (restart) return;
+
+        const scripts = [{ id: "fixture", name: "Fixture", command: "true", icon: "play", runOnWorktreeCreate: false }];
+        const create = { type: "project.create", projectId: "project", title: "Original", workspaceRoot: dir };
+        const project = db.prepare("SELECT title FROM projection_projects WHERE project_id='project'");
+        const native = binaryRelease(binary).banner.startsWith("t3go ");
+        const refused = await socket.call("projects.mutate", { ...create, commandId: "locked-create", scripts });
+        assert.equal(refused._tag, "Failure");
+        if (native) {
+          assert.equal(project.get(), undefined);
+          await success("projects.mutate", { ...create, commandId: "create" });
+        }
+        assert.equal(project.get().title, "Original");
+        const update = await socket.call("projects.mutate", {
+          type: "project.update", projectId: "project", title: "Changed", commandId: "locked-update", scripts,
+        });
+        assert.equal(update._tag, "Failure");
+        assert.equal(project.get().title, native ? "Original" : "Changed");
 
         const conflicting = { instanceId: "codex", model: "other" };
         for (const [path, patch] of [

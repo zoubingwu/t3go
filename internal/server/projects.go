@@ -201,6 +201,10 @@ func (s *Server) applyProjectMutation(m object) (object, error) {
 	if rejection != nil {
 		return nil, rejectProjectCommand(tx, id, cmd, receiptOp, *rejection)
 	}
+	settingsChanges := projectSettingChanges(op, m)
+	if e = s.checkProjectSettings(cmd, id, settingsChanges); e != nil {
+		return nil, e
+	}
 	switch op {
 	case "project.create":
 		title := str(m, "title")
@@ -303,21 +307,39 @@ func (s *Server) applyProjectMutation(m object) (object, error) {
 		}
 	}
 	s.signalStream("shell", false)
-	if e = s.saveProjectSettings(id, op, m); e != nil && op != "project.delete" {
-		var typed *rpcFailure
-		if errors.As(e, &typed) && typed.value["_tag"] == "ServerSettingsError" {
-			v := typed.value
-			detail := "Server settings " + rawString(v, "operation") + " failed at " + s.settingsPath() + "."
-			cause := namedCause("ServerSettingsError", detail, asObject(v["cause"]))
-			message := "Project operation 'dispatch-project-command' failed for " + id + "."
-			cause = namedCause("ProjectOperationError", message, namedCause("ProjectOperationError", message, cause))
-			return nil, &rpcFailure{object{"_tag": "ProjectMutationError", "commandId": cmd, "message": "Failed to mutate project.", "cause": cause}}
-		}
-		return nil, e
+	if e = s.saveProjectSettings(id, op, settingsChanges); e != nil && op != "project.delete" {
+		return nil, s.projectSettingsMutationError(cmd, id, e)
 	}
 	s.enrichProject(project)
 	s.scheduleFolderSync(project)
 	return project, nil
+}
+
+func (s *Server) checkProjectSettings(cmd, id string, changes object) error {
+	if len(changes) == 0 || s.policy == nil || len(s.policy.settings) == 0 {
+		return nil
+	}
+	patch := object{}
+	for key, value := range changes {
+		if value != nil {
+			patch[key] = value
+		}
+	}
+	err := s.checkManagedWrite(s.policy.managedSettings(), object{projectOverrides: object{id: patch}}, nil, nil)
+	return s.projectSettingsMutationError(cmd, id, err)
+}
+
+func (s *Server) projectSettingsMutationError(cmd, id string, err error) error {
+	var typed *rpcFailure
+	if !errors.As(err, &typed) || typed.value["_tag"] != "ServerSettingsError" {
+		return err
+	}
+	v := typed.value
+	detail := "Server settings " + rawString(v, "operation") + " failed at " + s.settingsPath() + "."
+	cause := namedCause("ServerSettingsError", detail, asObject(v["cause"]))
+	message := "Project operation 'dispatch-project-command' failed for " + id + "."
+	cause = namedCause("ProjectOperationError", message, namedCause("ProjectOperationError", message, cause))
+	return &rpcFailure{object{"_tag": "ProjectMutationError", "commandId": cmd, "message": "Failed to mutate project.", "cause": cause}}
 }
 
 func recordProjectEvent(tx *sql.Tx, id, cmd, receiptOp, event, ts string, p object) error {
