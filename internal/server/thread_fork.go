@@ -62,10 +62,34 @@ func forkThreadRecord(parent, cmd, run object, ts string) object {
 
 func (s *Server) forkThread(cmd object, limits *queueCaller) (object, error) {
 	source := rawString(cmd, "sourceThreadId")
-	c := sidebarCommand{thread: rawString(cmd, "targetThreadId"), id: rawString(cmd, "commandId"), op: "thread.fork"}
 	if err := s.ensureLegacyTranscript(source); err != nil {
 		return nil, err
 	}
+	for {
+		thread, err := threadRow(s.exportReaders, source)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		worktree := rawString(thread, "worktreePath")
+		release := func() {}
+		if worktree != "" {
+			release, err = s.worktreeLeases.acquire(s.ctx, reservationPath(worktree))
+			if err != nil {
+				return nil, err
+			}
+		}
+		result, err := s.forkThreadAtWorkspace(cmd, limits, source, worktree)
+		release()
+		if err != errForkWorkspaceChanged {
+			return result, err
+		}
+	}
+}
+
+var errForkWorkspaceChanged = errors.New("fork source workspace changed")
+
+func (s *Server) forkThreadAtWorkspace(cmd object, limits *queueCaller, source, worktree string) (object, error) {
+	c := sidebarCommand{thread: rawString(cmd, "targetThreadId"), id: rawString(cmd, "commandId"), op: "thread.fork"}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return nil, err
@@ -77,6 +101,9 @@ func (s *Server) forkThread(cmd object, limits *queueCaller) (object, error) {
 	parent, err := threadRow(tx, source)
 	if err != nil {
 		return nil, err
+	}
+	if rawString(parent, "worktreePath") != worktree {
+		return nil, errForkWorkspaceChanged
 	}
 	if limits != nil {
 		if err = limits.permit(parent, true); err != nil {

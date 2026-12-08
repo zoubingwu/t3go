@@ -378,10 +378,39 @@ func (s *Server) cleanOneCheckout(ctx context.Context, row retainedCheckout, pro
 	if gitRead(ctx, path, "rev-parse", "HEAD") != head || gitRead(ctx, path, "symbolic-ref", "--short", "HEAD") != branch {
 		return "kept", "Worktree or branch changed."
 	}
+	shared, err := s.retainedCheckoutShared(ctx, path, id)
+	if err != nil {
+		return "kept", "Worktree ownership could not be verified."
+	}
+	if shared {
+		return "kept", "Worktree is shared by another thread."
+	}
 	if err := removeGitWorktree(ctx, row.project, path, false); err != nil {
 		return "failed", "Git could not remove the worktree."
 	}
 	return "removed", reason
+}
+
+func (s *Server) retainedCheckoutShared(ctx context.Context, path, owner string) (bool, error) {
+	rows, err := s.exportReaders.QueryContext(ctx, `SELECT json_extract(payload_json,'$.worktreePath')
+		FROM orchestration_v2_projection_threads WHERE deleted_at IS NULL AND thread_id!=?
+		AND json_type(payload_json,'$.worktreePath')='text'`, owner)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var other string
+		if err := rows.Scan(&other); err != nil {
+			return false, err
+		}
+		if filepath.IsAbs(other) {
+			if rel, err := filepath.Rel(path, realOrClean(other)); err == nil && rel == "." {
+				return true, nil
+			}
+		}
+	}
+	return false, rows.Err()
 }
 
 func (s *Server) checkoutCleanupReason(ctx context.Context, row retainedCheckout, rules object, clock time.Time, head string, mergeBases map[string]retainedMergeBase) string {

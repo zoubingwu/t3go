@@ -5,14 +5,17 @@ import { createServer } from "node:http";
 import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, rm, symlink, utimes, writeFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
-import { connect, until, withServer } from "./server-fixture.mjs";
+import { binaryRelease, connect, until, withServer } from "./server-fixture.mjs";
 import { thread } from "./thread-fixture.mjs";
 import { set } from "./queue-fixture.mjs";
 import { bindSession } from "./provider-session-fixture.mjs";
 
 for (const binary of process.argv.slice(2)) {
   const dir = await realpath(await mkdtemp("/tmp/t3-retention-"));
+  const native = binaryRelease(binary).banner.startsWith("t3go ");
   const heads = new Map(), requests = [];
+  let waitingForFork = false;
+  const forkCommitted = Promise.withResolvers();
   const api = createServer(async (req, res) => {
     const chunks = [];
     for await (const chunk of req) chunks.push(chunk);
@@ -38,6 +41,10 @@ for (const binary of process.argv.slice(2)) {
     const data = {};
     for (const [key, branch] of Object.entries(variables)) {
       if (!/^_\d+_head$/.test(key)) continue;
+      if (native && branch === "advanced" && variables[key.replace(/head$/, "first")] === 10) {
+        waitingForFork = true;
+        await forkCommitted.promise;
+      }
       const fixture = heads.get(branch);
       const states = variables[key.replace(/head$/, "states")];
       const nodes = fixture && states.includes("MERGED") ? [fixture] : [];
@@ -110,7 +117,7 @@ for (const binary of process.argv.slice(2)) {
         assert.ok(!existsSync(clean), JSON.stringify(report));
         assert.ok(existsSync(join(dirty, "local-change")));
         const current = new Date().toISOString();
-        for (const id of ["merged", "advanced"]) {
+        for (const id of native ? ["merged", "advanced", "shared"] : ["merged", "advanced"]) {
           const path = join(dir, "worktrees", id);
           git("worktree", "add", "-b", id, path);
           commit(path, "PR head");
@@ -120,8 +127,9 @@ for (const binary of process.argv.slice(2)) {
           git("update-ref", "refs/remotes/origin/" + id, head);
           git("branch", "--set-upstream-to=origin/" + id, id);
           if (id === "advanced") commit(path, "Local commit after the merge");
+          const number = heads.size + 1;
           heads.set(id, {
-            number: id === "merged" ? 1 : 2, title: "Fixture", url: "https://github.com/example/project/pull/" + (id === "merged" ? 1 : 2),
+            number, title: "Fixture", url: "https://github.com/example/project/pull/" + number,
             state: "MERGED", mergedAt: current, closedAt: current, updatedAt: current, isDraft: false,
             headRefName: id, baseRefName: "main", headRefOid: head, isCrossRepository: false,
             headRepository: { name: "project", nameWithOwner: "example/project" },
@@ -134,9 +142,21 @@ for (const binary of process.argv.slice(2)) {
         set(db, "provider_sessions", "provider_session_id", "retained", { cwd: join(dir, "worktrees", "merged") });
         db.prepare("DELETE FROM orchestration_v2_projection_provider_session_bindings WHERE provider_session_id='retained'").run();
         await request("server.updateSettings", { patch: { storageCleanup: { worktreeAfterDays: null, worktreeOnMerge: true } } });
+        if (native) {
+          try {
+            await until(() => waitingForFork, "cleanup reached PR lookup");
+            await request("orchestration.dispatchCommand", {
+              type: "thread.fork", commandId: "fork-during-sweep", sourceThreadId: "shared",
+              targetThreadId: "forked", sourcePoint: { type: "latest_stable" }, sideChat: true,
+            });
+          } finally {
+            forkCommitted.resolve();
+          }
+        }
         const mergedReport = await request("server.runStorageCleanup", {});
         assert.ok(!existsSync(join(dir, "worktrees", "merged")), JSON.stringify({ mergedReport, requests }));
         assert.ok(existsSync(join(dir, "worktrees", "advanced")));
+        if (native) assert.ok(existsSync(join(dir, "worktrees", "shared")), JSON.stringify({ mergedReport, requests }));
       } finally {
         ws.close();
       }
