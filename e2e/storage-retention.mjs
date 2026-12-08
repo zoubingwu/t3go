@@ -3,7 +3,7 @@ import { execFileSync } from "node:child_process";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, rm, symlink, utimes, writeFile, realpath } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, utimes, writeFile, realpath } from "node:fs/promises";
 import { join } from "node:path";
 import { binaryRelease, connect, until, withServer } from "./server-fixture.mjs";
 import { thread } from "./thread-fixture.mjs";
@@ -113,6 +113,30 @@ for (const binary of process.argv.slice(2)) {
             worktreePath: path, updatedAt: old.toISOString(), createdAt: old.toISOString(), branch: id,
           });
         }
+        const edited = [
+          ["tracked-change", null],
+          ["assumed-change", "--assume-unchanged"],
+          ["skipped-change", "--skip-worktree"],
+        ];
+        const edit = "keep this change\n";
+        for (const [id, flag] of edited) {
+          const path = join(dir, "worktrees", id);
+          git("worktree", "add", "-b", id, path);
+          if (flag) git("-C", path, "update-index", flag, "tracked");
+          await writeFile(join(path, "tracked"), edit);
+          if (flag) assert.equal(git("-C", path, "status", "--porcelain"), "");
+          thread(db, id);
+          set(db, "threads", "thread_id", id, {
+            worktreePath: path, updatedAt: old.toISOString(), createdAt: old.toISOString(), branch: id,
+          });
+        }
+        const assertTrackedEdits = async (mode) => {
+          for (const [id] of edited) {
+            const path = join(dir, "worktrees", id, "tracked");
+            assert.ok(existsSync(path), mode + " removed " + id);
+            assert.equal(await readFile(path, "utf8"), edit);
+          }
+        };
         const reports = ws.stream("server.getStorageCleanupReport", {});
         await request("server.updateSettings", { patch: { storageCleanup: { logsAfterDays: 1, worktreeAfterDays: 1 } } });
         const report = await request("server.runStorageCleanup", {});
@@ -123,22 +147,14 @@ for (const binary of process.argv.slice(2)) {
         assert.ok(existsSync(target));
         assert.ok(!existsSync(clean), JSON.stringify(report));
         assert.ok(existsSync(join(dirty, "local-change")));
-        for (const id of ["tracked-change", "hidden-change"]) {
-          const path = join(dir, "worktrees", id);
-          git("worktree", "add", "-b", id, path);
-          if (id === "hidden-change") git("-C", path, "update-index", "--assume-unchanged", "tracked");
-          await writeFile(join(path, "tracked"), "keep this change\n");
-          await writeFile(join(path, "untracked"), "keep this too\n");
-          thread(db, id);
-          set(db, "threads", "thread_id", id, {
-            worktreePath: path, updatedAt: old.toISOString(), createdAt: old.toISOString(), branch: id,
-          });
-        }
+        await assertTrackedEdits("uncommitted-changes");
+        await request("server.updateSettings", { patch: { storageCleanup: { worktreeKeepWhen: "any-local-files" } } });
+        await request("server.runStorageCleanup", {});
+        await assertTrackedEdits("any-local-files");
         await request("server.updateSettings", { patch: { storageCleanup: { worktreeKeepWhen: "tracked-changes" } } });
         const trackedReport = await request("server.runStorageCleanup", {});
         assert.ok(!existsSync(dirty), JSON.stringify(trackedReport));
-        assert.ok(existsSync(join(dir, "worktrees", "tracked-change", "untracked")));
-        assert.ok(existsSync(join(dir, "worktrees", "hidden-change", "untracked")));
+        await assertTrackedEdits("tracked-changes");
         const current = new Date().toISOString();
         for (const id of native ? ["merged", "advanced", "shared"] : ["merged", "advanced"]) {
           const path = join(dir, "worktrees", id);

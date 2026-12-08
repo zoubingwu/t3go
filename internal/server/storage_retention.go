@@ -403,6 +403,9 @@ func (s *Server) cleanOneCheckout(ctx context.Context, row retainedCheckout, pro
 	if shared {
 		return "kept", "Worktree is shared by another thread."
 	}
+	if retentionHasHiddenTrackedChanges(ctx, path) {
+		return "kept", "Worktree has hidden tracked changes or they could not be inspected."
+	}
 	if trackedOnly {
 		admin := gitRead(ctx, path, "rev-parse", "--absolute-git-dir")
 		if admin == "" {
@@ -411,10 +414,7 @@ func (s *Server) cleanOneCheckout(ctx context.Context, row retainedCheckout, pro
 		if _, err := os.Lstat(filepath.Join(admin, "locked")); !errors.Is(err, os.ErrNotExist) {
 			return "kept", "Worktree is locked or its lock could not be inspected."
 		}
-		if retentionHasHiddenTrackedChanges(ctx, path) {
-			return "kept", "Worktree has hidden tracked changes or they could not be inspected."
-		}
-		// Remove only untracked files. Git's non-forced removal still checks tracked changes.
+		// Remove untracked files before Git's non-forced removal rechecks normal status.
 		if gitRun(ctx, path, 30*time.Second, "clean", "-ffdx").code != 0 {
 			return "failed", "Git could not clean untracked worktree files."
 		}
