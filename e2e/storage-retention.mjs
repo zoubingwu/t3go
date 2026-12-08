@@ -70,9 +70,12 @@ for (const binary of process.argv.slice(2)) {
     const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
     const commit = (cwd, name) => git("-C", cwd, "-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", "commit", "--allow-empty", "-m", name);
     git("init", "-b", "main");
+    await writeFile(join(repo, "tracked"), "original\n");
+    git("add", "tracked");
     commit(repo, "Initial");
     git("worktree", "add", "-b", "clean", clean);
     git("worktree", "add", "-b", "dirty", dirty);
+    git("-C", dirty, "update-index", "--assume-unchanged", "tracked");
     const remote = join(dir, "origin.git");
     git("clone", "--bare", repo, remote);
     git("remote", "add", "origin", "git@github.com:example/project.git");
@@ -120,6 +123,22 @@ for (const binary of process.argv.slice(2)) {
         assert.ok(existsSync(target));
         assert.ok(!existsSync(clean), JSON.stringify(report));
         assert.ok(existsSync(join(dirty, "local-change")));
+        for (const id of ["tracked-change", "hidden-change"]) {
+          const path = join(dir, "worktrees", id);
+          git("worktree", "add", "-b", id, path);
+          if (id === "hidden-change") git("-C", path, "update-index", "--assume-unchanged", "tracked");
+          await writeFile(join(path, "tracked"), "keep this change\n");
+          await writeFile(join(path, "untracked"), "keep this too\n");
+          thread(db, id);
+          set(db, "threads", "thread_id", id, {
+            worktreePath: path, updatedAt: old.toISOString(), createdAt: old.toISOString(), branch: id,
+          });
+        }
+        await request("server.updateSettings", { patch: { storageCleanup: { worktreeKeepWhen: "tracked-changes" } } });
+        const trackedReport = await request("server.runStorageCleanup", {});
+        assert.ok(!existsSync(dirty), JSON.stringify(trackedReport));
+        assert.ok(existsSync(join(dir, "worktrees", "tracked-change", "untracked")));
+        assert.ok(existsSync(join(dir, "worktrees", "hidden-change", "untracked")));
         const current = new Date().toISOString();
         for (const id of native ? ["merged", "advanced", "shared"] : ["merged", "advanced"]) {
           const path = join(dir, "worktrees", id);
@@ -169,7 +188,7 @@ for (const binary of process.argv.slice(2)) {
         ws.close();
       }
     }, env);
-    console.log(binary + " matched log, dirty-checkout and squash-merge retention");
+    console.log(binary + " matched log, tracked-change and squash-merge retention");
   } finally {
     api.close();
     await rm(dir, { recursive: true, force: true });

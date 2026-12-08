@@ -380,11 +380,15 @@ func (s *Server) cleanOneCheckout(ctx context.Context, row retainedCheckout, pro
 	if !registeredWorktree(row.project, path) || equalExistingPath(row.project, path) {
 		return "kept", "Worktree registration changed."
 	}
-	args := []string{"status", "--porcelain", "--ignore-submodules=none", "--untracked-files=normal"}
+	trackedOnly := rules["worktreeKeepWhen"] == "tracked-changes"
+	untracked := "--untracked-files=normal"
+	if trackedOnly {
+		untracked = "--untracked-files=no"
+	}
+	args := []string{"status", "--porcelain", "--ignore-submodules=none", untracked}
 	if rules["worktreeKeepWhen"] == "any-local-files" {
 		args = append(args, "--ignored=matching")
 	}
-	// Retain untracked work for conservative modes and let Git recheck before removal.
 	status := gitRun(ctx, path, 15*time.Second, args...)
 	if status.code != 0 || status.outputClipped || strings.TrimSpace(status.stdout) != "" {
 		return "kept", "Worktree has local changes or could not be inspected."
@@ -399,10 +403,76 @@ func (s *Server) cleanOneCheckout(ctx context.Context, row retainedCheckout, pro
 	if shared {
 		return "kept", "Worktree is shared by another thread."
 	}
+	if trackedOnly {
+		admin := gitRead(ctx, path, "rev-parse", "--absolute-git-dir")
+		if admin == "" {
+			return "kept", "Worktree registration changed."
+		}
+		if _, err := os.Lstat(filepath.Join(admin, "locked")); !errors.Is(err, os.ErrNotExist) {
+			return "kept", "Worktree is locked or its lock could not be inspected."
+		}
+		if retentionHasHiddenTrackedChanges(ctx, path) {
+			return "kept", "Worktree has hidden tracked changes or they could not be inspected."
+		}
+		// Remove only untracked files. Git's non-forced removal still checks tracked changes.
+		if gitRun(ctx, path, 30*time.Second, "clean", "-ffdx").code != 0 {
+			return "failed", "Git could not clean untracked worktree files."
+		}
+	}
 	if err := removeGitWorktree(ctx, row.project, path, false); err != nil {
 		return "failed", "Git could not remove the worktree."
 	}
 	return "removed", reason
+}
+
+func retentionHasHiddenTrackedChanges(ctx context.Context, cwd string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	index := gitRun(ctx, cwd, 15*time.Second, "ls-files", "--stage", "-v", "-z")
+	if index.code != 0 || index.outputClipped {
+		return true
+	}
+	for row := range strings.SplitSeq(index.stdout, "\x00") {
+		if row == "" || !(row[0] == 'S' || row[0] >= 'a' && row[0] <= 'z') {
+			continue
+		}
+		header, path, _ := strings.Cut(row, "\t")
+		fields := strings.Fields(header)
+		if len(fields) != 4 || !filepath.IsLocal(path) {
+			return true
+		}
+		mode, expected := fields[1], fields[2]
+		if mode == "160000" {
+			continue
+		}
+		full := filepath.Join(cwd, path)
+		file, err := os.Lstat(full)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return true
+		}
+		var hash gitOutput
+		switch {
+		case file.Mode()&os.ModeSymlink != 0 && mode == "120000":
+			target, err := os.Readlink(full)
+			if err != nil {
+				return true
+			}
+			hash = gitExec(ctx, cwd, 5*time.Second, gitOptions{stdin: target}, "hash-object", "--stdin")
+		case file.Mode().IsRegular() && mode == "120000":
+			hash = gitRun(ctx, cwd, 5*time.Second, "hash-object", "--no-filters", "--", path)
+		case file.Mode().IsRegular():
+			hash = gitRun(ctx, cwd, 5*time.Second, "hash-object", "--", path)
+		default:
+			return true
+		}
+		if hash.code != 0 || strings.TrimSpace(hash.stdout) != expected {
+			return true
+		}
+	}
+	return ctx.Err() != nil
 }
 
 func (s *Server) retainedCheckoutShared(ctx context.Context, path, owner string) (bool, error) {
