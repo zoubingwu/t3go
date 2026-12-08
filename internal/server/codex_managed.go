@@ -206,7 +206,7 @@ func linkManagedCodexSessions(shared, home string) error {
 	if err := os.MkdirAll(target, 0700); err != nil {
 		return err
 	}
-	err := os.Symlink(target, link)
+	err := linkCodexSessionsDirectory(target, link)
 	if errors.Is(err, os.ErrExist) {
 		return nil
 	}
