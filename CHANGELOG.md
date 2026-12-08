@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.4 - 2026-12-08
+
+- Align runtime instructions for supported agent harnesses. Answer Codex asynchronous questions after a turn finishes or the server restarts.
+- Serve signed links for local Markdown images. Agents can request private form fields with one-use references or delivery to a file.
+- Match the official server's environment and model settings updates. Persist GitLab host settings and apply organization-managed defaults and locks.
+- Report local model usage and configured quota snapshots. Usage summaries support IANA time zones on standalone builds.
+- Add configurable storage retention. Worktree cleanup waits for active provider work and preserves tracked edits, including edits hidden by Git index flags.
+- Apply background agent settings for Codex prompt suggestions, Claude idle compaction and keeping the host awake during agent work.
+
 ## 0.1.3 - 2026-12-03
 
 - Run `t3go update` to install the latest stable t3go release, or `t3go update <version>` to select a version. The CLI checks the archive's SHA-256 checksum and the new binary's version before replacing the installed executable. Downgrades require `--allow-downgrade`.

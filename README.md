@@ -24,7 +24,7 @@ Run `t3go update` for the latest stable release or `t3go update <version>` for a
 
 The upstream column describes the official release, including its [11 built-in drivers](https://github.com/pingdotgg/t3code/blob/v0.1.13/apps/server/src/provider/builtInDrivers.ts). ✅ means the stated workflow matches upstream behavior. A protocol fixture can establish this match. 🟡 means partial support, 🧪 implemented with compatibility still unverified, and ❌ unavailable.
 
-| Harness or feature | T3 Code 0.1.13 (upstream) | t3go 0.1.3 |
+| Harness or feature | T3 Code 0.1.13 (upstream) | t3go 0.1.4 |
 | --- | --- | --- |
 | Codex | Built-in driver | ✅ Official iOS app over Tailscale. Protocol tests cover context delivery, approvals, streaming, interruption, continuation after restart, and answering asynchronous questions after a turn ends and the server restarts. |
 | Claude Agent | Built-in driver | ✅ Conversation, system instruction delivery and continuation tested with a protocol fixture. |
@@ -42,7 +42,7 @@ The upstream column describes the official release, including its [11 built-in d
 | Terminal | Interactive terminal and reconnect | ✅ Terminal access and reconnect verified. |
 | Projects and local Git | Workspaces, worktrees, file editing and Git operations | ✅ Scratch projects, worktrees, file changes, diffs, commit and push. Multiple repositories are supported. Recovery coverage varies by platform. |
 | GitHub | Pull requests, reviews, issues and CI | ✅ PR creation, reviews, issues, CI logs and reruns verified against protocol fixtures. |
-| Other code hosts | Azure DevOps, Bitbucket, Cursor Origin, Forgejo, GitCafe, GitLab and TanStack Source | ❌ GitHub is the only integrated code host. Local Git also works with other remotes. |
+| Other code hosts | Azure DevOps, Bitbucket, Cursor Origin, Forgejo, GitCafe, GitLab and TanStack Source | 🟡 GitLab host settings persist across restart and match the official settings fixture. Integrated pull request and issue operations are available on GitHub. Local Git works with other remotes. |
 | Linear issue tracking | Connect a Linear account, select a team for a project, and manage issues and comments. | ❌ The built-in issue tracker supports GitHub Issues only. |
 | Web UI, desktop app and T3 Connect | Bundled clients and hosted connectivity | ❌ Use the official mobile app over a direct tailnet connection. |
 | Voice and device control | Voice transcription and device host | ❌ Unavailable. |
@@ -56,7 +56,9 @@ The upstream column describes the official release, including its [11 built-in d
 | Thread history and recovery | Search, archiving, queues and continuation | ✅ Search, archiving, queue management and continuation after restart. Recovery and steering vary by agent. |
 | MCP, subagents and handoffs | Tools, delegation, worktrees and forks | 🟡 Local workflows tested. Cross-host and cross-agent coverage is partial. |
 | Guest sharing and notifications | Guest access and mobile push | 🟡 Local guest messaging, history and access controls tested. Hosted sharing and push delivery await end-to-end verification. |
-| Settings, secrets and policy | Settings sync, private secret requests and managed configuration | 🟡 Protocol tests cover environment and project defaults, model picker preferences, provider settings, and restore after restart. Private secret requests tested through the client RPC with file delivery and one-use references. Managed deployments have partial coverage. |
-| Model usage and feedback | Usage reports, rate refresh and feedback triage | 🟡 Selected quota checks, model discovery, titles and review guides. Full reporting, rate refresh and triage remain unverified. |
+| Settings, secrets and policy | Settings sync, private secret requests and managed configuration | 🟡 Protocol tests cover environment and project defaults, model preferences and provider settings. Linux fixtures cover managed defaults, locks and restart behavior. Private secret requests support file delivery and one-use references. |
+| Model usage and feedback | Usage reports, rate refresh and feedback triage | 🟡 Compared local Codex usage summaries and configured HTTP quota snapshots with the official server. Coverage for other usage sources and feedback is partial. |
+| Storage retention | Worktree, log and artifact cleanup | 🟡 Compared rotated-log cleanup, tracked file protection across retention modes and squash-merge worktree cleanup with the official server. |
+| Background agent settings | Prompt suggestions, idle compaction and wake behavior | 🟡 Compared Codex prompt suggestions with the official server. Claude idle compaction and host wake behavior have partial coverage. |
 
 See the [changelog](CHANGELOG.md) for release history.
