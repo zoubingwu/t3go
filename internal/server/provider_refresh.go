@@ -19,7 +19,7 @@ import (
 // Native provider drivers supply their own health protocol once their executable is installed.
 func probeOtherInstance(ctx context.Context, row, cfg object) {
 	driver := rawString(row, "driver")
-	executables := map[string]string{"claudeAgent": "claude", "cursor": "cursor-agent"}
+	executables := map[string]string{"claudeAgent": "claude"}
 	binary := cmp.Or(rawString(cfg, "binaryPath"), executables[driver])
 	row["status"] = "error"
 	switch driver {
@@ -27,9 +27,7 @@ func probeOtherInstance(ctx context.Context, row, cfg object) {
 		row["message"] = "Claude Agent CLI (`" + binary + "`) was not found on PATH."
 	case "acpRegistry":
 		row["status"], row["message"] = "warning", "Select an ACP Registry agent or configure a local ACP executable before starting a thread."
-	case "cursor":
-		row["installed"], row["auth"], row["message"] = true, object{"status": "unauthenticated", "canLogout": true}, "Sign in with Cursor or add CURSOR_API_KEY in provider settings."
-		return
+
 	}
 	if binary == "" {
 		return

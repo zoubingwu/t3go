@@ -28,8 +28,7 @@ The upstream column describes the official release, including its [11 built-in d
 | --- | --- | --- |
 | Codex | Built-in driver | ✅ Official iOS app over Tailscale. Protocol tests cover context delivery, approvals, streaming, interruption, continuation after restart, and answering asynchronous questions after a turn ends and the server restarts. |
 | Claude Agent | Built-in driver | ✅ Conversation, system instruction delivery and continuation tested with a protocol fixture. |
-| Cursor | Cursor SDK | ❌ Unavailable. |
-| Grok | Built-in driver | ❌ Unsupported. |
+| Grok Build | The current upstream driver uses the Cursor SDK (`cursor`). Earlier versions also offered Grok over ACP (`grok`). | ❌ Both harnesses are unsupported. |
 | fx | Built-in driver | 🧪 ACP adapter. |
 | OpenCode | OpenCode 1.x and 2.x | ✅ HTTP/SSE fixtures cover tasks, continuation and instruction delivery on 1.x and 2.x. Other 2.x workflows have partial coverage. |
 | Antigravity (`agy`) | Built-in driver | ✅ CLI sign-in and cancellation. The ACP fixture covers approvals, file edits and continuation after restart. |

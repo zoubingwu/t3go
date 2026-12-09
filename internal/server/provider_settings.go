@@ -44,7 +44,7 @@ func (s *Server) instanceSettings(raw object, forClient bool) (object, error) {
 	out := object{}
 	for id, value := range raw {
 		stored := asObject(value)
-		if stored["driver"] == "grok" {
+		if stored["driver"] == "grok" || stored["driver"] == "cursor" {
 			continue
 		}
 		entry := providerEnvelope(stored)

@@ -26,21 +26,6 @@
       "canInstall": true
     }
   },
-  "cursor": {
-    "displayName": "Grok Build",
-    "showInteractionModeToggle": true,
-    "supportsConversationRollback": true,
-    "models": [],
-    "slashCommands": [],
-    "auth": {
-      "status": "unknown",
-      "canLogout": true
-    },
-    "setup": {
-      "canAuthenticate": true,
-      "canInstall": false
-    }
-  },
   "opencode": {
     "displayName": "OpenCode",
     "showInteractionModeToggle": false,
