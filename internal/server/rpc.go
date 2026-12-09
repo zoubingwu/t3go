@@ -1203,6 +1203,10 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		c.failError(f.ID, e)
 		return
 	}
+	switch f.Tag {
+	case "orchestration.getOlderSettledThreads", "orchestration.getThreadFamily", "orchestration.getArchivedShellSnapshot":
+		v = shellWireInput(f.Payload).encode(asObject(v), false)
+	}
 	c.writeExit(f.ID, object{"_tag": "Success", "value": v})
 }
 func (s *Server) shellSnapshot(archive bool, trim shellTrim) (object, error) {
@@ -1276,6 +1280,10 @@ func (c *socket) stream(ctx context.Context, f rpcFrame, topic string, acks <-ch
 	refresh := false
 	var changes []identityChange
 	var lastIdentityFrame string
+	var baselines shellBaselines
+	if topic == "shell" && f.Payload["acceptShellDeltas"] == true {
+		baselines = make(shellBaselines)
+	}
 	var cursor int64 = -1
 	initial := true
 	if after, ok := f.Payload["afterSequence"].(float64); ok && safeInteger(after) && after >= 0 && (topic == "shell" || strings.HasPrefix(topic, "thread/")) {
@@ -1361,6 +1369,12 @@ func (c *socket) stream(ctx context.Context, f rpcFrame, topic string, acks <-ch
 		}
 		if topic == "shell" {
 			values = dedupeIdentityFrames(values, &lastIdentityFrame)
+			for i, frame := range values {
+				if baselines != nil {
+					frame = baselines.delta(frame)
+				}
+				values[i] = shellWireInput(f.Payload).encode(frame, true)
+			}
 		}
 		initial = false
 		if sent != nil {
