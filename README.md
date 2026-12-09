@@ -24,7 +24,7 @@ Run `t3go update` for the latest stable release or `t3go update <version>` for a
 
 The upstream column describes the official release, including its [10 built-in drivers](https://github.com/pingdotgg/t3code/blob/v0.1.15/apps/server/src/provider/builtInDrivers.ts). ✅ means the stated workflow matches upstream behavior. A protocol fixture can establish this match. 🟡 means partial support, 🧪 implemented with compatibility still unverified, and ❌ unavailable.
 
-| Harness or feature | T3 Code 0.1.15 (upstream) | t3go (development) |
+| Harness or feature | T3 Code 0.1.15 (upstream) | t3go 0.1.6 |
 | --- | --- | --- |
 | Codex | Built-in driver | ✅ Previously tested with the official iOS app over Tailscale. Protocol tests cover context delivery, approvals, streaming, interruption, continuation after restart, and answering asynchronous questions after a turn ends and the server restarts. |
 | Claude Agent | Built-in driver | ✅ Conversation, system instruction delivery and continuation tested with a protocol fixture. |

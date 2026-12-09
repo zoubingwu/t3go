@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.6 - 2026-12-10
+
+- Target the T3 Code 0.1.15 mobile and CLI API. New databases use schema 133, and databases from 0.1.13 upgrade from schema 119 on startup. Earlier databases must first reach schema 119.
+- Load long conversations in pages and stream incremental text updates to mobile clients. Stopping a Codex turn during startup now preserves its checkpoint and delivers the stop when the provider returns its turn ID.
+- Rename an environment from the CLI and move threads between workspaces. Linked environments can transfer conversations with staged changes, unstaged edits and untracked files, and recover if the transfer acknowledgment is lost. Transfers containing submodules or Git LFS pointers are refused.
+- Configure agent tools per environment, project or thread. Discover local MCP servers, sign in through OAuth, and forward requests with the current thread's permissions. OpenCode 1.x and 2.x receive the thread's MCP servers and skill settings.
+- Remove the legacy Grok ACP harness and exclude the Cursor SDK-based Grok Build harness from provider discovery.
+- Open text, Markdown and source attachments inline as plain text. Office, OpenDocument, EPUB, RTF and notebook attachments remain available as original files. Automatic document text extraction has been removed. Previously saved text copies remain readable.
+
 ## 0.1.5 - 2026-12-08
 
 - Show download progress in the terminal during `t3go update`. The progress bar displays the percentage and downloaded size. When the total size is unavailable, the CLI shows the amount downloaded so far.
