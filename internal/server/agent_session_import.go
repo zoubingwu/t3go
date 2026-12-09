@@ -251,27 +251,9 @@ func writeCLIHistory(tx *sql.Tx, project, id, ptID, mode, updated string, f cliT
 	if realCLIPath(f.project) != realCLIPath(f.cwd) && f.branch != "" {
 		t["branch"], t["worktreePath"] = f.branch, f.cwd
 	}
-	write := func(key, kind, at string, p, metadata object) error {
-		_, err := appendThreadEvent(tx, cliImportPrefix+key, id, "", kind, at, p, metadata)
+	item, write, storeItem, err := startImportedHistory(tx, id, cliImportPrefix, t)
+	if err != nil {
 		return err
-	}
-	if err := saveThreadProjection(tx, t); err != nil {
-		return err
-	}
-	if err := write("thread:"+id+":created", "thread.created", created, t, object{"providerInstanceId": f.instance}); err != nil {
-		return err
-	}
-	storeItem := func(key, at string, p object) error {
-		if _, err := tx.Exec("INSERT INTO orchestration_v2_turn_item_positions(thread_id,turn_item_id,ordinal) VALUES(?,?,?)", id, p["id"], p["ordinal"]); err != nil {
-			return err
-		}
-		if err := storeTurnItem(tx, p); err != nil {
-			return err
-		}
-		return write(key, "turn-item.updated", at, p, object{})
-	}
-	item := func(key, at string, index int) object {
-		return object{"id": cliImportPrefix + key, "threadId": id, "runId": nil, "nodeId": nil, "providerThreadId": nil, "providerTurnId": nil, "parentItemId": nil, "nativeItemRef": nil, "ordinal": index, "status": "completed", "title": nil, "startedAt": at, "completedAt": at, "updatedAt": at}
 	}
 	if h.omitted > 0 {
 		key := "history-truncated:" + id
@@ -286,7 +268,18 @@ func writeCLIHistory(tx *sql.Tx, project, id, ptID, mode, updated string, f cliT
 			return err
 		}
 	}
-	for i, m := range h.messages {
+	if err := writeImportedMessages(tx, id, h.messages, item, write, storeItem); err != nil {
+		return err
+	}
+	pt := object{"id": ptID, "driver": f.driver, "providerInstanceId": f.instance, "providerSessionId": nil, "appThreadId": id, "ownerNodeId": nil, "nativeThreadRef": object{"driver": f.driver, "nativeId": f.id, "strength": "strong"}, "nativeConversationHeadRef": nil, "status": "idle", "firstRunOrdinal": nil, "lastRunOrdinal": nil, "handoffIds": []any{}, "forkedFrom": nil, "pendingBackgroundTasks": []any{}, "createdAt": created, "updatedAt": updated}
+	if err := storeProviderThread(tx, pt); err != nil {
+		return err
+	}
+	return write("provider-thread:"+ptID, "provider-thread.updated", updated, pt, object{"driver": f.driver, "providerInstanceId": f.instance})
+}
+
+func writeImportedMessages(tx *sql.Tx, id string, messages []cliMessage, item func(string, string, int) object, write func(string, string, string, object, object) error, storeItem func(string, string, object) error) error {
+	for i, m := range messages {
 		msgID := fmt.Sprintf("%s:%06d", id, i)
 		key := "turn-item:" + msgID
 		by := "agent"
@@ -309,9 +302,31 @@ func writeCLIHistory(tx *sql.Tx, project, id, ptID, mode, updated string, f cliT
 			return err
 		}
 	}
-	pt := object{"id": ptID, "driver": f.driver, "providerInstanceId": f.instance, "providerSessionId": nil, "appThreadId": id, "ownerNodeId": nil, "nativeThreadRef": object{"driver": f.driver, "nativeId": f.id, "strength": "strong"}, "nativeConversationHeadRef": nil, "status": "idle", "firstRunOrdinal": nil, "lastRunOrdinal": nil, "handoffIds": []any{}, "forkedFrom": nil, "pendingBackgroundTasks": []any{}, "createdAt": created, "updatedAt": updated}
-	if err := storeProviderThread(tx, pt); err != nil {
+	return nil
+}
+
+func startImportedHistory(tx *sql.Tx, id, prefix string, t object) (func(string, string, int) object, func(string, string, string, object, object) error, func(string, string, object) error, error) {
+	write := func(key, kind, at string, p, metadata object) error {
+		_, err := appendThreadEvent(tx, prefix+key, id, "", kind, at, p, metadata)
 		return err
 	}
-	return write("provider-thread:"+ptID, "provider-thread.updated", updated, pt, object{"driver": f.driver, "providerInstanceId": f.instance})
+	if err := saveThreadProjection(tx, t); err != nil {
+		return nil, nil, nil, err
+	}
+	if err := write("thread:"+id+":created", "thread.created", rawString(t, "createdAt"), t, object{"providerInstanceId": t["providerInstanceId"]}); err != nil {
+		return nil, nil, nil, err
+	}
+	storeItem := func(key, at string, p object) error {
+		if _, err := tx.Exec("INSERT INTO orchestration_v2_turn_item_positions(thread_id,turn_item_id,ordinal) VALUES(?,?,?)", id, p["id"], p["ordinal"]); err != nil {
+			return err
+		}
+		if err := storeTurnItem(tx, p); err != nil {
+			return err
+		}
+		return write(key, "turn-item.updated", at, p, object{})
+	}
+	item := func(key, at string, index int) object {
+		return object{"id": prefix + key, "threadId": id, "runId": nil, "nodeId": nil, "providerThreadId": nil, "providerTurnId": nil, "parentItemId": nil, "nativeItemRef": nil, "ordinal": index, "status": "completed", "title": nil, "startedAt": at, "completedAt": at, "updatedAt": at}
+	}
+	return item, write, storeItem, nil
 }

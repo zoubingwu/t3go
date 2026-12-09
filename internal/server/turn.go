@@ -677,6 +677,11 @@ func (t *turn) finish(state string, problem error) error {
 	t.changed()
 	control.notifyChildren(t.s)
 	t.s.settlement.wakeThread(rawString(t.thread, "id"))
+	id := rawString(t.thread, "id")
+	var pending bool
+	if t.s.exportReaders.QueryRow("SELECT json_extract(payload_json,'$.handoff.state') IS 'pending' FROM orchestration_v2_projection_threads WHERE thread_id=?", id).Scan(&pending) == nil && pending {
+		t.s.jobs.Go(func() { _, _ = t.s.settlePeerHandoff(t.s.ctx, id) })
+	}
 	if state == "completed" {
 		t.scheduleIdleCompact()
 	}

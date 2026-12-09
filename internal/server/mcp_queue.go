@@ -18,6 +18,9 @@ import (
 //go:embed mcp_pull_link_tools.json
 var mcpPullLinkSchemas []byte
 
+//go:embed mcp_transfer_tools.json
+var mcpTransferSchemas []byte
+
 //go:embed mcp_queue_tool.json
 var mcpQueueSchema []byte
 
@@ -43,6 +46,11 @@ var mcpThreadTools = sync.OnceValue(func() []object {
 		panic(err)
 	}
 	catalogue = append(catalogue, launch)
+	var transfers []object
+	if err := json.Unmarshal(mcpTransferSchemas, &transfers); err != nil {
+		panic(err)
+	}
+	catalogue = append(catalogue, transfers...)
 	catalogue = append(catalogue, mcpProjectTools()...)
 	var environmentSettings []object
 	if err := json.Unmarshal(mcpEnvironmentSettingsSchemas, &environmentSettings); err != nil {

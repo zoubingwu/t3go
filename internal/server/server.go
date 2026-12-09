@@ -62,6 +62,7 @@ type Server struct {
 	linkAnswers       sync.Map // Card ID to completion channel while an answer is in progress.
 	peerMcpSessions   sync.Map // Outbound transport sessions, keyed by environment ID and origin.
 	mcpUploadOwners   sync.Map // Pending upload ID to mcpUploadOwner.
+	recoveringMoves   sync.Map // Threads whose peer may already have received the import.
 	handoffThreads    sync.Map // One worktree handoff per calling thread.
 	mcpExposure       mcpToolExposure
 	mcpSessions       sync.Map            // Transport session IDs live until DELETE or restart.
@@ -517,6 +518,7 @@ func Serve(ctx context.Context, c Config) error {
 	s.startConfirmedConnector(mcpHost)
 	s.jobs.Go(s.autoPullProjectsAtStartup)
 	s.jobs.Go(s.importLegacyTranscripts)
+	s.jobs.Go(s.recoverPeerHandoffs)
 	s.jobs.Go(s.drainLocalEffects)
 	s.jobs.Go(s.deliverTaskWakes)
 	s.startSettlement()
