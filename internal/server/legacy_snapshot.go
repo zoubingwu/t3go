@@ -63,7 +63,7 @@ func initializeV2Database(dest string) error {
 	if err != nil {
 		return err
 	}
-	_, err = requireFinalSchema(db)
+	_, err = supportedSchema(db)
 	db.Close()
 	if err != nil {
 		return err

@@ -10,6 +10,9 @@ import (
 //go:embed schema.sql
 var finalSchema string
 
+//go:embed message-search-triggers.sql
+var messageSearchTriggers string
+
 // The official server and CLI read this ledger when opening a shared data directory.
 //
 //go:embed schema-history.txt
@@ -53,8 +56,7 @@ func databaseHead(db *sql.DB) (int, error) {
 	return head, nil
 }
 
-// initializeSchema creates an empty database in one transaction. An existing
-// database must already have the schema used by the pinned official release.
+// Both the server and offline CLI hold the ownership lock during schema changes.
 func initializeSchema(db *sql.DB, report func(string)) (int, error) {
 	var empty bool
 	if err := db.QueryRow("SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*')").Scan(&empty); err != nil {
@@ -67,7 +69,7 @@ func initializeSchema(db *sql.DB, report func(string)) (int, error) {
 		}
 	} else {
 		var err error
-		head, err = requireFinalSchema(db)
+		head, err = supportedSchema(db)
 		if err != nil {
 			return 0, err
 		}
@@ -75,7 +77,7 @@ func initializeSchema(db *sql.DB, report func(string)) (int, error) {
 	if _, err := db.Exec("PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA checkpoint_fullfsync=ON; PRAGMA temp_store=MEMORY; PRAGMA journal_size_limit=134217728"); err != nil {
 		return 0, err
 	}
-	if !empty {
+	if !empty && head >= len(migrationNames)-1 {
 		return head, nil
 	}
 	tx, err := db.Begin()
@@ -87,10 +89,15 @@ func initializeSchema(db *sql.DB, report func(string)) (int, error) {
 	if report != nil {
 		report("Running database migrations")
 	}
-	if _, err = tx.Exec(finalSchema); err != nil {
+	if empty {
+		_, err = tx.Exec(finalSchema + messageSearchTriggers)
+	} else {
+		err = upgradeSchema(tx, head)
+	}
+	if err != nil {
 		return 0, err
 	}
-	if _, err = tx.Exec("INSERT INTO effect_sql_migrations(migration_id,name) SELECT key+1,value FROM json_each(?)", jsonValue(migrationNames[1:])); err != nil {
+	if _, err = tx.Exec("INSERT INTO effect_sql_migrations(migration_id,name) SELECT key+1,value FROM json_each(?) WHERE key+1 > ?", jsonValue(migrationNames[1:]), head); err != nil {
 		return 0, err
 	}
 	if err = tx.Commit(); err != nil {
@@ -102,13 +109,13 @@ func initializeSchema(db *sql.DB, report func(string)) (int, error) {
 	return last, nil
 }
 
-func requireFinalSchema(db *sql.DB) (int, error) {
+func supportedSchema(db *sql.DB) (int, error) {
 	head, err := databaseHead(db)
 	if err != nil {
 		return 0, err
 	}
-	if head < len(migrationNames)-1 {
-		return 0, fmt.Errorf("database is at schema %d; t3go requires the T3 Code 0.1.13 schema (%d). Open this data directory with the official release to upgrade it", head, len(migrationNames)-1)
+	if head < 119 {
+		return 0, fmt.Errorf("database is at schema %d; t3go requires the T3 Code 0.1.13 schema (119) or later. Open this data directory with the official release to upgrade it", head)
 	}
 	return head, nil
 }

@@ -1,13 +1,13 @@
 // Compare the current database contract and switch both servers on the same project.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { cp, mkdtemp, mkdir, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { firstFrame, withServer } from "./server-fixture.mjs";
 
-const [official, go] = process.argv.slice(2);
+const [official, go, previous] = process.argv.slice(2);
 const root = await mkdtemp(path.join(os.tmpdir(), "t3-schema-"));
 const dbPath = (dir) => path.join(dir, "userdata/statev2.sqlite");
 const openCLI = (binary, dir) =>
@@ -100,6 +100,41 @@ try {
         2,
       );
     });
+  }
+  if (previous) {
+    const seed = path.join(root, "previous");
+    await mkdir(seed);
+    openCLI(previous, seed);
+    const db = new DatabaseSync(dbPath(seed));
+    const data = "a".repeat(128);
+    const image = { type: "image", mimeType: "image/png", data };
+    const item = { type: "dynamic_tool", output: { content: [image], nested: image } };
+    try {
+      assert.equal(db.prepare("SELECT MAX(migration_id) AS head FROM effect_sql_migrations").get().head, 119);
+      db.prepare("INSERT INTO orchestration_v2_projection_turn_items(turn_item_id,thread_id,ordinal,type,status,updated_at,payload_json) VALUES ('tool','thread',1,'dynamic_tool','completed','now',?)").run(JSON.stringify(item));
+      db.prepare("INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,role,streaming,created_at,updated_at,payload_json) VALUES ('message','thread','user',0,'now','now',?)").run(JSON.stringify({text:"retained message"}));
+    } finally {
+      db.close();
+    }
+    const upgrades = [];
+    for (const [index, binary] of [official, go].entries()) {
+      const dir = path.join(root, "upgrade-" + index);
+      await cp(seed, dir, { recursive: true });
+      openCLI(binary, dir);
+      openCLI(binary, dir);
+      const db = new DatabaseSync(dbPath(dir));
+      try {
+        const payload = JSON.parse(db.prepare("SELECT payload_json FROM orchestration_v2_projection_turn_items WHERE turn_item_id='tool'").get().payload_json);
+        assert.equal(payload.output.content[0].data, data);
+        assert.deepEqual(payload.output.nested, {type:"image", mimeType:"image/png", sizeBytes:96});
+        const hits = db.prepare("SELECT rowid FROM orchestration_v2_message_search WHERE orchestration_v2_message_search MATCH 'retained'").all();
+        assert.equal(hits.length, 1);
+        upgrades.push({ schema: schema(db), payload, hits });
+      } finally {
+        db.close();
+      }
+    }
+    assert.deepEqual(upgrades[0], upgrades[1]);
   }
   const old = path.join(root, "older");
   await mkdir(path.join(old, "userdata"), { recursive: true });
