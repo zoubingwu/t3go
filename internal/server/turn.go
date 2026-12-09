@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -23,6 +24,8 @@ type turn struct {
 	id                     string
 	cancel                 context.CancelFunc
 	stopRequested          chan struct{}
+	awaitingCodexStart     bool
+	startStopTimer         *time.Timer
 	done                   chan struct{}
 	interrupt              func() error
 	session                *liveCodexControl
@@ -1045,10 +1048,25 @@ func (t *turn) executeAttempt(
 	notes := t.s.codexAppNotes(t.s.exportReaders, rawString(t.thread, "id"))
 	modelContext := newCodexTurnContext(t.codexAdditionalContext(params, browser), notes)
 	params["additionalContext"] = modelContext.sent
+	stopNativeID := ""
+	var sendStop func() error
 	accept := func(turn object) error {
 		id := rawString(turn, "id")
+		if id == "" {
+			return errors.New("Codex returned an empty turn id")
+		}
 		t.s.mu.Lock()
-		t.interrupt = func() error { return client.Interrupt(native, id) }
+		if sendStop == nil {
+			sendStop = sync.OnceValue(func() error { return client.Interrupt(native, id) })
+		}
+		t.interrupt = sendStop
+		select {
+		case <-t.stopRequested:
+			t.s.mu.Unlock()
+			stopNativeID = id
+			return sendStop()
+		default:
+		}
 		if t.session == nil {
 			t.session = &liveCodexControl{
 				client: client, native: native, turn: id, provider: rawString(t.run, "providerThreadId"),
@@ -1062,6 +1080,10 @@ func (t *turn) executeAttempt(
 			}
 		}
 		err := t.acceptProviderTurn(turn)
+		if errors.Is(err, errTurnInterrupted) {
+			stopNativeID = id
+			return sendStop()
+		}
 		if err == nil {
 			started()
 		}
@@ -1070,6 +1092,11 @@ func (t *turn) executeAttempt(
 	defer func() {
 		t.s.mu.Lock()
 		t.interrupt = nil
+		t.awaitingCodexStart = false
+		if t.startStopTimer != nil {
+			t.startStopTimer.Stop()
+			t.startStopTimer = nil
+		}
 		if t.session != nil {
 			close(t.session.ended)
 		}
@@ -1096,6 +1123,15 @@ func (t *turn) executeAttempt(
 		}
 	}()
 	client.Event = func(f codex.Frame) error {
+		if stopNativeID != "" {
+			if f.Method == "turn/completed" && rawString(asObject(f.Params["turn"]), "id") == stopNativeID {
+				return errTurnInterrupted
+			}
+			if len(f.ID) > 0 {
+				return client.Reply(f, object{})
+			}
+			return nil
+		}
 		if len(retired) != 0 && (retired[rawString(f.Params, "turnId")] || retired[rawString(asObject(f.Params["turn"]), "id")]) && len(f.ID) == 0 {
 			return nil
 		}
@@ -1159,6 +1195,16 @@ func (t *turn) executeAttempt(
 		}
 		return nil
 	}
+	// Stop can arrive after the request was sent and before Codex supplies its native turn ID.
+	t.s.mu.Lock()
+	select {
+	case <-t.stopRequested:
+		t.s.mu.Unlock()
+		return errTurnInterrupted, false
+	default:
+	}
+	t.awaitingCodexStart = true
+	t.s.mu.Unlock()
 	reply, e := client.Call("turn/start", params)
 	if e != nil {
 		return e, false
@@ -1171,6 +1217,9 @@ func (t *turn) executeAttempt(
 	if e = accept(asObject(reply["turn"])); e != nil {
 		return e, false
 	}
+	t.s.mu.Lock()
+	t.awaitingCodexStart = false
+	t.s.mu.Unlock()
 	for !done {
 		if e = client.Read(); e != nil {
 			return e, false

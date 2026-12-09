@@ -205,7 +205,17 @@ func (s *Server) interruptTurn(thread, run string, beforeStart bool) bool {
 		close(t.stopRequested)
 	}
 	interrupt := t.interrupt
+	waiting := t.awaitingCodexStart
+	if waiting && t.startStopTimer == nil {
+		t.startStopTimer = time.AfterFunc(10*time.Second, t.cancel)
+	}
 	s.mu.Unlock()
+	if waiting {
+		if interrupt != nil && interrupt() != nil {
+			t.cancel()
+		}
+		return true
+	}
 	if beforeStart || interrupt == nil || interrupt() != nil {
 		t.cancel()
 	}
