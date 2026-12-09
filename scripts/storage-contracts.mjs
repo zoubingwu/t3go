@@ -803,6 +803,9 @@ roots.ThreadsMoveWorkspaceInput = describe(
 roots.AgentToolsListInput = describe(contracts.AgentToolsListInput.ast);
 roots["thread.tool-overrides.set"] = describe(commandShape("thread.tool-overrides.set"));
 
+roots.HandoffThreadInput=describe(S.Struct({threadId:contracts.ThreadId}).ast);
+roots.HandoffCancelInput=describe(S.Struct({threadId:contracts.ThreadId,turnItemId:S.optional(contracts.TurnItemId)}).ast);
+
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),

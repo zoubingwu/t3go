@@ -361,7 +361,7 @@ func (w launchWorkspace) projectCommandPermission() (reason string, belowFullAcc
 	if err != nil || thread["deletedAt"] != nil {
 		return "which this request is not permitted to run.", w.asker != ""
 	}
-	if origin := asObject(thread["linkOrigin"]); origin != nil && origin["access"] != "full-access" {
+	if origin := effectiveLinkOrigin(thread); origin != nil && origin["access"] != "full-access" {
 		return "which this request is not permitted to run.", false
 	}
 	if w.asker == "" {

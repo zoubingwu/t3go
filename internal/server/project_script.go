@@ -56,7 +56,7 @@ func (s *Server) startSettlementScript(id string) error {
 	if path == "" || t["settledOverride"] != "settled" || at == "" || s.settleScriptAt[id] == at {
 		return nil
 	}
-	if origin := asObject(t["linkOrigin"]); origin != nil && origin["access"] != "full-access" {
+	if origin := effectiveLinkOrigin(t); origin != nil && origin["access"] != "full-access" {
 		return nil
 	}
 	if _, err = os.Stat(path); err != nil {
@@ -193,7 +193,7 @@ func (s *Server) runRestoredSetup(ctx context.Context, thread object, restored *
 	if err != nil {
 		return err
 	}
-	if origin := asObject(current["linkOrigin"]); origin != nil && origin["access"] != "full-access" {
+	if origin := effectiveLinkOrigin(current); origin != nil && origin["access"] != "full-access" {
 		return nil
 	}
 	script, err := s.worktreeSetupScript(restored.project)

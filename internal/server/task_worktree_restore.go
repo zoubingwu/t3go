@@ -70,7 +70,7 @@ func (s *Server) restoreTaskWorkspace(ctx context.Context, t *taskCheckout, thre
 		missing = missing || !folderExists(repo.Checkout)
 	}
 	if missing {
-		link := asObject(thread["linkOrigin"])
+		link := effectiveLinkOrigin(thread)
 		allowed := link == nil || link["access"] == "full-access"
 		if text, err := s.layoutText(*t, "create", allowed); err == nil && text != "" {
 			if err := os.MkdirAll(t.Root, 0755); err != nil {

@@ -130,6 +130,11 @@ func (c sidebarCommand) changes(tx *sql.Tx, input object, ts string) ([]threadCh
 	if t == nil {
 		return nil, c.schemaFailure(&projectionSchemaError{"OrchestrationV2AppThreadJson", raw}, false)
 	}
+	if c.retry != nil || c.continuation != nil {
+		if detail := handoffWriteRefusal(asObject(t["handoff"])); detail != "" {
+			return nil, c.failure(namedCause("OrchestratorThreadMovedError", detail, nil), detail)
+		}
+	}
 	mutation := c
 	if c.op == "thread.auto-settle" {
 		detail, err := c.autoSettleGuard(tx, t, input, ts)
