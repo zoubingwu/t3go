@@ -77,11 +77,6 @@ func (s *Server) launchWithOrigin(p object, origin *mcpLaunchOrigin) (out object
 	}
 	newWorktree := strategy["type"] == "worktree"
 	workspace := launchWorkspace{s: s, origin: origin, project: project, title: title, root: root, thread: id, command: command, strategy: strategy}
-	if newWorktree && projectErr == nil && receipt.status != "accepted" {
-		if err := workspace.check(s.ctx); err != nil {
-			return nil, err
-		}
-	}
 	initial := asObject(p["initialMessage"])
 	var files *attachmentClaim
 	var err error
@@ -92,6 +87,11 @@ func (s *Server) launchWithOrigin(p object, origin *mcpLaunchOrigin) (out object
 		}
 		workspace.files = files
 		defer func() { files.finishLaunch(launchErr) }()
+	}
+	if newWorktree && projectErr == nil && receipt.status != "accepted" {
+		if err := workspace.check(s.ctx); err != nil {
+			return nil, err
+		}
 	}
 	if projectErr != nil {
 		if errors.Is(projectErr, sql.ErrNoRows) {

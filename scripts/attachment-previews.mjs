@@ -33,7 +33,7 @@ const formats = Object.fromEntries(
 const data = {
   formats,
   theme: theme("").slice("<!doctype html>".length),
-  bridge: document(cookie("")),
+  bridge: document(cookie("<!doctype html>")).slice("<!doctype html>".length),
 };
 writeFileSync(
   new URL("../internal/server/attachment_previews.json", import.meta.url),

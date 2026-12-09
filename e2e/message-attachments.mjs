@@ -227,7 +227,7 @@ async function exercise(binary, reference) {
         await launch(c, { initialMessage: initial([p]) }),
       );
       check(
-        "worktree validation before claim",
+        "missing attachment during worktree launch",
         await launch(c, {
           threadId: "case",
           workspaceStrategy: { type: "worktree", baseRef: "missing" },
