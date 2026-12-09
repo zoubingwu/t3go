@@ -42,7 +42,7 @@ func (t *turn) claudeProcess(ctx context.Context, instance object, sessionArgs [
 	if modelSettings == nil {
 		modelSettings = object{}
 	}
-	_, disabled, err := t.s.sessionTools(t.thread, "claude")
+	_, disabled, err := t.s.sessionTools(t.thread, "claude", "")
 	if err != nil {
 		return nil, err
 	}
@@ -235,7 +235,7 @@ func (t *turn) executeClaude(ctx context.Context, input string, started func()) 
 	}
 	lines := bufio.NewScanner(out)
 	lines.Buffer(make([]byte, 65536), 32<<20)
-	servers, _, err := t.s.sessionTools(t.thread, "claude")
+	servers, _, err := t.s.sessionTools(t.thread, "claude", token)
 	if err != nil {
 		return err
 	}

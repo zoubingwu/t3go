@@ -268,6 +268,9 @@ func (s *Server) applySidebarCommand(c sidebarCommand, input object) (object, er
 	if err != nil || !changed {
 		return result, err
 	}
+	if c.op == "thread.tool-overrides.set" {
+		s.mcpThreads.interruptGatewayStreams(c.thread)
+	}
 	if c.continuation != nil {
 		s.wakeEffects()
 		if c.continuation.parent != "" {

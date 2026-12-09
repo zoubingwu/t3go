@@ -941,11 +941,11 @@ func (t *turn) executeSession(ctx context.Context, input string, started func())
 		return "", false, e
 	}
 	config, _ := client.Call("config/read", object{"cwd": t.cwd, "includeLayers": false})
-	mcp, browser, releaseMcp := t.s.codexMcpConfig(
+	mcp, browser, token, releaseMcp := t.s.codexMcpConfig(
 		t.thread, rawString(t.selection, "instanceId"), asObject(asObject(config["config"])["mcp_servers"]),
 	)
 	defer releaseMcp()
-	extra, disabled, err := t.s.sessionTools(t.thread, "codex")
+	extra, disabled, err := t.s.sessionTools(t.thread, "codex", token)
 	if err != nil {
 		return "", false, err
 	}

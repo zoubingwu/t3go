@@ -13,6 +13,7 @@ import (
 )
 
 type mcpThreadCredential struct {
+	routes                             map[string]*gatewayRoute
 	hookRequests                       []pushHookApproval
 	forge                              bool
 	forgeUntil                         time.Time
@@ -30,6 +31,9 @@ type mcpThreadRegistry struct {
 }
 
 func (m *mcpThreadRegistry) remove(c *mcpThreadCredential) {
+	for _, r := range c.routes {
+		r.cancel()
+	}
 	if c.idle != nil {
 		c.idle.Stop()
 	}
@@ -114,7 +118,7 @@ func (m *mcpThreadRegistry) acquire(thread, provider string, browser, device boo
 	}
 }
 
-func (s *Server) codexMcpConfig(thread object, instance string, stdio object) (object, bool, func()) {
+func (s *Server) codexMcpConfig(thread object, instance string, stdio object) (object, bool, string, func()) {
 	id := rawString(thread, "id")
 	browser, device := s.threadToolCapabilities(thread)
 	token, release := s.mcpThreads.acquire(id, instance, browser, device)
@@ -131,7 +135,7 @@ func (s *Server) codexMcpConfig(thread object, instance string, stdio object) (o
 			config["mcp_servers."+name+".env.T3CODE_THREAD_ID"] = id
 		}
 	}
-	return config, browser, release
+	return config, browser, token, release
 }
 
 func (s *Server) threadMcpCredential(thread object, instance string) (string, func()) {

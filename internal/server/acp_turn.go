@@ -130,7 +130,7 @@ func (t *turn) executeACP(ctx context.Context, input string, started func()) err
 			{"name": "T3_ACP_MCP_AUTHORIZATION", "value": "Bearer " + token},
 		},
 	}
-	servers, _, err := t.s.sessionTools(t.thread, "acp")
+	servers, _, err := t.s.sessionTools(t.thread, "acp", token)
 	if err != nil {
 		return err
 	}

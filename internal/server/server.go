@@ -56,6 +56,8 @@ type Server struct {
 	featureFlags
 	appLogin          githubAppLogin
 	mcpThreads        mcpThreadRegistry
+	gatewayIcons      sync.Map
+	gatewayLogins     sync.Map // OAuth state keyed by server name and resource URL.
 	mcpEndpoint       string
 	linkAnswers       sync.Map // Card ID to completion channel while an answer is in progress.
 	peerMcpSessions   sync.Map // Outbound transport sessions, keyed by environment ID and origin.
@@ -298,6 +300,10 @@ func (s *Server) routes() http.Handler {
 		http.NotFound(w, r)
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.EscapedPath(), "/mcp/up/") {
+			s.gatewayHTTP(w, r)
+			return
+		}
 		if r.URL.EscapedPath() == "/mcp" {
 			s.mcpHTTP(w, r)
 			return
