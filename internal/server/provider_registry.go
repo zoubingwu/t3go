@@ -53,7 +53,7 @@ func providerRows(v any) []object {
 }
 
 func sortProviderRows(rows []object) {
-	order := []string{"codex", "claudeAgent", "cursor", "grok", "opencode", "antigravity", "fx", "kiro"}
+	order := []string{"codex", "claudeAgent", "cursor", "opencode", "antigravity", "fx", "kiro"}
 	rank := func(driver string) int {
 		if n := slices.Index(order, driver); n >= 0 {
 			return n
@@ -287,7 +287,7 @@ func (s *Server) probeInstance(ctx context.Context, id string, entry object, sel
 		s.probeFx(ctx, entry, base)
 	} else if driver == "acpRegistry" && cfg["source"] != "local" && rawString(cfg, "agentId") != "" {
 		s.probeRegistry(ctx, entry, base)
-	} else if driver == "grok" || driver == "acpRegistry" && cfg["source"] == "local" && strings.TrimSpace(rawString(cfg, "commandPath")) != "" {
+	} else if driver == "acpRegistry" && cfg["source"] == "local" && strings.TrimSpace(rawString(cfg, "commandPath")) != "" {
 		s.probeLocalACP(ctx, driver, entry, base)
 	} else if driver == "opencode" {
 		s.probeOpenCode(ctx, id, entry, base)

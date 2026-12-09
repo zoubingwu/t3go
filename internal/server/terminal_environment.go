@@ -19,7 +19,7 @@ func (s *Server) terminalProviderEnvironment(r *terminalInput, id string) error 
 	instance, ok := instances[id].(object)
 	if !ok {
 		switch id {
-		case "codex", "claudeAgent", "cursor", "grok", "fx", "opencode", "antigravity", "kiro", "pi", "muse":
+		case "codex", "claudeAgent", "cursor", "fx", "opencode", "antigravity", "kiro", "pi", "muse":
 			return nil
 		}
 		return &rpcFailure{object{"_tag": "TerminalProviderInstanceNotFoundError", "providerInstanceId": id}}

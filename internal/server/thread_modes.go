@@ -104,7 +104,7 @@ func configuredProvider(settings object, id string) selectionProvider {
 		driver = id
 	}
 	switch driver {
-	case "codex", "claudeAgent", "cursor", "grok", "fx", "kiro", "muse", "pi", "opencode", "antigravity":
+	case "codex", "claudeAgent", "cursor", "fx", "kiro", "muse", "pi", "opencode", "antigravity":
 	case "acpRegistry":
 		if instance == nil {
 			return selectionProvider{}
@@ -149,7 +149,7 @@ func providerConfigEnabled(instance object, driver string) bool {
 	if has && !enabled || hasNested && !nested {
 		return false
 	}
-	return has || hasNested || !slices.Contains([]string{"cursor", "grok", "fx", "kiro", "muse", "pi", "opencode", "antigravity"}, driver)
+	return has || hasNested || !slices.Contains([]string{"cursor", "fx", "kiro", "muse", "pi", "opencode", "antigravity"}, driver)
 }
 
 func (c sidebarCommand) selectionRefusal(detail string) error {
@@ -191,7 +191,7 @@ func (c sidebarCommand) switchModel(tx *sql.Tx, t, target object, sessions []obj
 	active := recordWithField(threads, "id", t["activeProviderThreadId"])
 	continuing := live != nil || active["providerInstanceId"] == previous && active["nativeThreadRef"] != nil
 	handoff := !continuing || from.driver != to.driver || from.key != to.key
-	if !handoff && previous == id && current["model"] != target["model"] && slices.Contains([]string{"grok", "fx", "kiro", "antigravity", "acpRegistry"}, to.driver) {
+	if !handoff && previous == id && current["model"] != target["model"] && slices.Contains([]string{"fx", "kiro", "antigravity", "acpRegistry"}, to.driver) {
 		session := live
 		if session == nil {
 			session = latest

@@ -79,9 +79,6 @@ func (t *turn) acpApproval(ctx context.Context, cli *codex.Client, f codex.Frame
 	for _, v := range arrayField(f.Params, "options") {
 		o := asObject(v)
 		kind, id := rawString(o, "kind"), rawString(o, "optionId")
-		if t.driver == "grok" && kind == "allow_always" && id != "allow-edits-session" {
-			continue
-		}
 		if options[kind] == "" && strings.TrimSpace(id) != "" {
 			options[kind] = id
 		}
@@ -98,7 +95,7 @@ func (t *turn) acpApproval(ctx context.Context, cli *codex.Client, f codex.Frame
 	}
 	knownKind := cmp.Or(rawString(call, "kind"), rawString(tools[native], "kind"))
 	read := knownKind == "read" || knownKind == "search" || knownKind == "think"
-	if (t.driver == "fx" || t.driver == "grok" || t.driver == "antigravity") && t.s.policy.clampMode(rawString(t.thread, "runtimeMode")) == "auto" {
+	if (t.driver == "fx" || t.driver == "antigravity") && t.s.policy.clampMode(rawString(t.thread, "runtimeMode")) == "auto" {
 		read = false
 	}
 	autoEdit := t.driver == "antigravity" && t.s.policy.clampMode(rawString(t.thread, "runtimeMode")) == "auto-accept-edits" && (knownKind == "edit" || knownKind == "move" || knownKind == "delete")
@@ -128,27 +125,11 @@ func (t *turn) acpApproval(ctx context.Context, cli *codex.Client, f codex.Frame
 		choices = append(choices, object{"decision": "decline", "label": "Deny"})
 	}
 	item["options"] = append(choices, object{"decision": "cancel", "label": "Cancel"})
-	if t.driver == "grok" {
-		choices = []object{{"decision": "cancel", "label": "Cancel"}}
-		for _, x := range []struct{ kind, decision, label string }{
-			{"reject_once", "decline", "Decline"},
-			{"allow_always", "acceptForSession", "Allow all edits this session"},
-			{"allow_once", "accept", "Approve"},
-		} {
-			if options[x.kind] != "" {
-				choices = append(choices, object{"decision": x.decision, "label": x.label})
-			}
-		}
-		item["options"] = choices
-	}
 	return t.awaitApproval(ctx, req, item, node, func(decision, _ string) error {
 		switch decision {
 		case "accept":
 			return respond(options["allow_once"])
 		case "acceptForSession":
-			if t.driver == "grok" {
-				return respond(options["allow_always"])
-			}
 			return respond(cmp.Or(options["allow_once"], options["allow_always"]))
 		case "decline":
 			return respond(options["reject_once"])

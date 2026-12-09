@@ -66,8 +66,6 @@ func (t *turn) acpPrompt(prompt string, state *acpInstructionState, browser bool
 	switch t.driver {
 	case "antigravity":
 		harness = "Antigravity"
-	case "grok":
-		harness = "Grok"
 	case "kiro":
 		harness = "Kiro"
 	}

@@ -6,12 +6,11 @@ import path from "node:path";
 import { binaryRelease, connect, withServer } from "../e2e/server-fixture.mjs";
 
 const binary = path.resolve(process.argv[2]);
-assert.equal(binaryRelease(binary).version, "0.1.13");
+assert.equal(binaryRelease(binary).version, "0.1.15");
 const drivers = [
   "codex",
   "claudeAgent",
   "cursor",
-  "grok",
   "opencode",
   "antigravity",
   "fx",
