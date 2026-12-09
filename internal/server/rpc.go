@@ -1339,7 +1339,7 @@ func (c *socket) stream(ctx context.Context, f rpcFrame, topic string, acks <-ch
 					var snap object
 					id := strings.TrimPrefix(topic, "thread/")
 					if f.Payload["acceptBoundedSnapshot"] == true {
-						snap, e = c.boundedSnapshot(id, snapshotOptions{deferWork: f.Payload["acceptDeferredWork"] == true, compactItems: f.Payload["acceptCompactTurnItems"] == true, dedupe: f.Payload["acceptDedupedBodies"] == true, compactIDs: f.Payload["acceptCompactIds"] == true})
+						snap, e = c.boundedSnapshot(id, snapshotOptions{deferWork: f.Payload["acceptDeferredWork"] == true, compactBodies: f.Payload["acceptCompactItemBodies"] == true, compactItems: f.Payload["acceptCompactTurnItems"] == true, dedupe: f.Payload["acceptDedupedBodies"] == true, compactIDs: f.Payload["acceptCompactIds"] == true})
 					} else {
 						snap, e = c.threadSnapshot(id)
 						if e == nil {

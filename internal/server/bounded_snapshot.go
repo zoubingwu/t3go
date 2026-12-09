@@ -9,8 +9,8 @@ import (
 )
 
 type snapshotOptions struct {
-	deferWork, compactItems, dedupe, compactIDs, legacyProjection bool
-	rowLimit                                                      int
+	deferWork, compactBodies, compactItems, dedupe, compactIDs, legacyProjection bool
+	rowLimit                                                                     int
 }
 
 func activeRun(run object) bool {
@@ -245,6 +245,9 @@ func boundProjection(p object, seq int64, latest any, opts snapshotOptions) obje
 		return true
 	})
 	p["turnItems"] = items
+	if opts.compactBodies {
+		compactHistoryBodies(p, "visibleTurnItems")
+	}
 	if opts.dedupe {
 		dedupeProjectionBodies(p)
 	}
