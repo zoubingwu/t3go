@@ -18,6 +18,7 @@ func EnvironmentCLI(ctx context.Context, args []string, version string) error {
 	help := cliGroupHelp("environment")
 	accessModes := append([]string{"read-only"}, mcpRuntimeModes...)
 	cmd, err := parseCLIGroup(args, version, "t3go environment", help, map[string]cliSubcommand{
+		"name":   {flags: strings.Fields("--base-dir --reset"), boolean: []string{"--reset"}, argument: "name", optionalArgument: true},
 		"list":   {flags: strings.Fields("--base-dir --dev-url --json"), boolean: []string{"--json"}},
 		"link":   {flags: strings.Fields("--base-dir --dev-url --url --pairing-code --from --access"), repeated: []string{"--url"}, argument: "url", optionalArgument: true, expected: map[string]string{"--access": strings.Join(accessModes, " | ")}},
 		"unlink": {flags: strings.Fields("--base-dir --dev-url"), argument: "environment-id"},
@@ -28,6 +29,9 @@ func EnvironmentCLI(ctx context.Context, args []string, version string) error {
 	opts, err := authOptions(cmd, help, "")
 	if err != nil {
 		return err
+	}
+	if cmd.sub == "name" {
+		return environmentNameCommand(opts.dir, cmd)
 	}
 	access := "approval-required"
 	if v := cmd.values["--access"]; len(v) > 0 {
@@ -240,4 +244,41 @@ func (s *Server) linkBatchEntry(ctx context.Context, e *environmentBatchEntry, a
 	} else {
 		e.message = fmt.Sprintf("%s: linked %s (%s) with %s access", name, link.Label, link.EnvironmentID, link.Access)
 	}
+}
+
+func environmentNameCommand(dir string, cmd *cliArgs) error {
+	value := strings.Trim(cmd.target, jsWhitespace)
+	reset := cmd.enabled("--reset")
+	if reset && cmd.hasTarget {
+		return authCLIError("EnvironmentNameUsageError", "Pass a name or --reset, not both.")
+	}
+	if cmd.hasTarget && (value == "" || jsLength(value) > 64) {
+		return authCLIError("EnvironmentNameUsageError", "Use a name of 1 to 64 characters, or --reset for the machine name.")
+	}
+	s := Server{dir: dir}
+	settings, err := readSettingsData(s.settingsPath())
+	if err != nil {
+		return err
+	}
+	var message string
+	switch {
+	case reset:
+		delete(settings, "environmentName")
+		message = "This environment uses its machine name again."
+	case cmd.hasTarget:
+		settings["environmentName"] = value
+		message = "Renamed this environment to " + value + "."
+	default:
+		label := strings.Trim(rawString(settings, "environmentName"), jsWhitespace)
+		if label == "" {
+			label = hostLabel("") + " (the machine name)"
+		}
+		fmt.Print(label + "\n\n")
+		return nil
+	}
+	if err := s.writeSettings(settings); err != nil {
+		return err
+	}
+	fmt.Print(message + "\n\n")
+	return nil
 }

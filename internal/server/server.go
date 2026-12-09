@@ -171,6 +171,14 @@ func (s *Server) signalStream(topic string, refresh bool) {
 	}
 }
 
+func (s *Server) environmentLabel() string {
+	raw, _ := s.readEffectiveSettings()
+	if label := strings.Trim(rawString(raw, "environmentName"), jsWhitespace); label != "" && jsLength(label) <= 64 {
+		return label
+	}
+	return s.label
+}
+
 func (s *Server) descriptor() object {
 	arch := runtime.GOARCH
 	switch arch {
@@ -188,7 +196,7 @@ func (s *Server) descriptor() object {
 	if kind := environmentMachine(); kind != "" {
 		platform["machine"] = kind
 	}
-	return object{"environmentId": s.id, "label": s.label, "platform": platform, "serverVersion": s.UpstreamVersion, "databaseMigration": s.migrationHead, "orchestrationProtocolVersion": 2, "capabilities": object{"repositoryIdentity": true, "connectionProbe": true, "secretSourceCheck": true, "environmentThemes": true, "databaseStorage": true, "storageCleanup": true, "storageCleanupRun": true, "projectWorktreeCleanup": true, "settledWorktreeCleanup": true, "worktreesDirectory": true, "usageLimitSources": true, "usagePriceOverrides": true, "threadRestartContinuation": true, "usageModelAliases": true, "threadVisitedTracking": true, "threadSettlement": true, "threadPinning": true, "threadPinReorder": true, "threadActiveReorder": true, "threadSnooze": true, "threadAutoSettleOptOut": true, "linkedThreadRefreshes": true, "mcpModeLimitHeader": true, "linkFence": true, "peerLinkPairingCodes": true, "linkClientPairing": true, "linkPairingForLink": true, "linkThreadStream": true, "shellThreadFamilies": true, "shellOlderSettled": true}}
+	return object{"environmentId": s.id, "label": s.environmentLabel(), "platform": platform, "serverVersion": s.UpstreamVersion, "databaseMigration": s.migrationHead, "orchestrationProtocolVersion": 2, "capabilities": object{"environmentName": true, "repositoryIdentity": true, "connectionProbe": true, "secretSourceCheck": true, "environmentThemes": true, "databaseStorage": true, "storageCleanup": true, "storageCleanupRun": true, "projectWorktreeCleanup": true, "settledWorktreeCleanup": true, "worktreesDirectory": true, "usageLimitSources": true, "usagePriceOverrides": true, "threadRestartContinuation": true, "usageModelAliases": true, "threadVisitedTracking": true, "threadSettlement": true, "threadPinning": true, "threadPinReorder": true, "threadActiveReorder": true, "threadSnooze": true, "threadAutoSettleOptOut": true, "linkedThreadRefreshes": true, "mcpModeLimitHeader": true, "linkFence": true, "peerLinkPairingCodes": true, "linkClientPairing": true, "linkPairingForLink": true, "linkThreadStream": true, "shellThreadFamilies": true, "shellOlderSettled": true}}
 }
 
 //go:embed mobilelinks/*.json
