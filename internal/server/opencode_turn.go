@@ -36,7 +36,7 @@ func (s openCodeServer) send(ctx context.Context, method, path string, body obje
 	return err
 }
 
-func (t *turn) openCodePermissions(mcp string) []object {
+func (t *turn) openCodePermissions(tools openCodeTools) []object {
 	rule := func(action, effect string) object { return object{"action": action, "effect": effect, "resource": "*"} }
 	mode := t.s.policy.clampMode(rawString(t.thread, "runtimeMode"))
 	rules := []object{rule("*", "allow")}
@@ -51,13 +51,19 @@ func (t *turn) openCodePermissions(mcp string) []object {
 		rules = append(rules, rule("edit", "deny"))
 	}
 	rules = append(rules, rule("t3-code-*", "deny"))
-	if mcp != "" {
-		rules = append(rules, rule(mcp+"_*", "allow"))
+	if tools.builtIn != "" {
+		rules = append(rules, rule(tools.builtIn+"_*", "allow"), rule("t3u-*", "deny"))
+	}
+	for _, name := range tools.servers {
+		rules = append(rules, rule(name+"_*", "allow"))
+	}
+	for _, name := range tools.disabledSkills {
+		rules = append(rules, object{"action": "skill", "resource": name, "effect": "deny"})
 	}
 	return rules
 }
 
-func (t *turn) openCodeSession(ctx context.Context, client openCodeServer, mcp string) (string, error) {
+func (t *turn) openCodeSession(ctx context.Context, client openCodeServer, tools openCodeTools) (string, error) {
 	provider, model, ok := strings.Cut(rawString(t.selection, "model"), "/")
 	if !ok || provider == "" || model == "" {
 		return "", errors.New("OpenCode model must use provider/model format")
@@ -70,7 +76,7 @@ func (t *turn) openCodeSession(ctx context.Context, client openCodeServer, mcp s
 	if t.thread["interactionMode"] == "plan" {
 		agent = "plan"
 	}
-	permissions := t.openCodePermissions(mcp)
+	permissions := t.openCodePermissions(tools)
 	if t.native == "" {
 		if err := t.publishProviderSession(sessionAttach); err != nil {
 			return "", err
@@ -111,7 +117,21 @@ func (t *turn) executeOpenCode(ctx context.Context, input string, started func()
 	}
 	instance := rawString(t.selection, "instanceId")
 	entry := asObject(asObject(settings["providerInstances"])[instance])
-	client, release, err := t.s.openCodeConnection(ctx, instance, entry)
+	poolKey := instance
+	token := ""
+	if rawString(asObject(entry["config"]), "serverUrl") == "" {
+		var closeToken func()
+		token, closeToken = t.s.threadMcpCredential(t.thread, instance)
+		defer closeToken()
+	}
+	configs, disabled, err := t.s.sessionTools(t.thread, "opencode", token)
+	if err != nil {
+		return err
+	}
+	if token != "" { // OpenCode 1 registers MCP servers by directory and has no per-thread namespace.
+		poolKey += "\x00" + rawString(t.thread, "id") + "\x00" + jsJSON(configs)
+	}
+	client, release, err := t.s.openCodeConnection(ctx, poolKey, entry)
 	if err != nil {
 		return err
 	}
@@ -125,23 +145,23 @@ func (t *turn) executeOpenCode(ctx context.Context, input string, started func()
 	if client.legacy {
 		client.directory = t.cwd
 	}
-	mcp, cleanMcp := t.openCodeMcp(setup, client)
+	tools, cleanMcp := t.openCodeMcp(setup, client, token, configs, disabled)
 	defer cleanMcp()
-	if client.legacy && client.local && mcp == "" {
+	if client.legacy && client.local && tools.builtIn == "" {
 		return errors.New("could not register the thread MCP server with OpenCode")
 	}
 	var native string
 	if client.legacy {
-		native, err = t.legacyOpenCodeSession(setup, client, mcp)
+		native, err = t.legacyOpenCodeSession(setup, client, tools)
 	} else {
-		native, err = t.openCodeSession(setup, client, mcp)
+		native, err = t.openCodeSession(setup, client, tools)
 	}
 	if err != nil {
 		return err
 	}
 	if !client.legacy {
 		path := "/api/experimental/session/" + url.PathEscape(native) + "/instructions/entries/t3-code"
-		err = client.send(setup, http.MethodPut, path, object{"value": t.openCodeInstructions(mcp != "")}, nil)
+		err = client.send(setup, http.MethodPut, path, object{"value": t.openCodeInstructions(tools.builtIn != "")}, nil)
 		// Older OpenCode 2 servers still accept prompts without an instruction entry.
 		if err != nil && !errors.Is(err, openCodeHTTPError(http.StatusNotFound)) {
 			return err

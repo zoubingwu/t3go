@@ -81,7 +81,7 @@ func (s openCodeServer) probeLegacyCatalog(ctx context.Context, row object) {
 	delete(row, "message")
 }
 
-func (t *turn) legacyOpenCodeSession(ctx context.Context, c openCodeServer, mcp string) (string, error) {
+func (t *turn) legacyOpenCodeSession(ctx context.Context, c openCodeServer, tools openCodeTools) (string, error) {
 	var rules []object
 	add := func(permission, pattern, action string) {
 		rules = append(rules, object{"permission": permission, "pattern": pattern, "action": action})
@@ -107,8 +107,11 @@ func (t *turn) legacyOpenCodeSession(ctx context.Context, c openCodeServer, mcp 
 		}
 	}
 	add("t3-code-*", "*", "deny")
-	if mcp != "" {
-		add(mcp+"_*", "*", "allow")
+	if tools.builtIn != "" {
+		add(tools.builtIn+"_*", "*", "allow")
+	}
+	for _, name := range tools.disabledSkills {
+		add("skill", name, "deny")
 	}
 	if t.native != "" {
 		if err := t.publishProviderSession(sessionResume); err != nil {
