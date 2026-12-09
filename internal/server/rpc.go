@@ -1288,6 +1288,10 @@ func (c *socket) stream(ctx context.Context, f rpcFrame, topic string, acks <-ch
 	c.subs[sub] = struct{}{}
 	c.mu.Unlock()
 	defer func() { c.mu.Lock(); delete(c.subs, sub); c.mu.Unlock() }()
+	var textDeltas *textDeltaEncoder
+	if strings.HasPrefix(topic, "thread/") && f.Payload["acceptTextDeltas"] == true {
+		textDeltas = &textDeltaEncoder{records: map[string][]object{}}
+	}
 	var sent shellHistory
 	if topic == "shell" {
 		sent = make(shellHistory)
@@ -1346,7 +1350,7 @@ func (c *socket) stream(ctx context.Context, f rpcFrame, topic string, acks <-ch
 					var snap object
 					id := strings.TrimPrefix(topic, "thread/")
 					if f.Payload["acceptBoundedSnapshot"] == true {
-						snap, e = c.boundedSnapshot(id, snapshotOptions{deferTurns: f.Payload["acceptDeferredTurns"] == true, pruneMessages: f.Payload["acceptPrunedOffWindowMessages"] == true, deferWork: f.Payload["acceptDeferredWork"] == true, compactBodies: f.Payload["acceptCompactItemBodies"] == true, compactItems: f.Payload["acceptCompactTurnItems"] == true, dedupe: f.Payload["acceptDedupedBodies"] == true, compactIDs: f.Payload["acceptCompactIds"] == true})
+						snap, e = c.boundedSnapshot(id, snapshotOptions{deferTurns: f.Payload["acceptDeferredTurns"] == true, pruneMessages: f.Payload["acceptPrunedOffWindowMessages"] == true, deferWork: f.Payload["acceptDeferredWork"] == true, compactBodies: f.Payload["acceptCompactItemBodies"] == true, compactItems: f.Payload["acceptCompactTurnItems"] == true, dedupe: f.Payload["acceptDedupedBodies"] == true, compactIDs: false})
 					} else {
 						snap, e = c.threadSnapshot(id)
 						if e == nil {
@@ -1360,6 +1364,12 @@ func (c *socket) stream(ctx context.Context, f rpcFrame, topic string, acks <-ch
 					if e != nil {
 						c.failError(f.ID, threadSnapshotError(id, e))
 						return
+					}
+					if textDeltas != nil {
+						textDeltas.seed(snap)
+					}
+					if f.Payload["acceptBoundedSnapshot"] == true && f.Payload["acceptCompactIds"] == true {
+						compactRecordIDs(snap)
 					}
 					cursor, _ = snap["snapshotSequence"].(int64)
 					snap["kind"] = "snapshot"
@@ -1392,6 +1402,12 @@ func (c *socket) stream(ctx context.Context, f rpcFrame, topic string, acks <-ch
 			}
 		}
 		initial = false
+		if strings.HasPrefix(topic, "thread/") {
+			values = coalesceThreadFrames(values)
+		}
+		if textDeltas != nil {
+			values = textDeltas.encode(values)
+		}
 		if sent != nil {
 			values = sent.filter(values)
 		}
