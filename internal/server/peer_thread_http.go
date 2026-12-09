@@ -60,7 +60,7 @@ func (s *Server) peerThreadHTTP(w http.ResponseWriter, r *http.Request) {
 		var cursor historyCursor
 		cursor, err = decodeCursor(value)
 		if err == nil {
-			data, err = s.historyPage(id, cursor, "", "", false)
+			data, err = s.historyPage(id, cursor, "", "", false, false)
 		}
 	case "item":
 		item := query.Get("item")

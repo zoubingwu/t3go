@@ -9,8 +9,8 @@ import (
 )
 
 type snapshotOptions struct {
-	deferWork, compactBodies, compactItems, dedupe, compactIDs, legacyProjection bool
-	rowLimit                                                                     int
+	pruneMessages, deferTurns, deferWork, compactBodies, compactItems, dedupe, compactIDs, legacyProjection bool
+	rowLimit                                                                                                int
 }
 
 func activeRun(run object) bool {
@@ -24,7 +24,7 @@ func filterRecords(p object, field string, keep func(object) bool) {
 	p[field] = slices.DeleteFunc(p[field].([]object), func(m object) bool { return !keep(m) })
 }
 
-func snapshotIndexWindow(rows []object, opts snapshotOptions) []object {
+func snapshotIndexWindow(rows []object, opts snapshotOptions, latestRun string) []object {
 	anchors := []int{}
 	seen := map[string]bool{}
 	for i, row := range rows {
@@ -53,7 +53,7 @@ func snapshotIndexWindow(rows []object, opts snapshotOptions) []object {
 	}
 	selected := rows[start:]
 	if opts.deferWork && latest >= 0 {
-		selected = foldWork(selected)
+		selected = (foldOptions{turns: opts.deferTurns, latest: latestRun}).fold(selected)
 	}
 	limit := 77
 	if latest >= 0 {
@@ -91,7 +91,7 @@ func (s *Server) boundedSnapshot(id string, opts snapshotOptions) (object, error
 		return nil, err
 	}
 	defer tx.Rollback()
-	index, err := readHistoryIndex(tx, id, map[string]bool{})
+	index, err := readHistoryIndexMode(tx, id, map[string]bool{}, opts.deferWork && opts.deferTurns)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +99,7 @@ func (s *Server) boundedSnapshot(id string, opts snapshotOptions) (object, error
 	if t["deletedAt"] != nil {
 		return nil, sql.ErrNoRows
 	}
-	rows := snapshotIndexWindow(index["visibleTurnItems"].([]object), opts)
+	rows := snapshotIndexWindow(index["visibleTurnItems"].([]object), opts, latestStartedRun(index))
 	rows, err = materializeHistory(tx, rows)
 	if err != nil {
 		return nil, err
@@ -114,7 +114,7 @@ func (s *Server) boundedSnapshot(id string, opts snapshotOptions) (object, error
 			latest = item["ordinal"]
 		}
 	}
-	if err = boundedRecords(tx, id, p, local); err != nil {
+	if err = boundedRecords(tx, id, p, local, opts.pruneMessages); err != nil {
 		return nil, err
 	}
 	sortTimelineMessages(p["messages"].([]object), local)
@@ -131,13 +131,17 @@ func (s *Server) boundedSnapshot(id string, opts snapshotOptions) (object, error
 	if err != nil {
 		return nil, err
 	}
+	out, err := boundProjection(tx, p, seq, latest, opts)
+	if err != nil {
+		return nil, err
+	}
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
-	return boundProjection(p, seq, latest, opts), nil
+	return out, nil
 }
 
-func boundProjection(p object, seq int64, latest any, opts snapshotOptions) object {
+func boundProjection(tx *sql.Tx, p object, seq int64, latest any, opts snapshotOptions) (object, error) {
 	local := p["turnItems"].([]object)
 	pending := map[string]bool{}
 	for _, r := range p["runtimeRequests"].([]object) {
@@ -216,9 +220,18 @@ func boundProjection(p object, seq int64, latest any, opts snapshotOptions) obje
 			runIDs[rawString(r, "id")] = true
 		}
 	}
-	filterRecords(p, "messages", func(m object) bool {
-		return msgIDs[rawString(m, "id")] || (m["runId"] != nil && runIDs[rawString(m, "runId")]) || m["delegatedCompletion"] != nil || m["workflowScript"] == true
-	})
+	if opts.pruneMessages {
+		messages, err := readWindowMessages(tx, p, items)
+		if err != nil {
+			return nil, err
+		}
+		sortTimelineMessages(messages, local)
+		p["messages"] = messages
+	} else {
+		filterRecords(p, "messages", func(m object) bool {
+			return msgIDs[rawString(m, "id")] || (m["runId"] != nil && runIDs[rawString(m, "runId")]) || m["delegatedCompletion"] != nil || m["workflowScript"] == true
+		})
+	}
 	filterRecords(p, "plans", func(m object) bool {
 		if keepPlan(m) {
 			return true
@@ -259,7 +272,7 @@ func boundProjection(p object, seq int64, latest any, opts snapshotOptions) obje
 	if opts.compactIDs {
 		compactRecordIDs(out)
 	}
-	return out
+	return out, nil
 }
 
 func dedupeProjectionBodies(p object) {

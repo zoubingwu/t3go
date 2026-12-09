@@ -264,13 +264,13 @@ func (s *Server) threadHTTP(w http.ResponseWriter, r *http.Request) {
 		v, e = s.threadTranscript(r.Context(), id)
 	case "bounded":
 		endpoint = "threadBoundedSnapshot"
-		v, e = s.boundedSnapshot(id, snapshotOptions{deferWork: q.Get("deferWork") == "1", compactBodies: q.Get("compactItemBodies") == "1", compactItems: q.Get("compactTurnItems") == "1", dedupe: q.Get("dedupeBodies") == "1", compactIDs: q.Get("compactIds") == "1"})
+		v, e = s.boundedSnapshot(id, snapshotOptions{deferTurns: q.Get("deferTurns") == "1", pruneMessages: q.Get("pruneOffWindowMessages") == "1", deferWork: q.Get("deferWork") == "1", compactBodies: q.Get("compactItemBodies") == "1", compactItems: q.Get("compactTurnItems") == "1", dedupe: q.Get("dedupeBodies") == "1", compactIDs: q.Get("compactIds") == "1"})
 	case "history":
 		endpoint = "threadHistoryPage"
 		var cursor historyCursor
 		cursor, e = decodeCursor(strings.Trim(q.Get("cursor"), jsWhitespace))
 		if e == nil {
-			v, e = s.historyPage(id, cursor, strings.Trim(q.Get("throughEntryId"), jsWhitespace), q.Get("view"), q.Get("deferWork") == "1")
+			v, e = s.historyPage(id, cursor, strings.Trim(q.Get("throughEntryId"), jsWhitespace), q.Get("view"), q.Get("deferWork") == "1", q.Get("deferWork") == "1" && q.Get("deferTurns") == "1")
 		}
 		if e == nil && q.Get("compactItemBodies") == "1" {
 			compactHistoryBodies(v, "items")
