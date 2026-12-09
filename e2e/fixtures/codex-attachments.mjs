@@ -220,6 +220,17 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     }
     result = limits;
   } else if (method === "model/list") result = { data: JSON.parse(process.env.T3GO_FIXTURE_MODELS ?? "[]"), nextCursor: null };
+  if(method==="turn/start" && process.env.T3GO_FIXTURE_START_ACK_GATE){
+    const gate=process.env.T3GO_FIXTURE_START_ACK_GATE;
+    writeFileSync(gate+".accepted",JSON.stringify({threadId:params.threadId,turnId:turn.id}));
+    while(!existsSync(gate))await delay(10);
+    emit({method:"turn/started",params:{threadId:params.threadId,turn}});
+    emit({id,result});
+    continue;
+  }
+  if(method==="turn/interrupt"&&process.env.T3GO_FIXTURE_START_ACK_GATE){
+    emit({id,result});emit({method:"turn/completed",params:{threadId:params.threadId,turn:{id:params.turnId,status:"interrupted"}}});continue;
+  }
   emit({ id, result });
   if (method === "turn/start" && process.env.T3GO_FIXTURE_MANAGED_TOKEN) {
     const config = process.argv.find(arg => arg.startsWith("model_providers.openai_token_sharing="));
