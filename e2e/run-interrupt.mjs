@@ -585,6 +585,13 @@ async function exercise(binary, dir) {
             "SELECT effect_type,status,lease_owner,last_error FROM orchestration_v2_effect_outbox WHERE thread_id=? AND command_id='old' ORDER BY effect_type",
           )
           .all(name);
+        if (["preparing", "starting", "running", "archived", "deleted", "rollback", "tree"].includes(name)) {
+          const capture = db.prepare("SELECT status FROM orchestration_v2_effect_outbox WHERE thread_id=? AND effect_type='checkpoint.capture'");
+          await until(() => capture.get(name)?.status === "succeeded", name + " capture completed");
+          seen[name + "-captures"] = db.prepare("SELECT event_type FROM orchestration_events WHERE command_id=? ORDER BY sequence")
+            .all("command:effect:checkpoint.capture:" + rid).map((row) => row.event_type);
+          assert.ok(seen[name + "-captures"].includes("checkpoint.captured"));
+        }
         if (name === "preparing") {
           assert.ok(events.some((e) => e.event_type === "run.updated"));
           assert.equal(seen[name + "-effects"].filter((x) => x.status === "cancelled").length, 2);
