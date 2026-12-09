@@ -43,20 +43,10 @@ func (c sidebarCommand) planMetadata(tx *sql.Tx, thread, input object, ts string
 	}
 	batch := []threadChange{{kind, ts, updated, changeMeta(nil, nil, updated["providerInstanceId"], nil), updated}}
 	if updated["worktreePath"] != previousPath {
-		sessions, err := storedObjects(tx, "OrchestrationV2ProviderSessionJson", boundSessionsSQL, c.thread)
-		if err != nil {
-			return nil, "", c.providerReadError(err, true)
+		batch, detail, err = c.workspaceDetach(tx, updated, ts)
+		if detail != "" || err != nil {
+			return nil, detail, err
 		}
-		var detaches []threadChange
-		for _, session := range sessions {
-			if liveSession(session) {
-				detaches = append(detaches, detachSession(session, "Workspace changed.", ts))
-			}
-		}
-		if c.provider.server.detachingBackgroundWork(c.thread, detaches) {
-			return nil, backgroundDetachRefusal, nil
-		}
-		batch = append(batch, detaches...)
 	}
 	if c.continuation == nil {
 		return batch, "", nil
@@ -78,4 +68,23 @@ func (c sidebarCommand) planMetadata(tx *sql.Tx, thread, input object, ts string
 		return nil, "", err
 	}
 	return append(batch, submitted...), "", nil
+}
+
+func (c sidebarCommand) workspaceDetach(tx *sql.Tx, updated object, ts string) ([]threadChange, string, error) {
+	batch := []threadChange{{"thread.metadata-updated", ts, updated, changeMeta(nil, nil, updated["providerInstanceId"], nil), updated}}
+	sessions, err := storedObjects(tx, "OrchestrationV2ProviderSessionJson", boundSessionsSQL, c.thread)
+	if err != nil {
+		return nil, "", c.providerReadError(err, true)
+	}
+	var detaches []threadChange
+	for _, session := range sessions {
+		if liveSession(session) {
+			detaches = append(detaches, detachSession(session, "Workspace changed.", ts))
+		}
+	}
+	if c.provider.server.detachingBackgroundWork(c.thread, detaches) {
+		return nil, backgroundDetachRefusal, nil
+	}
+	batch = append(batch, detaches...)
+	return batch, "", nil
 }
