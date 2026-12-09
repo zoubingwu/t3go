@@ -68,6 +68,11 @@ func init() {
 		}
 		pattern = strings.ReplaceAll(pattern, `\/`, "/")
 		pattern = strings.ReplaceAll(pattern, `\u200c\u200d`, "\u200c\u200d")
+		const uploadPrefix = "^/api/attachments/upload/"
+		if strings.HasPrefix(pattern, uploadPrefix+`(?!\.{1,2}$)`) {
+			n.excluded = []string{"/api/attachments/upload/.", "/api/attachments/upload/.."}
+			pattern = uploadPrefix + strings.TrimPrefix(pattern, uploadPrefix+`(?!\.{1,2}$)`)
+		}
 		if n.IgnoreCase {
 			pattern = "(?i)" + pattern
 		}

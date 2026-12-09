@@ -207,7 +207,8 @@ func (s *Server) mcpPost(w http.ResponseWriter, r *http.Request, caller mcpCalle
 	s.mcpDispatch(rpc, r, method, params, stateless, body, caller, session)
 }
 
-func (s *Server) mcpToolAvailable(ctx context.Context, name, threadID string) bool {
+func (s *Server) mcpToolAvailable(ctx context.Context, name string, caller mcpCaller) bool {
+	threadID := caller.thread
 	switch name {
 	case "t3_workflow":
 		return threadID == ""
@@ -217,6 +218,10 @@ func (s *Server) mcpToolAvailable(ctx context.Context, name, threadID string) bo
 		return s.mcpWatchVisible(ctx, threadID)
 	case "orchestrator_capabilities":
 		return true
+	case "t3_thread_handoff":
+		return threadID != "" && s.linksEnabled()
+	case "t3_thread_import":
+		return caller.Peer == 1 && s.linksEnabled()
 	case "tool_search", "t3_submit_output", "create_threads", "delegate_task", "task_status", "task_cancel", "t3_worktree_handoff", "t3_worktree_status", "request_secret":
 		return threadID != ""
 	case "t3_pending_request", "t3_thread_organize", "t3_thread_update", "t3_thread_configure", "t3_thread_transfer", "t3_thread_interrupt", "t3_thread_search", "t3_attachment_prepare_upload", "t3_attachment_discard", "t3_thread_send_attachments", "schedule_task", "run_scheduled_task_now", "list_scheduled_tasks", "delete_scheduled_task", "t3_theme_read", "t3_theme_set", "t3_environment_read", "t3_environment_preferences_update", "t3_worktree_list", "t3_thread_launch", "t3_thread_wait", "t3_thread_send", "t3_thread_read", "t3_thread_list", "t3_queue", "t3_project_list", "t3_project_read", "t3_project_clone", "t3_project_create", "t3_project_update", "t3_project_delete", "list_thread_pull_requests":
@@ -226,7 +231,8 @@ func (s *Server) mcpToolAvailable(ctx context.Context, name, threadID string) bo
 	}
 }
 
-func (s *Server) visibleMCPTools(ctx context.Context, thread string) []object {
+func (s *Server) visibleMCPTools(ctx context.Context, caller mcpCaller) []object {
+	thread := caller.thread
 	tools := mcpThreadTools()
 	if s.mcpForgeVisible(ctx, thread) {
 		tools = mcpTools()
@@ -257,7 +263,11 @@ func (s *Server) visibleMCPTools(ctx context.Context, thread string) []object {
 		catalog = catalog[:1]
 	}
 	tools = slices.Insert(slices.Clone(tools), at, catalog...)
-	return append(slices.Clone(tools), mcpIssueTools()...)
+	tools = slices.DeleteFunc(slices.Clone(tools), func(t object) bool {
+		name := rawString(t, "name")
+		return (name == "t3_thread_import" || name == "t3_thread_handoff") && !s.mcpToolAvailable(ctx, name, caller)
+	})
+	return append(tools, mcpIssueTools()...)
 }
 
 func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params object, stateless bool, body []byte, caller mcpCaller, session *legacyMCPSession) {
@@ -293,7 +303,7 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 	case method == "prompts/list" && !stateless:
 		result["prompts"] = []any{}
 	case method == "tools/list":
-		tools := s.visibleMCPTools(r.Context(), caller.thread)
+		tools := s.visibleMCPTools(r.Context(), caller)
 		if caller.namespace != "" && r.Header.Get("T3-Tool-Exposure") == "deferred" {
 			tools = s.mcpExposure.list(caller.namespace, tools)
 		}
@@ -304,7 +314,7 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 			rpc.fail(200, -32602, "Invalid method parameters", "")
 			return
 		}
-		if s.mcpToolAvailable(r.Context(), name, caller.thread) {
+		if s.mcpToolAvailable(r.Context(), name, caller) {
 			args := asObject(params["arguments"])
 			if _, present := params["arguments"]; present && args == nil {
 				rpc.fail(200, -32602, "Invalid method parameters", "")
@@ -314,7 +324,7 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 			if invalid := mcpToolArguments(name, args, body); invalid != "" {
 				issue = "Invalid parameters for tool '" + name + "': " + invalid
 			} else if name == "tool_search" {
-				matches := s.mcpExposure.search(caller.namespace, rawString(args, "query"), s.visibleMCPTools(r.Context(), caller.thread))
+				matches := s.mcpExposure.search(caller.namespace, rawString(args, "query"), s.visibleMCPTools(r.Context(), caller))
 				result = mcpToolResult(jsJSON(object{"tools": matches}))
 				if !stateless && len(matches) > 0 {
 					rpc.w.Header().Set("Content-Type", "text/event-stream")
@@ -367,6 +377,10 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 				result = s.mcpWorktreeStatus(r.Context(), caller)
 			} else if name == "t3_worktree_list" {
 				result = s.mcpWorktreeList(r.Context(), caller, args)
+			} else if name == "t3_thread_import" {
+				result = s.mcpImportThread(r.Context(), caller, args)
+			} else if name == "t3_thread_handoff" {
+				result = s.mcpProposeHandoff(r.Context(), caller, args)
 			} else if name == "t3_thread_launch" {
 				result = s.mcpThreadLaunch(r.Context(), caller, args)
 			} else if name == "t3_pending_request" {

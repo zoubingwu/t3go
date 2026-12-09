@@ -106,7 +106,7 @@ type socket struct {
 
 var rpcPayloadShapes = map[string]string{
 	"mcpGateway.signIn.start": "McpGatewayServerInput", "mcpGateway.signIn.complete": "McpGatewaySignInCompleteInput", "mcpGateway.signOut": "McpGatewayServerInput",
-	"threadHandoff.options": "HandoffThreadInput", "threadHandoff.adopt": "HandoffThreadInput", "threadHandoff.cancel": "HandoffCancelInput",
+	"threadHandoff.start": "HandoffStartInput", "threadHandoff.options": "HandoffThreadInput", "threadHandoff.adopt": "HandoffThreadInput", "threadHandoff.cancel": "HandoffCancelInput",
 	"tools.list":                      "AgentToolsListInput",
 	"server.reportClientActivity":     "ClientActivityReportInput",
 	"preview.open":                    "PreviewOpenInput",
@@ -620,7 +620,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					topic = "thread-find"
 				case "issues.templates", "issues.detail", "issues.react", "issues.setState", "issues.create", "issues.comment", "issues.update", "issues.list", "issues.comments", "issues.candidates", "pullRequests.list", "pullRequests.filterOptions", "pullRequests.listStats", "pullRequests.detail", "pullRequests.reviewGuide", "pullRequests.generateReviewGuide", "pullRequests.diffFileContents", "pullRequests.activity", "pullRequests.checks", "pullRequests.preview", "pullRequests.threadComments", "pullRequests.filesViewed", "pullRequests.setFilesViewed", "pullRequests.changeBreakdown", "pullRequests.reviewerCandidates", "pullRequests.labelCandidates", "pullRequests.summary", "pullRequests.stack", "pullRequests.reportState", "pullRequests.invalidate", "sourceControl.appAccess", "sourceControl.starred", "sourceControl.star", "sourceControl.signInStart", "sourceControl.signInWait", "sourceControl.signInCancel", "server.discoverSourceControl", "orchestration.getTurnDiff", "orchestration.getFullThreadDiff", "orchestration.getThreadFamily", "orchestration.getWorktreeThreadIds", "orchestration.getWorkflowScript", "orchestration.getNativeChildWork", "orchestration.searchThread", "orchestration.getOlderSettledThreads", "orchestration.searchThreads", "review.getBranchCommits", "review.getDiffPreview", "review.getDiffFileContents":
 					topic = "unary"
-				case "mcpGateway.serverIcons", "mcpGateway.servers", "mcpGateway.signIn.start", "mcpGateway.signIn.complete", "mcpGateway.signOut", "threadHandoff.options", "threadHandoff.adopt", "threadHandoff.cancel", "tools.agentMcpServers", "tools.list", "threads.moveWorkspace", "pullRequests.requestReviewers", "pullRequests.setLabels", "pullRequests.runAction", "pullRequests.submitReview", "pullRequests.update", "pullRequests.comment", "pullRequests.updateComment", "pullRequests.replyToThread", "pullRequests.setThreadResolution", "pullRequests.setReaction", "pullRequests.routing", "pullRequests.routingIdentity", "projectClone.start", "projectClone.cancel", "projectClone.retry", "sourceControl.publishRepository", "sourceControl.cloneRepository", "sourceControl.lookupRepository", "git.preparePullRequestThread", "vcs.switchRef", "vcs.createRef", "git.resolvePullRequest", "projects.createNew", "projects.createFromThread", "workspace.addTaskFolderRepository", "vcs.createWorktree", "vcs.removeWorktree", "vcs.refreshStatus", "vcs.pull":
+				case "mcpGateway.serverIcons", "mcpGateway.servers", "mcpGateway.signIn.start", "mcpGateway.signIn.complete", "mcpGateway.signOut", "threadHandoff.options", "threadHandoff.start", "threadHandoff.adopt", "threadHandoff.cancel", "tools.agentMcpServers", "tools.list", "threads.moveWorkspace", "pullRequests.requestReviewers", "pullRequests.setLabels", "pullRequests.runAction", "pullRequests.submitReview", "pullRequests.update", "pullRequests.comment", "pullRequests.updateComment", "pullRequests.replyToThread", "pullRequests.setThreadResolution", "pullRequests.setReaction", "pullRequests.routing", "pullRequests.routingIdentity", "projectClone.start", "projectClone.cancel", "projectClone.retry", "sourceControl.publishRepository", "sourceControl.cloneRepository", "sourceControl.lookupRepository", "git.preparePullRequestThread", "vcs.switchRef", "vcs.createRef", "git.resolvePullRequest", "projects.createNew", "projects.createFromThread", "workspace.addTaskFolderRepository", "vcs.createWorktree", "vcs.removeWorktree", "vcs.refreshStatus", "vcs.pull":
 					topic = "unary"
 				case "pullRequests.subscribeRefreshes":
 					topic = "pull-refreshes"
@@ -827,7 +827,7 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 				scope = "filesystem:read"
 			}
 		}
-	case "threadHandoff.adopt", "threadHandoff.cancel", "threads.moveWorkspace", "scheduledTasks.runNow", "scheduledTasks.upsert", "scheduledTasks.setEnabled", "scheduledTasks.delete", "scheduledTasks.rotateWebhookToken", "scheduledTasks.listWebhookDeliveries", "scheduledTasks.getWebhookDelivery", "workflows.answer", "workflows.resume", "workflows.cancel", "worktreeSetup.cancel", "assets.persistChatAttachments", "attachments.createUploadUrl", "attachments.delete", "projects.ensureScratch", "projects.createNew", "projects.createFromThread", "projects.mutate", "orchestration.dispatchCommand", "orchestration.launchThread", "orchestration.forceStopThread":
+	case "threadHandoff.start", "threadHandoff.adopt", "threadHandoff.cancel", "threads.moveWorkspace", "scheduledTasks.runNow", "scheduledTasks.upsert", "scheduledTasks.setEnabled", "scheduledTasks.delete", "scheduledTasks.rotateWebhookToken", "scheduledTasks.listWebhookDeliveries", "scheduledTasks.getWebhookDelivery", "workflows.answer", "workflows.resume", "workflows.cancel", "worktreeSetup.cancel", "assets.persistChatAttachments", "attachments.createUploadUrl", "attachments.delete", "projects.ensureScratch", "projects.createNew", "projects.createFromThread", "projects.mutate", "orchestration.dispatchCommand", "orchestration.launchThread", "orchestration.forceStopThread":
 		scope = "orchestration:operate"
 	case "server.checkSecretSource", "sourceControl.signInStart", "sourceControl.signInWait", "sourceControl.signInCancel", "server.upsertKeybinding", "server.removeKeybinding":
 		scope = "settings:write"
@@ -1183,6 +1183,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		v, e = c.webhookDeliveries(ctx, f.Payload, f.Tag == "scheduledTasks.getWebhookDelivery")
 	case "mcpGateway.serverIcons", "mcpGateway.servers", "mcpGateway.signIn.start", "mcpGateway.signIn.complete", "mcpGateway.signOut":
 		v, e = c.gatewayAction(ctx, f.Tag, f.Payload)
+	case "threadHandoff.start":
+		v, e = c.startPeerHandoff(ctx, f.Payload)
 	case "threadHandoff.options":
 		v, e = c.handoffOptions(ctx, rawString(f.Payload, "threadId"))
 	case "threadHandoff.adopt", "threadHandoff.cancel":
