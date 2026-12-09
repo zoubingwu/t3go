@@ -1,6 +1,5 @@
 // Compare the paired RPCs, raw upload stream and unsigned browser download on both servers.
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   mkdtemp,
@@ -299,108 +298,6 @@ async function exercise(binary, reference) {
       "retry after disconnect",
       await post(c, interrupted.relativeUrl, Buffer.alloc(2048)),
     );
-    const book = JSON.stringify({
-      cells: [
-        { cell_type: "markdown", source: ["Hi", " \u4e16\u754c"] },
-        {
-          cell_type: "code",
-          source: "display(x)",
-          outputs: [
-            { output_type: "stream", text: ["12345\r", "🎉!\n"] },
-            { data: { "text/plain": " ", "text/markdown": "**bold**" } },
-            {
-              output_type: "error",
-              ename: "SyntaxError",
-              evalue: "bad",
-              traceback: ["\x1b[31mred\x1b[0m"],
-            },
-          ],
-        },
-      ],
-    });
-    for (const [label, body] of [
-      ["notebook", book],
-      ["bad notebook", "{"],
-      ["empty notebook", '{"cells":[]}'],
-      [
-        "truncated notebook",
-        JSON.stringify({ cells: [{ source: "🎉".repeat(510000) }] }),
-      ],
-    ]) {
-      const q = await upload(label, {
-        type: "file",
-        name: "test.ipynb",
-        mimeType: "application/json",
-        sizeBytes: Buffer.byteLength(body),
-      });
-      check(label + " upload", await post(c, q.relativeUrl, body));
-      const sidecar = path.join(dir, q.attachmentId + ".ipynb.txt");
-      let txt = null;
-      try {
-        txt = await readFile(sidecar, "utf8");
-      } catch (e) {
-        if (e.code !== "ENOENT") throw e;
-      }
-      if (label === "notebook") {
-        assert(txt?.includes("**bold**"));
-        assert(txt.includes("SyntaxError: bad"));
-      }
-      check(
-        label + " extracted",
-        label === "truncated notebook" && txt !== null
-          ? [txt.length, digest(txt)]
-          : txt,
-      );
-      ok(await discard(c, q.attachmentId));
-    }
-
-    const cases = [
-      [
-        "formatted",
-        String.raw`{\rtf1\ansi A\tab {\b bold}\par\emdash end {\*\skip omit}} `,
-      ],
-      [
-        "hidden",
-        String.raw`{\rtf1 {\header hide}A{\v hidden}B{\deleted gone}\cell C\row D}`,
-      ],
-      ["UTF-16", String.raw`{\rtf1\uc1\u-10179?\u-8631?\uc2\u20013ab!}`],
-      [
-        "code pages",
-        String.raw`{\rtf1\ansi\ansicpg1251 \'cf\'f0\'e8\'e2\'e5\'f2 {\ansicpg1252\'e9}}`,
-      ],
-      [
-        "font encoding",
-        String.raw`{\rtf1{\fonttbl{\f0\fcharset0 default;}{\f1\fcharset128 japanese;}}\deff0\f1\'82\'a0\f0\'e9}`,
-      ],
-      ["binary", String.raw`{\rtf1 A{\pict\bin6 {}page}B}`],
-      ["unknown codepage", String.raw`{\rtf1\ansicpg19999 abc}`],
-      ["invalid", "plain text"],
-      ["depth", "{\\rtf1 hello" + "{".repeat(130)],
-    ];
-    for (const [label, body] of cases) {
-      const q = await upload("RTF " + label, {
-        type: "file",
-        name: "note.rtf",
-        mimeType: "application/rtf",
-        sizeBytes: Buffer.byteLength(body),
-      });
-      assert.equal((await post(c, q.relativeUrl, body))[0], 204);
-      const file = path.join(dir, q.attachmentId + ".rtf");
-      const worker = spawnSync(binary, ["__document-text", file, ".rtf"], {
-        env: { ...process.env, HOME: home, T3CODE_HOME: home },
-        encoding: "utf8",
-      });
-      check("RTF " + label + " worker", [worker.status, worker.stdout]);
-      let extracted = null;
-      try {
-        extracted = await readFile(file + ".txt", "utf8");
-      } catch (e) {
-        if (e.code !== "ENOENT") throw e;
-      }
-      assert.equal(extracted, worker.status === 0 ? worker.stdout : null);
-      if (label === "code pages") assert.equal(extracted, "Привет é");
-      if (label === "font encoding") assert.equal(extracted, "あé");
-    }
     for (const [label, ext, mime, body] of [
       [
         "html",
@@ -411,7 +308,9 @@ async function exercise(binary, reference) {
       ["svg name", "other", "image/svg+xml; charset=UTF-8", "<svg/>"],
       ["pdf", "pdf", "application/pdf", "PDF"],
       ["video", "mp4", "video/mp4; extra=true", "film"],
-      ["text", "txt", "text/plain", "a note"],
+      ["text", "txt", "text/plain", "<script>source only</script>"],
+      ["Markdown", "md", "text/markdown", "# Notes\n"],
+      ["source", "go", "application/octet-stream", "package example\n"],
       ["reserved", "part", "application/octet-stream", "bin"],
       ["archive", "zip", "application/zip", "zip"],
       ["unknown", "x11", "image/svg+xmlx", "bin"],
@@ -432,10 +331,27 @@ async function exercise(binary, reference) {
         mimeType: mime,
         fileName: '\u4f60\u597d 📄".' + ext,
       });
-      await putSigned(label + " inline", p.attachmentId, {
-        mimeType: mime,
-        disposition: "inline",
-      });
+      if (["txt", "md", "go"].includes(ext)) {
+        const url = ok(
+          await signed(c, p.attachmentId, {
+            mimeType: mime,
+            disposition: "inline",
+          }),
+        );
+        const [status, headers, , hash] = await get(c, url.relativeUrl);
+        check(label + " original bytes", [status, hash]);
+        assert.equal(hash, digest(body));
+        if (binary === go) {
+          assert.equal(headers["content-type"], "text/plain; charset=utf-8");
+          assert.equal(headers["content-disposition"], null);
+          assert.equal(headers["x-content-type-options"], "nosniff");
+        }
+      } else {
+        await putSigned(label + " inline", p.attachmentId, {
+          mimeType: mime,
+          disposition: "inline",
+        });
+      }
       if (ext === "html")
         await putSigned("MCP app", p.attachmentId, {
           disposition: "inline",

@@ -14,7 +14,6 @@ import (
 	"syscall"
 
 	"github.com/spf13/pflag"
-	"t3go/internal/document"
 	"t3go/internal/server"
 )
 
@@ -259,21 +258,6 @@ func run(ctx context.Context, args []string) error {
 	return server.Serve(ctx, c)
 }
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "__document-text" {
-		if len(os.Args) < 4 {
-			os.Exit(2)
-		}
-		text, err := document.Extract(os.Args[2], os.Args[3])
-		if errors.Is(err, document.ErrRejected) {
-			os.Exit(2)
-		}
-		if err != nil {
-			fmt.Fprintln(os.Stderr, err)
-			os.Exit(1)
-		}
-		fmt.Print(text)
-		return
-	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if len(os.Args) > 1 && os.Args[1] == "acp-mcp-bridge" {

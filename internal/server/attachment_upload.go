@@ -2,7 +2,6 @@ package server
 
 import (
 	"bytes"
-	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -21,7 +20,6 @@ import (
 const uploadPrefix = "/api/attachments/upload/"
 
 type uploadState struct {
-	documents documentWorkers
 	sweepMu   sync.Mutex
 	lastSweep time.Time
 	locks     [64]sync.Mutex
@@ -84,7 +82,7 @@ func (s *Server) serveUpload(w http.ResponseWriter, r *http.Request) {
 		uploadReply(w, 400, "Content-Length must match the upload size.")
 		return
 	}
-	status, detail := s.storeUpload(r.Context(), c, r.Body)
+	status, detail := s.storeUpload(c, r.Body)
 	uploadReply(w, status, detail)
 }
 
@@ -100,7 +98,7 @@ func uploadReply(w http.ResponseWriter, status int, detail string) {
 
 const uploadFailed = "Failed to persist upload."
 
-func (s *Server) storeUpload(ctx context.Context, c uploadClaims, body io.Reader) (int, string) {
+func (s *Server) storeUpload(c uploadClaims, body io.Reader) (int, string) {
 	ext := attachmentNameExt(c.Name)
 	if c.Type == "image" {
 		ext = attachmentImageExt(c.MIME, c.Name)
@@ -145,11 +143,7 @@ func (s *Server) storeUpload(ctx context.Context, c uploadClaims, body io.Reader
 	if received != c.Size {
 		return 400, fmt.Sprintf("Body was %d bytes, expected %d.", received, c.Size)
 	}
-	status, detail := s.assets.uploads.publish(c.ID, temp, path, received, h.Sum(nil))
-	if status == 204 {
-		s.extractAttachmentText(ctx, path)
-	}
-	return status, detail
+	return s.assets.uploads.publish(c.ID, temp, path, received, h.Sum(nil))
 }
 
 func (u *uploadState) publish(id, temp, path string, received int64, digest []byte) (int, string) {

@@ -12,8 +12,6 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
-
-	"t3go/internal/document"
 )
 
 var composerWord = regexp.MustCompile("[^" + jsWhitespace + "]+")
@@ -150,8 +148,9 @@ func windowContext(source object) string {
 	return text + "\nEnd untrusted captured-window data."
 }
 
+// Older servers may have saved a text copy alongside the original attachment.
 func hasExtractedDocument(path string) bool {
-	if !document.Supported(strings.ToLower(filepath.Ext(path))) {
+	if !formattedDocument(strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")) {
 		return false
 	}
 	_, err := os.Stat(path + ".txt")

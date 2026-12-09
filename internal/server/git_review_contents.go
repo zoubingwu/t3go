@@ -25,7 +25,7 @@ func reviewFileCause(err error, method, path string) object {
 	}
 	op := map[string]string{"realPath": "lstat", "stat": "stat", "readFile": "open", "writeFile": "open", "makeTempDirectoryScoped": "mkdtemp"}[method]
 	if method == "readFile" && errors.Is(err, syscall.EISDIR) {
-		op = "read"
+		return namedCause("PlatformError", kind+": FileSystem."+method+" ("+path+")", namedCause("Error", "EISDIR: illegal operation on a directory, read", nil))
 	}
 	inner := path
 	var p *os.PathError
