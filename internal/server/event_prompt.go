@@ -9,6 +9,9 @@ import (
 // A connection-local hint survives commands on the writer and expires on restart.
 // Keep the stored anchor and its references atomic with the event append.
 func threadEventRow(tx *sql.Tx, key, thread, command, kind, ts string, payload, meta object) (int64, error) {
+	if kind == "turn-item.updated" {
+		stripToolImageBytes(payload)
+	}
 	stored := payload
 	promptKey := ""
 	var anchor int64

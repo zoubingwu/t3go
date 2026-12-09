@@ -1,4 +1,4 @@
--- SQLite schema from an empty official T3 Code v0.1.13 database.
+-- SQLite schema from an empty official T3 Code v0.1.15 database.
 
 CREATE TABLE "effect_sql_migrations" (
   migration_id integer PRIMARY KEY NOT NULL,
@@ -453,7 +453,7 @@ CREATE TABLE scheduled_tasks (
       last_run_status TEXT NOT NULL,
       last_run_error TEXT,
       run_count INTEGER NOT NULL
-    , webhook_token TEXT, webhook_secret TEXT, last_run_webhook_delivery_id TEXT, thread_mode TEXT NOT NULL DEFAULT 'new_thread');
+    , webhook_token TEXT, webhook_secret TEXT, last_run_webhook_delivery_id TEXT, thread_mode TEXT NOT NULL DEFAULT 'new_thread', pending_outcome_thread_id TEXT, pending_outcome_message_id TEXT);
 
 CREATE TABLE orchestration_v2_legacy_imports (
       thread_id TEXT PRIMARY KEY,
@@ -586,7 +586,7 @@ CREATE TABLE agent_feedback (
     actual TEXT NOT NULL, workaround TEXT NOT NULL,
     user_requested INTEGER NOT NULL DEFAULT 0, trace TEXT, source TEXT NOT NULL,
     sent INTEGER NOT NULL DEFAULT 0
-  );
+  , error_code TEXT);
 
 CREATE TABLE issue_tracker_accounts (
       tracker TEXT NOT NULL,
@@ -726,6 +726,22 @@ CREATE TABLE workflow_pool_places (
       UNIQUE (run_id, name)
     );
 
+CREATE TABLE workflow_opened_run_receipts (
+      workflow TEXT NOT NULL,
+      idempotency_key TEXT NOT NULL,
+      PRIMARY KEY (workflow, idempotency_key)
+    ) WITHOUT ROWID;
+
+CREATE TABLE pending_settle_scripts (
+      thread_id TEXT PRIMARY KEY,
+      settled_at TEXT NOT NULL
+    );
+
+CREATE TABLE workflow_run_result_previews (
+      run_id TEXT PRIMARY KEY NOT NULL REFERENCES workflow_runs(run_id) ON DELETE CASCADE,
+      preview_json TEXT NOT NULL
+    ) WITHOUT ROWID;
+
 CREATE UNIQUE INDEX idx_orch_events_stream_version
     ON orchestration_events(aggregate_kind, stream_id, stream_version);
 
@@ -737,9 +753,6 @@ CREATE INDEX idx_orch_events_command_id
 
 CREATE INDEX idx_orch_command_receipts_aggregate
     ON orchestration_command_receipts(aggregate_kind, aggregate_id);
-
-CREATE INDEX idx_orch_command_receipts_sequence
-    ON orchestration_command_receipts(result_sequence);
 
 CREATE INDEX idx_provider_session_runtime_status
     ON provider_session_runtime(status);
@@ -1141,7 +1154,7 @@ CREATE INDEX orchestration_v2_projection_threads_worktree_path_key_idx
 
 CREATE INDEX orchestration_v2_projection_messages_deferred_command_idx
     ON orchestration_v2_projection_messages(thread_id, created_at, message_id)
-    WHERE role = 'user' AND trim(json_extract(payload_json, '$.text'), ' 	
+    WHERE role = 'user' AND json_valid(payload_json) AND trim(json_extract(payload_json, '$.text'), ' 	
                  　﻿') GLOB '/*';
 
 CREATE INDEX agent_feedback_run_idx ON agent_feedback(run_id, user_requested);
@@ -1181,87 +1194,32 @@ CREATE INDEX workflow_runs_subject ON workflow_runs (subject_key)
 CREATE INDEX workflow_runs_subject_url ON workflow_runs (subject_url)
     WHERE subject_url IS NOT NULL;
 
-CREATE TRIGGER orchestration_v2_message_search_insert
-      AFTER INSERT ON orchestration_v2_projection_messages
-      WHEN 
-  
-  new.streaming = 0
-  AND (
-    new.role = 'assistant'
-    OR (
-      new.role = 'user'
-      AND COALESCE(json_extract(new.payload_json, '$.createdBy'), 'user') = 'user'
+CREATE INDEX agent_feedback_problem_idx ON agent_feedback(subject, created_at);
+
+CREATE INDEX workflow_runs_status_tags
+    ON workflow_runs (status, started_at, tags_json);
+
+CREATE INDEX orchestration_v2_projection_threads_pull_requests_idx
+    ON orchestration_v2_projection_threads(updated_at, thread_id, archived_at)
+    WHERE deleted_at IS NULL
+      AND (CASE WHEN json_valid(payload_json) THEN json_type(payload_json, '$.pullRequests[0]') END) IS NOT NULL;
+
+CREATE INDEX workflow_run_references_key ON workflow_run_references (key);
+
+CREATE INDEX workflow_run_references_url ON workflow_run_references (url)
+    WHERE url IS NOT NULL;
+
+CREATE INDEX orchestration_v2_projection_runs_scheduled_prompt_idx
+    ON orchestration_v2_projection_runs(thread_id, json_extract(payload_json, '$.userMessageId'), ordinal)
+    WHERE json_valid(payload_json)
+      AND json_extract(payload_json, '$.userMessageId') GLOB 'scheduled-task-message:*';
+
+CREATE INDEX orchestration_v2_projection_runs_restart_continuation_idx
+    ON orchestration_v2_projection_runs(
+      thread_id, json_extract(payload_json, '$.restartContinuationOfRunId'), ordinal
     )
-  )
-  AND NOT EXISTS (
-    SELECT 1 FROM orchestration_v2_projection_threads AS subagent_threads
-    WHERE subagent_threads.thread_id = new.thread_id
-      AND json_extract(subagent_threads.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-  )
-
-  AND 
-  CASE
-    WHEN substr(json_extract(new.payload_json, '$.text'), 1, 11) = 'Ultrathink:' COLLATE NOCASE
-      THEN ltrim(substr(json_extract(new.payload_json, '$.text'), 12), '	
-                  　﻿')
-    ELSE json_extract(new.payload_json, '$.text')
-  END COLLATE BINARY <> '[User attached one or more files without additional text. Respond using the conversation context and the attached files.]'
-
-
-      BEGIN
-        INSERT INTO orchestration_v2_message_search (rowid, text)
-        SELECT new.rowid, replace(replace(COALESCE(new.search_text, json_extract(new.payload_json, '$.text')), '’', ''''), '‘', '''')
-        WHERE json_extract(new.payload_json, '$.text') IS NOT NULL;
-      END;
-
-CREATE TRIGGER orchestration_v2_message_search_update
-      AFTER UPDATE ON orchestration_v2_projection_messages
-      WHEN (old.streaming = 0 OR new.streaming = 0)
-        AND (
-          old.streaming IS NOT new.streaming
-          OR old.role IS NOT new.role
-          OR replace(replace(COALESCE(old.search_text, json_extract(old.payload_json, '$.text')), '’', ''''), '‘', '''') IS NOT replace(replace(COALESCE(new.search_text, json_extract(new.payload_json, '$.text')), '’', ''''), '‘', '''')
-          OR json_extract(old.payload_json, '$.createdBy')
-            IS NOT json_extract(new.payload_json, '$.createdBy')
-        )
-      BEGIN
-        DELETE FROM orchestration_v2_message_search WHERE rowid = old.rowid AND old.streaming = 0;
-        INSERT INTO orchestration_v2_message_search (rowid, text)
-        SELECT new.rowid, replace(replace(COALESCE(new.search_text, json_extract(new.payload_json, '$.text')), '’', ''''), '‘', '''')
-        WHERE 
-  
-  new.streaming = 0
-  AND (
-    new.role = 'assistant'
-    OR (
-      new.role = 'user'
-      AND COALESCE(json_extract(new.payload_json, '$.createdBy'), 'user') = 'user'
-    )
-  )
-  AND NOT EXISTS (
-    SELECT 1 FROM orchestration_v2_projection_threads AS subagent_threads
-    WHERE subagent_threads.thread_id = new.thread_id
-      AND json_extract(subagent_threads.payload_json, '$.lineage.relationshipToParent') = 'subagent'
-  )
-
-  AND 
-  CASE
-    WHEN substr(json_extract(new.payload_json, '$.text'), 1, 11) = 'Ultrathink:' COLLATE NOCASE
-      THEN ltrim(substr(json_extract(new.payload_json, '$.text'), 12), '	
-                  　﻿')
-    ELSE json_extract(new.payload_json, '$.text')
-  END COLLATE BINARY <> '[User attached one or more files without additional text. Respond using the conversation context and the attached files.]'
-
-
-          AND json_extract(new.payload_json, '$.text') IS NOT NULL;
-      END;
-
-CREATE TRIGGER orchestration_v2_message_search_delete
-      AFTER DELETE ON orchestration_v2_projection_messages
-      WHEN old.streaming = 0
-      BEGIN
-        DELETE FROM orchestration_v2_message_search WHERE rowid = old.rowid;
-      END;
+    WHERE json_valid(payload_json)
+      AND json_extract(payload_json, '$.restartContinuationOfRunId') IS NOT NULL;
 
 CREATE TRIGGER orchestration_v2_turn_item_counts_insert
     AFTER INSERT ON orchestration_v2_projection_turn_items

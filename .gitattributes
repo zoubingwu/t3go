@@ -1,2 +1,4 @@
 # Preserve whitespace in the official SQLite trigger and index string literals.
 internal/server/schema.sql -text whitespace=-blank-at-eol
+internal/server/message-search-triggers.sql -text whitespace=-blank-at-eol
+internal/server/upgrade-015.sql -text whitespace=-blank-at-eol
