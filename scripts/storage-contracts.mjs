@@ -800,6 +800,7 @@ roots.ThreadsMoveWorkspaceInput = describe(
   S.Struct({ threadId: contracts.ThreadId, target: ThreadWorkspaceDestination }).ast,
 );
 
+for (const name of ["McpGatewayServerInput", "McpGatewaySignInCompleteInput"]) roots[name] = describe(contracts[name].ast);
 roots.AgentToolsListInput = describe(contracts.AgentToolsListInput.ast);
 roots["thread.tool-overrides.set"] = describe(commandShape("thread.tool-overrides.set"));
 

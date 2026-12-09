@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 )
 
 var mcpNamePattern = regexp.MustCompile("^[a-z][a-z0-9_-]{0,47}$")
@@ -340,19 +341,42 @@ func providerMcpServer(tr object, driver string) object {
 	}
 	return cfg
 }
-func (s *Server) sessionTools(thread object, driver string) (object, []string, error) {
+func (s *Server) sessionTools(thread object, driver, token string) (object, []string, error) {
 	servers, skills, err := s.agentToolSettings(thread)
 	if err != nil {
 		return nil, nil, err
 	}
 	cfg := object{}
+	settings, err := s.settings()
+	if err != nil {
+		return nil, nil, err
+	}
+	gateway := settings["mcpGatewayEnabled"] == true
+	routes := map[string]gatewayService{}
 	for name, e := range servers {
 		entry := asObject(e)
 		if entry["enabled"] == true {
 			if tr, ok := expandMcpTransport(asObject(entry["transport"])); ok {
+				if gateway && tr["type"] == "http" {
+					g := gatewayService{name: name, tr: tr}
+					l := s.gatewayLock(g)
+					l.Lock()
+					grant := s.heldGatewayGrant(g, l)
+					l.Unlock()
+					expires, _ := grant["expiresAt"].(float64)
+					if token != "" && grant != nil && (expires == 0 || expires > float64(time.Now().UnixMilli()) || rawString(grant, "refreshToken") != "") {
+						routes[name] = g
+						tr = object{"type": "http", "url": s.mcpEndpoint + "/up/" + name, "headers": []object{{"name": "Authorization", "value": "Bearer " + token}}}
+					} else if oauth := asObject(tr["oauth"]); oauth != nil {
+						delete(oauth, "clientSecret")
+					}
+				}
 				cfg[name] = providerMcpServer(tr, driver)
 			}
 		}
+	}
+	if token != "" {
+		s.mcpThreads.bindGateway(token, routes)
 	}
 	var disabled []string
 	for _, name := range slices.Sorted(maps.Keys(skills)) {

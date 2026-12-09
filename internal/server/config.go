@@ -86,7 +86,11 @@ func (s *Server) writeSettings(raw object) error {
 	if e != nil {
 		return e
 	}
-	return writeConfigFileAtomically(s.settingsPath(), append(b, '\n'))
+	if err := writeConfigFileAtomically(s.settingsPath(), append(b, '\n')); err != nil {
+		return err
+	}
+	s.mcpThreads.interruptGatewayStreams("")
+	return nil
 }
 
 func (s *Server) initProjectSettings() error {
