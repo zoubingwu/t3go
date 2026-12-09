@@ -93,6 +93,11 @@ function seed(db) {
       text: n === 1 ? "\u4e16".repeat(360000) : "ok",
       streaming: false,
     });
+  thread(db, "body-previews");
+  item(db, "body-previews", "thought", 1, "reasoning", {
+    text: "**Inspecting**\n" + "some thought ".repeat(65),
+    streaming: false,
+  });
   thread(db, "tools");
   for (const [i, output] of [
     {
@@ -200,6 +205,16 @@ try {
         compare(x[1], y[1], "body");
         return x[1];
       };
+      const preview = await same("body-previews/bounded?compactItemBodies=1");
+      const thought = preview.projection.visibleTurnItems[0].item;
+      assert.ok(thought.text.startsWith("**Inspecting**\n"));
+      assert.equal(thought.textOmitted, true);
+      assert.ok(thought.text.length <= 200);
+      await same(
+        "body-previews/history?cursor=" +
+          cursor("body-previews", "end", 10) +
+          "&compactItemBodies=1",
+      );
       for (const id of [
         "empty",
         "older",
@@ -375,7 +390,11 @@ try {
           "UPDATE orchestration_v2_projection_turn_items SET payload_json='{}' WHERE turn_item_id='older-0'",
         ).run();
       await same("older/bounded");
-      await same("older/history?cursor=" + cursor("older", "older-100", 100));
+      await same("older/history?cursor=" + cursor("older", "older-180", 180));
+      await same(
+        "older/history?cursor=" + cursor("older", "older-100", 100),
+        500,
+      );
       await same("older/history?cursor=" + cursor("older", "older-1", 1), 500);
       const invalidItems = await Promise.all(
         [connA, connB].map((c) =>

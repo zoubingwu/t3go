@@ -14,16 +14,24 @@ import (
 var errInvalidHistoryCursor = errors.New("invalid history cursor")
 
 type historyCursor struct {
-	Version   int     `json:"v"`
-	Sequence  int64   `json:"seq"`
-	Thread    string  `json:"st"`
-	Item      string  `json:"si"`
-	Position  float64 `json:"p"`
-	Inclusive bool    `json:"inclusive,omitempty"`
+	Version           int      `json:"v"`
+	Sequence          int64    `json:"seq"`
+	Thread            string   `json:"st"`
+	Item              string   `json:"si"`
+	Position          float64  `json:"p"`
+	Ordinal           *float64 `json:"o,omitempty"`
+	Inclusive         bool     `json:"inclusive,omitempty"`
+	DeferredTurn      bool     `json:"dt,omitempty"`
+	DeferredSubagents *bool    `json:"ds,omitempty"`
 }
 
 func cursorFor(row object, seq int64, position float64, inclusive bool) string {
-	b, _ := json.Marshal(historyCursor{1, seq, rawString(row, "sourceThreadId"), rawString(row, "sourceItemId"), position, inclusive})
+	c := historyCursor{Version: 1, Sequence: seq, Thread: rawString(row, "sourceThreadId"), Item: rawString(row, "sourceItemId"), Position: position, Inclusive: inclusive}
+	if !inclusive && row["visibility"] == "local" {
+		ordinal := rowOrdinal(row)
+		c.Ordinal = &ordinal
+	}
+	b, _ := json.Marshal(c)
 	s, _ := legacyJSONStringify(b)
 	return base64.RawURLEncoding.EncodeToString([]byte(s))
 }
@@ -66,6 +74,27 @@ func decodeCursor(value string) (historyCursor, error) {
 		}
 		c.Inclusive = b
 	}
+	if o, ok := m["o"]; ok {
+		ord, valid := o.(float64)
+		if !valid || ord < 0 || math.Trunc(ord) != ord {
+			return c, errInvalidHistoryCursor
+		}
+		c.Ordinal = &ord
+	}
+	if v, ok := m["dt"]; ok {
+		flag, valid := v.(bool)
+		if !valid {
+			return c, errInvalidHistoryCursor
+		}
+		c.DeferredTurn = flag
+	}
+	if v, ok := m["ds"]; ok {
+		flag, valid := v.(bool)
+		if !valid {
+			return c, errInvalidHistoryCursor
+		}
+		c.DeferredSubagents = &flag
+	}
 	c.Position = p
 	return c, nil
 }
@@ -78,6 +107,15 @@ func cursorEnd(rows []object, c historyCursor) int {
 			}
 			return i
 		}
+	}
+	if c.Ordinal != nil {
+		for i, row := range rows {
+			ord := rowOrdinal(row)
+			if row["visibility"] == "local" && row["sourceThreadId"] == c.Thread && (ord > *c.Ordinal || ord == *c.Ordinal && rawString(row, "sourceItemId") >= c.Item) {
+				return i
+			}
+		}
+		return len(rows)
 	}
 	for i, row := range rows {
 		if c.Inclusive {
@@ -119,9 +157,12 @@ func conversationRow(row object) bool {
 type pagePolicy struct {
 	users, rows, turnRows int
 	bytes                 int64
+	rawTurns              int
+	trimUnmatched         bool
 }
 
-var recentPolicy = pagePolicy{10, 75, 500, 1 << 20}
+var recentPolicy = pagePolicy{10, 75, 500, 1 << 20, 150, true}
+var olderPolicy = pagePolicy{40, 150, 1000, 2 << 20, 300, false}
 
 type historyWindow struct {
 	rows   []object
@@ -151,7 +192,7 @@ func selectWindow(rows []object, seq int64, policy pagePolicy, cost func(object)
 	var size int64
 	for start > 0 {
 		row := rows[start-1]
-		if start < len(rows) && (len(rows)-start >= limit || (human && (users >= policy.users || turns >= 150))) {
+		if start < len(rows) && (len(rows)-start >= limit || (human && (users >= policy.users || turns >= policy.rawTurns))) {
 			break
 		}
 		var n int64
@@ -170,7 +211,7 @@ func selectWindow(rows []object, seq int64, policy pagePolicy, cost func(object)
 			turns++
 		}
 	}
-	if users == 0 {
+	if users == 0 && policy.trimUnmatched {
 		start = max(start, len(rows)-policy.rows)
 	}
 	w := historyWindow{rows: rows[start:]}
@@ -190,35 +231,28 @@ func renumberRows(rows []object) []object {
 }
 
 func targetedPolicy(rows []object, end int, target string) pagePolicy {
-	p := recentPolicy
-	p.users = 20
-	if target == "" {
-		return p
-	}
-	for i, row := range rows[:end] {
-		item := row["item"].(object)
-		id := item["messageId"]
-		if id == nil {
-			id = item["id"]
-		}
-		if id != target {
-			continue
-		}
-		n := 0
-		for _, r := range rows[i:end] {
-			if userTurn(r) {
-				n++
+	if target != "" {
+		for i, row := range rows[:end] {
+			item := asObject(row["item"])
+			id := item["messageId"]
+			if id == nil {
+				id = item["id"]
+			}
+			if id == target {
+				users := 0
+				for _, r := range rows[i:end] {
+					if userTurn(r) {
+						users++
+					}
+				}
+				if !userTurn(row) {
+					users++
+				}
+				return pagePolicy{users, 4000, 4000, 8 << 20, 4001, false}
 			}
 		}
-		if !userTurn(row) {
-			n++
-		}
-		p.users = min(40, max(20, n))
-		p.rows *= 2
-		p.turnRows *= 2
-		break
 	}
-	return p
+	return olderPolicy
 }
 
 func workItem(item object) bool {
@@ -348,7 +382,7 @@ func (s *Server) historyPage(id string, c historyCursor, target, view string, de
 	policy := targetedPolicy(all, end, target)
 	rows := all[:end]
 	if view == "work" {
-		policy = recentPolicy
+		policy = olderPolicy
 		rows, err = workPage(rows, target)
 		if err != nil {
 			return nil, err
