@@ -6,9 +6,9 @@ const root = path.resolve(process.argv[2]);
 if (
   execFileSync("git", ["-C", root, "rev-parse", "HEAD"], {
     encoding: "utf8",
-  }).trim() !== "bc0f04da94f64b5e487c598761a43b4cf06b2ac9"
+  }).trim() !== "4a68c84103da3859d8b363a009216590b1b795ed"
 )
-  throw Error("Expected v0.1.13");
+  throw Error("Expected v0.1.15");
 const shared = path.join(root, "packages/shared/src");
 const { hostPreviewMimeTypeFromExtension } = await import(
   path.join(shared, "filePreview.ts")

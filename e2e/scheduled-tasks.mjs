@@ -15,6 +15,7 @@ import { thread } from "./thread-fixture.mjs";
 import { mcpClient } from "./peer-mcp-checks.mjs";
 import { outsideCall } from "./mcp-transport.mjs";
 const goVersion = (await readFile(new URL("../VERSION", import.meta.url), "utf8")).trim();
+const apiVersion = (await readFile(new URL("../UPSTREAM_VERSION", import.meta.url), "utf8")).trim();
 const [official, native] = process.argv.slice(2);
 const list = "scheduledTasks.subscribe",
   remove = "scheduledTasks.delete",
@@ -347,7 +348,7 @@ async function checkMcp(db, client, result, home) {
     const response = await outsideCall(client.base, token, name, args, headers);
     const info = response._meta["io.modelcontextprotocol/serverInfo"];
     assert.equal(info.name, "T3 Code");
-    assert.ok(["0.1.13", goVersion].includes(info.version));
+    assert.ok([apiVersion, goVersion].includes(info.version));
     result["MCP " + key] = {
       ...response,
       _meta: {

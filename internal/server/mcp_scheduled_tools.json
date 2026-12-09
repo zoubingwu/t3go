@@ -102,7 +102,7 @@
                   "maximum": 3600
                 }
               },
-              "description": "Replay and coalesce key templates. Window in seconds, default 120."
+              "description": "Key templates such as {{body.id}}. Window in seconds, default 120."
             },
             "filters": {
               "type": "array",
@@ -418,7 +418,7 @@
                         }
                       },
                       "additionalProperties": true,
-                      "description": "Replay and coalesce key templates. Window in seconds, default 120."
+                      "description": "Key templates such as {{body.id}}. Window in seconds, default 120."
                     },
                     {
                       "type": "null"
@@ -831,7 +831,7 @@
                               }
                             },
                             "additionalProperties": true,
-                            "description": "Replay and coalesce key templates. Window in seconds, default 120."
+                            "description": "Key templates such as {{body.id}}. Window in seconds, default 120."
                           },
                           {
                             "type": "null"

@@ -69,7 +69,7 @@ func (t *turn) saveHandoffDelivery(d *handoffDelivery, native, status string) er
 					missed = append(missed, id)
 				}
 			}
-			h["delivery"] = object{"nativeThreadId": native, "status": status, "itemIds": ids, "omittedItemIds": missed}
+			h["delivery"] = object{"nativeThreadId": native, "status": status, "runId": t.run["id"], "itemIds": ids, "omittedItemIds": missed}
 		}
 		ts := now()
 		h["updatedAt"] = ts
