@@ -53,7 +53,7 @@ func providerRows(v any) []object {
 }
 
 func sortProviderRows(rows []object) {
-	order := []string{"codex", "claudeAgent", "cursor", "opencode", "antigravity", "fx", "kiro"}
+	order := []string{"codex", "claudeAgent", "opencode", "antigravity", "fx", "kiro"}
 	rank := func(driver string) int {
 		if n := slices.Index(order, driver); n >= 0 {
 			return n

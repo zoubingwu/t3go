@@ -104,7 +104,7 @@ func configuredProvider(settings object, id string) selectionProvider {
 		driver = id
 	}
 	switch driver {
-	case "codex", "claudeAgent", "cursor", "fx", "kiro", "muse", "pi", "opencode", "antigravity":
+	case "codex", "claudeAgent", "fx", "kiro", "muse", "pi", "opencode", "antigravity":
 	case "acpRegistry":
 		if instance == nil {
 			return selectionProvider{}
@@ -149,7 +149,7 @@ func providerConfigEnabled(instance object, driver string) bool {
 	if has && !enabled || hasNested && !nested {
 		return false
 	}
-	return has || hasNested || !slices.Contains([]string{"cursor", "fx", "kiro", "muse", "pi", "opencode", "antigravity"}, driver)
+	return has || hasNested || !slices.Contains([]string{"fx", "kiro", "muse", "pi", "opencode", "antigravity"}, driver)
 }
 
 func (c sidebarCommand) selectionRefusal(detail string) error {

@@ -10,7 +10,6 @@ assert.equal(binaryRelease(binary).version, "0.1.15");
 const drivers = [
   "codex",
   "claudeAgent",
-  "cursor",
   "opencode",
   "antigravity",
   "fx",
@@ -24,7 +23,7 @@ try {
   await mkdir(path.join(dir, "userdata"));
   await mkdir(path.join(dir, "bin"));
   const providerInstances = Object.fromEntries(
-    drivers.map((driver) => [driver, { driver, enabled: false }]),
+    [...drivers, "cursor"].map((driver) => [driver, { driver, enabled: false }]),
   );
   await writeFile(
     path.join(dir, "userdata/settings.json"),
@@ -41,6 +40,7 @@ try {
         const catalog = {};
         for (const provider of result.value.providers) {
           assert.equal(provider.status, "disabled");
+          if (provider.driver === "cursor") continue;
           const fields = [
             "displayName",
             "showInteractionModeToggle",
