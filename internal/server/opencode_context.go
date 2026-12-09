@@ -4,9 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 )
@@ -19,36 +21,62 @@ func (t *turn) openCodeInstructions(hasMCP bool) string {
 	return runtime
 }
 
-// The local server reaches this thread's MCP endpoint through loopback.
-func (t *turn) openCodeMcp(ctx context.Context, client openCodeServer) (string, func()) {
+type openCodeTools struct {
+	builtIn                 string
+	servers, disabledSkills []string
+}
+
+func (t *turn) openCodeMcp(ctx context.Context, client openCodeServer, token string, configs object, disabled []string) (openCodeTools, func()) {
+	tools := openCodeTools{disabledSkills: disabled}
 	if !client.local {
-		return "", func() {}
+		return tools, func() {}
 	}
-	thread := rawString(t.thread, "id")
-	sum := sha256.Sum256([]byte(thread))
-	name := fmt.Sprintf("t3-code-%x", sum[:16])
-	path := "/api/experimental/mcp/" + name + "?" + url.Values{"location[directory]": {t.cwd}}.Encode()
-	token, release := t.s.threadMcpCredential(t.thread, rawString(t.selection, "instanceId"))
-	body := object{"config": object{"type": "remote", "url": t.s.mcpEndpoint, "headers": object{"Authorization": "Bearer " + token}, "oauth": false}}
-	register, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	method := http.MethodPut
-	if client.legacy {
-		method, path = http.MethodPost, "/mcp"
-		body["name"] = name
-	}
-	if err := client.send(register, method, path, body, nil); err != nil {
-		release()
-		return "", func() {}
-	}
-	return name, func() {
-		release()
-		remove, done := context.WithTimeout(context.Background(), 5*time.Second)
-		defer done()
+	sum := sha256.Sum256([]byte(rawString(t.thread, "id")))
+	var cleanups []func(context.Context)
+	register := func(name string, config object) bool {
+		endpoint := "/api/experimental/mcp/" + url.PathEscape(name) + "?" + url.Values{"location[directory]": {t.cwd}}.Encode()
+		method := http.MethodPut
+		input := object{"config": config}
 		if client.legacy {
-			_ = client.send(remove, http.MethodPost, "/mcp/"+name+"/disconnect", nil, nil)
-		} else {
-			_ = client.send(remove, http.MethodDelete, path, nil, nil)
+			method, endpoint = http.MethodPost, "/mcp"
+			input["name"] = name
+		}
+		bounded, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		if err := client.send(bounded, method, endpoint, input, nil); err != nil {
+			return false
+		}
+		cleanups = append(cleanups, func(clean context.Context) {
+			if client.legacy {
+				_ = client.send(clean, http.MethodPost, "/mcp/"+url.PathEscape(name)+"/disconnect", nil, nil)
+			} else {
+				_ = client.send(clean, http.MethodDelete, endpoint, nil, nil)
+			}
+		})
+		return true
+	}
+	name := fmt.Sprintf("t3-code-%x", sum[:16])
+	if register(name, object{"type": "remote", "url": t.s.mcpEndpoint, "headers": object{"Authorization": "Bearer " + token}, "oauth": false}) {
+		tools.builtIn = name
+	}
+	for _, name := range slices.Sorted(maps.Keys(configs)) {
+		c := asObject(configs[name])
+		config := object{"type": "remote", "url": c["url"], "headers": c["headers"]}
+		if c["type"] == "stdio" {
+			config = object{"type": "local", "command": append([]any{c["command"]}, arrayField(c, "args")...), "environment": c["env"]}
+		}
+		if !client.legacy {
+			name = fmt.Sprintf("t3u-%x-%s", sum[:4], name)
+		}
+		if register(name, config) {
+			tools.servers = append(tools.servers, name)
+		}
+	}
+	return tools, func() {
+		clean, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		for _, f := range cleanups {
+			f(clean)
 		}
 	}
 }
