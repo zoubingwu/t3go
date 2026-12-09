@@ -1,4 +1,4 @@
-"""Rebuild the 0.1.13 backend inventory from a clean upstream tag and its released CLI."""
+"""Rebuild the 0.1.15 backend inventory from a clean upstream tag and its released CLI."""
 
 import argparse
 import json
@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import cache
 from pathlib import Path
 
-PIN = "bc0f04da94f64b5e487c598761a43b4cf06b2ac9"
+PIN = "4a68c84103da3859d8b363a009216590b1b795ed"
 GITHUB = f"https://github.com/pingdotgg/t3code/blob/{PIN}/"
 ROOT = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
@@ -30,9 +30,9 @@ def checked(*command):
 if checked("git", "-C", up, "rev-parse", "HEAD") != PIN or checked(
     "git", "-C", up, "status", "--porcelain", "--untracked-files=no"
 ):
-    raise ValueError("Use a clean checkout of v0.1.13")
-if not re.fullmatch(r"(?:t3 v?)?0\.1\.13", checked(args.cli, "--version")):
-    raise ValueError("Expected the released t3 0.1.13 CLI")
+    raise ValueError("Use a clean checkout of v0.1.15")
+if not re.fullmatch(r"(?:t3 v?)?0\.1\.15", checked(args.cli, "--version")):
+    raise ValueError("Expected the released t3 0.1.15 CLI")
 
 
 @cache
@@ -349,20 +349,20 @@ for m in re.finditer(r"(\w+Driver),", driverblock[1]):
         link(driverfile, driverblock.start(1) + m.start()),
         "Discovery, authentication, runtime modes, events, cancellation, resumption and usage",
     )
-forge = server / "sourceControl/sourceControlDefinitions.ts"
+forge = server / "sourceControl/builtInDrivers.ts"
 excluded_forge_packages = set()
-for m in matches(forge, r'import \* as (\w+) from "@t3tools/source-control-([^/]+)/server/driver"'):
-    pr_checkout = m[2] == "github"
+for m in matches(forge, r'import\("@t3tools/source-control-([^/]+)/server/driver"\)'):
+    pr_checkout = m[1] == "github"
     if not pr_checkout:
-        excluded_forge_packages.add(f"source-control-{m[2]}")
+        excluded_forge_packages.add(f"source-control-{m[1]}")
     add(
-        "Source control drivers", m[2], PARTIAL if pr_checkout else "Out of scope", link(forge, m.start()),
+        "Source control drivers", m[1], PARTIAL if pr_checkout else "Out of scope", link(forge, m.start()),
         "GitHub sign-in, repository discovery, pull requests, reviews, merge operations and checkouts" if pr_checkout else "Upstream only. The integrated host for this release is GitHub.",
     )
 migration = server / "persistence/Migrations.ts"
 add(
     "Storage formats", "statev2.sqlite", "Same-version compatibility", link(migration),
-    "New databases use the final 0.1.13 schema. Both servers can open the current format.",
+    "New databases use the final 0.1.15 schema. Both servers can open the current format.",
 )
 
 # Include behavior with no transport registration, and group its upstream regression suites.
@@ -445,7 +445,7 @@ if out.exists():
                 raise ValueError(f"Invalid inventory row in {section}: {cells[0]}")
 
 lines = [
-    "# T3 Code 0.1.13 backend feature inventory",
+    "# T3 Code 0.1.15 backend feature inventory",
     "",
     f"Pinned upstream commit `{PIN}`. Reviewed evidence is retained on refresh. See the [release compatibility matrix](../README.md#compatibility-matrix).",
     "",
@@ -469,6 +469,7 @@ for section, rows in sections.items():
         if section in public_sections:
             counts[status] += 1
         lines.append(f"| `{key}` | {status} | {observation} | {note.replace('|', '&#124;') or 'Verify against the upstream contract'} | {src} |")
+progress.pop(("Agent drivers", "GrokDriver"), None)  # Retired by the pinned upstream.
 if progress:
     raise ValueError(f"Upstream scan lost rows with local progress: {list(progress)}")
 total = sum(counts.values())

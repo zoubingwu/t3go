@@ -441,6 +441,7 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 			if issue != "" {
 				if stateless {
 					result = mcpTextError(issue)
+					result["_meta"] = object{"website.effect/toolError": object{"kind": "invalidInput"}}
 					break
 				}
 				rpc.fail(200, -32602, issue, "")
@@ -463,7 +464,23 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 		return
 	}
 	if stateless {
-		result["_meta"] = object{mcpMeta + "serverInfo": info}
+		meta := asObject(result["_meta"])
+		if meta == nil {
+			meta = object{}
+		}
+		if result["isError"] == true && meta["website.effect/toolError"] == nil {
+			detail := object{"kind": "failure"}
+			parts := providerRows(result["content"])
+			if len(parts) > 0 {
+				var payload object
+				if json.Unmarshal([]byte(rawString(parts[0], "text")), &payload) == nil && rawString(payload, "_tag") != "" {
+					detail["tag"] = payload["_tag"]
+				}
+			}
+			meta["website.effect/toolError"] = detail
+		}
+		meta[mcpMeta+"serverInfo"] = info
+		result["_meta"] = meta
 		if result["resultType"] == nil {
 			result["resultType"] = "complete"
 		}

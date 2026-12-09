@@ -22,21 +22,21 @@ Run `t3go update` for the latest stable release or `t3go update <version>` for a
 
 ## Compatibility matrix
 
-The upstream column describes the official release, including its [11 built-in drivers](https://github.com/pingdotgg/t3code/blob/v0.1.13/apps/server/src/provider/builtInDrivers.ts). ✅ means the stated workflow matches upstream behavior. A protocol fixture can establish this match. 🟡 means partial support, 🧪 implemented with compatibility still unverified, and ❌ unavailable.
+The upstream column describes the official release, including its [10 built-in drivers](https://github.com/pingdotgg/t3code/blob/v0.1.15/apps/server/src/provider/builtInDrivers.ts). ✅ means the stated workflow matches upstream behavior. A protocol fixture can establish this match. 🟡 means partial support, 🧪 implemented with compatibility still unverified, and ❌ unavailable.
 
-| Harness or feature | T3 Code 0.1.13 (upstream) | t3go 0.1.4 |
+| Harness or feature | T3 Code 0.1.15 (upstream) | t3go (development) |
 | --- | --- | --- |
-| Codex | Built-in driver | ✅ Official iOS app over Tailscale. Protocol tests cover context delivery, approvals, streaming, interruption, continuation after restart, and answering asynchronous questions after a turn ends and the server restarts. |
+| Codex | Built-in driver | ✅ Previously tested with the official iOS app over Tailscale. Protocol tests cover context delivery, approvals, streaming, interruption, continuation after restart, and answering asynchronous questions after a turn ends and the server restarts. |
 | Claude Agent | Built-in driver | ✅ Conversation, system instruction delivery and continuation tested with a protocol fixture. |
 | Grok Build | The current upstream driver uses the Cursor SDK (`cursor`). Earlier versions also offered Grok over ACP (`grok`). | ❌ Both harnesses are unsupported. |
 | fx | Built-in driver | 🧪 ACP adapter. |
-| OpenCode | OpenCode 1.x and 2.x | ✅ HTTP/SSE fixtures cover tasks, continuation and instruction delivery on 1.x and 2.x. Other 2.x workflows have partial coverage. |
+| OpenCode | OpenCode 1.x and 2.x | ✅ HTTP/SSE fixtures cover tasks, continuation and instruction delivery on 1.x and 2.x. Owned-process fixtures check server registration and disabled skills in both versions. |
 | Antigravity (`agy`) | Built-in driver | ✅ CLI sign-in and cancellation. The ACP fixture covers approvals, file edits and continuation after restart. |
 | Kiro | Built-in driver | ✅ ACP task execution and instruction delivery across turns, mode changes and compaction tested with a fixture. |
 | Pi | Built-in driver | ✅ Pi 1.7.0 tested with a loopback model, including file approval and continuation. |
 | Muse Code | Native MSP driver without dedicated plan mode | ✅ Streamed replies, approvals and continuation after restart match the MSP fixture. The adapter also implements questions. |
 | ACP Registry | Local commands and catalog distributions | 🟡 Local commands, catalog search and binary, npm and uv installs. An npm fixture covers installation and task continuation. Session import is unavailable. |
-| Mobile pairing | QR code pairing | ✅ Single-use QR code verified with the official iOS app over Tailscale. |
+| Mobile pairing | QR code pairing | ✅ Single-use pairing exercised by the compatibility fixture. The previous upstream target was also tested with the official iOS app over Tailscale. |
 | Web client pairing | Add a remote environment by pairing link | ✅ Cross-origin discovery, token exchange and a WebSocket RPC verified against upstream. |
 | Terminal | Interactive terminal and reconnect | ✅ Terminal access and reconnect verified. |
 | Projects and local Git | Workspaces, worktrees, file editing and Git operations | ✅ Scratch projects, worktrees, file changes, diffs, commit and push. Multiple repositories are supported. Recovery coverage varies by platform. |
@@ -47,13 +47,16 @@ The upstream column describes the official release, including its [11 built-in d
 | Voice and device control | Voice transcription and device host | ❌ Unavailable. |
 | Workflow scripting | Workflow scripting SDK | 🟡 Requires the optional extras build. |
 | Browser preview | Preview, input, rendering and recording | 🟡 Selected preview, input and status APIs. Server-side preview downloads Chrome Headless Shell on first use. Accessibility rendering requires extras. Full HTML rendering and recording are unavailable. |
-| Database upgrades | Schema migrations | 🟡 Creates databases with the final 0.1.13 schema. Upgrade older databases with the official server first. |
+| Database upgrades | Schema migrations | ✅ Creates schema 133 and upgrades the 0.1.13 schema (119) through migration 133. Both servers opened the upgraded fixture. Older databases must first reach schema 119. |
 | Product analytics and remote telemetry | Analytics and remote trace export | ❌ No outbound telemetry. Diagnostic traces stay on the server. |
 | CLI and background services | CLI, updater and service management | 🟡 Selected commands. Self-update from t3go releases tested on macOS, Linux and Windows. Terminal download progress tested with a local release fixture on macOS. Service management tested on macOS. |
 | Sessions and transport | Authentication, compression and subscriptions | ✅ Session revocation, MCP OAuth, compression and subscription reconnect. Direct mobile connections use bearer sessions. |
 | Files and attachments | Project files, attachments and agent questions | 🟡 Project files, images and supported document extraction. Protocol tests cover signed URLs for local Markdown images, including images outside the workspace. Prompt attachment support varies by harness. |
-| Thread history and recovery | Search, archiving, queues and continuation | ✅ Search, archiving, queue management and continuation after restart. Recovery and steering vary by agent. |
-| MCP, subagents and handoffs | Tools, delegation, worktrees and forks | 🟡 Local workflows tested. Cross-host and cross-agent coverage is partial. |
+| Thread history and recovery | Search, archiving, queues and continuation | ✅ Search, archiving, queue management and restart continuation. Paired 0.1.15 fixtures cover mobile history windows, history jumps, compact shell updates and UTF-16 text deltas. |
+| Agent tools and MCP sign-in | Environment, project and thread settings, tool discovery and OAuth gateway | ✅ Fixtures cover inherited settings, redacted credentials, local config discovery, OAuth sign-in, thread-scoped forwarding, restart and sign-out. |
+| Linked thread moves | Move the conversation, index and working tree to a linked environment | 🟡 Tested between Go and the official server in both directions on loopback, including interrupted acknowledgment, adoption, staged edits and untracked files. Transfers containing submodules or Git LFS pointers are refused. |
+| Workspace and environment changes | Move a thread to another workspace and rename an environment | ✅ Compared workspace transitions, CLI naming, discovery and subscription updates with the official server. |
+| MCP, subagents and handoffs | Tools, delegation, worktrees and forks | 🟡 Local delegation and fork workflows are tested. Coverage varies by agent. |
 | Guest sharing and notifications | Guest access and mobile push | 🟡 Local guest messaging, history and access controls tested. Hosted sharing and push delivery await end-to-end verification. |
 | Settings, secrets and policy | Settings sync, private secret requests and managed configuration | 🟡 Protocol tests cover environment and project defaults, model preferences and provider settings. Linux fixtures cover managed defaults, locks and restart behavior. Private secret requests support file delivery and one-use references. |
 | Model usage and feedback | Usage reports, rate refresh and feedback triage | 🟡 Compared local Codex usage summaries and configured HTTP quota snapshots with the official server. Coverage for other usage sources and feedback is partial. |

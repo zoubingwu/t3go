@@ -34,6 +34,7 @@ async function persisted(binary, dir) {
     path.join(dir, "userdata/settings.json"),
     JSON.stringify({
       providerInstances: {
+        disabled: { driver: "codex", enabled: false },
         same: { driver: "codex", enabled: true },
         different: {
           driver: "codex",
@@ -137,7 +138,7 @@ async function persisted(binary, dir) {
       await call("select", selection, "modes", model("codex"));
       await call("switch", switchTo, "modes", model("claudeAgent"));
       await call("replay-switch", selection, "modes", model("codex"));
-      await call("disabled", selection, "modes", model("cursor"));
+      await call("disabled", selection, "modes", model("disabled"));
       await call("unknown", switchTo, "modes", model("unregistered"));
       for (const [id, op, extra] of [
         ["m", selection, model("codex")],
@@ -584,7 +585,7 @@ async function live(binary, dir, instance = "codex") {
           home: path.join(dir, instance === "codex" ? "instance" : "named"),
           marker: instance === "codex" ? "selected" : instance,
           originator: "T3 Code",
-          client: { name: "T3 Code", title: "T3 Code", version: "0.1.13" },
+          client: { name: "T3 Code", title: "T3 Code", version: readFileSync(new URL("../UPSTREAM_VERSION", import.meta.url), "utf8").trim() },
         });
         seen.configuredLaunch = true;
         seen.runOwners = db

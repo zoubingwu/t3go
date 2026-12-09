@@ -10,7 +10,7 @@ const upstream = createRequire(
 );
 const pkg = dirname(upstream.resolve("playwright-core/package.json"));
 if (JSON.parse(readFileSync(join(pkg, "package.json"))).version !== "1.64.1")
-  throw Error("Expected the Playwright browser renderer from T3 Code 0.1.13");
+  throw Error("Expected the Playwright browser renderer from T3 Code 0.1.15");
 const bundle = readFileSync(join(pkg, "lib/coreBundle.js"), "utf8");
 const literal = bundle
   .split("\n")
