@@ -100,6 +100,18 @@ func mcpShapeVariants(id int) []int {
 
 func decodeMcpProjectField(id int, v any, key, path string, issues *[]string) any {
 	variants := mcpShapeVariants(id)
+	if obj := asObject(v); obj != nil && len(variants) > 1 {
+		// Untagged object unions, including stored secrets and secret references, can share the same JSON type.
+		for _, child := range variants {
+			n := storageContracts.Nodes[child]
+			if n.Type != "Objects" {
+				continue
+			}
+			if _, ok := decodeStoredShape(child, v, key); ok {
+				return mcpProjectObject(n, obj, path, issues)
+			}
+		}
+	}
 	var labels, matching []string
 	format := shapeErrorFormat{undefinedLabel: "null"}
 variantLoop:

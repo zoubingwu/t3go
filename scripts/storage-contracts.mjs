@@ -804,18 +804,26 @@ for (const name of ["McpGatewayServerInput", "McpGatewaySignInCompleteInput"]) r
 roots.AgentToolsListInput = describe(contracts.AgentToolsListInput.ast);
 roots["thread.tool-overrides.set"] = describe(commandShape("thread.tool-overrides.set"));
 
-const transferTools = [["t3_thread_import",ProjectToolkit],["t3_thread_handoff",OrchestratorToolkit]].map(([name, toolkit])=>{
+function mcpDescriptor(name, toolkit, readOnly = false) {
   const tool = toolkit.tools[name];
   roots["mcp-input:"+name] = describe(tool.parametersSchema.ast);
   roots["peer-result:"+name] = describe(tool.successSchema.ast);
-  const schema=(s)=>{const {schema,definitions}=S.toJsonSchemaDocument(s);return {...schema,...(Object.keys(definitions).length?{$defs:definitions}:{})}};
-  return {name,description:tool.description,inputSchema:schema(tool.parametersSchema),outputSchema:schema(tool.successSchema),annotations:{readOnlyHint:false,destructiveHint:true,idempotentHint:false,openWorldHint:true}};
-});
+  const schema = (source) => {
+    const { schema, definitions } = S.toJsonSchemaDocument(source);
+    return { ...schema, ...(Object.keys(definitions).length ? { $defs: definitions } : {}) };
+  };
+  return { name, description: tool.description, inputSchema: schema(tool.parametersSchema), outputSchema: schema(tool.successSchema),
+    annotations: { readOnlyHint: readOnly, destructiveHint: !readOnly, idempotentHint: false, openWorldHint: true } };
+}
+const transferTools = [mcpDescriptor("t3_thread_import", ProjectToolkit), mcpDescriptor("t3_thread_handoff", OrchestratorToolkit)];
 writeFileSync(new URL("../internal/server/mcp_transfer_tools.json", import.meta.url),JSON.stringify(transferTools,null,2)+"\n");
 roots["peer-result:t3_attachment_prepare_upload"] = describe(AttachmentToolkit.tools.t3_attachment_prepare_upload.successSchema.ast);
 roots.HandoffStartInput=describe(S.Struct({threadId:contracts.ThreadId,environmentId:contracts.EnvironmentId,projectId:S.optional(contracts.ProjectId),turnItemId:S.optional(contracts.TurnItemId)}).ast);
 roots.HandoffThreadInput=describe(S.Struct({threadId:contracts.ThreadId}).ast);
 roots.HandoffCancelInput=describe(S.Struct({threadId:contracts.ThreadId,turnItemId:S.optional(contracts.TurnItemId)}).ast);
+const managementTools = [mcpDescriptor("t3_mcp_servers_read", EnvironmentToolkit, true), mcpDescriptor("t3_mcp_server_update", EnvironmentToolkit)];
+writeFileSync(new URL("../internal/server/mcp_server_management_tools.json", import.meta.url), JSON.stringify(managementTools,null,2)+"\n");
+
 
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(

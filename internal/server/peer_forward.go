@@ -22,7 +22,7 @@ func (s *Server) forwardMcpTool(ctx context.Context, caller mcpCaller, name, id 
 	if !s.linksEnabled() {
 		return fail("capability_denied", "Linked environments is off on this machine, so no tool can act on another machine. Leave out environmentId to work here; the user can turn it on in Settings → Labs.")
 	}
-	environmentWrite := name == "t3_environment_preferences_update" || name == "run_scheduled_task_now"
+	environmentWrite := name == "t3_mcp_server_update" || name == "t3_environment_preferences_update" || name == "run_scheduled_task_now"
 	projectWrite := name == "t3_project_clone" || isMcpProjectMutation(name)
 	write := name == "t3_thread_organize" || name == "t3_thread_update" || name == "t3_pending_request" && args["action"] == "respond" || name == "schedule_task" || name == "delete_scheduled_task" || environmentWrite || projectWrite || name == "t3_thread_configure" && args["modelSelection"] != nil || name == "t3_thread_transfer" && args["action"] != "status" || name == "t3_thread_launch" || name == "t3_thread_send" || name == "t3_thread_interrupt" || mcpForgeWriteTool(name) || name == "t3_queue" && args["action"] != "list" && args["action"] != "read"
 	thread, limits, refusal := s.mcpLinkCaller(ctx, caller, write)
