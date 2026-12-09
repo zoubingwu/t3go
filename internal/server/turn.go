@@ -225,17 +225,24 @@ func (s *Server) beginWorkspaceTurn(cmd object, prep *launchWorkspace, claim obj
 			return replay, err
 		}
 		var nativeChild bool
-		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_threads WHERE thread_id=?
- AND json_extract(payload_json,'$.creationSource')='provider' AND json_extract(payload_json,'$.lineage.relationshipToParent')='subagent')`, id).Scan(&nativeChild); err != nil {
+		var state, label string
+		if err := tx.QueryRow(`SELECT COALESCE(json_extract(payload_json,'$.creationSource')='provider' AND json_extract(payload_json,'$.lineage.relationshipToParent')='subagent', 0),
+COALESCE(json_extract(payload_json,'$.handoff.state'),''), COALESCE(json_extract(payload_json,'$.handoff.label'),'')
+FROM orchestration_v2_projection_threads WHERE thread_id=?`, id).Scan(&nativeChild, &state, &label); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return nil, err
 		}
+		detail := handoffWriteRefusal(object{"state": state, "label": label})
+		name := "OrchestratorThreadMovedError"
 		if nativeChild {
-			const detail = "This subagent is run by its provider and cannot take messages. Message the parent thread instead."
+			detail = "This subagent is run by its provider and cannot take messages. Message the parent thread instead."
+			name = "OrchestratorSubagentThreadReadOnlyError"
+		}
+		if detail != "" {
 			seq, err := threadSequence(tx, id)
 			if err != nil {
 				return nil, err
 			}
-			return dispatch.reject(tx, now(), seq, namedCause("OrchestratorSubagentThreadReadOnlyError", detail, nil), detail)
+			return dispatch.reject(tx, now(), seq, namedCause(name, detail, nil), detail)
 		}
 	} else {
 		var oldType, owner string

@@ -93,7 +93,7 @@ func (s *Server) mcpPullWrite(ctx context.Context, name string, args object, cal
 		if !caller.liveThread(thread) {
 			return mcpTextError("The calling provider no longer owns an active thread run.")
 		}
-		if link := asObject(thread["linkOrigin"]); link != nil && link["access"] != "full-access" {
+		if link := effectiveLinkOrigin(thread); link != nil && link["access"] != "full-access" {
 			return mcpTextError("This work was started from " + rawString(link, "label") + " through a linked environment, so it cannot start work here that is not its link's. A link paired with full access is not limited this way.")
 		}
 	}

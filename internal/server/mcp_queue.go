@@ -185,7 +185,7 @@ var mcpRuntimeModes = []string{"approval-required", "auto-accept-edits", "auto",
 
 func (c mcpCaller) queueLimits(thread object) queueCaller {
 	if thread != nil {
-		return queueCaller{rawString(thread, "runtimeMode"), rawString(thread, "interactionMode"), asObject(thread["linkOrigin"])}
+		return queueCaller{rawString(thread, "runtimeMode"), rawString(thread, "interactionMode"), effectiveLinkOrigin(thread)}
 	}
 	mode := c.Ceiling
 	if mode == "" {
@@ -223,7 +223,7 @@ func (c queueCaller) permit(thread object, recheck bool) error {
 		}
 		return &mcpRefusal{code, fmt.Sprintf("Thread %q runs in %s/%s, above this caller's %s/%s limit. For linked calls, this limit is also capped by the link's approved access. This call does not create an approval request. Have the user act directly in the target thread through an authorized client.", id, mode, interaction, c.mode, c.interaction)}
 	}
-	if c.link != nil && c.link["access"] != "full-access" && c.link["sessionId"] != asObject(thread["linkOrigin"])["sessionId"] {
+	if c.link != nil && c.link["access"] != "full-access" && c.link["sessionId"] != effectiveLinkOrigin(thread)["sessionId"] {
 		return &mcpRefusal{"capability_denied", "This work was started from " + rawString(c.link, "label") + " through a linked environment, so it may change only threads that link started. A link paired with full access is not limited this way."}
 	}
 	return nil

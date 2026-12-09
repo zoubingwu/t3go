@@ -47,7 +47,7 @@ func (s *Server) deliverQueuedTurn(id string, start queueStart) error {
 	if err != nil {
 		return err
 	}
-	if thread["archivedAt"] != nil || thread["deletedAt"] != nil || modeAbove(rawString(thread, "runtimeMode"), s.policy.modeCeiling()) {
+	if handoffWriteRefusal(asObject(thread["handoff"])) != "" || thread["archivedAt"] != nil || thread["deletedAt"] != nil || modeAbove(rawString(thread, "runtimeMode"), s.policy.modeCeiling()) {
 		return nil
 	}
 	runs, msgs, err := queueInputs(tx, id)
