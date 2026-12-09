@@ -103,15 +103,17 @@ func (c *socket) streamConfig(ctx context.Context, f rpcFrame, acks <-chan struc
 	defer func() { c.mu.Lock(); delete(c.configSubs, q); c.mu.Unlock() }()
 	var event object
 	var previous []object
+	var label string
 	var window chunkWindow
 	for {
-		if event == nil {
+		if event == nil || event["type"] == "settingsUpdated" && label != c.environmentLabel() {
 			snapshot, err := c.config()
 			if err != nil {
 				c.failError(f.ID, err)
 				return
 			}
 			previous = providerReply(providerRows(snapshot["providers"]), f.Payload, true)
+			label = rawString(asObject(snapshot["environment"]), "label")
 			snapshot["providers"] = previous
 			event = object{"version": 1, "type": "snapshot", "config": snapshot}
 		} else if event["type"] == "providerStatuses" {

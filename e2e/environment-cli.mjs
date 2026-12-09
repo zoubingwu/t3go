@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { firstFrame, withServer } from "./server-fixture.mjs";
+import { connect, firstFrame, until, withServer } from "./server-fixture.mjs";
 
 const [official, native] = process.argv.slice(2).map((p) => resolve(p));
 const dir = await mkdtemp(join(tmpdir(), "t3go-environment-"));
@@ -56,8 +56,15 @@ async function exercise(binary, local, peer) {
     assert.equal(r.status, 200);
     return (await r.json()).credential;
   }
-  for (const sub of [[], ["list"], ["link"], ["unlink"]])
+  for (const sub of [[], ["name"], ["list"], ["link"], ["unlink"]])
     await run("help " + sub, [...sub, "--help"], 0);
+  await run("machine name", ["name"], 0);
+  await run("rename", ["name", "  Build host  "], 0);
+  assert.equal(await run("saved name", ["name"], 0), "Build host\n\n");
+  await run("empty name", ["name", "  "], 1);
+  await run("long name", ["name", "x".repeat(65)], 1);
+  await run("conflicting reset", ["name", "host", "--reset"], 1);
+  await run("reset name", ["name", "--reset"], 0);
   await run("group default", [], 0);
   await run("unknown subcommand", ["bogus"], 1);
   await run("group version", ["--version"], 0);
@@ -136,6 +143,24 @@ async function exercise(binary, local, peer) {
   return observations;
 }
 try {
+  for (const [i, binary] of [official, native].entries()) {
+    const home = join(dir, "live-" + i);
+    await mkdir(home);
+    await withServer(binary, home, async (_db, get, peer) => {
+      const rpc = await connect(peer);
+      try {
+        const config = rpc.stream("subscribeServerConfig", {});
+        const label = (name) => config.list.some((e) => e.config?.environment.label === name);
+        await until(() => label("Test machine"), "initial environment label");
+        const saved = await rpc.call("server.updateSettings", { patch: { environmentName: "Build machine" } });
+        assert.equal(saved._tag, "Success");
+        await until(() => label("Build machine"), "renamed environment snapshot");
+        assert.equal((await (await get("/.well-known/t3/environment")).json()).label, "Build machine");
+      } finally {
+        rpc.close();
+      }
+    }, { T3CODE_ENVIRONMENT_LABEL: "Test machine" });
+  }
   const peerDir = join(dir, "peer");
   await mkdir(peerDir);
   await withServer(

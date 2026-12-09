@@ -115,7 +115,7 @@ func peerOAuth(ctx context.Context, origin, stage, shape string, payload any) (o
 }
 
 func (s *Server) signInPeer(ctx context.Context, origin string, input object) (object, error) {
-	reg, err := peerOAuth(ctx, origin, "register", "AuthMcpRegisteredClient", object{"client_name": "T3 Code · " + s.label, "redirect_uris": []string{peerRedirectURI}, "software_id": "t3code-peer-link"})
+	reg, err := peerOAuth(ctx, origin, "register", "AuthMcpRegisteredClient", object{"client_name": "T3 Code · " + s.environmentLabel(), "redirect_uris": []string{peerRedirectURI}, "software_id": "t3code-peer-link"})
 	if err != nil {
 		return nil, err
 	}
