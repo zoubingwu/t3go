@@ -82,8 +82,7 @@ Every user on the machine can read this value, so do not put credentials in it.<
         <checkBox refId="AllowedDrivers_codex" defaultChecked="true">Codex</checkBox>
         <checkBox refId="AllowedDrivers_claudeAgent" defaultChecked="true">Claude</checkBox>
         <checkBox refId="AllowedDrivers_antigravity" defaultChecked="false">Antigravity</checkBox>
-        <checkBox refId="AllowedDrivers_cursor" defaultChecked="false">Cursor</checkBox>
-        <checkBox refId="AllowedDrivers_grok" defaultChecked="false">Grok</checkBox>
+        <checkBox refId="AllowedDrivers_cursor" defaultChecked="false">Grok Build</checkBox>
         <checkBox refId="AllowedDrivers_fx" defaultChecked="false">fx</checkBox>
         <checkBox refId="AllowedDrivers_kiro" defaultChecked="false">Kiro</checkBox>
         <checkBox refId="AllowedDrivers_muse" defaultChecked="false">Muse Code</checkBox>

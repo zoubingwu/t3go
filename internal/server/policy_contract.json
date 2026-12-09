@@ -38,17 +38,7 @@
       ]
     },
     "cursor": {
-      "label": "Cursor",
-      "pins": [
-        "binaryPath"
-      ],
-      "ceilingFields": [
-        "config.binaryPath",
-        "environment"
-      ]
-    },
-    "grok": {
-      "label": "Grok",
+      "label": "Grok Build",
       "pins": [
         "binaryPath"
       ],
@@ -128,9 +118,10 @@
     "projectSettingsOverrides": 2,
     "providerInstances": 1,
     "textGenerators": 1,
-    "secretProviders": 1416,
+    "secretProviders": 1478,
     "usagePriceOverrides": 2,
-    "usageModelAliases": 2
+    "usageModelAliases": 2,
+    "mcpServers": 2061
   },
   "secrets": {
     "providers": {
@@ -140,7 +131,6 @@
         "apiKey"
       ],
       "cursor": [],
-      "grok": [],
       "kiro": [],
       "muse": [],
       "opencode": [
@@ -169,7 +159,8 @@
     "cloudSpeechCredentials": [
       "openai",
       "xai",
-      "openrouter"
+      "openrouter",
+      "elevenlabs"
     ],
     "easDeviceHosts": [
       "accessToken"
@@ -214,7 +205,8 @@
     "cloudSpeechCredentials": {
       "openai": "",
       "xai": "",
-      "openrouter": ""
+      "openrouter": "",
+      "elevenlabs": ""
     },
     "speechModelId": "handy-computer/parakeet-unified-en-0.6b-gguf",
     "speechAcceleration": "auto",
@@ -231,9 +223,11 @@
     "defaultRuntimeMode": "full-access",
     "projectSettingsOverrides": {},
     "projectSettingsFolded": false,
+    "providerDisplayNamesMigrated": false,
     "enableAgentDeviceAccess": false,
     "enableDeviceSupport": false,
     "deviceOnboardingCompleted": false,
+    "githubStarPromptDismissed": false,
     "deviceHosts": [],
     "easDeviceHosts": [],
     "simlockDeviceHosts": [],
@@ -274,6 +268,7 @@
     "workflowsEnabled": false,
     "workflowSkippedRunsKept": 500,
     "promptSuggestionsEnabled": false,
+    "mcpGatewayEnabled": false,
     "sidebarAutoSettleKeepPullRequests": false,
     "sidebarAutoSettleOnMerge": true,
     "backgroundActivity": {
@@ -289,6 +284,7 @@
     "defaultAppearance": "",
     "defaultAppearanceSetAt": "",
     "environmentIcon": null,
+    "environmentName": "",
     "newWorktreesStartFromOrigin": true,
     "worktreeSubmodules": null,
     "addProjectBaseDirectory": "",
@@ -331,6 +327,8 @@
     "secretProviders": {},
     "usageHistoryRetentionDays": 92,
     "usagePriceOverrides": {},
-    "usageModelAliases": {}
+    "usageModelAliases": {},
+    "mcpServers": {},
+    "disabledSkills": []
   }
 }

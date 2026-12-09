@@ -9,8 +9,8 @@ const source = path.resolve(process.argv[2]);
 const revision = execFileSync("git", ["-C", source, "rev-parse", "HEAD"], {
   encoding: "utf8",
 }).trim();
-if (revision !== "bc0f04da94f64b5e487c598761a43b4cf06b2ac9")
-  throw Error("Expected the v0.1.13 checkout");
+if (revision !== "4a68c84103da3859d8b363a009216590b1b795ed")
+  throw Error("Expected the v0.1.15 checkout");
 const contracts = await import(
   path.join(source, "packages/contracts/src/index.ts")
 );
@@ -841,7 +841,6 @@ const providerFields = {
 };
 for (const pkg of [
   "cursor",
-  "grok",
   "kiro",
   "muse",
   "opencode",
