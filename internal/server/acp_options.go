@@ -113,7 +113,7 @@ func (a *acpOptions) fxMode(requested string) error {
 	return err
 }
 
-func (t *turn) configureACP(cli *codex.Client, native string, setup, init object) error {
+func (t *turn) configureACP(cli *codex.Client, native string, setup object) error {
 	a := acpOptions{cli: cli, session: native, setup: setup}
 	model := rawString(t.selection, "model")
 	switch t.driver {
@@ -134,9 +134,6 @@ func (t *turn) configureACP(cli *codex.Client, native string, setup, init object
 		if model == "antigravity-default" {
 			model = ""
 		}
-	case "grok":
-		effort, _ := modelOption(t.selection, "reasoningEffort").(string)
-		return a.grokModel(model, effort, init["protocolVersion"] == float64(1))
 	case "fx":
 		if err := a.fxMode(t.s.policy.clampMode(rawString(t.thread, "runtimeMode"))); err != nil {
 			return err

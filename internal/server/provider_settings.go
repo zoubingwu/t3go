@@ -44,6 +44,9 @@ func (s *Server) instanceSettings(raw object, forClient bool) (object, error) {
 	out := object{}
 	for id, value := range raw {
 		stored := asObject(value)
+		if stored["driver"] == "grok" {
+			continue
+		}
 		entry := providerEnvelope(stored)
 		var fieldErr error
 		entry = mapProviderFields(id, entry, func(slot string, v any) any {

@@ -90,10 +90,10 @@ func (s *Server) restrictModelSelections(settings object) {
 	if s.policy.driverAllowed(instanceDriver(entries, id)) && projectProviderEnabled(settings, "", id) {
 		return
 	}
-	models := map[string]string{"codex": "gpt-6-luna", "claudeAgent": "claude-haiku-5-5", "cursor": "composer-2", "grok": "grok-build", "muse": "default", "pi": "default", "opencode": "opencode/big-pickle", "antigravity": "antigravity-default"}
+	models := map[string]string{"codex": "gpt-6-luna", "claudeAgent": "claude-haiku-5-5", "cursor": "composer-2", "muse": "default", "pi": "default", "opencode": "opencode/big-pickle", "antigravity": "antigravity-default"}
 	type candidate struct{ id, driver string }
 	var candidates []candidate
-	for _, driver := range []string{"codex", "claudeAgent", "cursor", "grok", "muse", "pi", "opencode", "antigravity"} {
+	for _, driver := range []string{"codex", "claudeAgent", "cursor", "muse", "pi", "opencode", "antigravity"} {
 		candidates = append(candidates, candidate{driver, driver})
 	}
 	for _, id := range slices.Sorted(maps.Keys(entries)) {

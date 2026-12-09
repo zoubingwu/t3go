@@ -50,7 +50,7 @@ func capabilityModels(provider object, models []object, inherited, settings obje
 	terms := slices.DeleteFunc(strings.Fields(strings.ToLower(search)), func(t string) bool {
 		return slices.Contains(words, t) || strings.Contains(text, t) && !slices.ContainsFunc(visible, func(m object) bool { return strings.Contains(modelText(m), t) })
 	})
-	full := slices.Contains([]string{"codex", "claudeAgent", "muse", "grok"}, rawString(provider, "driver"))
+	full := slices.Contains([]string{"codex", "claudeAgent", "muse"}, rawString(provider, "driver"))
 	out := []any{}
 	eligible, current := 0, 0
 	for _, m := range visible {

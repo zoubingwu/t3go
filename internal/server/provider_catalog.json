@@ -9,8 +9,8 @@
       "status": "unknown"
     },
     "setup": {
-      "canAuthenticate": false,
-      "canInstall": false
+      "canAuthenticate": true,
+      "canInstall": true
     }
   },
   "claudeAgent": {
@@ -22,12 +22,12 @@
       "status": "unknown"
     },
     "setup": {
-      "canAuthenticate": false,
-      "canInstall": false
+      "canAuthenticate": true,
+      "canInstall": true
     }
   },
   "cursor": {
-    "displayName": "Cursor",
+    "displayName": "Grok Build",
     "showInteractionModeToggle": true,
     "supportsConversationRollback": true,
     "models": [],
@@ -38,34 +38,6 @@
     },
     "setup": {
       "canAuthenticate": true,
-      "canInstall": false
-    }
-  },
-  "grok": {
-    "displayName": "Grok",
-    "showInteractionModeToggle": false,
-    "supportedRuntimeModes": [
-      "approval-required",
-      "auto",
-      "full-access"
-    ],
-    "supportsConversationRollback": false,
-    "models": [
-      {
-        "slug": "grok-build",
-        "name": "Grok Build",
-        "isCustom": false,
-        "capabilities": {
-          "optionDescriptors": []
-        }
-      }
-    ],
-    "slashCommands": [],
-    "auth": {
-      "status": "unknown"
-    },
-    "setup": {
-      "canAuthenticate": false,
       "canInstall": false
     }
   },
@@ -223,6 +195,7 @@
     "reportsContextWindow": true,
     "supportedRuntimeModes": [
       "approval-required",
+      "auto",
       "full-access"
     ],
     "models": [],
