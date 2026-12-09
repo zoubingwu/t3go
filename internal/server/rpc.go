@@ -618,7 +618,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 					topic = "thread-find"
 				case "issues.templates", "issues.detail", "issues.react", "issues.setState", "issues.create", "issues.comment", "issues.update", "issues.list", "issues.comments", "issues.candidates", "pullRequests.list", "pullRequests.filterOptions", "pullRequests.listStats", "pullRequests.detail", "pullRequests.reviewGuide", "pullRequests.generateReviewGuide", "pullRequests.diffFileContents", "pullRequests.activity", "pullRequests.checks", "pullRequests.preview", "pullRequests.threadComments", "pullRequests.filesViewed", "pullRequests.setFilesViewed", "pullRequests.changeBreakdown", "pullRequests.reviewerCandidates", "pullRequests.labelCandidates", "pullRequests.summary", "pullRequests.stack", "pullRequests.reportState", "pullRequests.invalidate", "sourceControl.appAccess", "sourceControl.starred", "sourceControl.star", "sourceControl.signInStart", "sourceControl.signInWait", "sourceControl.signInCancel", "server.discoverSourceControl", "orchestration.getTurnDiff", "orchestration.getFullThreadDiff", "orchestration.getThreadFamily", "orchestration.getWorktreeThreadIds", "orchestration.getWorkflowScript", "orchestration.getNativeChildWork", "orchestration.searchThread", "orchestration.getOlderSettledThreads", "orchestration.searchThreads", "review.getBranchCommits", "review.getDiffPreview", "review.getDiffFileContents":
 					topic = "unary"
-				case "tools.list", "threads.moveWorkspace", "pullRequests.requestReviewers", "pullRequests.setLabels", "pullRequests.runAction", "pullRequests.submitReview", "pullRequests.update", "pullRequests.comment", "pullRequests.updateComment", "pullRequests.replyToThread", "pullRequests.setThreadResolution", "pullRequests.setReaction", "pullRequests.routing", "pullRequests.routingIdentity", "projectClone.start", "projectClone.cancel", "projectClone.retry", "sourceControl.publishRepository", "sourceControl.cloneRepository", "sourceControl.lookupRepository", "git.preparePullRequestThread", "vcs.switchRef", "vcs.createRef", "git.resolvePullRequest", "projects.createNew", "projects.createFromThread", "workspace.addTaskFolderRepository", "vcs.createWorktree", "vcs.removeWorktree", "vcs.refreshStatus", "vcs.pull":
+				case "tools.agentMcpServers", "tools.list", "threads.moveWorkspace", "pullRequests.requestReviewers", "pullRequests.setLabels", "pullRequests.runAction", "pullRequests.submitReview", "pullRequests.update", "pullRequests.comment", "pullRequests.updateComment", "pullRequests.replyToThread", "pullRequests.setThreadResolution", "pullRequests.setReaction", "pullRequests.routing", "pullRequests.routingIdentity", "projectClone.start", "projectClone.cancel", "projectClone.retry", "sourceControl.publishRepository", "sourceControl.cloneRepository", "sourceControl.lookupRepository", "git.preparePullRequestThread", "vcs.switchRef", "vcs.createRef", "git.resolvePullRequest", "projects.createNew", "projects.createFromThread", "workspace.addTaskFolderRepository", "vcs.createWorktree", "vcs.removeWorktree", "vcs.refreshStatus", "vcs.pull":
 					topic = "unary"
 				case "pullRequests.subscribeRefreshes":
 					topic = "pull-refreshes"
@@ -781,7 +781,7 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 	var e error
 	scope := "orchestration:read"
 	switch f.Tag {
-	case "server.prepareAcpRegistryAgent", "server.updateProvider", "provider.install.remove", "provider.install.start", "provider.install.cancel", "provider.auth.logout", "provider.auth.start", "provider.auth.cancel", "provider.auth.complete", "provider.auth.respond", "provider.consumeResetCredit":
+	case "tools.agentMcpServers", "server.prepareAcpRegistryAgent", "server.updateProvider", "provider.install.remove", "provider.install.start", "provider.install.cancel", "provider.auth.logout", "provider.auth.start", "provider.auth.cancel", "provider.auth.complete", "provider.auth.respond", "provider.consumeResetCredit":
 		scope = "providers:manage"
 	case "server.listTextGeneratorModels":
 		if !c.allowed(f.ID, "settings:write") {
@@ -1179,6 +1179,8 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		v, e = c.rotateScheduledWebhook(ctx, rawString(f.Payload, "id"))
 	case "scheduledTasks.listWebhookDeliveries", "scheduledTasks.getWebhookDelivery":
 		v, e = c.webhookDeliveries(ctx, f.Payload, f.Tag == "scheduledTasks.getWebhookDelivery")
+	case "tools.agentMcpServers":
+		v = findAgentMcpServers()
 	case "tools.list":
 		v, e = c.listAgentTools(ctx, f.Payload)
 	case "threads.moveWorkspace":
