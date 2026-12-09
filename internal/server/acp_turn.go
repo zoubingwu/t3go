@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 
@@ -128,7 +130,34 @@ func (t *turn) executeACP(ctx context.Context, input string, started func()) err
 			{"name": "T3_ACP_MCP_AUTHORIZATION", "value": "Bearer " + token},
 		},
 	}
-	args := object{"cwd": t.cwd, "mcpServers": []object{bridge}}
+	servers, _, err := t.s.sessionTools(t.thread, "acp")
+	if err != nil {
+		return err
+	}
+	entries := []object{bridge}
+	httpMcp := asObject(asObject(init["agentCapabilities"])["mcpCapabilities"])["http"] == true
+	for _, name := range slices.Sorted(maps.Keys(servers)) {
+		entry := asObject(servers[name])
+		entry["name"] = name
+		field := "env"
+		if entry["type"] == "http" {
+			if !httpMcp {
+				continue
+			}
+			field = "headers"
+			delete(entry, "oauth")
+		} else {
+			delete(entry, "type")
+		}
+		vars := asObject(entry[field])
+		rows := []object{}
+		for _, key := range slices.Sorted(maps.Keys(vars)) {
+			rows = append(rows, object{"name": key, "value": vars[key]})
+		}
+		entry[field] = rows
+		entries = append(entries, entry)
+	}
+	args := object{"cwd": t.cwd, "mcpServers": entries}
 	method, stage := "session/new", sessionAttach
 	if native != "" {
 		method, stage = "session/load", sessionResume

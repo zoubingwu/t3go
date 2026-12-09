@@ -187,7 +187,7 @@ func (s *Server) prepareSidebarCommand(input object, caller *queueCaller) sideba
 		c.guest = &guestShareChange{}
 	case retryPreparation:
 		c.retry = &preparationRetry{}
-	case moveWorkspaceCommand, "thread.model-selection.set", "thread.runtime-mode.set", "thread.interaction-mode.set", "provider.switch", "provider-session.detach":
+	case "thread.tool-overrides.set", moveWorkspaceCommand, "thread.model-selection.set", "thread.runtime-mode.set", "thread.interaction-mode.set", "provider.switch", "provider-session.detach":
 		c.provider = &providerCommand{server: s}
 	}
 	if c.op == queuePromote {

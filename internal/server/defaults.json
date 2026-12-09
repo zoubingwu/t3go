@@ -1,4 +1,9 @@
 {
+  "githubStarPromptDismissed": false,
+  "providerDisplayNamesMigrated": false,
+  "disabledSkills": [],
+  "mcpServers": {},
+  "mcpGatewayEnabled": false,
   "environmentName": "",
   "favorites": null,
   "providerModelPreferences": null,

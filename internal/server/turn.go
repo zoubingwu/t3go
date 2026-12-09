@@ -937,8 +937,22 @@ func (t *turn) executeSession(ctx context.Context, input string, started func())
 	mcp, browser, releaseMcp := t.s.codexMcpConfig(
 		t.thread, rawString(t.selection, "instanceId"), asObject(asObject(config["config"])["mcp_servers"]),
 	)
-	p["config"] = mcp
 	defer releaseMcp()
+	extra, disabled, err := t.s.sessionTools(t.thread, "codex")
+	if err != nil {
+		return "", false, err
+	}
+	for name, entry := range extra {
+		mcp["mcp_servers."+name] = entry
+	}
+	if len(disabled) > 0 {
+		rules := make([]object, 0, len(disabled))
+		for _, name := range disabled {
+			rules = append(rules, object{"name": name, "enabled": false})
+		}
+		mcp["skills"] = object{"config": rules}
+	}
+	p["config"] = mcp
 	result, e := client.Call(method, p)
 	if !uncertain && (e == nil || opened == sessionResumed) {
 		if sessionErr := t.publishProviderSession(opened); sessionErr != nil && e == nil {

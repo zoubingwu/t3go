@@ -583,7 +583,7 @@ func settingsWriteScopes(p object, instanceMutation bool) []string {
 	var settings, providers, access, scripts bool
 	for key, value := range p {
 		switch key {
-		case "providers", "providerInstances", "usageLimitSources", "textGenerators", "secretProviders":
+		case "mcpServers", "providers", "providerInstances", "usageLimitSources", "textGenerators", "secretProviders":
 			providers = true
 			if key == "secretProviders" {
 				for _, entry := range asObject(value) {
@@ -604,6 +604,9 @@ func settingsWriteScopes(p object, instanceMutation bool) []string {
 			}
 		case projectOverrides:
 			for _, entry := range asObject(value) {
+				for _, server := range asObject(asObject(entry)["mcpServers"]) {
+					providers = providers || asObject(server)["transport"] != nil
+				}
 				_, ok := asObject(entry)["defaultProjectScripts"]
 				scripts = scripts || ok
 			}

@@ -800,6 +800,9 @@ roots.ThreadsMoveWorkspaceInput = describe(
   S.Struct({ threadId: contracts.ThreadId, target: ThreadWorkspaceDestination }).ast,
 );
 
+roots.AgentToolsListInput = describe(contracts.AgentToolsListInput.ast);
+roots["thread.tool-overrides.set"] = describe(commandShape("thread.tool-overrides.set"));
+
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
   new URL("../internal/server/storage_contracts.json", import.meta.url),
