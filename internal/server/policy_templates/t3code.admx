@@ -90,7 +90,6 @@
         <boolean id="AllowedDrivers_claudeAgent" key="SOFTWARE\Policies\T3Tools\T3Code\AllowedDrivers" valueName="claudeAgent"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
         <boolean id="AllowedDrivers_antigravity" key="SOFTWARE\Policies\T3Tools\T3Code\AllowedDrivers" valueName="antigravity"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
         <boolean id="AllowedDrivers_cursor" key="SOFTWARE\Policies\T3Tools\T3Code\AllowedDrivers" valueName="cursor"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
-        <boolean id="AllowedDrivers_grok" key="SOFTWARE\Policies\T3Tools\T3Code\AllowedDrivers" valueName="grok"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
         <boolean id="AllowedDrivers_fx" key="SOFTWARE\Policies\T3Tools\T3Code\AllowedDrivers" valueName="fx"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
         <boolean id="AllowedDrivers_kiro" key="SOFTWARE\Policies\T3Tools\T3Code\AllowedDrivers" valueName="kiro"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>
         <boolean id="AllowedDrivers_muse" key="SOFTWARE\Policies\T3Tools\T3Code\AllowedDrivers" valueName="muse"><trueValue><decimal value="1" /></trueValue><falseValue><decimal value="0" /></falseValue></boolean>

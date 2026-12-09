@@ -274,7 +274,8 @@ func (s *Server) routes() http.Handler {
 			return
 		}
 		v["projectIdentities"] = projectIdentitiesDigest(v["projects"].([]object))
-		response(w, 200, v)
+		wire := shellWireOptions{query.Get("compactShell") == "1", query.Get("compactIds") == "1"}
+		response(w, 200, wire.encode(v, false))
 	})
 	mux.HandleFunc("GET /api/orchestration/threads/{thread}", s.threadHTTP)
 	mux.HandleFunc("GET /api/orchestration/threads/{thread}/{view}", s.threadHTTP)

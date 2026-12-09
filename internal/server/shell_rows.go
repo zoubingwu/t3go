@@ -68,7 +68,11 @@ func shellThreadRows(tx *sql.Tx, predicate string, args ...any) ([]object, error
 		if err != nil {
 			return nil, err
 		}
-		thread["pendingRuntimeRequest"] = pending
+		if pending == nil {
+			thread["pendingRuntimeRequest"] = nil
+		} else {
+			thread["pendingRuntimeRequest"] = pending
+		}
 		failureItem, err := shellStoredRecord(thread, "_terminalFailure", "OrchestrationV2TurnItemJson")
 		if err != nil {
 			return nil, err

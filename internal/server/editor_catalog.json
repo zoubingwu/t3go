@@ -172,5 +172,13 @@
     "label": "File Manager",
     "commands": null,
     "launchStyle": "direct-path"
+  },
+  {
+    "id": "devin",
+    "label": "Devin",
+    "commands": [
+      "devin-desktop"
+    ],
+    "launchStyle": "goto"
   }
 ]
