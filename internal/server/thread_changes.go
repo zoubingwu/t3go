@@ -8,6 +8,9 @@ type threadChange struct {
 }
 
 func (c sidebarCommand) planChanges(tx *sql.Tx, t, input object, ts string) ([]threadChange, string, error) {
+	if c.op == "thread.tool-overrides.set" {
+		return c.changeToolOverrides(tx, t, input, ts)
+	}
 	if c.op == moveWorkspaceCommand {
 		return c.planWorkspaceMove(tx, t, input, ts)
 	}

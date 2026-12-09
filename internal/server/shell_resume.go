@@ -16,7 +16,7 @@ const shellThreadEventTypes = `(
 'thread.settled','thread.unsettled','thread.snoozed','thread.unsnoozed',
 'thread.pinned','thread.auto-settle-set','thread.unpinned','thread.pin-reordered',
 'thread.active-reordered','thread.tags-updated','thread.visited','thread.marked-unread',
-'thread.metadata-updated','thread.pull-request-synced','thread.issue-synced','thread.runtime-mode-updated',
+'thread.tool-overrides-updated','thread.metadata-updated','thread.pull-request-synced','thread.issue-synced','thread.runtime-mode-updated',
 'thread.interaction-mode-updated','thread.model-selection-updated','thread.provider-switched','thread.guest-share-updated',
 'thread.pull-request-link-updated','thread.visit-recorded','run.created','run.updated',
 'run.background-work-cancelled','run.output-submitted','run-attempt.created','run-attempt.updated',

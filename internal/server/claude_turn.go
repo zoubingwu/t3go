@@ -42,6 +42,20 @@ func (t *turn) claudeProcess(ctx context.Context, instance object, sessionArgs [
 	if modelSettings == nil {
 		modelSettings = object{}
 	}
+	_, disabled, err := t.s.sessionTools(t.thread, "claude")
+	if err != nil {
+		return nil, err
+	}
+	if len(disabled) > 0 {
+		flags := asObject(modelSettings["skillOverrides"])
+		if flags == nil {
+			flags = object{}
+		}
+		for _, name := range disabled {
+			flags[name] = "off"
+		}
+		modelSettings["skillOverrides"] = flags
+	}
 	model, effort := t.s.claudeGuideModelOptions(t.selection, cfg, modelSettings)
 	args := []string{"-p", "--verbose", "--input-format", "stream-json", "--output-format", "stream-json", "--include-partial-messages", "--permission-prompt-tool", "stdio", "--permission-mode", cmp.Or(mode, "default"), "--model", model}
 	if effort != "" {
@@ -221,7 +235,11 @@ func (t *turn) executeClaude(ctx context.Context, input string, started func()) 
 	}
 	lines := bufio.NewScanner(out)
 	lines.Buffer(make([]byte, 65536), 32<<20)
-	servers := object{"t3-code": object{"type": "http", "url": t.s.mcpEndpoint, "headers": object{"Authorization": "Bearer " + token}, "timeout": (65 * time.Minute).Milliseconds()}}
+	servers, _, err := t.s.sessionTools(t.thread, "claude")
+	if err != nil {
+		return err
+	}
+	servers["t3-code"] = object{"type": "http", "url": t.s.mcpEndpoint, "headers": object{"Authorization": "Bearer " + token}, "timeout": (65 * time.Minute).Milliseconds()}
 	if err = claudeSetupRequest(lines, send, cancel, object{"subtype": "initialize", "appendSystemPrompt": instructions}, 5*time.Minute); err != nil {
 		return &turnStartFailure{err, "provider-session-open-failure", "Provider session failed to open"}
 	}

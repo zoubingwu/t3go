@@ -72,6 +72,9 @@ func (c sidebarCommand) planMetadata(tx *sql.Tx, thread, input object, ts string
 
 func (c sidebarCommand) workspaceDetach(tx *sql.Tx, updated object, ts string) ([]threadChange, string, error) {
 	batch := []threadChange{{"thread.metadata-updated", ts, updated, changeMeta(nil, nil, updated["providerInstanceId"], nil), updated}}
+	return c.detachForSettings(tx, batch, "Workspace changed.", ts)
+}
+func (c sidebarCommand) detachForSettings(tx *sql.Tx, batch []threadChange, reason, ts string) ([]threadChange, string, error) {
 	sessions, err := storedObjects(tx, "OrchestrationV2ProviderSessionJson", boundSessionsSQL, c.thread)
 	if err != nil {
 		return nil, "", c.providerReadError(err, true)
@@ -79,7 +82,7 @@ func (c sidebarCommand) workspaceDetach(tx *sql.Tx, updated object, ts string) (
 	var detaches []threadChange
 	for _, session := range sessions {
 		if liveSession(session) {
-			detaches = append(detaches, detachSession(session, "Workspace changed.", ts))
+			detaches = append(detaches, detachSession(session, reason, ts))
 		}
 	}
 	if c.provider.server.detachingBackgroundWork(c.thread, detaches) {

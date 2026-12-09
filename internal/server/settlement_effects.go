@@ -40,7 +40,7 @@ func insertLocalEffect(tx *sql.Tx, c sidebarCommand, kind string, request any, i
 	return err
 }
 
-const settleDetachRow = `c.effect_type IN ('provider-session.detach','provider-session.apply-model-selection') AND c.command_id IN (SELECT command_id FROM orchestration_command_receipts WHERE command_type IN ('thread.settle','thread.auto-settle','thread.runtime-mode.set','thread.model-selection.set','provider.switch','provider-session.detach','thread.delete','thread.metadata.update','thread.workspace.move'))`
+const settleDetachRow = `c.effect_type IN ('provider-session.detach','provider-session.apply-model-selection') AND c.command_id IN (SELECT command_id FROM orchestration_command_receipts WHERE command_type IN ('thread.settle','thread.auto-settle','thread.runtime-mode.set','thread.model-selection.set','provider.switch','provider-session.detach','thread.delete','thread.metadata.update','thread.workspace.move','thread.tool-overrides.set'))`
 
 const queuedStartEffect = `c.effect_type='provider-turn.start' AND (c.command_id=('command:system:start-queued:'||json_extract(c.payload_json,'$.runId')) OR EXISTS (SELECT 1 FROM orchestration_command_receipts r WHERE r.command_id=c.command_id AND r.command_type='thread.metadata.update'))`
 

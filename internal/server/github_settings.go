@@ -360,7 +360,7 @@ func (s *Server) migrateGithubSettings(raw object, write bool, updating bool) er
 	return nil
 }
 
-func (s *Server) persistSettings(raw, before, beforeInstances, beforeGenerators, beforeSecretProviders, beforeUsageLimits object) error {
+func (s *Server) persistSettings(raw, beforeTools, before, beforeInstances, beforeGenerators, beforeSecretProviders, beforeUsageLimits object) error {
 	s.hostFiles.Lock()
 	defer s.hostFiles.Unlock()
 	fields := githubHostSettings(raw)
@@ -370,6 +370,9 @@ func (s *Server) persistSettings(raw, before, beforeInstances, beforeGenerators,
 	mapGeneratorKeys(beforeGenerators, remember)
 	mapUsageLimitKeys(beforeUsageLimits, remember)
 	changes := map[string]settingsSlotChange{}
+	if err := s.planMcpSecrets(beforeTools, raw, changes); err != nil {
+		return err
+	}
 	prepareInstanceSecrets(raw, beforeInstances, changes)
 	canonicalKey := func(slot string, v any) any {
 		old := replaced[slot]

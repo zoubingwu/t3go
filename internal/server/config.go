@@ -23,6 +23,13 @@ func (s *Server) settings() (object, error) {
 		raw = s.policy.applyManagedSettings(object{})
 	}
 	s.applyModeCeiling(raw)
+	eachMcpVariable(raw, func(v mcpVariable) {
+		if v.value["sensitive"] == true && rawString(v.value, "value") != "" {
+			v.value["value"] = ""
+			v.value["valueRedacted"] = true
+		}
+		delete(v.value, "storedAs")
+	})
 	var result object
 	if e := json.Unmarshal(defaults, &result); e != nil {
 		return nil, e
@@ -115,6 +122,7 @@ func (s *Server) changeSettings(patch object, change func(object) error) (object
 		raw = cloneManagedSettings(s.policy.fillManagedDefaults(raw))
 		effective = cloneManagedSettings(raw)
 	}
+	beforeTools := cloneManagedSettings(object{"mcpServers": raw["mcpServers"], projectOverrides: raw[projectOverrides]})
 	before := githubHostSettings(raw)
 	var beforeProjects object
 	if s.policy.allowedDrivers() != nil {
@@ -132,6 +140,7 @@ func (s *Server) changeSettings(patch object, change func(object) error) (object
 		if e != nil {
 			return nil, e
 		}
+		beforeTools = object{"mcpServers": stored["mcpServers"], projectOverrides: stored[projectOverrides]}
 		before, beforeInstances = githubHostSettings(stored), asObject(stored["providerInstances"])
 		beforeGenerators, beforeUsageLimits = asObject(stored["textGenerators"]), asObject(stored["usageLimitSources"])
 		beforeSecretProviders = asObject(stored["secretProviders"])
@@ -139,7 +148,7 @@ func (s *Server) changeSettings(patch object, change func(object) error) (object
 	if e = s.vetDriverChanges(raw, beforeInstances, beforeProjects); e != nil {
 		return nil, e
 	}
-	if e = s.persistSettings(raw, before, beforeInstances, beforeGenerators, beforeSecretProviders, beforeUsageLimits); e != nil {
+	if e = s.persistSettings(raw, beforeTools, before, beforeInstances, beforeGenerators, beforeSecretProviders, beforeUsageLimits); e != nil {
 		return nil, e
 	}
 	settings, e := s.settings()

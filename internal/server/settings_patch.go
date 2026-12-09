@@ -26,7 +26,7 @@ func standardSettingPatch(raw, defaults object, key string, value any) (any, err
 	switch key {
 	case "agentFeedback", "deviceHosts", "easDeviceHosts", "simlockDeviceHosts":
 		return nil, fmt.Errorf("unsupported structured setting: %s", key)
-	case "usageModelAliases", "usagePriceOverrides":
+	case "mcpServers", "usageModelAliases", "usagePriceOverrides":
 		patch, ok := value.(object)
 		if !ok {
 			return nil, fmt.Errorf("Expected object\n  at %s", path)
@@ -38,6 +38,9 @@ func standardSettingPatch(raw, defaults object, key string, value any) (any, err
 			value := patch[name]
 			normalized := strings.Trim(name, jsWhitespace)
 			entryPath := settingPath(path, name)
+			if key == "mcpServers" && !validMcpName(normalized) {
+				return nil, fmt.Errorf("Invalid MCP server name at %s", entryPath)
+			}
 			if normalized == "" {
 				return nil, fmt.Errorf("Expected a non-blank string\n  at %s", entryPath)
 			}
