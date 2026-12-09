@@ -154,6 +154,16 @@ func (s *Server) applyProjectMutation(m object) (object, error) {
 	if op != "project.create" && (current == nil || (op == "project.update" && current["deletedAt"] != nil)) {
 		return nil, projectMissing(cmd, id)
 	}
+	if expected, repair := m["expectedMissingWorkspaceRoot"].(string); repair {
+		old := rawString(current, "workspaceRoot")
+		st, err := os.Stat(old)
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, invalidProject(cmd, "Could not check the project directory: "+old)
+		}
+		if old != expected || err == nil && st.IsDir() {
+			return nil, invalidProject(cmd, "The project directory is available. Reopen the thread and try again.")
+		}
+	}
 	ts := now()
 	p := object{"projectId": id}
 	var event string

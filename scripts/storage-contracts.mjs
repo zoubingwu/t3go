@@ -625,7 +625,7 @@ roots.ProviderInstanceId = describe(contracts.ProviderInstanceId.ast);
 roots.ProviderInstanceMutationWire = describe(S.Union(contracts.ProviderInstanceMutation.members.map(member =>
   S.Struct("instance" in member.fields ? {...member.fields, instance: instanceWire} : member.fields)
 )).ast);
-const { WsServerRefreshProvidersRpc } = await import(path.join(source, "packages/contracts/src/rpc.ts"));
+const { ThreadWorkspaceDestination, WsServerRefreshProvidersRpc } = await import(path.join(source, "packages/contracts/src/rpc.ts"));
 const refreshInput = WsServerRefreshProvidersRpc.payloadSchema.ast;
 roots.ProviderRefreshInput = describe(refreshInput);
 addNullableRpcFields("ProviderRefreshInput", refreshInput);
@@ -795,6 +795,10 @@ roots["mcp-input:t3_submit_output"] = describe(submitOutput.parametersSchema.ast
 
 roots.ServerProviderUpdateInput = describe(contracts.ServerProviderUpdateInput.ast);
 addNullableRpcFields("ServerProviderUpdateInput", contracts.ServerProviderUpdateInput.ast);
+
+roots.ThreadsMoveWorkspaceInput = describe(
+  S.Struct({ threadId: contracts.ThreadId, target: ThreadWorkspaceDestination }).ast,
+);
 
 const output = `{"graphDocuments":${JSON.stringify(graphDocuments)},"roots":${JSON.stringify(roots)},"nodes":[\n${nodes.map((n) => JSON.stringify(n)).join(",\n")}\n]}\n`;
 writeFileSync(
