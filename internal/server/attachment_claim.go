@@ -242,11 +242,6 @@ func (s *Server) claimOne(c *attachmentClaim, thread string, a object, extension
 		if err = copyExclusive(side, to+".txt"); err == nil {
 			c.files = append(c.files, to+".txt")
 		}
-	} else {
-		s.extractAttachmentText(s.ctx, to)
-		if _, err = os.Stat(to + ".txt"); err == nil {
-			c.files = append(c.files, to+".txt")
-		}
 	}
 	return dst, nil
 }

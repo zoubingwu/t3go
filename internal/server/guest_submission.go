@@ -2,7 +2,6 @@ package server
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"io"
 	"mime/multipart"
@@ -99,7 +98,7 @@ func guestUploadDraft(file *multipart.FileHeader, header []byte) (object, string
 	return object{"type": kind, "mimeType": mime, "name": name, "sizeBytes": float64(file.Size)}, ""
 }
 
-func (s *Server) storeGuestUpload(ctx context.Context, thread string, file *multipart.FileHeader) (object, string) {
+func (s *Server) storeGuestUpload(thread string, file *multipart.FileHeader) (object, string) {
 	src, err := file.Open()
 	if err != nil {
 		return nil, "rejected"
@@ -137,7 +136,6 @@ func (s *Server) storeGuestUpload(ctx context.Context, thread string, file *mult
 		os.Remove(path)
 		return nil, "rejected"
 	}
-	s.extractAttachmentText(ctx, path)
 	return draft, ""
 }
 
@@ -213,7 +211,7 @@ func (s *Server) guestSubmit(w http.ResponseWriter, r *http.Request) {
 		}
 	}()
 	for _, f := range files {
-		a, reason := s.storeGuestUpload(r.Context(), claims.Thread, f)
+		a, reason := s.storeGuestUpload(claims.Thread, f)
 		if reason != "" {
 			guestError(w, reason)
 			return

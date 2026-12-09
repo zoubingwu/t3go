@@ -175,6 +175,10 @@ async function exercise(binary, reference) {
         "{\\rtf1 Hello}",
         "rtf",
       );
+      // Simulate a cached text copy written by an earlier server.
+      const cachedNote = path.join(dir, note.id + ".rtf.txt");
+      if (binary === go) assert(!existsSync(cachedNote));
+      await writeFile(cachedNote, "Hello");
       const initial = (attachments, text = "", messageId = "first") => ({
         text,
         messageId,
@@ -738,67 +742,62 @@ async function exercise(binary, reference) {
         budget[0].text.slice(padded.length),
         budget.at(-1),
       ]);
-      const xml = "<p>Reader text</p>";
-      const odf = {
-        "content.xml":
-          "<document><body><page><table name='A'><table-row><table-cell>" +
-          xml +
-          "</table-cell></table-row></table></page></body></document>",
-      };
-      const archives = {
-        docx: { "word/document.xml": "<document>" + xml + "</document>" },
-        odt: odf,
-        ods: odf,
-        odp: odf,
-        pptx: {
-          "ppt/presentation.xml":
-            "<presentation><sldIdLst><sldId id='slide'/></sldIdLst></presentation>",
-          "ppt/_rels/presentation.xml.rels":
-            "<Relationships><Relationship Id='slide' Target='slides/1.xml'/></Relationships>",
-          "ppt/slides/1.xml": "<slide>" + xml + "</slide>",
-        },
-        xlsx: {
-          "xl/workbook.xml":
-            "<workbook><sheet name='A' id='sheet'/></workbook>",
-          "xl/_rels/workbook.xml.rels":
-            "<Relationships><Relationship Id='sheet' Target='worksheets/1.xml'/></Relationships>",
-          "xl/worksheets/1.xml":
-            "<worksheet><row><c t='inlineStr'><is><t>Reader text</t></is></c></row></worksheet>",
-        },
-        epub: {
-          "META-INF/container.xml":
-            "<container><rootfile full-path='book.opf'/></container>",
-          "book.opf":
-            "<package><item id='ch' href='ch.xhtml'/><itemref idref='ch'/></package>",
-          "ch.xhtml": "<html><body>" + xml + "</body></html>",
-        },
-      };
+      const originals = [
+        [
+          "docx",
+          documentZip({
+            "word/document.xml": "<document><p>Reader text</p></document>",
+          }),
+        ],
+        ["md", Buffer.from("# Notes\n")],
+      ];
       const documents = [];
-      for (const [ext, parts] of Object.entries(archives)) {
-        const a = await upload(
+      for (const [ext, bytes] of originals) {
+        const file = await upload(
           "file",
           "read." + ext,
           "application/octet-stream",
-          documentZip(parts),
+          bytes,
           "doc-" + ext,
         );
-        const side = path.join(dir, a.id + "." + ext + ".txt");
-        assert((await readFile(side, "utf8")).includes("Reader text"));
-        if (ext === "xlsx") await rm(side);
-        documents.push(a);
+        if (binary === go)
+          assert(!existsSync(path.join(dir, file.id + "." + ext + ".txt")));
+        if (ext === "docx") {
+          const url = ok(
+            await firstFrame(c, "assets.createUrl", {
+              resource: {
+                _tag: "attachment",
+                attachmentId: file.id,
+                disposition: "inline",
+                fileName: file.name,
+              },
+            }),
+          );
+          const response = await fetch(c.base + url.relativeUrl);
+          assert.equal(response.status, 200);
+          assert.deepEqual(Buffer.from(await response.arrayBuffer()), bytes);
+          if (binary === go)
+            assert.match(
+              response.headers.get("content-disposition"),
+              /^attachment/,
+            );
+        }
+        documents.push(file);
       }
-      const archiveCount = methods().length;
+      const beforeDocs = methods().length;
       ok(await send(c, "Thread_A", "archive-docs", "Compare", documents));
       const attached = readMessage("archive-docs").attachments;
-      const docPrompt = await waitRun("Thread_A", archiveCount);
-      for (const a of attached) {
-        const ext = path.extname(a.name),
-          side = path.join(dir, a.id + ext + ".txt");
-        norm.set(a.id, "DOC" + ext);
-        assert(docPrompt[0].text.includes("(text extracted to: " + side + ")"));
-        check("sent document " + ext, await readFile(side, "utf8"));
+      const docPrompt = await waitRun("Thread_A", beforeDocs);
+      for (const [i, a] of attached.entries()) {
+        const [ext, bytes] = originals[i];
+        const original = path.join(dir, a.id + "." + ext);
+        assert.deepEqual(await readFile(original), bytes);
+        assert(docPrompt[0].text.includes(original));
+        if (binary === go) {
+          assert(!existsSync(original + ".txt"));
+          assert(!docPrompt[0].text.includes("text extracted to:"));
+        }
       }
-      check("Codex document paths", docPrompt);
       setupWake("Thread_A", "active");
       for (const [kind, fields] of [
         [

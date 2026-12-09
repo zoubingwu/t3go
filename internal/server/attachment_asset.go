@@ -43,6 +43,22 @@ type attachmentClaims struct {
 var mediaTypeToken = regexp.MustCompile(`^[\w!#$&^.+-]+/[\w!#$&^.+-]+$`)
 var xmlDocType = regexp.MustCompile(`(?i)(?:/xml(?:$|-)|\+xml$)`)
 
+func formattedDocument(ext string) bool {
+	switch ext {
+	case "docx", "xlsx", "pptx", "odt", "ods", "odp", "epub", "rtf", "ipynb":
+		return true
+	}
+	return false
+}
+
+func plainTextAttachment(ext, mediaType string) bool {
+	switch ext {
+	case "txt", "md", "markdown", "log", "csv", "tsv", "json", "jsonl", "yaml", "yml", "toml", "ini", "xml", "go", "rs", "py", "js", "jsx", "ts", "tsx", "c", "h", "cpp", "java", "sh", "sql", "css":
+		return true
+	}
+	return strings.HasPrefix(strings.ToLower(mediaType), "text/")
+}
+
 func (s *Server) issueAttachment(res object) (object, error) {
 	id := rawString(res, "attachmentId")
 	path, extension := storedAttachment(s.attachmentDir(), id)
@@ -54,8 +70,11 @@ func (s *Server) issueAttachment(res object) (object, error) {
 	main, _, _ := strings.Cut(mime, ";")
 	main = strings.TrimSpace(main)
 	var preview string
-	if res["disposition"] == "inline" {
+	if res["disposition"] == "inline" && extension != "" && !formattedDocument(extension) {
 		preview = previews.Formats[extension]
+		if preview == "" && plainTextAttachment(extension, main) {
+			preview = "text/plain"
+		}
 	}
 	switch {
 	case preview != "":
@@ -210,7 +229,9 @@ func (s *Server) serveAttachment(w http.ResponseWriter, r *http.Request, payload
 		if mime == "" {
 			mime = "application/octet-stream"
 		}
-		if mime == "text/html" {
+		if mime == "text/plain" {
+			mime = "text/plain; charset=utf-8"
+		} else if mime == "text/html" {
 			mime = "text/html; charset=utf-8"
 			h.Set("Content-Security-Policy", "sandbox allow-scripts allow-forms allow-popups allow-downloads")
 		} else if xmlDocType.MatchString(mime) {
