@@ -74,7 +74,7 @@ func (c sidebarCommand) writeFailure(stage string, kind string, err error, count
 }
 
 func (c sidebarCommand) reject(tx *sql.Tx, ts string, seq int64, cause object, detail string) (object, error) {
-	if _, err := c.receipt(tx, ts, seq, cause["message"]); err != nil {
+	if _, err := c.receipt(tx, ts, seq, detail); err != nil {
 		return nil, c.writeFailure("receipt", "", err, 0)
 	}
 	if err := tx.Commit(); err != nil {
@@ -278,7 +278,7 @@ func (s *Server) applySidebarCommand(c sidebarCommand, input object) (object, er
 	s.signalStream("shell", false)
 	s.signalStream("thread/"+c.thread, false)
 	c.control.notifyChildren(s)
-	if c.steer != nil || c.rollback != nil || c.provider != nil || c.op == "thread.settle" || c.op == "thread.auto-settle" || c.edit != nil && len(c.edit.dropped) > 0 || c.guest != nil && len(c.guest.released) > 0 {
+	if c.control != nil && c.control.checkpoint != nil || c.steer != nil || c.rollback != nil || c.provider != nil || c.op == "thread.settle" || c.op == "thread.auto-settle" || c.edit != nil && len(c.edit.dropped) > 0 || c.guest != nil && len(c.guest.released) > 0 {
 		select {
 		case s.effectWake <- struct{}{}:
 		default:

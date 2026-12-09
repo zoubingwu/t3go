@@ -57,6 +57,9 @@ func (c sidebarCommand) interruptChanges(tx *sql.Tx, run, input object, ts strin
 			return nil, "", err
 		}
 		c.control.target, c.control.cancelStart = id, true
+		if scope := exec.node["checkpointScopeId"]; scope != nil {
+			c.control.checkpoint = object{"runId": id, "scopeId": scope}
+		}
 		request := c.stopMarker(run, input, ts, nil)
 		result := interruptResult(request, nil, "Run interrupted before provider start")
 		changes := []threadChange{request, result}
