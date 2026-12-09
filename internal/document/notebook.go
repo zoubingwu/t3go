@@ -144,7 +144,7 @@ func Extract(path, extension string) (string, error) {
 	case ".rtf":
 		err = e.rtf(b)
 	default:
-		err = e.archive(b, extension)
+		return renderArchive(b, extension)
 	}
 	if err != nil {
 		return "", err

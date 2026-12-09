@@ -14,7 +14,7 @@ const [official, go, checkout = process.env.T3GO_UPSTREAM] =
   process.argv.slice(2);
 assert(
   official && go && checkout,
-  "pass the official binary, Go binary and v0.1.13 checkout",
+  "pass the official binary, Go binary and pinned upstream checkout",
 );
 const digest = (b) => createHash("sha256").update(b).digest("hex");
 const source = await readFile(
@@ -23,10 +23,10 @@ const source = await readFile(
 );
 assert.equal(
   digest(source),
-  "bb4c7475de7691cee76eeada9b292b99362aa7e6eb3ee1213f61d42a18e8a710",
+  "53cfba574d83b9318a54fe0dae020c0dacd9cdec58daed96a7a4961d7498a0e1",
 );
 const start = source.indexOf(
-  "const cases = [",
+  "const drawing =",
   source.indexOf('it.effect("preserves office structure'),
 );
 const end = source.indexOf(
