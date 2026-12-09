@@ -31,6 +31,9 @@ func cursorFor(row object, seq int64, position float64, inclusive bool) string {
 		ordinal := rowOrdinal(row)
 		c.Ordinal = &ordinal
 	}
+	return encodeHistoryCursor(c)
+}
+func encodeHistoryCursor(c historyCursor) string {
 	b, _ := json.Marshal(c)
 	s, _ := legacyJSONStringify(b)
 	return base64.RawURLEncoding.EncodeToString([]byte(s))
@@ -266,54 +269,103 @@ func workItem(item object) bool {
 	return false
 }
 
-func foldWork(rows []object) []object {
+type foldOptions struct {
+	turns          bool
+	latest, target string
+	subagents      *bool
+}
+
+type foldGroupKey struct {
+	key     foldRunKey
+	attempt string
+	segment int
+}
+
+func (o foldOptions) groups(rows []object) map[foldGroupKey][]int {
+	groups := map[foldGroupKey][]int{}
 	blocked := map[string]bool{}
-	for _, row := range rows {
-		item := row["item"].(object)
-		if item["type"] == "run_interrupt_request" || item["type"] == "run_interrupt_result" || (item["type"] == "error" && item["status"] == "failed" && item["parentItemId"] == nil) {
+	for _, r := range rows {
+		item := asObject(r["item"])
+		if (item["type"] == "run_interrupt_request" || item["type"] == "run_interrupt_result") && item["status"] != "cancelled" || item["type"] == "error" && item["status"] == "failed" && item["parentItemId"] == nil {
 			blocked[rawString(item, "runId")] = true
 		}
 	}
-	type groupKey struct {
-		source, run, attempt string
-		segment              int
+	var info map[foldRunKey]*foldRun
+	if o.turns {
+		info = foldRunInfo(rows)
 	}
-	groups := map[groupKey][]int{}
-	segments := map[string]int{}
-	for i, row := range rows {
-		item := row["item"].(object)
-		run := rawString(item, "runId")
-		if run == "" || blocked[run] {
+	segments := map[foldRunKey]int{}
+	for i, r := range rows {
+		item := asObject(r["item"])
+		key := foldKey(r)
+		if key.run == "" || blocked[key.run] {
 			continue
 		}
 		if item["type"] == "user_message" {
-			segments[run]++
+			segments[key]++
 		}
-		if !workItem(item) || (item["runStatus"] != "completed" && item["attemptStatus"] != "superseded") {
-			continue
+		work := workItem(item) && (item["runStatus"] == "completed" || item["attemptStatus"] == "superseded")
+		eligible := work
+		if run := info[key]; !work && run != nil && item["runStatus"] == "completed" && item["attemptStatus"] != "superseded" && !run.streaming && (run.terminal < 0 || i < run.terminal) {
+			switch item["type"] {
+			case "assistant_message":
+				eligible = item["status"] == "completed" && item["delivery"] != "async" && item["attached"] != float64(1) && !run.keep[rawString(r, "sourceItemId")]
+			case "checkpoint":
+				eligible = run.terminal >= 0
+			case "subagent":
+				eligible = item["workflowAgent"] != float64(1)
+				if o.subagents != nil {
+					eligible = eligible && *o.subagents
+				} else {
+					eligible = eligible && !run.live && key.run != o.latest
+				}
+			}
 		}
-		k := groupKey{rawString(row, "sourceThreadId"), run, rawString(item, "attemptId"), segments[run]}
-		groups[k] = append(groups[k], i)
+		g := foldGroupKey{key, rawString(item, "attemptId"), segments[key]}
+		if eligible && (work || len(groups[g]) > 0) {
+			groups[g] = append(groups[g], i)
+		}
 	}
+	return groups
+}
+func (o foldOptions) fold(rows []object) []object {
 	out := slices.Clone(rows)
-	for _, group := range groups {
+	for _, group := range o.groups(rows) {
 		if len(group) <= 150 {
 			continue
 		}
 		tail := rows[group[len(group)-1]]
 		ordinal := rowOrdinal(tail)
 		first := maps.Clone(rows[group[0]])
-		item := maps.Clone(first["item"].(object))
+		item := maps.Clone(asObject(first["item"]))
 		first["item"] = item
-		item["deferredWork"] = object{"cursor": cursorFor(tail, 0, ordinal, true), "itemCount": len(group), "lastOrdinal": ordinal}
-		out[group[0]] = first
+		c := historyCursor{Version: 1, Thread: rawString(tail, "sourceThreadId"), Item: rawString(tail, "sourceItemId"), Position: ordinal, Inclusive: true}
+		subagents, marker := false, false
 		for _, i := range group[1:] {
+			r := rows[i]
+			m := asObject(r["item"])
+			if !workItem(m) {
+				c.DeferredTurn = true
+			}
+			subagents = subagents || m["type"] == "subagent"
+			if o.target != "" && (r["sourceItemId"] == o.target || m["messageId"] == o.target) {
+				continue
+			}
 			out[i] = nil
+			marker = marker || m["type"] == "assistant_message" || m["type"] == "subagent"
 		}
+		if c.DeferredTurn {
+			c.DeferredSubagents = &subagents
+		}
+		dep := object{"cursor": encodeHistoryCursor(c), "itemCount": len(group), "lastOrdinal": ordinal}
+		if marker {
+			dep["deferredTurn"] = true
+		}
+		item["deferredWork"] = dep
+		out[group[0]] = first
 	}
-	return slices.DeleteFunc(out, func(row object) bool { return row == nil })
+	return slices.DeleteFunc(out, func(r object) bool { return r == nil })
 }
-
 func workPage(rows []object, target string) ([]object, error) {
 	start := slices.IndexFunc(rows, func(r object) bool { return r["sourceItemId"] == target })
 	if start < 0 {
@@ -357,7 +409,7 @@ func interruptDependencies(all, rows []object) []object {
 	return out
 }
 
-func (s *Server) historyPage(id string, c historyCursor, target, view string, deferred bool) (object, error) {
+func (s *Server) historyPage(id string, c historyCursor, target, view string, deferred, turns bool) (object, error) {
 	if err := s.ensureLegacyTranscript(id); err != nil {
 		return nil, err
 	}
@@ -366,7 +418,7 @@ func (s *Server) historyPage(id string, c historyCursor, target, view string, de
 		return nil, err
 	}
 	defer tx.Rollback()
-	p, err := readHistoryIndex(tx, id, map[string]bool{})
+	p, err := readHistoryIndexMode(tx, id, map[string]bool{}, turns || c.DeferredTurn)
 	if err != nil {
 		return nil, err
 	}
@@ -383,12 +435,32 @@ func (s *Server) historyPage(id string, c historyCursor, target, view string, de
 	rows := all[:end]
 	if view == "work" {
 		policy = olderPolicy
-		rows, err = workPage(rows, target)
+		if c.DeferredTurn {
+			include := c.DeferredSubagents == nil || *c.DeferredSubagents
+			var groupRows []object
+			for _, group := range (foldOptions{turns: true, subagents: &include}).groups(all) {
+				if group[0] >= end || all[group[0]]["sourceItemId"] != target {
+					continue
+				}
+				for _, i := range group {
+					if i < end {
+						groupRows = append(groupRows, all[i])
+					}
+				}
+				break
+			}
+			if len(groupRows) == 0 {
+				return nil, errInvalidHistoryCursor
+			}
+			rows = groupRows
+		} else {
+			rows, err = workPage(rows, target)
+		}
 		if err != nil {
 			return nil, err
 		}
-	} else if deferred {
-		rows = foldWork(all)
+	} else if deferred && view != "conversation" {
+		rows = (foldOptions{turns: turns, target: target, latest: latestStartedRun(p)}).fold(all)
 		if end < len(all) {
 			if cutoff := slices.IndexFunc(rows, func(r object) bool { return r["position"].(int) >= end }); cutoff >= 0 {
 				rows = rows[:cutoff]
@@ -421,6 +493,21 @@ func (s *Server) historyPage(id string, c historyCursor, target, view string, de
 		next = idx.cursor
 	}
 	out := object{"snapshotSequence": seq, "items": rows, "hasMoreHistory": next != nil, "nextCursor": next}
+	if view == "work" && c.DeferredTurn {
+		out["deferredTurn"] = true
+		if next != nil {
+			issued, err := decodeCursor(next.(string))
+			if err != nil {
+				return nil, err
+			}
+			issued.Sequence = seq
+			issued.Version = 1
+			issued.DeferredTurn = true
+			include := c.DeferredSubagents == nil || *c.DeferredSubagents
+			issued.DeferredSubagents = &include
+			out["nextCursor"] = encodeHistoryCursor(issued)
+		}
+	}
 	var agents []string
 	for _, row := range rows {
 		item := row["item"].(object)

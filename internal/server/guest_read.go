@@ -58,7 +58,7 @@ func (s *Server) guestRead(w http.ResponseWriter, r *http.Request) {
 			guestError(w, "unavailable")
 			return
 		}
-		page, err := s.historyPage(claims.Thread, cursor, "", "", false)
+		page, err := s.historyPage(claims.Thread, cursor, "", "", false, false)
 		if err != nil {
 			guestError(w, "unavailable")
 			return

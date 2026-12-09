@@ -48,7 +48,7 @@ func cohortIDs(items []object, key string) []string {
 	return ids
 }
 
-func boundedRecords(tx *sql.Tx, id string, p object, items []object) error {
+func boundedRecords(tx *sql.Tx, id string, p object, items []object, pruneMessages bool) error {
 	runIDs := jsonValue(cohortIDs(items, "runId"))
 	nodeRows, err := tx.Query(`WITH RECURSIVE retained(id) AS (
  SELECT value FROM json_each(?2) UNION SELECT node_id FROM orchestration_v2_projection_nodes n
@@ -113,6 +113,10 @@ func boundedRecords(tx *sql.Tx, id string, p object, items []object) error {
 	}
 	args := []any{id, runIDs, jsonValue(nodes), jsonValue(cohortIDs(items, "providerThreadId")), jsonValue(cohortIDs(items, "providerTurnId")), jsonValue(cohortIDs(items, "contextHandoffId")), plan, owner, shell, provider, jsonValue(cohortIDs(items, "messageId")), jsonValue(cohortIDs(items, "planId")), jsonValue(cohortIDs(items, "checkpointId")), last}
 	for _, c := range collections {
+		if c.field == "messages" && pruneMessages {
+			p["messages"] = []object{}
+			continue
+		}
 		if c.field == "turnItems" {
 			continue
 		}
@@ -129,4 +133,46 @@ func boundedRecords(tx *sql.Tx, id string, p object, items []object) error {
 		p[c.field] = rows
 	}
 	return nil
+}
+
+// Select off-window anchors by key before decoding any message bodies.
+func readWindowMessages(tx *sql.Tx, p object, items []object) ([]object, error) {
+	t := asObject(p["thread"])
+	native := t["creationSource"] == "provider" && asObject(t["lineage"])["relationshipToParent"] == "subagent"
+	messages := cohortIDs(items, "messageId")
+	runs := p["runs"].([]object)
+	visible := map[string]bool{}
+	for _, id := range cohortIDs(items, "runId") {
+		visible[id] = true
+	}
+	var active, replies []string
+	for _, pt := range p["providerThreads"].([]object) {
+		replies = append(replies, cohortIDs(providerRows(pt["pendingBackgroundTasks"]), "runId")...)
+	}
+	replies = append(replies, cohortIDs(p["checkpoints"].([]object), "runId")...)
+	messages = append(messages, cohortIDs(p["contextHandoffs"].([]object), "summaryMessageId")...)
+	for i, r := range runs {
+		id := rawString(r, "id")
+		if activeRun(r) {
+			active = append(active, id)
+		}
+		if activeRun(r) || i == len(runs)-1 {
+			replies = append(replies, id)
+		}
+		if visible[id] {
+			messages = append(messages, rawString(r, "userMessageId"))
+		}
+		if id := rawString(asObject(asObject(r["delegatedCompletion"])["delivery"]), "messageId"); id != "" {
+			messages = append(messages, id)
+		}
+	}
+	const query = `WITH wanted(id) AS (
+ SELECT value FROM json_each(?2)
+ UNION SELECT message_id FROM (SELECT message_id FROM orchestration_v2_projection_messages WHERE thread_id=?1 AND role='user' ORDER BY updated_at DESC,message_id DESC LIMIT 1)
+ UNION SELECT message_id FROM (SELECT message_id FROM orchestration_v2_projection_messages WHERE ?5 AND thread_id=?1 AND role='user' ORDER BY created_at,message_id LIMIT 1)
+ UNION SELECT json_extract(r.payload_json,'$.userMessageId') FROM json_each(?3) x JOIN orchestration_v2_projection_runs r ON r.run_id=x.value AND r.thread_id=?1
+ UNION SELECT (SELECT m.message_id FROM orchestration_v2_projection_messages m WHERE m.thread_id=?1 AND m.run_id=x.value AND m.role='assistant' AND m.streaming=0 ORDER BY m.created_at DESC,m.message_id DESC LIMIT 1) FROM json_each(?3) x
+ UNION SELECT m.message_id FROM json_each(?4) x JOIN orchestration_v2_projection_messages m ON m.run_id=x.value AND m.thread_id=?1 WHERE m.streaming=1 OR m.role='user')
+ SELECT m.payload_json FROM wanted JOIN orchestration_v2_projection_messages m ON m.message_id=wanted.id WHERE m.thread_id=?1 ORDER BY m.created_at,m.message_id`
+	return storedObjects(tx, "OrchestrationV2ConversationMessageJson", query, rawString(t, "id"), jsonValue(messages), jsonValue(replies), jsonValue(active), native)
 }

@@ -86,6 +86,75 @@ function seed(db) {
       "INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,run_id,role,streaming,created_at,updated_at,payload_json) VALUES(?,'turns',?,'user',0,?,?,?)",
     ).run(id, runId, at, at, JSON.stringify(payload));
   }
+  thread(db, "mixed");
+  const mixRun = "mix-run";
+  runRow(db, "mixed", mixRun, 1, "completed", at, at);
+  item(
+    db,
+    "mixed",
+    "mix-user",
+    1,
+    "user_message",
+    {
+      createdBy: "user",
+      creationSource: "web",
+      inputIntent: "turn_start",
+      messageId: "mix-u",
+      text: "prompt",
+      attachments: [],
+    },
+    mixRun,
+  );
+  for (let i = 2; i < 184; i++) {
+    if ([20, 180, 183].includes(i))
+      item(
+        db,
+        "mixed",
+        "mix-" + i,
+        i,
+        "assistant_message",
+        {
+          phase: i === 183 ? "final_answer" : "commentary",
+          messageId: "mix-m-" + i,
+          text: "message " + i,
+          streaming: false,
+        },
+        mixRun,
+      );
+    else
+      item(
+        db,
+        "mixed",
+        "mix-" + i,
+        i,
+        "command_execution",
+        { input: "echo", output: "ok" },
+        mixRun,
+      );
+  }
+  const offWindow = {
+    id: "off-window-user",
+    threadId: "turns",
+    runId: null,
+    nodeId: null,
+    role: "user",
+    createdBy: "user",
+    creationSource: "web",
+    text: "Latest edit",
+    attachments: [],
+    streaming: false,
+    createdAt: at,
+    updatedAt: "2030-04-01T00:00:00.000Z",
+  };
+  db.prepare(
+    "INSERT INTO orchestration_v2_projection_messages(message_id,thread_id,role,streaming,created_at,updated_at,payload_json) VALUES(?,?,'user',0,?,?,?)",
+  ).run(
+    offWindow.id,
+    "turns",
+    at,
+    offWindow.updatedAt,
+    JSON.stringify(offWindow),
+  );
   thread(db, "oversized");
   for (let n = 0; n < 3; n++)
     item(db, "oversized", "big-" + n, n, "assistant_message", {
@@ -250,6 +319,10 @@ try {
           id + "/bounded?compactIds=1&compactTurnItems=1&dedupeBodies=1",
         );
       }
+      const pruned = await same("turns/bounded?pruneOffWindowMessages=1");
+      assert.ok(
+        pruned.projection.messages.some((m) => m.id === "off-window-user"),
+      );
       const deduped = await same("turns/bounded?dedupeBodies=1");
       assert.ok(
         deduped.projection.visibleTurnItems.some(
@@ -278,7 +351,9 @@ try {
             "orchestration.subscribeThread",
             {
               acceptBoundedSnapshot: true,
+              acceptDeferredTurns: true,
               acceptDeferredWork: true,
+              acceptPrunedOffWindowMessages: true,
               acceptCompactIds: true,
               acceptDedupedBodies: true,
               acceptCompactTurnItems: true,
@@ -343,6 +418,25 @@ try {
       }
       await same("fork/history?cursor=" + cursor("fork", "child", 0));
       await same("fork/bounded");
+      const mixed = await same("mixed/bounded?deferWork=1&deferTurns=1");
+      const mixedAnchor = mixed.projection.visibleTurnItems.find(
+        (r) => r.item.deferredWork,
+      );
+      assert.equal(mixedAnchor.item.deferredWork.deferredTurn, true);
+      assert.ok(
+        mixed.projection.visibleTurnItems.some(
+          (r) => r.sourceItemId === "mix-183",
+        ),
+      );
+      const workQuery =
+        "mixed/history?view=work&throughEntryId=" +
+        mixedAnchor.sourceItemId +
+        "&cursor=";
+      const firstMixed = await same(
+        workQuery + mixedAnchor.item.deferredWork.cursor,
+      );
+      assert.ok(firstMixed.items.some((r) => r.sourceItemId === "mix-180"));
+      if (firstMixed.nextCursor) await same(workQuery + firstMixed.nextCursor);
       const folded = await same("work/bounded?deferWork=1");
       const anchor = folded.projection.visibleTurnItems.find(
         (r) => r.item.deferredWork,
