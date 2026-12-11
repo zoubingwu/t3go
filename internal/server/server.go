@@ -304,7 +304,7 @@ func (s *Server) routes() http.Handler {
 			return
 		}
 		if r.Method == http.MethodGet || r.Method == http.MethodHead {
-			web.Serve(w, r)
+			web.Serve(w, r, s.id)
 			return
 		}
 		http.NotFound(w, r)

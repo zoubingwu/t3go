@@ -85,7 +85,8 @@ try{
   const page = await req('/');
   assert.equal(page.status, 200);
   assert.ok((await page.text()).includes('<title>t3go</title>'));
-  assert.equal((await req('/projects/example')).status,404);
+  assert.equal((await req('/projects/example')).status,200);
+  for (const route of ['/issues', '/pull-requests', '/unknown/example']) assert.equal((await req(route)).status,404);
   const descriptor = await (await req('/.well-known/t3/environment')).json();
   assert.equal(descriptor.serverVersion, (await readFile(new URL('../UPSTREAM_VERSION', import.meta.url), 'utf8')).trim());
   const runtime = JSON.parse(await readFile(path.join(dir, 'userdata', 'server-runtime.json'), 'utf8'));

@@ -1,12 +1,12 @@
 // Exercise the embedded production client with Chrome, an isolated server and a Codex protocol fixture.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright-core";
-import { item } from "../e2e/thread-fixture.mjs";
-import { withServer } from "../e2e/server-fixture.mjs";
+import { until, withServer } from "../e2e/server-fixture.mjs";
 import { peerProvider } from "../e2e/peer-mcp-checks.mjs";
 
 const binary = resolve(process.argv[2] ?? "./t3go"),
@@ -24,7 +24,7 @@ try {
   await withServer(
     binary,
     dir,
-    async (db, _http, { base, cookie }) => {
+    async (_db, _http, { base, cookie }) => {
       const failures = [];
       async function newPage(scopes) {
         const grant = await fetch(base + "/api/auth/pairing-token", {
@@ -38,12 +38,25 @@ try {
           colorScheme: "light",
         });
         page.setDefaultTimeout(12000);
-        page.on("websocket", (ws) =>
+        page.on("websocket", (ws) => {
+          const methods = new Map();
+          ws.on("framesent", ({ payload }) => {
+            const frame = JSON.parse(payload);
+            if (frame._tag === "Request")
+              methods.set(
+                frame.id,
+                frame.tag === "orchestration.dispatchCommand" ? frame.payload.type : frame.tag,
+              );
+          });
           ws.on("framereceived", ({ payload }) => {
             const f = JSON.parse(payload);
-            if (f.exit?._tag === "Failure") failures.push(JSON.stringify(f.exit));
-          }),
-        );
+            if (
+              f.exit?._tag === "Failure" &&
+              f.exit.cause.some((cause) => cause._tag !== "Interrupt")
+            )
+              failures.push([methods.get(f.requestId), f.exit]);
+          });
+        });
         page.on("pageerror", (err) => {
           failures.push(err.message);
         });
@@ -57,7 +70,8 @@ try {
           };
         });
         await page.goto(base + "/pair#token=" + (await grant.json()).credential);
-        await page.waitForFunction(() => !location.hash);
+        await page.waitForURL((url) => url.pathname !== "/pair" && !url.hash);
+        await page.getByRole("button", { name: "Settings", exact: true }).waitFor();
         return page;
       }
       async function emit(...notifications) {
@@ -68,31 +82,34 @@ try {
       const page = await newPage(),
         button = (name) => page.getByRole("button", { name, exact: true });
       try {
-        await page.getByRole("button", { name: "Start without a project" }).waitFor();
-        if (screenshots) await page.screenshot({ path: join(screenshots, "home.png") });
-        await page
-          .getByRole("main")
-          .getByRole("button", { name: "Add project", exact: true })
-          .click();
-        await page.getByLabel("Workspace path").fill(join(dir, "Workspace"));
-        await page.getByRole("dialog").getByRole("button", { name: "Add Enter" }).click();
-        await page.getByLabel("Draft project").waitFor();
-        await page.getByRole("button", { name: "Close sidebar" }).click();
-        await button("Open menu").click();
-        await page.getByRole("searchbox", { name: "Search threads" }).waitFor();
-        if (screenshots) await page.screenshot({ path: join(screenshots, "draft.png") });
-        await button("New thread").click();
-        await page.getByLabel("Thread permissions").selectOption("approval-required");
-        await page.getByLabel("Message", { exact: true }).fill("Review the release checklist");
-        await button("Send message").click();
+        async function capture(name) {
+          if (screenshots)
+            await page.screenshot({
+              path: join(screenshots, name + ".png"),
+              animations: "disabled",
+            });
+        }
+        await button("Start without a project").waitFor();
+        await capture("home");
+        await page.getByRole("main").getByRole("button", { name: "Add project" }).click();
+        await page.getByText("Local folder", { exact: true }).click();
+        await page.getByPlaceholder(/Enter path/).fill(join(dir, "Workspace"));
+        await page.getByRole("button", { name: /^Add.*Enter/ }).click();
+        await page.getByPlaceholder(/Enter path/).waitFor({ state: "hidden" });
+        await page.getByRole("button", { name: "New thread in Workspace" }).waitFor();
+        const editor = page.locator('[contenteditable="true"]').first();
+        await editor.fill("Review the release checklist");
+        await button("Permissions: Full access").click();
+        await page.getByRole("menuitemradio", { name: "Supervised" }).click();
+        await button("Submit message").click();
         await button("Stop generation").waitFor();
-        const reply =
-          "The release checklist is ready.\n\n- Run the compatibility suite.\n- Verify the platform archives.\n- Publish the checksums alongside the release.";
+        const threadUrl = page.url();
+        const reply = "The release checklist is ready.";
         await emit({
           method: "item/agentMessage/delta",
           params: { itemId: "reply", delta: reply },
         });
-        await page.getByText("Run the compatibility suite.", { exact: true }).waitFor();
+        await page.getByText(reply, { exact: true }).waitFor();
         await emit(
           {
             method: "item/completed",
@@ -105,20 +122,17 @@ try {
           },
         );
         await button("Approve").waitFor();
-        if (screenshots) await page.screenshot({ path: join(screenshots, "chat.png") });
+        await capture("chat");
+        await page.reload();
+        await button("Approve").waitFor();
         const second = await newPage();
-        await second
-          .getByRole("button", { name: "Review the release checklist", exact: true })
-          .click();
+        await second.goto(threadUrl);
         await second.getByRole("button", { name: "Approve", exact: true }).click();
         await button("Approve").waitFor({ state: "detached" });
+        await second.close();
         const reconnected = page.waitForEvent("websocket");
         await page.evaluate(() => window.disconnectFixture());
         await reconnected;
-        await button("Stop generation").waitFor();
-        await second.close();
-        await page.reload();
-        await page.getByText("Run the compatibility suite.", { exact: true }).waitFor();
         await emit({
           id: "fixture-question",
           method: "item/tool/requestUserInput",
@@ -134,84 +148,53 @@ try {
             ],
           },
         });
-        await button("main").click();
-        await button("Send answer").click();
-        await button("Send answer").waitFor({ state: "detached" });
+        await page.getByText("Which branch?", { exact: true }).first().waitFor();
+        await page.getByText("main", { exact: true }).last().click();
+        await page.waitForFunction(
+          () =>
+            !document.body.innerText.includes("Which branch?") ||
+            !document.querySelector("[data-pending-user-input-toggle]"),
+        );
         assert.match(await readFile(env.T3GO_FIXTURE_GATE + "-question-answer", "utf8"), /main/);
-        await button("Settings").click();
-        if (screenshots) await page.screenshot({ path: join(screenshots, "settings-light.png") });
-        await page.getByLabel("Environment name").fill("Local development");
-        await page.getByLabel("Environment name").press("Enter");
-        await button("Appearance").click();
-        await page.getByRole("combobox", { name: "Appearance" }).selectOption("Dark");
-        await button("Close").click();
-        await page.reload();
-        await button("Settings").click();
-        assert.equal(await page.getByLabel("Environment name").inputValue(), "Local development");
-        assert.ok(await page.locator("html.dark").count());
-        await button("Appearance").click();
-        assert.equal(await page.getByRole("combobox", { name: "Appearance" }).inputValue(), "Dark");
-        await button("General").click();
-        if (screenshots) await page.screenshot({ path: join(screenshots, "settings.png") });
-        await button("Close").click();
         await button("Stop generation").click();
+        await until(
+          () => readFileSync(env.T3GO_FIXTURE_LOG, "utf8").includes('["turn/interrupt",'),
+          "provider interruption",
+        );
         await writeFile(env.T3GO_FIXTURE_GATE, "");
         await button("Stop generation").waitFor({ state: "detached" });
-        await page.getByLabel("Message", { exact: true }).fill("Continue");
-        await button("Send message").click();
-        await page.locator(".user-text").filter({ hasText: "Continue" }).waitFor();
-        const threadId = await page.evaluate(() => JSON.parse(localStorage.getItem("t3go.thread")));
-        for (let n = 0; n < 160; n++) {
-          item(db, threadId, "history-" + n, 1000 + n, "assistant_message", {
-            messageId: "historical-" + n,
-            text: "History entry " + n,
-            streaming: false,
-          });
-        }
-        item(db, threadId, "recent-command", 1161, "command_execution", {
-          input: "pwd",
-          output: "/workspace/demo",
-        });
-        await page.reload();
-        await page.getByText("History entry 159", { exact: true }).waitFor();
-        await page.getByRole("button", { name: /command execution/ }).click();
-        await page.getByText("/workspace/demo", { exact: false }).waitFor();
-        for (
-          let n = 0;
-          n < 6 && !(await page.getByText("History entry 0", { exact: true }).count());
-          n++
-        )
-          await button("Load earlier messages").click();
-        await page.getByText("History entry 0", { exact: true }).waitFor();
+        await editor.fill("Continue");
+        await button("Submit message").click();
+        await page.getByText("Continue", { exact: true }).first().waitFor();
         const viewer = await newPage(["orchestration:read"]);
-        await viewer
-          .getByRole("button", { name: "Review the release checklist", exact: true })
-          .click();
-        await viewer.getByText("History entry 159", { exact: true }).waitFor();
-        await viewer.getByLabel("Message", { exact: true }).fill("Read-only draft");
-        assert.equal(
-          await viewer.getByRole("button", { name: "Send message", exact: true }).isEnabled(),
-          false,
-        );
-        await viewer.getByRole("button", { name: "Settings", exact: true }).click();
-        assert.equal(await viewer.getByLabel("Environment name").isEnabled(), false);
+        await viewer.goto(threadUrl);
+        await viewer.getByText(reply, { exact: true }).waitFor();
+        const viewerEditor = viewer.locator('[data-testid="composer-editor"]').first();
+        if (await viewerEditor.isEditable()) await viewerEditor.fill("Read-only draft");
+        const viewerSubmit = viewer.getByRole("button", { name: "Submit message", exact: true });
+        assert.ok((await viewerSubmit.count()) === 0 || !(await viewerSubmit.isEnabled()));
         await viewer.close();
-        await page
-          .getByRole("searchbox", { name: "Search threads" })
-          .fill("no matching fixture title");
-        await page.getByText("No matching threads", { exact: true }).waitFor();
-        await page.getByRole("searchbox", { name: "Search threads" }).fill("");
-        assert.deepEqual(failures, []);
+        await button("Settings").click();
+        await page.locator('[data-settings-section="/settings/appearance"]').click();
+        await button("Use dark mode").click();
+        await page.reload();
+        await page.locator("html.dark").waitFor();
+        assert.equal(await button("Use dark mode").getAttribute("aria-pressed"), "true");
+        await capture("settings");
+        assert.equal(await page.locator('[data-settings-section="/settings/general"]').count(), 1);
+        await page.locator('[data-settings-section="/settings/providers"]').click();
+        await page.getByText("Codex", { exact: true }).first().waitFor();
+        await page.locator('[data-settings-section="/settings/projects"]').click();
+        await page.waitForURL("**/settings/projects*");
+        assert.equal(await page.getByRole("link", { name: /pull requests|issues/i }).count(), 0);
         await page.setViewportSize({ width: 390, height: 844 });
-        await button("Open menu").click();
-        await button("Settings").waitFor();
+        await page.goto(threadUrl);
+        await button("Expand composer").click();
+        await editor.waitFor();
         assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-        await button("New thread").click();
-        await button("or start without a project").click();
-        await page.getByRole("heading", { name: "What should we work on?" }).waitFor();
-        assert.ok(await page.getByLabel("Message", { exact: true }).isVisible());
+        assert.deepEqual(failures, []);
         console.log(
-          "Browser pairing, launch, streaming, cross-client approval, refresh, question, settings, interrupt, continuation and mobile navigation passed.",
+          "Embedded client paired, streamed, approved across browsers, reconnected, answered, interrupted, continued and restored settings.",
         );
       } catch (error) {
         console.error((await page.locator("body").innerText()).slice(-2400));

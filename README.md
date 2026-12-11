@@ -24,11 +24,11 @@ Run `t3go update` for the latest stable release or `t3go update <version>` for a
 
 Run `t3go` in your project directory to start the server and open the client in your default browser. With an existing `t3go serve` or managed service, use the URL printed by `t3go pair` once, then bookmark the server origin. The browser connects directly to the same server as the mobile app.
 
-The browser UI is an unofficial port of the pinned T3 Code web client. The theme and shared React components come from [upstream v0.1.15](https://github.com/pingdotgg/t3code/tree/v0.1.15/apps/web/src) under its [MIT license](web/src/upstream/LICENSE).
+The embedded UI builds directly from the [T3 Code v0.1.15 React app](https://github.com/pingdotgg/t3code/tree/v0.1.15/apps/web). The [source patch](web/core.patch) selects the local pairing, project, thread and settings routes. Chat uses the upstream composer, timeline, session state and RPC client. The build excludes the pull request and issue panels, desktop shell, hosted sign-in and office document viewers.
 
-The client supports project and thread navigation, Markdown replies, tool output, approvals, questions, interruption and continuation. Settings include browser appearance and keyboard preferences, the environment name, default model and permissions for new threads. The Go build embeds precompressed assets and runs without Node.js.
+The General, Appearance, Chat, Projects and Providers settings pages use the upstream controls. English and Simplified Chinese ship with the client. The complete production assets, including fonts and licenses, must fit within 10,000,000 bytes before compression. Ordinary Go builds embed the checked-in gzip files and do not require Node.js.
 
-To change the client, run `pnpm --dir web install --frozen-lockfile`, `pnpm --dir web run build`, then `make build`. Commit the regenerated assets with their sources. With Chrome installed, run `node web/e2e.mjs ./t3go` to exercise the production client against an isolated server.
+To rebuild the assets, run `pnpm --dir web run build`, then `make build`. This fetches the pinned source, applies the patch and installs its frozen dependency graph in a temporary checkout. Set `T3CODE_SOURCE` to a local clone containing the pinned tag to reuse it. Commit the patch and regenerated assets together. To run the browser fixture with Chrome installed, use `pnpm --dir web install --frozen-lockfile` and `node web/e2e.mjs ./t3go`. The upstream frontend is distributed under its [MIT license](web/UPSTREAM-LICENSE).
 
 ## Server logs
 

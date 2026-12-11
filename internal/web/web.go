@@ -16,11 +16,24 @@ import (
 //go:embed assets/*.gz
 var assets embed.FS
 
-func Serve(w http.ResponseWriter, r *http.Request) {
+func pageRoute(route, environmentID string) bool {
+	switch route {
+	case "/", "/pair", "/new", "/settings", "/settings/general", "/settings/chat", "/settings/appearance", "/settings/providers", "/settings/projects":
+		return true
+	}
+	parts := strings.Split(strings.TrimPrefix(route, "/"), "/")
+	switch len(parts) {
+	case 2:
+		return parts[1] != "" && (parts[0] == "draft" || parts[0] == "projects" || parts[0] == environmentID)
+	case 3:
+		return parts[0] == "threads" && parts[1] == environmentID && parts[2] != ""
+	}
+	return false
+}
+
+func Serve(w http.ResponseWriter, r *http.Request, environmentID string) {
 	name := "index.html"
-	switch r.URL.Path {
-	case "/", "/pair":
-	default:
+	if !pageRoute(r.URL.EscapedPath(), environmentID) {
 		if !strings.HasPrefix(r.URL.Path, "/ui/") || strings.TrimPrefix(r.URL.Path, "/ui/") != path.Base(r.URL.Path) {
 			http.NotFound(w, r)
 			return
@@ -35,7 +48,7 @@ func Serve(w http.ResponseWriter, r *http.Request) {
 	h := w.Header()
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+	h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; connect-src 'self' blob:; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 	h.Set("Content-Type", mime.TypeByExtension(path.Ext(name)))
 	h.Set("Cache-Control", "no-cache")
 	h.Add("Vary", "Accept-Encoding")
