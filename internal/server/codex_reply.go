@@ -2,7 +2,9 @@ package server
 
 import (
 	"database/sql"
+	"errors"
 	"slices"
+	"sync"
 	"time"
 
 	"t3go/internal/codex"
@@ -10,7 +12,13 @@ import (
 
 type assistantReply struct {
 	native, phase, delivery, text, started string
-	lastFlush                              time.Time
+
+	// The provider owns the text above. A timer only sees its pending update.
+	mu        sync.Mutex
+	pending   *replyUpdate
+	timer     *time.Timer
+	lastFlush time.Time
+	flushErr  error
 }
 
 func (t *turn) codexReplyNotification(f codex.Frame) error {
@@ -25,8 +33,12 @@ func (t *turn) codexReplyNotification(f codex.Frame) error {
 	if id == "" {
 		return nil
 	}
+	r := t.providerReply(id)
 	if f.Method == "item/completed" && item["delivery"] == "async" {
 		if questions := arrayField(item, "questions"); len(questions) != 0 {
+			if err := r.stopFlush(); err != nil {
+				return err
+			}
 			if err := t.openCodexAsyncQuestion(id, questions); err != nil {
 				return err
 			}
@@ -34,7 +46,6 @@ func (t *turn) codexReplyNotification(f codex.Frame) error {
 			return nil
 		}
 	}
-	r := t.providerReply(id)
 	if phase := rawString(item, "phase"); phase == "commentary" || phase == "final_answer" {
 		r.phase = phase
 	}
@@ -65,23 +76,65 @@ func (t *turn) providerReply(id string) *assistantReply {
 }
 
 func (t *turn) appendReplyText(r *assistantReply, delta string) error {
-	r.text += delta
-	if time.Since(r.lastFlush) < 200*time.Millisecond {
+	if delta == "" {
 		return nil
 	}
-	return t.flushReply(r, false)
+	r.text += delta
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.flushErr != nil {
+		return r.flushErr
+	}
+	if r.pending != nil {
+		r.pending.item["text"] = r.text
+		return nil
+	}
+	update := t.replyUpdate(r, false)
+	delay := time.Until(r.lastFlush.Add(200 * time.Millisecond))
+	if delay <= 0 {
+		r.flushErr = t.s.flushReplyUpdate(update)
+		r.lastFlush = time.Now()
+		return r.flushErr
+	}
+	r.pending = update
+	r.timer = time.AfterFunc(delay, func() {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		if r.pending != update {
+			return
+		}
+		update.item["updatedAt"] = now()
+		r.flushErr = t.s.flushReplyUpdate(update)
+		r.lastFlush = time.Now()
+		r.pending, r.timer = nil, nil
+	})
+	return nil
+}
+
+func (r *assistantReply) stopFlush() error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.timer != nil {
+		r.timer.Stop()
+		r.pending, r.timer = nil, nil
+	}
+	return r.flushErr
+}
+
+func (t *turn) stopReplyFlushes(problem error) error {
+	for _, r := range t.replies {
+		if err := r.stopFlush(); err != nil && problem == nil {
+			problem = err
+		}
+	}
+	return problem
 }
 
 func (t *turn) flushReply(r *assistantReply, completed bool) error {
-	tx, err := t.s.db.Begin()
-	if err != nil {
+	if err := r.stopFlush(); err != nil {
 		return err
 	}
-	defer tx.Rollback()
-	if err = t.writeProviderReply(tx, r, completed); err != nil {
-		return err
-	}
-	if err = tx.Commit(); err != nil {
+	if err := t.s.flushReplyUpdate(t.replyUpdate(r, completed)); err != nil {
 		return err
 	}
 	if completed {
@@ -89,11 +142,58 @@ func (t *turn) flushReply(r *assistantReply, completed bool) error {
 	} else {
 		r.lastFlush = time.Now()
 	}
-	t.changed()
 	return nil
 }
 
-func (t *turn) writeProviderReply(tx *sql.Tx, r *assistantReply, completed bool) error {
+type replyUpdate struct {
+	node, message, item, meta object
+	attempt                   any
+}
+
+func (s *Server) flushReplyUpdate(update *replyUpdate) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if update.item["streaming"] == true {
+		// An external stop or deletion can commit while text is waiting to flush.
+		err := checkTurnStart(tx, update.item["threadId"], update.item["runId"], update.attempt)
+		if errors.Is(err, errTurnInterrupted) || errors.Is(err, errDeletedTurn) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if err = update.write(tx); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.signalStream("thread/"+rawString(update.item, "threadId"), false)
+	s.signalStream("shell", false)
+	return nil
+}
+
+func (u *replyUpdate) write(tx *sql.Tx) error {
+	thread, ts := rawString(u.item, "threadId"), rawString(u.item, "updatedAt")
+	save := func(kind string, payload object) error {
+		return storeSystemThreadChange(tx, thread, threadChange{kind, ts, payload, u.meta, nil})
+	}
+	if err := save("node.updated", u.node); err != nil {
+		return err
+	}
+	if u.message != nil {
+		if err := save("message.updated", u.message); err != nil {
+			return err
+		}
+	}
+	return save("turn-item.updated", u.item)
+}
+
+func (t *turn) replyUpdate(r *assistantReply, completed bool) *replyUpdate {
 	thread, ts := rawString(t.thread, "id"), now()
 	if r.started == "" {
 		r.started = ts
@@ -114,9 +214,6 @@ func (t *turn) writeProviderReply(tx *sql.Tx, r *assistantReply, completed bool)
 		status, ended = "completed", ts
 	}
 	meta := changeMeta(run, nodeID, t.run["providerInstanceId"], t.driver)
-	save := func(kind string, payload object) error {
-		return storeSystemThreadChange(tx, thread, threadChange{kind, ts, payload, meta, nil})
-	}
 	node := object{
 		"id": nodeID, "threadId": thread, "runId": run,
 		"parentNodeId": root, "rootNodeId": root,
@@ -125,17 +222,12 @@ func (t *turn) writeProviderReply(tx *sql.Tx, r *assistantReply, completed bool)
 		"runtimeRequestId": nil, "checkpointScopeId": nil,
 		"startedAt": r.started, "completedAt": ended,
 	}
-	if err := save("node.updated", node); err != nil {
-		return err
-	}
+	var message object
 	if completed {
-		message := object{
+		message = object{
 			"id": messageID, "threadId": thread, "runId": run, "nodeId": nodeID,
 			"role": "assistant", "createdBy": "agent", "creationSource": "provider", "text": r.text,
 			"attachments": []any{}, "streaming": false, "createdAt": r.started, "updatedAt": ts,
-		}
-		if err := save("message.updated", message); err != nil {
-			return err
 		}
 	}
 	item := object{
@@ -151,5 +243,5 @@ func (t *turn) writeProviderReply(tx *sql.Tx, r *assistantReply, completed bool)
 	if r.delivery != "" {
 		item["delivery"] = r.delivery
 	}
-	return save("turn-item.updated", item)
+	return &replyUpdate{node: node, message: message, item: item, meta: meta, attempt: t.run["activeAttemptId"]}
 }

@@ -5,7 +5,6 @@ import (
 	"context"
 	"fmt"
 	"strings"
-	"time"
 )
 
 type claudeTextStream struct {
@@ -127,12 +126,8 @@ func (s *claudeTextStream) append(r *assistantReply, text string) error {
 	if text == "" {
 		return nil
 	}
-	r.text += text
 	s.seen = true
-	if time.Since(r.lastFlush) < 200*time.Millisecond {
-		return nil
-	}
-	return s.turn.flushReply(r, false)
+	return s.turn.appendReplyText(r, text)
 }
 
 func (t *turn) claudeControl(ctx context.Context, sendFrame func(object) error, frame object) error {
