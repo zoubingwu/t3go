@@ -77,6 +77,7 @@ export function threadUpdate(p: Projection | null, f: ThreadFrame): Projection |
       return { ...p, turnItems: upsert(p.turnItems, v as Item) };
     case "runtime-request.updated":
       return { ...p, runtimeRequests: upsert(p.runtimeRequests, v as RuntimeRequest) };
+    case "run.created":
     case "run.updated":
       return { ...p, runs: upsert(p.runs, v as Run) };
     case "thread.model-selection-updated":

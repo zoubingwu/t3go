@@ -41,6 +41,7 @@ export type Item = {
   requestId?: string;
   messageId?: string;
   command?: string;
+  failure?: { message?: string };
   prompt?: string;
   reason?: string;
   output?: unknown;

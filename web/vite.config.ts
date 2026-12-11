@@ -1,7 +1,9 @@
 import { defineConfig } from "vite-plus";
-import stylex from "@stylexjs/unplugin/vite";
+import tailwindcss from "@tailwindcss/vite";
+import { fileURLToPath } from "node:url";
 
 export default defineConfig({
-  plugins: [stylex()],
+  plugins: [tailwindcss()],
+  resolve: { alias: { "~": fileURLToPath(new URL("./src/upstream", import.meta.url)) } },
   build: { assetsDir: "ui", license: { fileName: "ui/licenses.txt" } },
 });

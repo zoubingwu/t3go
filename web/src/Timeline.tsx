@@ -1,5 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ChevronRight, Terminal, ShieldCheck, MessageCircleQuestion } from "lucide-react";
+import { Terminal, ShieldCheck, MessageCircleQuestion } from "lucide-react";
+import { Button } from "./upstream/components/ui/button";
+import { WorkLogButton, WorkLogDetails, WorkLogRow } from "./upstream/components/chat/WorkLog";
 import DOMPurify from "dompurify";
 import { marked } from "marked";
 import {
@@ -45,7 +47,12 @@ const Markdown = memo(function Markdown({ text }: { text: string }) {
       }),
     [text],
   );
-  return <div className="markdown" dangerouslySetInnerHTML={{ __html: html }} />;
+  return (
+    <div
+      className="chat-markdown w-full min-w-0 text-sm leading-relaxed wrap-anywhere text-foreground/90"
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
+  );
 });
 function display(v: unknown) {
   return typeof v === "string" ? v : v == null ? "" : JSON.stringify(v, null, 2);
@@ -77,6 +84,7 @@ function Tool({ item, client }: { item: Item; client: Connection | null }) {
   }, [open, client, item.id, item.threadId, item.status]);
   const active = detail?.updatedAt === item.updatedAt ? detail : item;
   const body = [
+    active.failure?.message,
     active.prompt,
     active.command,
     active.input,
@@ -90,15 +98,22 @@ function Tool({ item, client }: { item: Item; client: Connection | null }) {
     .filter(Boolean)
     .join("\n");
   return (
-    <details className="tool" open={open} onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>
-        <ChevronRight />
-        <Terminal />
-        {item.title || item.command || item.type.replaceAll("_", " ")}
-        <small>{item.status}</small>
-      </summary>
-      <pre>{body || error || "No additional output."}</pre>
-    </details>
+    <section>
+      <WorkLogButton
+        icon={<Terminal className="size-4" />}
+        label={item.title || item.command || item.type.replaceAll("_", " ")}
+        trailing={<small className="text-xs text-muted-foreground">{item.status}</small>}
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      />
+      {open && (
+        <WorkLogDetails>
+          <pre className="font-mono text-xs whitespace-pre-wrap">
+            {body || error || "No additional output."}
+          </pre>
+        </WorkLogDetails>
+      )}
+    </section>
   );
 }
 function Request({
@@ -134,85 +149,98 @@ function Request({
     }
   }
   return (
-    <section className="request">
-      <div className="request-heading">
-        {isQuestion ? <MessageCircleQuestion /> : <ShieldCheck />}
-        <strong>{isQuestion ? "Agent question" : "Approval request"}</strong>
-        <small>{request?.status || item.status}</small>
-      </div>
-      {item.reason && <p>{item.reason}</p>}
-      {item.prompt && <pre>{item.prompt}</pre>}
-      {isQuestion
-        ? questions.map((q) => (
-            <section className="question" key={q.id}>
-              <strong>{q.question}</strong>
-              {pending && (
-                <>
-                  {q.options?.length ? (
-                    <span className="choices">
-                      {q.options.map((o) => (
-                        <button
-                          type="button"
-                          disabled={!enabled || busy}
-                          aria-pressed={answers[q.id] === o.label}
-                          title={o.description}
-                          key={o.label}
-                          onClick={() => setAnswers({ ...answers, [q.id]: o.label })}
-                        >
-                          {o.label}
-                        </button>
-                      ))}
-                    </span>
-                  ) : null}
-                  <input
-                    aria-label={q.question}
-                    value={answers[q.id] ?? ""}
-                    onChange={(e) => setAnswers({ ...answers, [q.id]: e.target.value })}
-                    placeholder="Your answer"
-                    disabled={!enabled || busy}
-                  />
-                </>
-              )}
-            </section>
-          ))
-        : null}
-      {pending && (
-        <div className="actions">
-          {isQuestion ? (
-            <button
-              className="primary"
-              disabled={
-                !enabled ||
-                busy ||
-                !questions.length ||
-                questions.some((q) => !answers[q.id]?.trim())
-              }
-              onClick={() => respond({ answers })}
-            >
-              Send answer
-            </button>
-          ) : (
-            (item.options?.length
-              ? item.options
-              : [
-                  { decision: "decline", label: "Decline" },
-                  { decision: "accept", label: "Approve" },
-                ]
-            ).map((o) => (
-              <button
-                className={o.decision === "accept" ? "primary" : ""}
-                disabled={!enabled || busy}
-                key={o.decision}
-                onClick={() => respond({ decision: o.decision })}
-              >
-                {o.label}
-              </button>
+    <WorkLogRow
+      role="group"
+      wrapLabel
+      icon={
+        isQuestion ? (
+          <MessageCircleQuestion className="size-4" />
+        ) : (
+          <ShieldCheck className="size-4" />
+        )
+      }
+      label={item.command || item.title || (isQuestion ? "Agent question" : "Approval request")}
+    >
+      <div className="ms-7.5 flex min-w-0 flex-col gap-1 pb-1 text-xs text-muted-foreground">
+        {item.reason && <p>{item.reason}</p>}
+        {item.prompt && <pre>{item.prompt}</pre>}
+        {isQuestion
+          ? questions.map((q) => (
+              <section className="question" key={q.id}>
+                <strong>{q.question}</strong>
+                {pending && (
+                  <>
+                    {q.options?.length ? (
+                      <span className="choices">
+                        {q.options.map((o) => (
+                          <button
+                            type="button"
+                            disabled={!enabled || busy}
+                            aria-pressed={answers[q.id] === o.label}
+                            title={o.description}
+                            key={o.label}
+                            onClick={() => setAnswers({ ...answers, [q.id]: o.label })}
+                          >
+                            {o.label}
+                          </button>
+                        ))}
+                      </span>
+                    ) : null}
+                    <input
+                      aria-label={q.question}
+                      value={answers[q.id] ?? ""}
+                      onChange={(e) => setAnswers({ ...answers, [q.id]: e.target.value })}
+                      placeholder="Your answer"
+                      disabled={!enabled || busy}
+                    />
+                  </>
+                )}
+              </section>
             ))
-          )}
-        </div>
-      )}
-      {error && <p role="alert">{error}</p>}
-    </section>
+          : null}
+        {pending && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1 text-warning">
+              {isQuestion ? "Waiting for input" : "Waiting for approval"}
+            </span>
+            {isQuestion ? (
+              <Button
+                size="sm-multiline"
+                disabled={
+                  !enabled ||
+                  busy ||
+                  !questions.length ||
+                  questions.some((q) => !answers[q.id]?.trim())
+                }
+                onClick={() => respond({ answers })}
+              >
+                Send answer
+              </Button>
+            ) : (
+              (item.options?.length
+                ? item.options
+                : [
+                    { decision: "decline", label: "Decline" },
+                    { decision: "accept", label: "Approve" },
+                  ]
+              ).map((o) => (
+                <Button
+                  size="sm-multiline"
+                  variant={o.decision === "accept" ? "default" : "outline"}
+                  disabled={!enabled || busy}
+                  key={o.decision}
+                  onClick={() => respond({ decision: o.decision })}
+                >
+                  {o.label}
+                </Button>
+              ))
+            )}
+          </div>
+        )}
+        {!pending && <span>{request?.status || item.status}</span>}
+        {error && <p role="alert">{error}</p>}
+      </div>
+    </WorkLogRow>
   );
 }
 export function Timeline({
@@ -294,12 +322,18 @@ export function Timeline({
               user = i.type === "user_message";
             if (!text) return null;
             return (
-              <article className={user ? "message user" : "message assistant"} key={i.id}>
-                <div className="byline">
-                  <i />
-                  {user ? "You" : "Assistant"}
-                </div>
-                {user ? <div className="user-text">{text}</div> : <Markdown text={text} />}
+              <article
+                className={user ? "group @container flex flex-col items-end gap-1" : "min-w-0"}
+                key={i.id}
+              >
+                <h3 className="sr-only">{user ? "You" : "Assistant"}</h3>
+                {user ? (
+                  <div className="user-text relative min-w-0 max-w-[80%] rounded-2xl bg-message p-3 text-sm text-message-foreground whitespace-pre-wrap wrap-anywhere">
+                    {text}
+                  </div>
+                ) : (
+                  <Markdown text={text} />
+                )}
               </article>
             );
           }

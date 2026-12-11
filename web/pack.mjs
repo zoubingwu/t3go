@@ -9,7 +9,11 @@ const assets = new Map();
 let raw = 0,
   packed = 0;
 for (const file of files.filter((file) => file.isFile())) {
-  const bytes = await readFile(join(file.parentPath, file.name));
+  let bytes = await readFile(join(file.parentPath, file.name));
+  if (file.name === "licenses.txt") {
+    const upstream = await readFile(new URL("./src/upstream/LICENSE", import.meta.url));
+    bytes = Buffer.concat([bytes, Buffer.from("\nT3 Code frontend v0.1.15\n"), upstream]);
+  }
   raw += bytes.length;
   const name = basename(file.name) + ".gz";
   if (assets.has(name)) throw Error("Duplicate asset: " + name);

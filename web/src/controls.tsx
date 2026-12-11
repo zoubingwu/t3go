@@ -1,39 +1,23 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import { ChevronsUpDown, X } from "lucide-react";
-import * as stylex from "@stylexjs/stylex";
+import { ChevronDown } from "lucide-react";
+import { ProjectMonogram } from "./upstream/components/ProjectMonogram";
+import { deriveProjectIdentity } from "./upstream/projectIdentity";
 import type { Model, Provider } from "./protocol";
 
-const styles = stylex.create({
-  mark: {
-    display: "inline-grid",
-    placeItems: "center",
-    backgroundColor: "#226653",
-    color: "#fff",
-    borderRadius: 7,
-    width: 28,
-    height: 28,
-    fontFamily: "monospace",
-    fontWeight: 700,
-    fontSize: 16,
-    letterSpacing: "-0.08em",
-  },
-  modalHeader: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: 16 },
-});
-export function Mark() {
-  return (
-    <span aria-hidden="true" {...stylex.props(styles.mark)}>
-      ›_
-    </span>
-  );
+export function ProjectIcon({ name, className }: { name: string; className?: string }) {
+  const { monogram, color } = deriveProjectIdentity(name);
+  return <ProjectMonogram text={monogram} color={color} className={className} />;
 }
 export function Modal({
   title,
   close,
   children,
+  wide = false,
 }: {
   title: string;
   close: () => void;
   children: ReactNode;
+  wide?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -43,9 +27,11 @@ export function Modal({
   }, []);
   return (
     <dialog
+      className={wide ? "settings-dialog" : "project-dialog dialog-glass"}
       ref={ref}
       onCancel={(e) => {
         e.preventDefault();
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
         close();
       }}
       onClick={(e) => {
@@ -53,21 +39,13 @@ export function Modal({
       }}
       aria-label={title}
     >
-      <section className="modal">
-        <header {...stylex.props(styles.modalHeader)}>
-          <h2>{title}</h2>
-          <button className="icon" aria-label="Close" onClick={close}>
-            <X />
-          </button>
-        </header>
-        {children}
-      </section>
+      {children}
     </dialog>
   );
 }
 export const modes: Record<string, string> = {
   auto: "Auto",
-  "approval-required": "Ask for approval",
+  "approval-required": "Supervised",
   "auto-accept-edits": "Auto-accept edits",
   "full-access": "Full access",
 };
@@ -123,7 +101,7 @@ export function Models({
           </optgroup>
         ))}
       </select>
-      <ChevronsUpDown size={13} />
+      <ChevronDown size={13} />
     </span>
   );
 }
