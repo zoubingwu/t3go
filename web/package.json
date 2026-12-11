@@ -1,0 +1,24 @@
+{
+  "name": "t3go-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc --noEmit && vp build && node pack.mjs"
+  },
+  "dependencies": {
+    "@stylexjs/stylex": "^0.19.2",
+    "dompurify": "^3.4.0",
+    "lucide-react": "^0.564.0",
+    "marked": "^18.4.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@stylexjs/unplugin": "^0.19.2",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "playwright-core": "^1.64.1",
+    "typescript": "^6.0.3",
+    "vite-plus": "1.10.0"
+  }
+}

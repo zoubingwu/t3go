@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 
 	"t3go/internal/httpbody"
+	"t3go/internal/web"
 )
 
 type Config struct {
@@ -302,6 +303,10 @@ func (s *Server) routes() http.Handler {
 			http.Redirect(w, r, strings.TrimRight(s.DevURL, "/")+r.URL.RequestURI(), 302)
 			return
 		}
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			web.Serve(w, r)
+			return
+		}
 		http.NotFound(w, r)
 	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -562,7 +567,7 @@ func Serve(ctx context.Context, c Config) error {
 	if announcement != "" {
 		fmt.Println(announcement)
 	}
-	if c.Browser && c.DevURL != "" {
+	if c.Browser && (c.Mode == "web" || c.DevURL != "") {
 		go func() {
 			if err := openBrowser(link); err != nil {
 				fmt.Fprintln(os.Stderr, err)
