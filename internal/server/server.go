@@ -5,6 +5,7 @@ import (
 	"embed"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -24,6 +25,8 @@ import (
 )
 
 type Config struct {
+	LogLevel                                                                 string
+	LogWebSocketEvents                                                       bool
 	policy                                                                   *policyDocument
 	Desktop                                                                  *DesktopBootstrap
 	Base, Cwd, Host, Mode, Version, UpstreamVersion, DevURL                  string
@@ -32,6 +35,7 @@ type Config struct {
 	AutoPort, Browser, Bootstrap, PrivateNetworkOnly, ExplicitBase, Headless bool
 }
 type Server struct {
+	log                 *slog.Logger
 	usageLimitsWake     chan struct{}
 	usageLimitSnapshots []object
 	openCode            openCodeProcesses
@@ -346,6 +350,10 @@ func (c *Config) listen() (net.Listener, error) {
 }
 
 func Serve(ctx context.Context, c Config) error {
+	logger, err := serverLogger(c.LogLevel)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	channel, err := serviceLauncherChannel(c.Version)
@@ -388,6 +396,7 @@ func Serve(ctx context.Context, c Config) error {
 		return e
 	}
 	s := &Server{browserOrigins: trustedBrowserOrigins(c.DevURL), hubRefresh: make(chan struct{}, 1), secrets: secretResolver{access: make(chan struct{}, 1)}, providers: providerRegistry{refresh: make(chan struct{}, 1), changed: make(chan struct{}, 1)}, featureFlags: readFeatureFlags(), clones: projectClones{actions: make(chan struct{}, 1)}, settlement: settlementWorker{full: make(chan struct{}, 1), targeted: make(chan struct{}, 1), pending: map[string]bool{}, running: map[string]bool{}}, effectWake: make(chan struct{}, 1), captureSlots: make(chan struct{}, 4), titleSlots: make(chan struct{}, 4), terminals: newTerminalManager(dir, c.Version), browseStats: make(chan struct{}, 2), exportSlots: make(chan struct{}, 2), ctx: ctx, runs: map[string]*turn{}, approvals: map[string]*approval{}, Config: c, store: db, dir: dir, started: now(), label: hostLabel(c.Cwd), subs: make(map[*streamSubscription]struct{})}
+	s.log = logger
 	s.manifest.load(dir)
 	s.taskWake = make(chan struct{}, 1)
 	s.usageLimitsWake = make(chan struct{}, 1)
@@ -545,6 +554,7 @@ func Serve(ctx context.Context, c Config) error {
 	httpd := &http.Server{Handler: httpbody.Compress(h), ReadHeaderTimeout: 10 * time.Second, BaseContext: func(net.Listener) context.Context { return ctx }}
 	done := make(chan error, 1)
 	go func() { done <- httpd.Serve(ln) }()
+	s.log.Info("server listening", "address", address.String(), "version", c.Version, "trace_file", tracePath)
 	if c.TailscaleServe {
 		stopRoute := s.startServeRoute(ctx, ln.Addr().(*net.TCPAddr))
 		defer stopRoute()
@@ -561,6 +571,7 @@ func Serve(ctx context.Context, c Config) error {
 	}
 	select {
 	case <-ctx.Done():
+		s.log.Info("server stopping")
 		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		return httpd.Shutdown(shutdown)

@@ -237,6 +237,7 @@ func (s *Server) authErr(w http.ResponseWriter, reason string) {
 
 func (s *Server) authInvalid(w http.ResponseWriter, reason string, failure proofFailure) {
 	body := object{"_tag": "EnvironmentAuthInvalidError", "code": "auth_invalid", "reason": reason, "traceId": s.trace.span("http.environment.authenticate", time.Now(), true, s.traceRPC, object{})}
+	s.log.Warn("authentication rejected", "reason", reason, "trace_id", body["traceId"])
 	if failure != "" {
 		body["dpopFailureReason"] = string(failure)
 	}
@@ -482,6 +483,7 @@ func (s *Server) exchange(code, method string, proof deviceProof, requested []st
 		return c, e
 	}
 	if linkID != "" {
+		s.log.Info("client paired", "method", method)
 		s.publishAccess(pairingRemoved(linkID))
 	}
 	s.endSessions(replaced)

@@ -20,6 +20,12 @@ Scan the single-use QR code in the official mobile app. Projects, conversations 
 
 Run `t3go update` for the latest stable release or `t3go update <version>` for a specific version. If you use v0.1.2 or earlier, install v0.1.3 manually first. Restart a foreground server to use the new binary. For a managed macOS or Linux service, run `t3go service install` with its original `--base-dir`.
 
+## Server logs
+
+`t3go serve` writes timestamped events to stderr when the server starts or stops, a client pairs or connects, or an agent turn starts, needs approval or finishes. Use the thread and run IDs to follow one turn. Add `--log-level debug` for unary RPC timings or `--log-ws-events` to see the size of each outbound subscription update.
+
+For a managed service, `t3go service status --base-dir "$HOME/.t3go"` shows the log path. Detailed RPC traces are stored separately in `userdata/logs/server.trace.ndjson` under the base directory. To see the busiest calls and their latency over the past hour, run `t3go trace summary --base-dir "$HOME/.t3go" --since 1h`.
+
 ## Compatibility matrix
 
 The upstream column describes the official release, including its [10 built-in drivers](https://github.com/pingdotgg/t3code/blob/v0.1.15/apps/server/src/provider/builtInDrivers.ts). ✅ means the stated workflow matches upstream behavior. A protocol fixture can establish this match. 🟡 means partial support, 🧪 implemented with compatibility still unverified, and ❌ unavailable.

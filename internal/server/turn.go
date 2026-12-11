@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"os"
 	"slices"
@@ -18,6 +19,7 @@ import (
 )
 
 type turn struct {
+	log                    *slog.Logger
 	cacheExpires           time.Time
 	cacheInput             float64
 	fork                   *nativeFork
@@ -524,12 +526,15 @@ func (s *Server) startTurn(t *turn, input string, prep *launchWorkspace) {
 	ctx, cancel := context.WithCancel(s.ctx)
 	s.mu.Lock()
 	t.id = rawString(t.run, "id")
+	t.log = s.log.With("driver", t.driver, "thread", id, "run", t.id)
 	t.cancel = cancel
 	t.stopRequested = make(chan struct{})
 	t.done = make(chan struct{})
 	s.runs[id] = t
 	s.promptSuggestions.Delete(id)
 	s.mu.Unlock()
+	started := time.Now()
+	t.log.Info("agent turn started")
 	s.jobs.Add(1)
 	go func() {
 		defer s.jobs.Done()
@@ -548,13 +553,16 @@ func (s *Server) startTurn(t *turn, input string, prep *launchWorkspace) {
 			s.mu.Unlock()
 		}()
 		var err error
+		stage := "policy"
 		if msg := s.policy.modeRefusal(rawString(t.thread, "runtimeMode"), true); msg != "" {
 			err = errors.New(msg)
 		}
 		if prep != nil && err == nil {
+			stage = "workspace"
 			t.cwd, err = prep.prepare(ctx, t)
 			if err != nil && ctx.Err() == nil {
 				if e := t.recordPreparation(prep.command, "failed", err); e == nil {
+					t.log.Error("agent turn finished", "status", "failed", "stage", stage, "duration_ms", time.Since(started).Milliseconds())
 					return
 				} else {
 					fmt.Fprintln(os.Stderr, "persist preparation failure:", e)
@@ -562,6 +570,7 @@ func (s *Server) startTurn(t *turn, input string, prep *launchWorkspace) {
 			}
 		}
 		if err == nil {
+			stage = "provider"
 			err = t.startInWorkspace(ctx, input)
 		}
 		if s.ctx.Err() != nil {
@@ -575,8 +584,17 @@ func (s *Server) startTurn(t *turn, input string, prep *launchWorkspace) {
 			}
 		}
 		if finishErr := t.finish(state, err); finishErr != nil {
-			fmt.Fprintln(os.Stderr, "persist provider turn:", finishErr)
+			t.log.Error("could not persist agent turn", "status", state, "error", finishErr)
 		} else if s.ctx.Err() == nil {
+			level := slog.LevelInfo
+			if state == "failed" {
+				level = slog.LevelError
+				var startFailure *turnStartFailure
+				if errors.As(err, &startFailure) {
+					stage = startFailure.signal
+				}
+			}
+			t.log.Log(ctx, level, "agent turn finished", "status", state, "stage", stage, "duration_ms", time.Since(started).Milliseconds())
 			if t.finishPromptSample != nil {
 				t.finishPromptSample(state == "completed")
 				t.finishPromptSample = nil
@@ -644,9 +662,6 @@ func (t *turn) finish(state string, problem error) error {
 		if err := t.s.finishProviderControl(tx, rawString(t.thread, "id"), rawString(t.providerTurn, "id"), problem, &control); err != nil {
 			return err
 		}
-	}
-	if problem != nil && state == "failed" {
-		fmt.Fprintln(os.Stderr, t.driver+" turn:", problem)
 	}
 	if handoffErr != nil {
 		if e = t.completeStartEffect(tx, now()); e != nil {

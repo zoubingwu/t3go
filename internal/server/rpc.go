@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/coder/websocket"
+	"github.com/google/uuid"
 )
 
 var errClientInterrupt = errors.New("client interrupted RPC")
@@ -93,6 +95,7 @@ func rawObjectField(data json.RawMessage, field string) json.RawMessage {
 }
 
 type socket struct {
+	log           *slog.Logger
 	activity      map[string]clientActivityLease // Guarded by Server.mu.
 	connectionCtx context.Context
 	*Server
@@ -225,7 +228,13 @@ func (c *socket) write(v any) error {
 	if err != nil {
 		return err
 	}
-	return c.writeText(raw)
+	err = c.writeText(raw)
+	if err == nil && c.LogWebSocketEvents {
+		if frame, ok := v.(object); ok && frame["_tag"] == "Chunk" {
+			c.log.Info("websocket push", "bytes", len(raw))
+		}
+	}
+	return err
 }
 
 func (c *socket) writeText(raw []byte) error {
@@ -302,6 +311,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 	defer s.jobs.Done()
 
 	if r.URL.Query().Get("orchestrationProtocol") != "2" {
+		s.log.Warn("websocket rejected", "reason", "incompatible_protocol")
 		response(w, 426, object{"code": "orchestration_protocol_incompatible", "message": "Update this client to one that supports orchestration protocol 2.", "orchestrationProtocolVersion": 2})
 		return
 	}
@@ -337,8 +347,15 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 	if e != nil {
 		return
 	}
+	c.log = s.log.With("connection", uuid.NewString())
 	release := s.trackSocket(c, expiresAt)
 	defer release()
+	connected := time.Now()
+	c.log.Info("client connected", "method", session.Method)
+	reason := "connection_closed"
+	defer func() {
+		c.log.Info("client disconnected", "reason", reason, "duration_ms", time.Since(connected).Milliseconds())
+	}()
 	streams.Go(c.heartbeat)
 	type liveSubscription struct {
 		stop context.CancelCauseFunc
@@ -353,6 +370,14 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 	for {
 		_, b, e := conn.Read(ctx)
 		if e != nil {
+			switch {
+			case ctx.Err() != nil:
+				reason = "context_cancelled"
+			case websocket.CloseStatus(e) >= 0:
+				reason = websocket.CloseStatus(e).String()
+			default:
+				reason = "read_failed"
+			}
 			return
 		}
 		var frames []rpcFrame
@@ -364,6 +389,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 			frames = []rpcFrame{f}
 		}
 		if e != nil {
+			reason = "invalid_frame"
 			return
 		}
 		for _, f := range frames {
@@ -1220,9 +1246,11 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		c.trace.rpc(f.Tag, started, e != nil)
 	}
 	if e != nil {
+		c.log.Warn("RPC failed", "method", f.Tag, "duration_ms", time.Since(started).Milliseconds())
 		c.failError(f.ID, e)
 		return
 	}
+	c.log.Debug("RPC completed", "method", f.Tag, "duration_ms", time.Since(started).Milliseconds())
 	switch f.Tag {
 	case "orchestration.getOlderSettledThreads", "orchestration.getThreadFamily", "orchestration.getArchivedShellSnapshot":
 		v = shellWireInput(f.Payload).encode(asObject(v), false)

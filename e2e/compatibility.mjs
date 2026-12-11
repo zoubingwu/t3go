@@ -9,7 +9,7 @@ import path from 'node:path';
 import { once } from 'node:events';
 import { setTimeout as delay } from 'node:timers/promises';
 
-import { binaryRelease } from './server-fixture.mjs';
+import { binaryRelease, firstFrame } from './server-fixture.mjs';
 
 const binary = path.resolve(process.argv[2] ?? './t3go');
 const dir = await mkdtemp(path.join(os.tmpdir(), 't3go-compat-'));
@@ -65,20 +65,20 @@ for await (const line of readline.createInterface({input:process.stdin})) {
 }
 `;
 await writeFile(path.join(commands,'codex'),fixture,{mode:0o700});
-let child, socket;
-async function start() {
+let child, socket, serverLog = '';
+async function start(flags = []) {
   const listener=http.createServer().listen(0,'127.0.0.1');
   await once(listener,'listening');
   const port=String(listener.address().port);
   await new Promise(resolve=>listener.close(resolve));
-  child=spawn(binary,['serve','--port',port,'--base-dir',dir,cwd],{env,stdio:['ignore','pipe','pipe']});
+  child=spawn(binary,['serve','--port',port,'--base-dir',dir,...flags,cwd],{env,stdio:['ignore','pipe','pipe']});
   let output='';
-  child.stderr.on('data',chunk=>process.stderr.write(chunk));
+  child.stderr.setEncoding('utf8').on('data',chunk=>{ serverLog += chunk; process.stderr.write(chunk); });
   const exit=once(child,'exit').then(([code])=>{throw Error('server exited: '+code)});
   const ready=(async()=>{for await(const b of child.stdout){output+=b;const match=output.match(/Pairing URL: (\S+)/);if(match)return new URL(match[1]);}throw Error('no pairing URL')})();
   return Promise.race([exit,ready]);
 }
-async function stop(){if(!child||child.exitCode!==null||child.signalCode!==null)return;const end=once(child,'exit');child.kill('SIGTERM');const [code]=await end;child=null;assert.equal(code,0);}
+async function stop(){if(!child||child.exitCode!==null||child.signalCode!==null)return;const end=once(child,'close');child.kill('SIGTERM');const [code]=await end;child=null;assert.equal(code,0);}
 try{
   const url=await start();const base=url.origin;
   const req=(route,options)=>fetch(base+route,options);
@@ -158,11 +158,23 @@ try{
   const summary=execFileSync(binary,['trace','summary','--base-dir',dir],{encoding:'utf8',env});
   assert.ok(summary.includes('2ms'));assert.equal(uploads,0);
   socket.close();await stop();
-  const restart=await start();
+  for (const event of ['server listening', 'client paired', 'client connected', 'agent turn started', 'approval updated', 'agent turn finished', 'client disconnected', 'server stopping']) {
+    assert.ok(serverLog.includes('msg="' + event + '"'), 'missing log: ' + event);
+  }
+  assert.ok(serverLog.includes('status=pending') && serverLog.includes('status=resolved'));
+  assert.ok(serverLog.includes('run=' + projection.runs[0].id) && serverLog.includes('status=completed'));
+  for (const value of [credential, cookie, ticket, 'fixture approval', 'local reply', 'hello', 'msg="RPC completed"']) {
+    assert.ok(!serverLog.includes(value), 'unexpected content in default server log');
+  }
+  serverLog = '';
+  const restart=await start(['--log-level', 'debug', '--log-ws-events']);
   assert.equal((await (await fetch(restart.origin+'/api/auth/session',{headers})).json()).authenticated,false); // The new port changes the web cookie name.
   const restartToken=new URLSearchParams(restart.hash.slice(1)).get('token');
   const renewed=await fetch(restart.origin+'/api/auth/browser-session',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({credential:restartToken})});
   assert.equal(renewed.status,200);
+  const client = {base: restart.origin, cookie: renewed.headers.get('set-cookie').split(';')[0]};
+  await firstFrame(client, 'server.probe', {});
+  await firstFrame(client, 'orchestration.subscribeShell', {});
   const res=await fetch(restart.origin+'/api/orchestration/threads/'+threadId,{headers:{...headers,cookie:renewed.headers.get('set-cookie').split(';')[0]}});
   assert.equal(res.status,200);
   const restored=(await res.json()).projection;
@@ -170,5 +182,11 @@ try{
   assert.equal(restored.runtimeRequests[0].status,'resolved');
   const retained=execFileSync(binary,['project','rename','--base-dir',dir,projectId,'Retained'],{encoding:'utf8',env});
   assert.ok(retained.includes('Retained'));assert.equal(uploads,0);
+  await stop();
+  assert.match(serverLog, /msg="RPC completed".*method=server\.probe/);
+  assert.match(serverLog, /msg="websocket push".*bytes=\d+/);
+  for (const value of [restartToken, client.cookie, 'Example conversation', 'local reply']) {
+    assert.ok(!serverLog.includes(value), 'unexpected content in debug server log');
+  }
   console.log(workspaceMode+' passed: API-only server, protocol version, authentication, one-use pairing, project replay, Codex stdio approval and streaming fixture, thread persistence, local-only trace and restart.');
 } finally {socket?.close();await stop();collector.close();await rm(dir,{recursive:true,force:true});}

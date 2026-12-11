@@ -169,6 +169,7 @@ func (t *turn) awaitApproval(ctx context.Context, req, item, approvalNode object
 		if e = tx.Commit(); e != nil {
 			return e
 		}
+		t.log.Info("approval updated", "kind", kind, "status", state)
 		t.changed()
 		return nil
 	}

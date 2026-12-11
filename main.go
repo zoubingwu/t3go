@@ -118,6 +118,10 @@ func run(ctx context.Context, args []string) error {
 	c := server.Config{Version: strings.TrimSpace(version), UpstreamVersion: strings.TrimSpace(upstreamVersion), Cwd: cwd}
 	cli.StringVar(&c.Base, "base-dir", env("T3CODE_HOME", filepath.Join(home, ".t3")), "T3 Code data directory")
 	cli.StringVar(&c.Host, "host", env("T3CODE_HOST", "127.0.0.1"), "HTTP/WebSocket bind address")
+	cli.StringVar(&c.LogLevel, "log-level", "info", "minimum server log level")
+	for _, name := range []string{"log-websocket-events", "log-ws-events"} {
+		cli.BoolVar(&c.LogWebSocketEvents, name, truth("T3CODE_LOG_WS_EVENTS"), "log outbound WebSocket push sizes")
+	}
 	port, e := strconv.Atoi(env("T3CODE_PORT", "3773"))
 	if e != nil {
 		return e
