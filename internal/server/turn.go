@@ -883,7 +883,8 @@ func (t *turn) execute(ctx context.Context, input string, started func()) error 
 	if err := t.prepareFork(); err != nil {
 		return err
 	}
-	return adapter(t, ctx, input, started)
+	err := adapter(t, ctx, input, started)
+	return t.stopReplyFlushes(err)
 }
 func (t *turn) executeCodex(ctx context.Context, input string, started func()) error {
 	for {

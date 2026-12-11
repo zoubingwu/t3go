@@ -284,10 +284,14 @@ var errDeletedTurn = errors.New("turn belongs to a deleted thread")
 
 // Read under the writer transaction so a late callback cannot undo a committed stop or deletion.
 func (t *turn) checkStart(tx *sql.Tx) error {
+	return checkTurnStart(tx, t.thread["id"], t.id, t.run["activeAttemptId"])
+}
+
+func checkTurnStart(tx *sql.Tx, thread, run, attempt any) error {
 	var deleted, stopped bool
 	err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM orchestration_v2_projection_threads WHERE thread_id=? AND deleted_at IS NOT NULL),
 	EXISTS(SELECT 1 FROM orchestration_v2_projection_runs WHERE run_id=? AND (status='interrupted' OR json_extract(payload_json,'$.activeAttemptId') IS NOT ?))`,
-		t.thread["id"], t.id, t.run["activeAttemptId"]).Scan(&deleted, &stopped)
+		thread, run, attempt).Scan(&deleted, &stopped)
 	if err != nil {
 		return err
 	}

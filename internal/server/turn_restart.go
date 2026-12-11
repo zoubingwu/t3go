@@ -173,6 +173,8 @@ func (t *turn) takeRestart(problem error) (string, bool, error) {
 	if err != nil {
 		return "", false, err
 	}
+	// Finish outstanding reply writes before opening the settlement transaction.
+	problem = t.stopReplyFlushes(problem)
 	tx, err := t.s.db.BeginTx(t.s.ctx, nil)
 	if err != nil {
 		return "", false, err

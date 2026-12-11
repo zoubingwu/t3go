@@ -14,6 +14,24 @@ const projectId = "project";
 const prompts = ["What does this project do?", "Summarize that in one line."];
 const replies = ["This project runs a server.", "It runs a server."];
 
+function streamedReply(frames, nativeId) {
+  let item;
+  for (const frame of frames) {
+    if (
+      frame.event?.type === "turn-item.updated" &&
+      frame.event.payload.nativeItemRef?.nativeId === nativeId
+    ) {
+      item = frame.event.payload;
+    } else if (
+      item && frame.kind === "text-delta" && frame.target === "turn-item" && frame.id === item.id
+    ) {
+      assert.equal(frame.offset, item.text.length);
+      item = { ...item, text: item.text + frame.chunk, streaming: !frame.done };
+    }
+  }
+  return item;
+}
+
 async function reviewFromTerminal(client, call, cwd) {
   const key = { threadId, terminalId: "workspace" };
   await call("terminal.open", { ...key, cwd, env: { T3CODE_TERMINAL_SHELL: "/bin/sh" } });
@@ -429,6 +447,14 @@ async function exercise(binary) {
               threadId,
               requestCompletionMarker: true,
               acceptBoundedSnapshot: true,
+              acceptDeferredWork: true,
+              acceptDeferredTurns: true,
+              acceptCompactTurnItems: true,
+              acceptCompactIds: true,
+              acceptPrunedOffWindowMessages: true,
+              acceptDedupedBodies: true,
+              acceptTextDeltas: true,
+              acceptCompactItemBodies: true,
             });
             await until(
               () => timeline.list.some((v) => v.kind === "synchronized"),
@@ -437,31 +463,36 @@ async function exercise(binary) {
             await answerQuestion(call, timeline, emit, gate, i === 1 ? auth : undefined);
             const id = "answer-" + i;
             const item = { id, type: "agentMessage", phase: "final_answer", text: "" };
-            const partial = replies[i].split(" ")[0];
+            const partial = replies[i].split(" ").slice(0, 2).join(" ");
+            const delta = (text) => ({
+              method: "item/agentMessage/delta",
+              params: { itemId: id, delta: text },
+            });
+            // Hold completion until the client has received the whole burst.
             await emit(
               { method: "item/started", params: { startedAtMs: Date.now(), item } },
-              { method: "item/agentMessage/delta", params: { itemId: id, delta: partial } },
+              delta(partial.slice(0, 1)),
+              delta(partial.slice(1, 2)),
+              delta(partial.slice(2)),
             );
-            const live = await until(
-              () =>
-                timeline.list.find(
-                  (v) => v.event?.type === "turn-item.updated" && v.event.payload.text === partial,
-                )?.event.payload,
-              "first visible reply chunk",
-            );
+            const live = await until(() => {
+              const reply = streamedReply(timeline.list, id);
+              return reply?.text === partial && reply;
+            }, "all reply chunks while the provider is idle");
             assert.equal(live.streaming, true);
             assert.equal(live.phase, "final_answer");
             assert.equal(live.nativeItemRef.nativeId, id);
             assert.ok(live.providerTurnId);
-            await emit({
-              method: "item/completed",
-              params: { completedAtMs: Date.now(), item: { ...item, text: replies[i] } },
-            });
+            await emit(
+              delta(" draft"),
+              delta(" ending"),
+              {
+                method: "item/completed",
+                params: { completedAtMs: Date.now(), item: { ...item, text: replies[i] } },
+              },
+            );
             await until(
-              () =>
-                timeline.list.some(
-                  (v) => v.event?.payload.id === live.id && v.event.payload.streaming === false,
-                ),
+              () => streamedReply(timeline.list, id)?.streaming === false,
               "completed reply",
             );
             await writeFile(gate, "");
@@ -480,6 +511,9 @@ async function exercise(binary) {
               state.messages.map((m) => m.text),
               prompts.slice(0, i + 1).flatMap((q, n) => [q, replies[n]]),
             );
+            const settled = state.turnItems.find((row) => row.id === live.id);
+            assert.equal(settled.text, replies[i]);
+            assert.equal(settled.streaming, false);
             assert.equal(state.messages.at(-1).id, live.messageId);
             assert.equal(state.messages.at(-1).nodeId, live.nodeId);
             assert.equal(state.providerThreads.length, 1);

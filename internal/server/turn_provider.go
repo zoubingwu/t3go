@@ -70,7 +70,7 @@ func (t *turn) finishProviderTurn(tx *sql.Tx, state, ts string) error {
 		if r.text == "" {
 			continue
 		}
-		if err := t.writeProviderReply(tx, r, true); err != nil {
+		if err := t.replyUpdate(r, true).write(tx); err != nil {
 			return err
 		}
 	}
