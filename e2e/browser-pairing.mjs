@@ -24,7 +24,7 @@ async function packaged(_, __, { base, cookie }) {
   assert.equal(preflight.status, 204);
   assert.equal(preflight.headers.get("access-control-max-age"), "600");
   assert.equal(preflight.headers.get("access-control-allow-methods"), "GET, POST, OPTIONS");
-  assert.equal(preflight.headers.get("access-control-allow-headers"), "authorization,b3,traceparent,content-type,dpop,x-t3-orchestration-protocol");
+  assert.equal(preflight.headers.get("access-control-allow-headers"), "authorization,b3,traceparent,content-type,content-encoding,dpop,if-none-match,if-modified-since,x-t3-orchestration-protocol");
 
   const mcp = await fetch(base + "/mcp", { method: "OPTIONS", headers: { origin } });
   assert.equal(mcp.status, 403);
