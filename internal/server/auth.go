@@ -28,18 +28,19 @@ var legacy = strings.Fields("orchestration:read orchestration:operate terminal:o
 const accessToken = "urn:ietf:params:oauth:token-type:access_token"
 
 type claims struct {
-	Version  int      `json:"v"`
-	Kind     string   `json:"kind"`
-	ID       string   `json:"sid"`
-	Subject  string   `json:"sub"`
-	Scopes   []string `json:"scopes,omitempty"`
-	Method   string   `json:"method,omitempty"`
-	Audience string   `json:"aud,omitempty"`
-	Key      string   `json:"jkt,omitempty"`
-	Ceiling  string   `json:"rtc,omitempty"`
-	Peer     int      `json:"plk,omitempty"`
-	Issued   int64    `json:"iat"`
-	Expires  int64    `json:"exp"`
+	Version   int      `json:"v"`
+	Kind      string   `json:"kind"`
+	ID        string   `json:"sid"`
+	Subject   string   `json:"sub"`
+	Scopes    []string `json:"scopes,omitempty"`
+	Method    string   `json:"method,omitempty"`
+	Audience  string   `json:"aud,omitempty"`
+	Key       string   `json:"jkt,omitempty"`
+	Ceiling   string   `json:"rtc,omitempty"`
+	Renewable int      `json:"rnw,omitempty"`
+	Peer      int      `json:"plk,omitempty"`
+	Issued    int64    `json:"iat"`
+	Expires   int64    `json:"exp"`
 }
 
 func signed(key []byte, payload any) string {
@@ -47,10 +48,6 @@ func signed(key []byte, payload any) string {
 	mac := hmac.New(sha256.New, key)
 	mac.Write([]byte(p))
 	return p + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
-}
-func parseSigned(key []byte, token string) (claims, bool) {
-	c, ok := decodeSignedClaims(key, token)
-	return c, ok && c.Expires > time.Now().UnixMilli() && c.Key == "" && c.Ceiling == "" && c.Peer == 0
 }
 func decodeSignedClaims(key []byte, token string) (claims, bool) {
 	var c claims
@@ -98,16 +95,9 @@ func (s *Server) authDescriptor() object {
 			bootstrap = append(bootstrap, "one-time-token")
 		}
 	}
-	return object{"policy": policy, "bootstrapMethods": bootstrap, "sessionMethods": []string{"browser-session-cookie", "bearer-access-token"}, "sessionCookieName": s.cookieName(), "serverUpdateScope": "environment:maintain"}
+	return object{"policy": policy, "bootstrapMethods": bootstrap, "sessionMethods": []string{"browser-session-cookie", "bearer-access-token", dpopMethod}, "sessionCookieName": s.cookieName(), "serverUpdateScope": "environment:maintain"}
 }
-func (s *Server) authenticate(r *http.Request, ws bool) (claims, bool) {
-	aud := ""
-	if ws {
-		aud = "rpc"
-	}
-	return s.authenticateFor(r, aud)
-}
-func (s *Server) authenticateFor(r *http.Request, audience string) (claims, bool) {
+func (s *Server) authenticateFor(r *http.Request, audience string) (claims, error) {
 	token := ""
 	kind := "session"
 	method := "browser-session-cookie"
@@ -116,43 +106,74 @@ func (s *Server) authenticateFor(r *http.Request, audience string) (claims, bool
 		kind = "websocket"
 	} else if cookie, err := r.Cookie(s.cookieName()); err == nil && cookie.Value != "" {
 		if !s.cookieOriginAllowed(r) {
-			return claims{}, false
+			return claims{}, invalidGrant
+		}
+		if strings.HasPrefix(strings.ToLower(r.Header.Get("Authorization")), "dpop ") {
+			return claims{}, proofFailure("invalid_proof")
 		}
 		token = cookie.Value
 	} else if h := r.Header.Get("Authorization"); h != "" {
 		p, v, ok := strings.Cut(h, " ")
-		if !ok || !strings.EqualFold(p, "Bearer") {
-			return claims{}, false
+		if !ok || (!strings.EqualFold(p, "Bearer") && !strings.EqualFold(p, "DPoP")) {
+			return claims{}, invalidGrant
 		}
 		token = v
 		method = "bearer-access-token"
+		if strings.EqualFold(p, "DPoP") {
+			method = dpopMethod
+		}
 	}
-	c, ok := parseSigned(s.key, token)
-	if !ok || c.Kind != kind || (kind == "websocket" && c.Audience != "" && c.Audience != audience) {
-		return claims{}, false
+	c, ok := decodeSignedClaims(s.key, token)
+	if !ok || c.Expires <= time.Now().UnixMilli() || c.Ceiling != "" || c.Peer != 0 || c.Kind != kind || (kind == "websocket" && c.Audience != "" && c.Audience != audience) {
+		return claims{}, invalidGrant
 	}
-	var sub, scopes, dbMethod, exp string
-	err := s.db.QueryRow(`SELECT subject,scopes,method,expires_at FROM auth_sessions WHERE session_id=? AND revoked_at IS NULL AND proof_key_thumbprint IS NULL AND expires_at>?`, c.ID, now()).Scan(&sub, &scopes, &dbMethod, &exp)
-	if err != nil || sub == "mcp-client" || c.Subject == "mcp-client" || dbMethod == "dpop-access-token" || (kind == "session" && (c.Method != method || dbMethod != method)) {
-		return claims{}, false
+	var sub, scopes, dbMethod, key string
+	err := s.db.QueryRowContext(r.Context(), `SELECT subject,scopes,method,COALESCE(proof_key_thumbprint,'') FROM auth_sessions WHERE session_id=? AND revoked_at IS NULL AND expires_at>?`, c.ID, now()).Scan(&sub, &scopes, &dbMethod, &key)
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return claims{}, invalidGrant
+		}
+		return claims{}, err
+	}
+	if sub == "mcp-client" || c.Subject == "mcp-client" || (dbMethod == dpopMethod) != (key != "") {
+		return claims{}, invalidGrant
+	}
+	if kind == "session" && (dbMethod != method || c.Method != method || c.Key != key || (method == dpopMethod) != (key != "")) {
+		return claims{}, invalidGrant
+	}
+	if c.Key != "" {
+		if c.Key != key || dbMethod != dpopMethod {
+			return claims{}, invalidGrant
+		}
+		raw := r.Header.Get("DPoP")
+		if raw == "" && kind == "websocket" {
+			raw = r.URL.Query().Get("dpop")
+		}
+		proof, err := checkDeviceProof(r, raw, key, token)
+		if err != nil {
+			return claims{}, err
+		}
+		if err := s.consumeDeviceProof(proof); err != nil {
+			return claims{}, err
+		}
 	}
 	if kind == "websocket" {
 		if strings.Contains(sub, "peer-link") {
-			return claims{}, false
+			return claims{}, invalidGrant
 		}
 		c.Subject = sub
 		c.Method = dbMethod
 	}
 	var held []string
 	if json.Unmarshal([]byte(scopes), &held) != nil {
-		return claims{}, false
+		return claims{}, invalidGrant
 	}
 	if kind == "websocket" && c.Scopes == nil {
 		c.Scopes = held
 	} else {
 		c.Scopes = slices.DeleteFunc(c.Scopes, func(v string) bool { return !slices.Contains(held, v) })
 	}
-	return c, true
+	return c, nil
 }
 func response(w http.ResponseWriter, status int, v any) {
 	writeJSON(w, status, v, false)
@@ -211,8 +232,29 @@ func jsonLineSeparators(raw []byte) []byte {
 }
 
 func (s *Server) authErr(w http.ResponseWriter, reason string) {
-	response(w, 401, object{"_tag": "EnvironmentAuthInvalidError", "code": "auth_invalid", "reason": reason, "traceId": s.trace.span("http.environment.authenticate", time.Now(), true, s.traceRPC, object{})})
+	s.authInvalid(w, reason, "")
 }
+
+func (s *Server) authInvalid(w http.ResponseWriter, reason string, failure proofFailure) {
+	body := object{"_tag": "EnvironmentAuthInvalidError", "code": "auth_invalid", "reason": reason, "traceId": s.trace.span("http.environment.authenticate", time.Now(), true, s.traceRPC, object{})}
+	if failure != "" {
+		body["dpopFailureReason"] = string(failure)
+	}
+	response(w, http.StatusUnauthorized, body)
+}
+
+func (s *Server) authRequestError(w http.ResponseWriter, r *http.Request, reason string, err error) {
+	var failure proofFailure
+	if !errors.Is(err, invalidGrant) && !errors.As(err, &failure) {
+		http.Error(w, "session verification failed", http.StatusInternalServerError)
+		return
+	}
+	if strings.HasPrefix(strings.ToLower(r.Header.Get("Authorization")), "dpop ") || r.Header.Get("DPoP") != "" {
+		w.Header().Set("WWW-Authenticate", "DPoP")
+	}
+	s.authInvalid(w, reason, failure)
+}
+
 func parentScope(scope string) string {
 	switch scope {
 	case "filesystem:read", "diagnostics:read":
@@ -230,13 +272,13 @@ func (s *Server) scopeErr(w http.ResponseWriter, scope string) {
 	response(w, 403, object{"_tag": "EnvironmentScopeRequiredError", "code": "insufficient_scope", "requiredScope": parentScope(scope), "requiredPermission": scope, "traceId": s.trace.span("http.environment.authorize", time.Now(), true, s.traceRPC, object{})})
 }
 func (s *Server) require(w http.ResponseWriter, r *http.Request, scope string) (claims, bool) {
-	c, ok := s.authenticate(r, false)
-	if !ok {
+	c, err := s.authenticateFor(r, "")
+	if err != nil {
 		reason := "missing_credential"
 		if r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
 			reason = "invalid_credential"
 		}
-		s.authErr(w, reason)
+		s.authRequestError(w, r, reason, err)
 		return c, false
 	}
 	return c, s.requireScope(w, c, scope)
@@ -356,12 +398,12 @@ func requestedGrantScopes(raw string) []string {
 	return scopes
 }
 
-func (s *Server) exchange(code, method string, requested []string, r *http.Request, client cliClient) (claims, error) {
+func (s *Server) exchange(code, method, key string, requested []string, r *http.Request, client cliClient) (claims, error) {
 	s.accessWrites.Lock()
 	defer s.accessWrites.Unlock()
 	var previous string
 	if method == "browser-session-cookie" {
-		if c, ok := s.authenticate(r, false); ok && c.Method == method {
+		if c, err := s.authenticateFor(r, ""); err == nil && c.Method == method {
 			previous = c.ID
 		}
 	}
@@ -384,7 +426,18 @@ func (s *Server) exchange(code, method string, requested []string, r *http.Reque
 		}
 	}
 	t := time.Now()
-	c := claims{Version: 1, Kind: "session", ID: uuid.NewString(), Method: method, Subject: subject, Issued: t.UnixMilli(), Expires: t.Add(30 * 24 * time.Hour).UnixMilli()}
+	c := claims{Version: 1, Kind: "session", ID: uuid.NewString(), Method: method, Subject: subject, Issued: t.UnixMilli(), Expires: t.Add(pairSessionTTL).UnixMilli()}
+	if key != "" {
+		c.Key = key
+		c.Expires = t.Add(deviceTokenTTL).UnixMilli()
+		if subject == "one-time-token" {
+			c.Renewable = 1
+		}
+	}
+	sessionExpiry := c.Expires
+	if c.Renewable == 1 {
+		sessionExpiry = t.Add(pairSessionTTL).UnixMilli()
+	}
 	if e = json.Unmarshal([]byte(scopes), &c.Scopes); e != nil {
 		return c, e
 	}
@@ -404,7 +457,7 @@ func (s *Server) exchange(code, method string, requested []string, r *http.Reque
 		client.Label = label
 	}
 	var replaced []string
-	if previous != "" || subject == "desktop-bootstrap" && method == "bearer-access-token" {
+	if previous != "" || subject == "desktop-bootstrap" && method != "browser-session-cookie" {
 		column, key := "session_id", previous
 		if previous == "" {
 			column, key = "subject", subject
@@ -414,8 +467,8 @@ func (s *Server) exchange(code, method string, requested []string, r *http.Reque
 			return c, e
 		}
 	}
-	_, e = tx.Exec(`INSERT INTO auth_sessions(session_id,subject,scopes,method,client_label,client_device_type,client_ip_address,client_user_agent,client_os,client_browser,issued_at,expires_at)
-	 VALUES(?,?,?,?,NULLIF(?,''),?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),?,?)`, c.ID, subject, jsonValue(c.Scopes), method, client.Label, client.Device, client.IP, client.UserAgent, client.OS, client.Browser, iso(t), iso(time.UnixMilli(c.Expires)))
+	_, e = tx.Exec(`INSERT INTO auth_sessions(session_id,subject,scopes,method,client_label,client_device_type,client_ip_address,client_user_agent,client_os,client_browser,issued_at,expires_at,proof_key_thumbprint)
+	 VALUES(?,?,?,?,NULLIF(?,''),?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),?,?,NULLIF(?,''))`, c.ID, subject, jsonValue(c.Scopes), method, client.Label, client.Device, client.IP, client.UserAgent, client.OS, client.Browser, iso(t), iso(time.UnixMilli(sessionExpiry)), key)
 	if e != nil {
 		return c, e
 	}
@@ -435,7 +488,7 @@ func noStore(w http.ResponseWriter) {
 }
 func (s *Server) session(w http.ResponseWriter, r *http.Request) {
 	v := object{"authenticated": false}
-	if c, ok := s.authenticate(r, false); ok {
+	if c, err := s.authenticateFor(r, ""); err == nil {
 		v = authResponse(c)
 		v["sessionId"] = c.ID
 	}
@@ -446,64 +499,99 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request) {
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	noStore(w)
 	r.Body = http.MaxBytesReader(w, r.Body, 65536)
-	method := "browser-session-cookie"
 	var input struct{ Credential string }
-	var requested []string
-	client := requestClient(r)
-	if r.URL.Path == "/oauth/token" {
-		method = "bearer-access-token"
-		if r.ParseForm() != nil || r.PostForm.Get("grant_type") != "urn:ietf:params:oauth:grant-type:token-exchange" || r.PostForm.Get("requested_token_type") != accessToken || r.PostForm.Get("subject_token_type") != "urn:t3:params:oauth:token-type:environment-bootstrap" || r.Header.Get("DPoP") != "" {
-			s.authErr(w, "invalid_credential")
-			return
-		}
-		for name, field := range map[string]*string{"client_label": &client.Label, "client_device_type": &client.Device, "client_os": &client.OS} {
-			if r.PostForm.Has(name) {
-				v := strings.Trim(r.PostForm.Get(name), jsWhitespace)
-				if v == "" || name == "client_device_type" && !validDevice(v) {
-					w.WriteHeader(400)
-					return
-				}
-				*field = v
-			}
-		}
-		input.Credential = r.PostForm.Get("subject_token")
-		if r.PostForm.Has("scope") {
-			raw := strings.Trim(r.PostForm.Get("scope"), jsWhitespace)
-			if raw == "" {
-				w.WriteHeader(400)
-				return
-			}
-			requested = requestedGrantScopes(raw)
-			if len(requested) == 0 {
-				s.tokenScopeError(w, "invalid_scope")
-				return
-			}
-		}
-	} else if json.NewDecoder(r.Body).Decode(&input) != nil {
+	if json.NewDecoder(r.Body).Decode(&input) != nil {
 		http.Error(w, "Bad Request", 400)
 		return
 	}
-	c, e := s.exchange(input.Credential, method, requested, r, client)
-	if errors.Is(e, scopeNotGranted) {
-		s.tokenScopeError(w, "scope_not_granted")
+	c, err := s.exchange(input.Credential, "browser-session-cookie", "", nil, r, requestClient(r))
+	if err != nil {
+		s.authRequestError(w, r, "invalid_credential", err)
 		return
 	}
-	if errors.Is(e, invalidGrant) {
+	http.SetCookie(w, &http.Cookie{Name: s.cookieName(), Value: signed(s.key, c), HttpOnly: true, Secure: r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"), SameSite: http.SameSiteLaxMode, Path: "/", Expires: time.UnixMilli(c.Expires)})
+	response(w, 200, authResponse(c))
+}
+
+func (s *Server) exchangeAccessToken(w http.ResponseWriter, r *http.Request) {
+	noStore(w)
+	r.Body = http.MaxBytesReader(w, r.Body, 65536)
+	if r.ParseForm() != nil || r.PostForm.Get("grant_type") != "urn:ietf:params:oauth:grant-type:token-exchange" || r.PostForm.Get("requested_token_type") != accessToken {
 		s.authErr(w, "invalid_credential")
 		return
 	}
-	if e != nil {
-		http.Error(w, "session issuance failed", 500)
+	renew := false
+	switch r.PostForm.Get("subject_token_type") {
+	case accessToken:
+		renew = true
+		if r.PostForm.Has("scope") {
+			s.tokenScopeError(w, "invalid_scope")
+			return
+		}
+	case "urn:t3:params:oauth:token-type:environment-bootstrap":
+	default:
+		s.authErr(w, "invalid_credential")
 		return
 	}
-	token := signed(s.key, c)
-	if method == "bearer-access-token" {
-		response(w, 200, object{"access_token": token, "issued_token_type": accessToken, "token_type": "Bearer", "scope": strings.Join(c.Scopes, " "), "expires_in": (c.Expires - time.Now().UnixMilli()) / 1000})
+	var proof deviceProof
+	method := "bearer-access-token"
+	if raw := r.Header.Get("DPoP"); raw != "" || renew {
+		var err error
+		proof, err = checkDeviceProof(r, raw, "", "")
+		if err != nil {
+			w.Header().Set("WWW-Authenticate", "DPoP")
+			s.authRequestError(w, r, "invalid_credential", err)
+			return
+		}
+		method = dpopMethod
+	}
+	client := requestClient(r)
+	for name, field := range map[string]*string{"client_label": &client.Label, "client_device_type": &client.Device, "client_os": &client.OS} {
+		if r.PostForm.Has(name) {
+			v := strings.Trim(r.PostForm.Get(name), jsWhitespace)
+			if v == "" || name == "client_device_type" && !validDevice(v) {
+				w.WriteHeader(400)
+				return
+			}
+			*field = v
+		}
+	}
+	credential := r.PostForm.Get("subject_token")
+	var requested []string
+	if r.PostForm.Has("scope") {
+		raw := strings.Trim(r.PostForm.Get("scope"), jsWhitespace)
+		if raw == "" {
+			w.WriteHeader(400)
+			return
+		}
+		requested = requestedGrantScopes(raw)
+		if len(requested) == 0 {
+			s.tokenScopeError(w, "invalid_scope")
+			return
+		}
+	}
+	var c claims
+	var err error
+	if renew {
+		c, err = s.renewDeviceSession(r, credential, proof)
+	} else {
+		c, err = s.exchange(credential, method, proof.key, requested, r, client)
+	}
+	if errors.Is(err, scopeNotGranted) {
+		s.tokenScopeError(w, "scope_not_granted")
 		return
 	}
-	http.SetCookie(w, &http.Cookie{Name: s.cookieName(), Value: token, HttpOnly: true, Secure: r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https"), SameSite: http.SameSiteLaxMode, Path: "/", Expires: time.UnixMilli(c.Expires)})
-	response(w, 200, authResponse(c))
+	if err != nil {
+		s.authRequestError(w, r, "invalid_credential", err)
+		return
+	}
+	tokenType := "Bearer"
+	if c.Method == dpopMethod {
+		tokenType = "DPoP"
+	}
+	response(w, 200, object{"access_token": signed(s.key, c), "issued_token_type": accessToken, "token_type": tokenType, "scope": strings.Join(c.Scopes, " "), "expires_in": (c.Expires - time.Now().UnixMilli()) / 1000})
 }
+
 func (s *Server) tokenScopeError(w http.ResponseWriter, reason string) {
 	response(w, 400, object{"_tag": "EnvironmentRequestInvalidError", "code": "invalid_request", "reason": reason, "traceId": s.trace.span("http.environment.auth.token", time.Now(), true, s.traceRPC, object{})})
 }
@@ -522,6 +610,9 @@ func (s *Server) ticket(w http.ResponseWriter, r *http.Request) {
 	ticket := object{"v": 1, "kind": "websocket", "sid": c.ID, "scopes": c.Scopes, "iat": t.UnixMilli(), "exp": t.Add(5 * time.Minute).UnixMilli()}
 	if use != "" {
 		ticket["aud"] = use
+		if use == "rpc" && c.Key != "" {
+			ticket["jkt"] = c.Key
+		}
 	}
 	noStore(w)
 	response(w, 200, object{"ticket": signed(s.key, ticket), "expiresAt": iso(t.Add(5 * time.Minute))})

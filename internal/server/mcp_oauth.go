@@ -282,8 +282,8 @@ func mcpAuthorizationFields(raw any) (map[string]string, bool) {
 }
 
 func (s *Server) mcpApprover(r *http.Request, params map[string]string) (claims, string) {
-	session, ok := s.authenticate(r, false)
-	if !ok || !slices.Contains(session.Scopes, "access:write") || !slices.Contains(session.Scopes, "orchestration:read") {
+	session, err := s.authenticateFor(r, "")
+	if err != nil || !slices.Contains(session.Scopes, "access:write") || !slices.Contains(session.Scopes, "orchestration:read") {
 		return claims{}, ""
 	}
 	token := mcpTag(s.mcpKey, "mcp-csrf", jsJSON([]string{session.ID, params["client_id"], params["redirect_uri"], params["code_challenge"]}))

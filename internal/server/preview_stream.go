@@ -57,8 +57,8 @@ func (s *Server) mediaContext(r *http.Request, id string) (context.Context, func
 		unregister()
 		return nil, nil, false
 	}
-	timer := time.AfterFunc(time.Until(when), cancel)
-	return ctx, func() { timer.Stop(); unregister() }, true
+	stopExpiry := s.watchSessionExpiry(ctx, id, when, cancel)
+	return ctx, func() { stopExpiry(); unregister() }, true
 }
 
 func (s *Server) previewStream(w http.ResponseWriter, r *http.Request) {
@@ -66,13 +66,13 @@ func (s *Server) previewStream(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Not Found", 404)
 		return
 	}
-	session, ok := s.authenticateFor(r, "media")
-	if !ok {
+	session, authErr := s.authenticateFor(r, "media")
+	if authErr != nil {
 		reason := "invalid_credential"
 		if !r.URL.Query().Has("wsTicket") && r.Header.Get("Cookie") == "" && r.Header.Get("Authorization") == "" {
 			reason = "missing_credential"
 		}
-		s.authErr(w, reason)
+		s.authRequestError(w, r, reason, authErr)
 		return
 	}
 	if !s.requireScope(w, session, "orchestration:read") {

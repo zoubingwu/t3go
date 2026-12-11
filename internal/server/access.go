@@ -215,9 +215,9 @@ func (s *Server) trackSocket(c *socket, expiresAt time.Time) func() {
 		s.publishSessionState(id, false)
 	}
 	s.accessWrites.Unlock()
-	timer := time.AfterFunc(time.Until(expiresAt), func() { c.Close() })
+	stopExpiry := s.watchSessionExpiry(c.connectionCtx, id, expiresAt, c.Close)
 	return func() {
-		timer.Stop()
+		stopExpiry()
 		s.accessWrites.Lock()
 		defer s.accessWrites.Unlock()
 		s.mu.Lock()
@@ -228,6 +228,31 @@ func (s *Server) trackSocket(c *socket, expiresAt time.Time) func() {
 		s.mu.Unlock()
 		s.publishSessionState(id, true)
 	}
+}
+
+// Renewal extends the stored deadline while an RPC or media socket is open.
+func (s *Server) watchSessionExpiry(parent context.Context, id string, deadline time.Time, closeSession func()) context.CancelFunc {
+	ctx, cancel := context.WithCancel(parent)
+	go func() {
+		timer := time.NewTimer(time.Until(deadline))
+		defer timer.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-timer.C:
+				var expiry string
+				err := s.db.QueryRowContext(ctx, "SELECT expires_at FROM auth_sessions WHERE session_id=? AND revoked_at IS NULL", id).Scan(&expiry)
+				next, parseErr := time.Parse(time.RFC3339Nano, expiry)
+				if err != nil || parseErr != nil || !next.After(time.Now()) {
+					closeSession()
+					return
+				}
+				timer.Reset(time.Until(next))
+			}
+		}
+	}()
+	return cancel
 }
 
 // Recheck after registration so a revocation during the WebSocket handshake
