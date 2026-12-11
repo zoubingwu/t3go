@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.7 - 2026-12-11
+
+- Fix stalled replies in the mobile app. When an agent sends a burst of text and pauses, the server now delivers the remaining text within its 200 ms batching window so the conversation can update before the reply finishes.
+
 ## 0.1.6 - 2026-12-10
 
 - Target the T3 Code 0.1.15 mobile and CLI API. New databases use schema 133, and databases from 0.1.13 upgrade from schema 119 on startup. Earlier databases must first reach schema 119.
