@@ -2,11 +2,11 @@
 import assert from "node:assert/strict";
 import { createHash, createHmac, generateKeyPairSync, randomBytes, randomUUID, sign } from "node:crypto";
 import { once } from "node:events";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { withServer } from "./server-fixture.mjs";
+import { binaryRelease, withServer } from "./server-fixture.mjs";
 
 const accessType = "urn:ietf:params:oauth:token-type:access_token";
 const bootstrapType = "urn:t3:params:oauth:token-type:environment-bootstrap";
@@ -25,7 +25,7 @@ function device() {
   };
 }
 
-async function exercise(db, { base, cookie }, signingKey) {
+async function exercise(db, { base, cookie }, signingKey, markerDir) {
   const signer = device();
   const tokenURL = base + "/oauth/token";
   function exchange(subject_token, subject_token_type, dpop = signer("POST", tokenURL), scope) {
@@ -49,12 +49,21 @@ async function exercise(db, { base, cookie }, signingKey) {
   });
   assert.equal(issue.status, 200);
   const { credential } = await issue.json();
-  const paired = await exchange(credential, bootstrapType, undefined, "orchestration:read");
+  const bootstrapProof = signer("POST", tokenURL);
+  const paired = await exchange(credential, bootstrapType, bootstrapProof, "orchestration:read");
   assert.equal(paired.status, 200);
   const { access_token: token, token_type, expires_in } = await paired.json();
   assert.equal(token_type, "DPoP");
   assert.ok(expires_in > 3590 && expires_in <= 3600);
   assert.equal((await exchange(credential, bootstrapType)).status, 401);
+  const claims = JSON.parse(Buffer.from(token.split(".")[0], "base64url"));
+  if (markerDir) {
+    // t3go records the successful bootstrap proof. The rejected grant adds no marker.
+    const markers = (await readdir(markerDir)).filter(name => name.startsWith("dpop-proof-") && name.endsWith(".bin"));
+    const { jti } = JSON.parse(Buffer.from(bootstrapProof.split(".")[1], "base64url"));
+    const digest = createHash("sha256").update(claims.jkt + ":" + jti).digest("base64url");
+    assert.deepEqual(markers, [`dpop-proof-${digest}.bin`]);
+  }
   const state = await (await pairedRequest("/api/auth/session", "GET", token)).json();
   assert.equal(state.sessionMethod, "dpop-access-token");
   const id = state.sessionId;
@@ -79,7 +88,6 @@ async function exercise(db, { base, cookie }, signingKey) {
     assert.equal(JSON.parse((await pong)[0].data)._tag, "Pong");
 
     // Advance the token's age inside this fixture without changing the host clock.
-    const claims = JSON.parse(Buffer.from(token.split(".")[0], "base64url"));
     const past = encode({ ...claims, iat: claims.iat - day, exp: claims.exp - day });
     const expiredToken = past + "." + createHmac("sha256", signingKey).update(past).digest("base64url");
     assert.equal((await pairedRequest(ticketPath, "POST", expiredToken)).status, 401);
@@ -119,7 +127,9 @@ for (const binary of process.argv.slice(2)) {
     const signingKey = randomBytes(32);
     await mkdir(secrets, { recursive: true });
     await writeFile(join(secrets, "server-signing-key.bin"), signingKey, { mode: 0o600 });
-    await withServer(resolve(binary), dir, (db, _, server) => exercise(db, server, signingKey));
+    const executable = resolve(binary);
+    const markerDir = binaryRelease(executable).banner.startsWith("t3go ") ? secrets : undefined;
+    await withServer(executable, dir, (db, _, server) => exercise(db, server, signingKey, markerDir));
     console.log("Device pairing and renewal passed:", binary);
   } finally {
     await rm(dir, { recursive: true, force: true });

@@ -398,7 +398,7 @@ func requestedGrantScopes(raw string) []string {
 	return scopes
 }
 
-func (s *Server) exchange(code, method, key string, requested []string, r *http.Request, client cliClient) (claims, error) {
+func (s *Server) exchange(code, method string, proof deviceProof, requested []string, r *http.Request, client cliClient) (claims, error) {
 	s.accessWrites.Lock()
 	defer s.accessWrites.Unlock()
 	var previous string
@@ -427,8 +427,8 @@ func (s *Server) exchange(code, method, key string, requested []string, r *http.
 	}
 	t := time.Now()
 	c := claims{Version: 1, Kind: "session", ID: uuid.NewString(), Method: method, Subject: subject, Issued: t.UnixMilli(), Expires: t.Add(pairSessionTTL).UnixMilli()}
-	if key != "" {
-		c.Key = key
+	if proof.key != "" {
+		c.Key = proof.key
 		c.Expires = t.Add(deviceTokenTTL).UnixMilli()
 		if subject == "one-time-token" {
 			c.Renewable = 1
@@ -468,9 +468,15 @@ func (s *Server) exchange(code, method, key string, requested []string, r *http.
 		}
 	}
 	_, e = tx.Exec(`INSERT INTO auth_sessions(session_id,subject,scopes,method,client_label,client_device_type,client_ip_address,client_user_agent,client_os,client_browser,issued_at,expires_at,proof_key_thumbprint)
-	 VALUES(?,?,?,?,NULLIF(?,''),?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),?,?,NULLIF(?,''))`, c.ID, subject, jsonValue(c.Scopes), method, client.Label, client.Device, client.IP, client.UserAgent, client.OS, client.Browser, iso(t), iso(time.UnixMilli(sessionExpiry)), key)
+	 VALUES(?,?,?,?,NULLIF(?,''),?,NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),NULLIF(?,''),?,?,NULLIF(?,''))`, c.ID, subject, jsonValue(c.Scopes), method, client.Label, client.Device, client.IP, client.UserAgent, client.OS, client.Browser, iso(t), iso(time.UnixMilli(sessionExpiry)), proof.key)
 	if e != nil {
 		return c, e
+	}
+	// Record a proof only after the bootstrap grant and requested scopes are valid.
+	if proof.key != "" {
+		if e = s.consumeDeviceProof(proof); e != nil {
+			return c, e
+		}
 	}
 	if e = tx.Commit(); e != nil {
 		return c, e
@@ -504,7 +510,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Bad Request", 400)
 		return
 	}
-	c, err := s.exchange(input.Credential, "browser-session-cookie", "", nil, r, requestClient(r))
+	c, err := s.exchange(input.Credential, "browser-session-cookie", deviceProof{}, nil, r, requestClient(r))
 	if err != nil {
 		s.authRequestError(w, r, "invalid_credential", err)
 		return
@@ -575,7 +581,7 @@ func (s *Server) exchangeAccessToken(w http.ResponseWriter, r *http.Request) {
 	if renew {
 		c, err = s.renewDeviceSession(r, credential, proof)
 	} else {
-		c, err = s.exchange(credential, method, proof.key, requested, r, client)
+		c, err = s.exchange(credential, method, proof, requested, r, client)
 	}
 	if errors.Is(err, scopeNotGranted) {
 		s.tokenScopeError(w, "scope_not_granted")
