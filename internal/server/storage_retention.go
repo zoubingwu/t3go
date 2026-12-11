@@ -38,6 +38,7 @@ func (s *Server) startStorageRetention() {
 	s.jobs.Go(func() {
 		timer := time.NewTicker(time.Hour)
 		defer timer.Stop()
+		s.pruneDeviceProofs()
 		var before string
 		for {
 			state := s.storageRetentionFingerprint()
@@ -50,6 +51,7 @@ func (s *Server) startStorageRetention() {
 				return
 			case <-s.retention.wake:
 			case <-timer.C:
+				s.pruneDeviceProofs()
 				before = ""
 			}
 		}

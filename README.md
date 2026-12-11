@@ -36,7 +36,7 @@ The upstream column describes the official release, including its [10 built-in d
 | Pi | Built-in driver | ✅ Pi 1.7.0 tested with a loopback model, including file approval and continuation. |
 | Muse Code | Native MSP driver without dedicated plan mode | ✅ Streamed replies, approvals and continuation after restart match the MSP fixture. The adapter also implements questions. |
 | ACP Registry | Local commands and catalog distributions | 🟡 Local commands, catalog search and binary, npm and uv installs. An npm fixture covers installation and task continuation. Session import is unavailable. |
-| Mobile pairing | QR code pairing | ✅ Single-use pairing exercised by the compatibility fixture. The previous upstream target was also tested with the official iOS app over Tailscale. |
+| Mobile pairing | QR code pairing | ✅ Single-use pairing, device-bound WebSocket login and renewal of expired one-hour tokens within the rolling 30-day session window are covered by protocol fixtures. The previous upstream target was also tested with the official iOS app over Tailscale. |
 | Web client pairing | Add a remote environment by pairing link | ✅ Cross-origin discovery, token exchange and a WebSocket RPC verified against upstream. |
 | Terminal | Interactive terminal and reconnect | ✅ Terminal access and reconnect verified. |
 | Projects and local Git | Workspaces, worktrees, file editing and Git operations | ✅ Scratch projects, worktrees, file changes, diffs, commit and push. Multiple repositories are supported. Recovery coverage varies by platform. |

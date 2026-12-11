@@ -305,9 +305,9 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 		response(w, 426, object{"code": "orchestration_protocol_incompatible", "message": "Update this client to one that supports orchestration protocol 2.", "orchestrationProtocolVersion": 2})
 		return
 	}
-	session, ok := s.authenticate(r, true)
-	if !ok {
-		s.authErr(w, "invalid_credential")
+	session, authErr := s.authenticateFor(r, "rpc")
+	if authErr != nil {
+		s.authRequestError(w, r, "invalid_credential", authErr)
 		return
 	}
 	options := websocket.AcceptOptions{InsecureSkipVerify: true}
