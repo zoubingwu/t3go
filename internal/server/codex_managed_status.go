@@ -119,7 +119,7 @@ func managedChatModels(ctx context.Context, token string, native []object) ([]ob
 			for _, level := range m.Efforts {
 				efforts = append(efforts, object{"reasoningEffort": level.Effort})
 			}
-			row["capabilities"] = codex.DiscoveryModel(object{"model": m.Slug, "defaultReasoningEffort": m.Default, "supportedReasoningEfforts": efforts})["capabilities"]
+			row["capabilities"] = codex.DiscoveryModel(object{"model": m.Slug, "defaultReasoningEffort": m.Default, "supportedReasoningEfforts": efforts}, "")["capabilities"]
 		}
 		row["name"], row["slug"], row["isCustom"] = m.Name, m.Slug, false
 		result = append(result, row)
