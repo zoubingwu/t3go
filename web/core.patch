@@ -941,7 +941,7 @@ index be42a413..4ad21876 100644
        return (
          <PreviewableMarkdownFence
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index 564d6f18..d9af4bb0 100644
+index 564d6f18..689caa69 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
 @@ -55,7 +55,6 @@ import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
@@ -976,7 +976,12 @@ index 564d6f18..d9af4bb0 100644
    threadHandoffSendBlockReason,
    useThreadHandoffBannerItem,
  } from "./chat/ThreadHandoffBanner";
-@@ -336,9 +331,7 @@ import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/Expand
+@@ -332,13 +327,12 @@ import {
+   type ComposerPromptHistory,
+ } from "./chat/composerPromptHistory";
+ import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
++import { PreviewDialog } from "./files/PreviewDialog";
+ import { ExpandedImageDialogHost, openExpandedImagePreview } from "./chat/ExpandedImageDialog";
  import { pendingDraftWork } from "./chat/pendingDraftWork";
  import {
    BranchRestoreConfirmHost,
@@ -986,7 +991,7 @@ index 564d6f18..d9af4bb0 100644
    RevertConfirmHost,
  } from "./chat/ChatOverlayHosts";
  import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
-@@ -356,15 +349,7 @@ import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
+@@ -356,15 +350,7 @@ import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
  import { useRemoteOpenState } from "~/remoteOpen";
  import { shouldShowOpenInPicker } from "./chat/OpenInPicker.logic";
  import { useOpenFavoriteEditorShortcut } from "./chat/OpenInPickerShortcut";
@@ -1002,7 +1007,7 @@ index 564d6f18..d9af4bb0 100644
  import { NoActiveThreadState } from "./NoActiveThreadState";
  import {
    offersWorkspaceModes,
-@@ -430,9 +415,6 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
+@@ -430,9 +416,6 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
  import { useAtomQueryRunner } from "../state/use-atom-query-runner";
  import { observeResize } from "~/lib/observeResize";
  import { ThreadVisitWatermark } from "./chat/ThreadVisitWatermark";
@@ -1012,7 +1017,7 @@ index 564d6f18..d9af4bb0 100644
  import type { RightPanelTabsHandle } from "./RightPanelTabs";
  import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
  import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
-@@ -452,6 +434,7 @@ import {
+@@ -452,6 +435,7 @@ import {
    type LocalThreadErrorEntry,
    makeThreadErrorSetter,
  } from "./ChatView.logic";
@@ -1020,7 +1025,7 @@ index 564d6f18..d9af4bb0 100644
  
  const EMPTY_PROVIDERS: ServerProvider[] = [];
  const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set([
-@@ -463,7 +446,6 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set([
+@@ -463,7 +447,6 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set([
  ]);
  const EMPTY_PROVIDER_MODELS: ServerProvider["models"] = [];
  const EMPTY_USAGE_LIMIT_SOURCES: UsageLimitSourceSnapshots = [];
@@ -1028,7 +1033,7 @@ index 564d6f18..d9af4bb0 100644
  
  const EMPTY_FEEDBACK_SUBMISSIONS: ReadonlyArray<CodexFeedbackSubmission> = [];
  const EMPTY_PROVIDER_SKILLS: ServerProvider["skills"] = [];
-@@ -1293,7 +1275,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -1293,7 +1276,7 @@ export default function ChatView(props: ChatViewProps) {
    );
    const canReuseTerminal = activeThreadKnownSessionsRaw !== null;
    const previewPanelOpen = activeRightPanelKind === "preview" && browserAvailable;
@@ -1037,7 +1042,7 @@ index 564d6f18..d9af4bb0 100644
    const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
      usePanelAnimationSettings();
    const rightPanelPresenceValue = {
-@@ -3729,99 +3711,6 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3729,99 +3712,6 @@ export default function ChatView(props: ChatViewProps) {
      return embedded ? null : <NoActiveThreadState />;
    }
  
@@ -1137,7 +1142,7 @@ index 564d6f18..d9af4bb0 100644
    const workspaceFileDropHandlers = makeWorkspaceFileDropHandlers({
      setDragActive: setIsWorkspaceFileDragActive,
      addFiles: addDroppedFilesToComposer,
-@@ -3842,10 +3731,6 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3842,10 +3732,6 @@ export default function ChatView(props: ChatViewProps) {
        ref={setWorkspaceLayoutElement}
        className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
      >
@@ -1148,7 +1153,7 @@ index 564d6f18..d9af4bb0 100644
        <div
          className={cn(
            "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
-@@ -3878,14 +3763,6 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3878,14 +3764,6 @@ export default function ChatView(props: ChatViewProps) {
                COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
              )}
            >
@@ -1163,7 +1168,7 @@ index 564d6f18..d9af4bb0 100644
              <ChatHeader
                activeThreadEnvironmentId={activeThread.environmentId}
                activeThreadId={activeThread.id}
-@@ -3901,9 +3778,6 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3901,9 +3779,6 @@ export default function ChatView(props: ChatViewProps) {
                onOpenThread={onOpenRelatedThreadStable}
                rightPanelOpen={inlineRightPanelOwnsTitleBar}
                onNewThreadInProject={handleNewThreadInActiveProjectStable}
@@ -1173,7 +1178,7 @@ index 564d6f18..d9af4bb0 100644
                {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
              />
            </header>
-@@ -4430,17 +4304,6 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4430,17 +4305,6 @@ export default function ChatView(props: ChatViewProps) {
                </div>
              </div>
  
@@ -1191,7 +1196,7 @@ index 564d6f18..d9af4bb0 100644
              {embedded ? null : (
                <>
                  <BranchRestoreConfirmHost
-@@ -4449,182 +4312,12 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4449,182 +4313,12 @@ export default function ChatView(props: ChatViewProps) {
                    canWriteSourceControl={canWriteSourceControl}
                    onConfirm={handleSwitchCheckoutToThreadStable}
                  />
@@ -1374,7 +1379,7 @@ index 564d6f18..d9af4bb0 100644
        <RevertConfirmHost
          threadKey={routeThreadKey}
          environmentId={environmentId}
-@@ -4633,9 +4326,8 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4633,9 +4327,16 @@ export default function ChatView(props: ChatViewProps) {
          worktreePath={activeThread?.worktreePath ?? null}
          onConfirm={onConfirmRevertStable}
        />
@@ -1383,6 +1388,14 @@ index 564d6f18..d9af4bb0 100644
 -      <ThreadVisitWatermark threadRef={routeThreadRef} />
 +
 +      {canOperateThread ? <ThreadVisitWatermark threadRef={routeThreadRef} /> : null}
++      {!backgroundThread && activeThreadRef && activeRightPanelSurface?.kind === "file" ? (
++        <PreviewDialog
++          surface={activeRightPanelSurface}
++          threadRef={activeThreadRef}
++          draftRoot={isServerThread ? null : gitCwd}
++          onClose={closeActiveRightPanelSurfaceStable}
++        />
++      ) : null}
        <ExpandedImageDialogHost
          threadKey={routeThreadKey}
          onAttachFile={canAttachPreviewFile ? onAttachPreviewFile : undefined}
@@ -2083,36 +2096,41 @@ index 7db0f31e..c1dd544a 100644
 +export const preloadIssueDetailPanel = preloadRightPanelSurface;
 +export const preloadThreadPullRequestsPanel = preloadRightPanelSurface;
 diff --git a/apps/web/src/components/files/AttachmentFilePreview.tsx b/apps/web/src/components/files/AttachmentFilePreview.tsx
-index 1a412175..d9c4b503 100644
+index 1a412175..edac5d71 100644
 --- a/apps/web/src/components/files/AttachmentFilePreview.tsx
 +++ b/apps/web/src/components/files/AttachmentFilePreview.tsx
-@@ -8,11 +8,7 @@ import { readFilePreviewResponse } from "@t3tools/client-runtime/file-preview";
+@@ -8,12 +8,9 @@ import { readFilePreviewResponse } from "@t3tools/client-runtime/file-preview";
  import { settlePromise } from "@t3tools/client-runtime/state/runtime";
  import * as AsyncResult from "effect/reactivity/AsyncResult";
  import * as Cause from "effect/Cause";
--import {
++import { filePreviewKind, FILE_TEXT_PREVIEW_MAX_BYTES } from "@t3tools/shared/filePreview";
+ import {
 -  filePreviewKind,
 -  officePreviewKind,
 -  FILE_TEXT_PREVIEW_MAX_BYTES,
 -} from "@t3tools/shared/filePreview";
-+import { filePreviewKind, FILE_TEXT_PREVIEW_MAX_BYTES } from "@t3tools/shared/filePreview";
- import {
+-import {
++  BinaryIcon,
    ChevronRightIcon,
    DownloadIcon,
-@@ -28,7 +24,7 @@ import {
+   FolderOpenIcon,
+@@ -28,7 +25,7 @@ import {
    Table2Icon,
  } from "lucide-react";
  import { msg, T, useGT, useMessages, Var } from "gt-react";
 -import { lazy, Suspense, useEffect, useRef, useState } from "react";
-+import { useEffect, useRef, useState } from "react";
++import { useEffect, useEffectEvent, useRef, useState } from "react";
  import { createPortal } from "react-dom";
  import { m, type MessageResolver } from "~/i18n/messages";
  import { useFormattingLocale } from "~/i18n/I18nProvider";
-@@ -46,11 +42,8 @@ import { cn } from "~/lib/utils";
+@@ -46,11 +43,11 @@ import { cn } from "~/lib/utils";
  
  import type { AttachPreviewFile } from "../media/mediaContent";
  import { localFileUrl } from "./archiveImageUrl";
 -import { BinaryFilePreview } from "./BinaryFilePreview";
++import { HexPreview, PdfPreview, VideoPreview } from "./NativePreview";
++import { TreePreview, TablePreview } from "./StructuredPreview";
++import { FontFilePreview } from "./FontFilePreview";
  import { PreviewImage } from "./PreviewImage";
  import { AudioPreview, browserCanPlayAudio } from "./AudioPreview";
 -import { BrowserDocumentFrame } from "./BrowserDocumentFrame";
@@ -2120,7 +2138,7 @@ index 1a412175..d9c4b503 100644
  import {
    FILE_SURFACE_SUBHEADER_CLASS,
    FileSurfaceAction,
-@@ -61,22 +54,6 @@ import {
+@@ -61,48 +58,27 @@ import {
  } from "./fileSurfaceChrome";
  import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
  
@@ -2142,9 +2160,15 @@ index 1a412175..d9c4b503 100644
 -
  const STALE_URL_MS = 5 * 60_000;
  
- const blobKeys = new WeakMap<Blob, string>();
-@@ -90,9 +67,12 @@ function blobKey(blob: Blob) {
- 
+-const blobKeys = new WeakMap<Blob, string>();
+-let nextBlobKey = 0;
+-
+-function blobKey(blob: Blob) {
+-  const key = blobKeys.get(blob) ?? `blob:${nextBlobKey++}`;
+-  blobKeys.set(blob, key);
+-  return key;
+-}
+-
  export function ReadOnlySourcePreview(props: { name: string; text: string; wordWrap?: boolean }) {
    return (
 -    <Suspense fallback={<FileSurfaceLoading className="p-4" />}>
@@ -2159,15 +2183,40 @@ index 1a412175..d9c4b503 100644
    );
  }
  
-@@ -138,19 +118,9 @@ export function AttachmentFilePreview(props: {
+ function renderedToggleLabel(
+-  mode: "markdown" | "mermaid" | "html" | "table",
++  mode: "markdown" | "html" | "table" | "svg" | "json" | "jsonl" | "xml",
+   rendered: boolean,
+   resolve: MessageResolver,
+ ): string {
+-  if (mode === "mermaid")
+-    return rendered ? resolve(msg("Show Mermaid source")) : resolve(msg("Show rendered diagram"));
++  if (mode === "svg") return rendered ? "Show SVG source" : "Show image";
++  if (mode === "json" || mode === "jsonl" || mode === "xml")
++    return rendered ? "Show source" : "Show tree";
+   if (mode === "markdown")
+     return rendered ? resolve(msg("Show markdown source")) : resolve(msg("Show rendered markdown"));
+   if (mode === "table") return rendered ? resolve(msg("Show source")) : resolve(msg("Show table"));
+@@ -137,20 +113,34 @@ export function AttachmentFilePreview(props: {
+   const isClientHost = useAtomValue(clientHostEnvironmentAtom(props.asset?.environmentId ?? null));
    const isLocalFile = !!props.file || isClientHost;
    const embedded = props.actionsTarget !== undefined;
-   const kind = filePreviewKind(props);
+-  const kind = filePreviewKind(props);
 -  const officeKind = officePreviewKind(props);
-+
++  const kind = /\.(apng|jfif|jpe)$/i.test(props.name) ? "image" : filePreviewKind(props);
++  const svg =
++    kind === "image" && (/\.svg$/i.test(props.name) || props.mimeType === "image/svg+xml");
    const delimiter = filePreviewDelimiter(props);
--  const renderedMode = props.sourceOnly
--    ? null
++  const tree = /\.(jsonl|ndjson)$/i.test(props.name)
++    ? "jsonl"
++    : /\.json$/i.test(props.name) || props.mimeType === "application/json"
++      ? "json"
++      : /\.(xml|rss|atom)$/i.test(props.name) ||
++          /^(application|text)\/(.*\+)?xml$/i.test(props.mimeType)
++        ? "xml"
++        : null;
+   const renderedMode = props.sourceOnly
+     ? null
 -    : kind === "mermaid"
 -      ? "mermaid"
 -      : kind === "markdown"
@@ -2177,20 +2226,87 @@ index 1a412175..d9c4b503 100644
 -          : delimiter
 -            ? "table"
 -            : null;
-+  const renderedMode = !props.sourceOnly && kind === "markdown" ? "markdown" : null;
++    : svg
++      ? "svg"
++      : kind === "markdown" || kind === "html"
++        ? kind
++        : delimiter
++          ? "table"
++          : tree;
++  const binary =
++    !tree &&
++    !delimiter &&
++    !/\.vtt$/i.test(props.name) &&
++    !["image", "audio", "video", "pdf", "html", "text", "markdown", "mermaid", "font"].includes(
++      kind,
++    );
    const attachmentId =
      props.asset && "attachmentId" in props.asset ? props.asset.attachmentId : undefined;
    const gt = useGT();
-@@ -268,15 +238,11 @@ export function AttachmentFilePreview(props: {
+@@ -184,8 +174,6 @@ export function AttachmentFilePreview(props: {
+         description: error.message,
+       }),
+   });
+-  // useAssetUrlRefresh keys its callback on these objects, so they must stay cached. Parents
+-  // rebuild `asset` on every render, so the attachment resource derives only from its fields.
+   const assetResource = props.asset && "resource" in props.asset ? props.asset.resource : null;
+   const attachmentResource = attachmentId
+     ? {
+@@ -196,16 +184,18 @@ export function AttachmentFilePreview(props: {
+         disposition: "inline" as const,
+       }
+     : null;
+-  const resource = assetResource ?? attachmentResource;
+-  const downloadResource = resource
+-    ? resource._tag === "draft-workspace-file"
+-      ? resource
+-      : { ...resource, disposition: "attachment" as const }
+-    : null;
+-  const refresh = useAssetUrlRefresh(
++  const asBytes = binary || tree || delimiter || ["text", "markdown", "mermaid"].includes(kind);
++  const resource =
++    assetResource && asBytes
++      ? { ...assetResource, disposition: "attachment" as const }
++      : (assetResource ?? attachmentResource);
++  const downloadResource = resource ? { ...resource, disposition: "attachment" as const } : null;
++  const requestUrl = useAssetUrlRefresh(
+     props.file ? null : (props.asset?.environmentId ?? null),
+     props.file ? null : resource,
+   );
++  const refresh = useEffectEvent(requestUrl);
++  const resourceKey = JSON.stringify([props.asset?.environmentId, resource]);
+   const prepareDownload = useAssetUrlRefresh(props.asset?.environmentId ?? null, downloadResource);
+   const [saving, setSaving] = useState(false);
+   const [attaching, setAttaching] = useState(false);
+@@ -217,7 +207,7 @@ export function AttachmentFilePreview(props: {
+   const [content, setContent] = useState<{ text: string; truncated: boolean } | null>(null);
+   const [error, setError] = useState<string | null>(null);
+   const [contentError, setContentError] = useState<string | null>(null);
+-  const copyContents = useRef<(() => Promise<string>) | null>(null);
++  const [showHex, setShowHex] = useState(false);
+   const authorizedAt = useRef(0);
+   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- creates a URL for the local file and revokes it on cleanup
+   useEffect(() => {
+@@ -266,17 +256,19 @@ export function AttachmentFilePreview(props: {
+       cancelled = true;
+     };
      // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retry must reauthorize the remote file.
-   }, [props.file, refresh, revision]);
+-  }, [props.file, refresh, revision]);
++  }, [props.file, resourceKey, revision]);
    const url = props.file ? (localUrl?.file === props.file ? localUrl.url : null) : remoteUrl;
 -  const streamsText =
 -    kind === "text" &&
 -    (props.sizeBytes > FILE_TEXT_PREVIEW_MAX_BYTES ||
 -      (props.sizeBytes === 0 && (!resource || resource._tag === "attachment")));
    const needsText =
-     kind === "text" || kind === "markdown" || kind === "mermaid" || (kind === "html" && !rendered);
+-    kind === "text" || kind === "markdown" || kind === "mermaid" || (kind === "html" && !rendered);
++    !binary &&
++    !showHex &&
++    (!!tree ||
++      !!delimiter ||
++      ["text", "markdown", "mermaid", "html"].includes(kind) ||
++      /\.vtt$/i.test(props.name) ||
++      (svg && !rendered));
    // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches the file's text from its URL or Blob stream and aborts the request on cleanup
    useEffect(() => {
 -    if (!needsText || streamsText || !url) return;
@@ -2198,28 +2314,65 @@ index 1a412175..d9c4b503 100644
      const controller = new AbortController();
      // oxlint-disable-next-line react/set-state-in-effect -- A new external resource must clear the previous response before loading.
      setContent(null);
-@@ -309,7 +275,7 @@ export function AttachmentFilePreview(props: {
+@@ -297,9 +289,7 @@ export function AttachmentFilePreview(props: {
+         ? { ok: true, body: file.stream() }
+         : await fetch(url, {
+             signal: controller.signal,
+-            ...(props.sizeBytes > 0
+-              ? { headers: { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } }
+-              : {}),
++            headers: { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` },
+             cache: revision === 0 ? "default" : "reload",
+           });
+       const result = await readFilePreviewResponse(response, controller.signal);
+@@ -309,18 +299,14 @@ export function AttachmentFilePreview(props: {
          setContentError(thrownErrorMessage(cause, m) ?? m(msg("Could not load this file.")));
      });
      return () => controller.abort();
 -  }, [url, needsText, streamsText, revision, props.sizeBytes, props.file, refresh]);
-+  }, [url, needsText, revision, props.sizeBytes, props.file, refresh]);
++  }, [url, needsText, revision, props.sizeBytes, props.file]);
    const failure = error ?? (needsText ? contentError : null);
    const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
    const [wordWrapOverride, setWordWrapOverride] = useState<boolean | null>(null);
-@@ -318,7 +284,7 @@ export function AttachmentFilePreview(props: {
+   const wordWrap = wordWrapOverride ?? defaultWordWrap;
+   const visibleContent = needsText ? content : null;
    const showsRawText =
-     failure === null &&
-     needsText &&
+-    failure === null &&
+-    needsText &&
 -    (content !== null || streamsText) &&
-+    content !== null &&
-     !(delimiter && rendered) &&
-     !((kind === "markdown" || kind === "mermaid") && rendered);
+-    !(delimiter && rendered) &&
+-    !((kind === "markdown" || kind === "mermaid") && rendered);
++    failure === null && needsText && content !== null && !(renderedMode && rendered);
  
-@@ -369,35 +335,10 @@ export function AttachmentFilePreview(props: {
-         setRevision((value) => value + 1);
-       }}
-     />
+   const readFile = async () => {
+     if (props.file) return props.file;
+@@ -334,11 +320,9 @@ export function AttachmentFilePreview(props: {
+   const save = () => {
+     setSaving(true);
+     void settlePromise(async () => {
+-      const file = await readFile();
+-      // Blob downloads keep desktop's custom app scheme from navigating to an external browser.
+-      const downloadUrl = URL.createObjectURL(file);
+-      // Scheduled before the click so the URL is revoked even if the click throws.
+-      setTimeout(() => URL.revokeObjectURL(downloadUrl), 30_000);
++      const downloadUrl = props.file ? URL.createObjectURL(props.file) : await prepareDownload();
++      if (!downloadUrl) throw new Error(gt`Reconnect to the environment and try again.`);
++      if (props.file) setTimeout(() => URL.revokeObjectURL(downloadUrl), 30_000);
+       const anchor = document.createElement("a");
+       anchor.href = downloadUrl;
+       anchor.download = props.name;
+@@ -361,156 +345,108 @@ export function AttachmentFilePreview(props: {
+   const extension =
+     dotIndex > 0 && dotIndex < basename.length - 1 ? basename.slice(dotIndex + 1) : null;
+ 
+-  const body = failure ? (
+-    <FileSurfaceFailure
+-      message={failure}
+-      onRetry={() => {
+-        setError(null);
+-        setRevision((value) => value + 1);
+-      }}
+-    />
 -  ) : streamsText && url ? (
 -    <Suspense fallback={<FileSurfaceLoading />}>
 -      <LargeTextViewer
@@ -2234,29 +2387,45 @@ index 1a412175..d9c4b503 100644
 -        wordWrap={wordWrap}
 -      />
 -    </Suspense>
-   ) : !url || (needsText && !content) ? (
-     <FileSurfaceLoading />
-   ) : needsText && content ? (
+-  ) : !url || (needsText && !content) ? (
+-    <FileSurfaceLoading />
+-  ) : needsText && content ? (
 -    delimiter && rendered ? (
 -      <DelimitedTablePreview
 -        name={props.name}
 -        text={content.text}
 -        truncated={content.truncated}
 -        delimiter={delimiter}
--      />
++  const body =
++    showHex && url ? (
++      <HexPreview key={url} src={url} />
++    ) : failure ? (
++      <FileSurfaceFailure
++        message={failure}
++        onRetry={() => {
++          setError(null);
++          setRevision((value) => value + 1);
++        }}
+       />
 -    ) : kind === "mermaid" && rendered ? (
 -      <Suspense fallback={<FileSurfaceLoading />}>
 -        <MermaidFilePreview text={content.text} />
 -      </Suspense>
 -    ) : kind === "markdown" && rendered ? (
-+    kind === "markdown" && rendered ? (
-       <RenderedMarkdownFind fileKey={url} content={content.text} rowCount={1}>
-         <ScrollArea className="min-h-0 flex-1" onKeyDown={selectRenderedContentOnSelectAll}>
-           <div data-markdown-find-row={0}>
-@@ -412,49 +353,6 @@ export function AttachmentFilePreview(props: {
-     ) : (
-       <ReadOnlySourcePreview name={props.name} text={content.text} wordWrap={wordWrap} />
-     )
+-      <RenderedMarkdownFind fileKey={url} content={content.text} rowCount={1}>
+-        <ScrollArea className="min-h-0 flex-1" onKeyDown={selectRenderedContentOnSelectAll}>
+-          <div data-markdown-find-row={0}>
+-            <ChatMarkdown
+-              text={maskMarkdownFrontmatter(content.text)}
+-              cwd={undefined}
+-              className="mx-auto max-w-4xl px-6 py-5"
+-            />
+-          </div>
+-        </ScrollArea>
+-      </RenderedMarkdownFind>
+-    ) : (
+-      <ReadOnlySourcePreview name={props.name} text={content.text} wordWrap={wordWrap} />
+-    )
 -  ) : kind === "archive" || kind === "sqlite" ? (
 -    <BinaryFilePreview
 -      key={revision}
@@ -2268,17 +2437,54 @@ index 1a412175..d9c4b503 100644
 -    />
 -  ) : kind === "font" ? (
 -    <Suspense fallback={<FileSurfaceLoading />}>
--      <FontFilePreview src={url} name={props.name} />
++    ) : !url || (needsText && !content) ? (
++      <FileSurfaceLoading />
++    ) : needsText && content ? (
++      rendered && delimiter ? (
++        <TablePreview text={content.text} delimiter={delimiter} />
++      ) : rendered && tree ? (
++        <TreePreview text={content.text} format={tree} />
++      ) : kind === "html" && rendered ? (
++        <iframe
++          title={props.name}
++          sandbox=""
++          className="min-h-0 flex-1 border-0 bg-white"
++          srcDoc={`<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">${content.text}`}
++        />
++      ) : kind === "markdown" && rendered ? (
++        <RenderedMarkdownFind fileKey={url} content={content.text} rowCount={1}>
++          <ScrollArea className="min-h-0 flex-1" onKeyDown={selectRenderedContentOnSelectAll}>
++            <div data-markdown-find-row={0}>
++              <ChatMarkdown
++                text={maskMarkdownFrontmatter(content.text)}
++                cwd={undefined}
++                className="mx-auto max-w-4xl px-6 py-5"
++              />
++            </div>
++          </ScrollArea>
++        </RenderedMarkdownFind>
++      ) : (
++        <ReadOnlySourcePreview name={props.name} text={content.text} wordWrap={wordWrap} />
++      )
++    ) : kind === "font" ? (
+       <FontFilePreview src={url} name={props.name} />
 -    </Suspense>
 -  ) : officeKind ? (
 -    <Suspense fallback={<FileSurfaceLoading />}>
 -      <OfficeFilePreview
--        src={url}
--        name={props.name}
++    ) : kind === "pdf" ? (
++      <PdfPreview src={url} name={props.name} />
++    ) : binary ? (
++      <HexPreview key={url} src={url} />
++    ) : kind === "audio" && browserCanPlayAudio(props) ? (
++      <AudioPreview
+         src={url}
+         name={props.name}
 -        kind={officeKind}
 -        sizeBytes={props.sizeBytes}
 -        isLocalFile={isLocalFile}
--      />
++        onError={() => setError(gt`Unable to load audio.`)}
+       />
 -    </Suspense>
 -  ) : kind === "pdf" || kind === "html" ? (
 -    <BrowserDocumentFrame
@@ -2300,10 +2506,122 @@ index 1a412175..d9c4b503 100644
 -              : undefined
 -      }
 -    />
-   ) : kind === "audio" && browserCanPlayAudio(props) ? (
-     <AudioPreview src={url} name={props.name} onError={() => setError(gt`Unable to load audio.`)} />
-   ) : kind === "video" ? (
-@@ -542,7 +440,7 @@ export function AttachmentFilePreview(props: {
+-  ) : kind === "audio" && browserCanPlayAudio(props) ? (
+-    <AudioPreview src={url} name={props.name} onError={() => setError(gt`Unable to load audio.`)} />
+-  ) : kind === "video" ? (
+-    <div className="flex min-h-0 flex-1 items-center justify-center bg-black">
+-      <video
+-        controls
+-        playsInline
++    ) : kind === "video" ? (
++      <VideoPreview
++        key={url}
+         src={url}
+-        aria-label={props.name}
+-        className="max-h-full max-w-full"
++        name={props.name}
+         onError={() => setError(gt`Unable to load video.`)}
+       />
+-    </div>
+-  ) : kind === "image" ? (
+-    <PreviewImage
+-      key={url}
+-      src={url}
+-      name={props.name}
+-      mimeType={props.mimeType}
+-      isLocalFile={isLocalFile}
+-      onError={setError}
+-    />
+-  ) : (
+-    <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 px-6 text-center">
+-      <p className="text-sm font-medium">
+-        <T>No preview for this file</T>
+-      </p>
+-      <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">
+-        {extension ? (
+-          <T>
+-            Save it to open in an app that supports <Var>{extension}</Var> files.
+-          </T>
+-        ) : (
+-          <T>Save it to open in an app that supports this format.</T>
+-        )}
+-      </p>
+-      {revealLabel ? (
+-        <Button variant="outline" size="sm" className="mt-3" onClick={reveal}>
+-          <FolderOpenIcon />
+-          {revealLabel}
+-        </Button>
+-      ) : null}
+-    </div>
+-  );
++    ) : kind === "image" ? (
++      <PreviewImage
++        key={url}
++        src={url}
++        name={props.name}
++        mimeType={props.mimeType}
++        isLocalFile={isLocalFile}
++        onError={setError}
++      />
++    ) : (
++      <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1 px-6 text-center">
++        <p className="text-sm font-medium">
++          <T>No preview for this file</T>
++        </p>
++        <p className="max-w-sm text-xs leading-relaxed text-muted-foreground">
++          {extension ? (
++            <T>
++              Save it to open in an app that supports <Var>{extension}</Var> files.
++            </T>
++          ) : (
++            <T>Save it to open in an app that supports this format.</T>
++          )}
++        </p>
++        {revealLabel ? (
++          <Button variant="outline" size="sm" className="mt-3" onClick={reveal}>
++            <FolderOpenIcon />
++            {revealLabel}
++          </Button>
++        ) : null}
++      </div>
++    );
+ 
+   const breadcrumb = (
+     <div className="flex min-w-0 flex-1 items-center text-xs">
+-      <span className="shrink-0 px-0.5 text-muted-foreground">
++      <span className="shrink-0 px-0.5 text-muted-foreground max-sm:hidden">
+         {props.origin ?? gt`Attachment`}
+       </span>
+-      <ChevronRightIcon className="mx-1 size-3.5 shrink-0 text-muted-foreground/60" />
++      <ChevronRightIcon className="mx-1 size-3.5 shrink-0 text-muted-foreground/60 max-sm:hidden" />
+       <span aria-current="page" className="min-w-0 truncate px-0.5 font-medium text-foreground">
+         {props.name}
+       </span>
+       {props.sizeBytes > 0 ? (
+-        <span className="ml-2 shrink-0 text-muted-foreground">
++        <span className="ml-2 shrink-0 text-muted-foreground max-sm:hidden">
+           {formatAttachmentSize(props.sizeBytes, messages, locale)}
+         </span>
+       ) : null}
+@@ -527,7 +463,16 @@ export function AttachmentFilePreview(props: {
+           <WrapTextIcon className="size-3.5" />
+         </FileSurfaceAction>
+       ) : null}
+-      {renderedMode ? (
++      {url && !binary && (
++        <FileSurfaceAction
++          label={showHex ? "Show preview" : "Show hex"}
++          pressed={showHex}
++          onPress={() => setShowHex(!showHex)}
++        >
++          <BinaryIcon className="size-3.5" />
++        </FileSurfaceAction>
++      )}
++      {renderedMode && !showHex ? (
+         <FileSurfaceAction
+           label={renderedToggleLabel(renderedMode, rendered, messages)}
+           pressed={rendered}
+@@ -542,35 +487,12 @@ export function AttachmentFilePreview(props: {
            )}
          </FileSurfaceAction>
        ) : null}
@@ -2312,6 +2630,47 @@ index 1a412175..d9c4b503 100644
          <FileSurfaceAction
            label={
              isCopied ? gt`Copied` : visibleContent?.truncated ? gt`Copy preview` : gt`Copy contents`
+           }
+-          onPress={() => {
+-            if (visibleContent) {
+-              void copyToClipboard(visibleContent.text, undefined);
+-              return;
+-            }
+-            const copy = copyContents.current;
+-            if (!copy) {
+-              toastManager.add({
+-                type: "error",
+-                title: gt`Could not copy file`,
+-                description: gt`Wait for the file to finish loading before copying.`,
+-              });
+-              return;
+-            }
+-            void copy()
+-              .then((text) => copyToClipboard(text, undefined))
+-              .catch((cause: unknown) =>
+-                toastManager.add({
+-                  type: "error",
+-                  title: gt`Could not copy file`,
+-                  description: thrownErrorMessage(cause, m) ?? gt`Try again.`,
+-                }),
+-              );
+-          }}
++          onPress={() => void copyToClipboard(visibleContent.text, undefined)}
+         >
+           {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
+         </FileSurfaceAction>
+@@ -629,7 +551,10 @@ export function AttachmentFilePreview(props: {
+           createPortal(actions, props.actionsTarget)
+         ) : null
+       ) : (
+-        <div className={cn(FILE_SURFACE_SUBHEADER_CLASS)} data-surface-subheader>
++        <div
++          className={cn(FILE_SURFACE_SUBHEADER_CLASS, "max-sm:gap-0.5 max-sm:px-1.5")}
++          data-surface-subheader
++        >
+           {breadcrumb}
+           {actions}
+         </div>
 diff --git a/apps/web/src/components/files/BrowserDocumentFrame.tsx b/apps/web/src/components/files/BrowserDocumentFrame.tsx
 index 338d6c71..d1cc986e 100644
 --- a/apps/web/src/components/files/BrowserDocumentFrame.tsx
@@ -2438,6 +2797,54 @@ index 338d6c71..d1cc986e 100644
      <HtmlRenderDocument
        key={key}
        src={props.src}
+diff --git a/apps/web/src/components/files/FontViewer.tsx b/apps/web/src/components/files/FontViewer.tsx
+index 23e700e6..ac021d71 100644
+--- a/apps/web/src/components/files/FontViewer.tsx
++++ b/apps/web/src/components/files/FontViewer.tsx
+@@ -57,6 +57,8 @@ export default function FontViewer(props: { readonly src: string; readonly name:
+     setColors(fontColors());
+     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Theme values invalidate the palette read from the host DOM.
+   }, [theme, resolvedTheme, themeHalves]);
++  const [size, setSize] = useState(36);
++  const [sample, setSample] = useState("The quick brown fox jumps over the lazy dog.");
+   const [data, setData] = useState<string | null>(null);
+   const [error, setError] = useState<string | null>(null);
+   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Load the font from its URL and abort the request and timeout when the source changes or unmounts.
+@@ -97,10 +99,30 @@ export default function FontViewer(props: { readonly src: string; readonly name:
+   if (!data) return <FileSurfaceLoading />;
+   const escapeHtml = (text: string) =>
+     text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+-  const heading = escapeHtml(gt`Font preview`);
+-  const sample = escapeHtml(gt`The quick brown fox jumps over the lazy dog.`);
+-  const srcDoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; font-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>@font-face{font-family:preview;src:url('${data}')}html{color-scheme:${resolvedTheme};background:${background};color:${foreground}}body{margin:0;padding:32px;font-family:preview;overflow-wrap:anywhere}h1{font-size:40px;font-weight:normal}p{line-height:1.4}small{font:12px monospace;display:block;opacity:.6;margin-bottom:8px}</style></head><body><h1>${heading}</h1><p style="font-size:24px">ABCDEFGHIJKLMNOPQRSTUVWXYZ<br>abcdefghijklmnopqrstuvwxyz<br>0123456789 !?&amp;@#%(){}[]</p>${[12, 16, 24, 40, 64].map((size) => `<p style="font-size:${size}px"><small>${size} px</small>${sample}</p>`).join("")}</body></html>`;
++
++  const srcDoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; font-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>@font-face{font-family:preview;src:url('${data}')}html{color-scheme:${resolvedTheme};background:${background};color:${foreground}}body{margin:0;padding:32px;font-family:preview;overflow-wrap:anywhere}h1{font-size:40px;font-weight:normal}p{line-height:1.4}small{font:12px monospace;display:block;opacity:.6;margin-bottom:8px}</style></head><body><h1 style="font-size:${size}px">${escapeHtml(sample)}</h1><p style="font-size:24px">ABCDEFGHIJKLMNOPQRSTUVWXYZ<br>abcdefghijklmnopqrstuvwxyz<br>0123456789 !?&amp;@#%(){}[]</p>${[12, 16, 24, 40, 64].map((size) => `<p style="font-size:${size}px"><small>${size} px</small>${escapeHtml(sample)}</p>`).join("")}</body></html>`;
+   return (
+-    <iframe title={props.name} srcDoc={srcDoc} sandbox="" className="min-h-0 flex-1 border-0" />
++    <>
++      <div className="flex items-center gap-3 border-b p-3 text-sm">
++        <input
++          aria-label="Sample text"
++          className="min-w-0 flex-1 rounded border px-2 py-1"
++          value={sample}
++          maxLength={256}
++          onChange={(event) => setSample(event.target.value)}
++        />
++        <input
++          aria-label="Font size"
++          className="w-24"
++          type="range"
++          min="10"
++          max="96"
++          value={size}
++          onChange={(event) => setSize(Number(event.target.value))}
++        />
++        <span className="tabular-nums">{size} px</span>
++      </div>
++      <iframe title={props.name} srcDoc={srcDoc} sandbox="" className="min-h-0 flex-1 border-0" />
++    </>
+   );
+ }
 diff --git a/apps/web/src/components/media/AttachmentImage.tsx b/apps/web/src/components/media/AttachmentImage.tsx
 index e6919783..58def4f5 100644
 --- a/apps/web/src/components/media/AttachmentImage.tsx

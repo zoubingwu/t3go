@@ -104,16 +104,20 @@ try {
         await button("Submit message").click();
         await button("Stop generation").waitFor();
         const threadUrl = page.url();
+        const report = join(dir, "Workspace", "release.csv");
+        const csv = 'Project,Target\nt3go,"macOS, Linux"\n';
+        await writeFile(report, csv);
         const reply = "The release checklist is ready.";
+        const message = reply + "\n\n[release.csv](" + report + ")";
         await emit({
           method: "item/agentMessage/delta",
-          params: { itemId: "reply", delta: reply },
+          params: { itemId: "reply", delta: message },
         });
         await page.getByText(reply, { exact: true }).waitFor();
         await emit(
           {
             method: "item/completed",
-            params: { item: { type: "agentMessage", id: "reply", text: reply } },
+            params: { item: { type: "agentMessage", id: "reply", text: message } },
           },
           {
             id: "approval",
@@ -123,6 +127,15 @@ try {
         );
         await button("Approve").waitFor();
         await capture("chat");
+        await page.getByText("release.csv", { exact: true }).first().click();
+        const preview = page.getByRole("dialog", { name: "release.csv" });
+        await preview.getByRole("cell", { name: "macOS, Linux" }).waitFor();
+        await preview.getByLabel("Show source").click();
+        assert.equal(await preview.locator("pre").textContent(), csv);
+        await preview.getByLabel("Show hex").click();
+        await preview.getByText(/00000000 +50 72 6f/).waitFor();
+        await page.keyboard.press("Escape");
+        await preview.waitFor({ state: "hidden" });
         await page.reload();
         await button("Approve").waitFor();
         const second = await newPage();
