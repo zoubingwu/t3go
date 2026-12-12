@@ -26,27 +26,64 @@ type mediaClaims struct {
 	ExpiresAt int64  `json:"expiresAt"`
 }
 
-func (s *Server) issueMediaFile(res object) (object, error) {
+func mediaFileMIME(path string) string {
+	ext := strings.TrimPrefix(strings.ToLower(filepath.Ext(path)), ".")
+	mime := previews.Formats[ext]
+	switch {
+	case strings.HasPrefix(mime, "image/"), strings.HasPrefix(mime, "audio/"), strings.HasPrefix(mime, "video/"):
+		return mime
+	case strings.HasPrefix(mime, "font/"), mime == "application/pdf", mime == "text/html", mime == "text/vtt":
+		return mime
+	}
+	return ""
+}
+
+func (s *Server) mediaPath(res object) (string, error) {
 	path := expandHome(hostDrivePath(rawString(res, "path")))
-	if !filepath.IsAbs(path) {
-		var root string
+	if networkPath(path) {
+		return "", mediaNotFound(res, path)
+	}
+	if filepath.IsAbs(path) && res["_tag"] != "workspace-file" {
+		return path, nil
+	}
+
+	root := expandHome(hostDrivePath(rawString(res, "cwd")))
+	if res["_tag"] != "draft-workspace-file" {
 		err := s.db.QueryRow(`SELECT coalesce(nullif(json_extract(t.payload_json,'$.worktreePath'),''),p.workspace_root)
 			FROM orchestration_v2_projection_threads t JOIN projection_projects p ON p.project_id=t.project_id
 			WHERE t.thread_id=? AND t.deleted_at IS NULL AND p.deleted_at IS NULL`, res["threadId"]).Scan(&root)
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, assetFailure("AssetWorkspaceContextNotFoundError", res, nil)
+			return "", assetFailure("AssetWorkspaceContextNotFoundError", res, nil)
 		}
 		if err != nil {
-			return nil, assetFailure("AssetWorkspaceContextResolutionError", res, sqliteFailure(err))
+			return "", assetFailure("AssetWorkspaceContextResolutionError", res, sqliteFailure(err))
 		}
+	}
+	if networkPath(root) || !localMediaPath(root) {
+		return "", mediaNotFound(res, path)
+	}
+	if !filepath.IsAbs(path) {
 		path = filepath.Join(root, path)
+	}
+	if res["_tag"] != "media-file" && !inDirectory(root, path) {
+		return "", mediaNotFound(res, path)
+	}
+	return path, nil
+}
+
+func (s *Server) issueMediaFile(res object) (object, error) {
+	path, err := s.mediaPath(res)
+	if err != nil {
+		return nil, err
 	}
 	f, canonical, err := s.openLocalMediaFile(path)
 	if err != nil {
 		return nil, mediaNotFound(res, path)
 	}
 	defer f.Close()
-	if iconMIME[strings.ToLower(filepath.Ext(canonical))] == "" {
+	download := res["disposition"] == "attachment"
+	mime := mediaFileMIME(canonical)
+	if !download && mime == "" {
 		return nil, assetFailure("AssetPreviewTypeValidationError", res, nil)
 	}
 	info, err := f.Stat()
@@ -58,7 +95,7 @@ func (s *Server) issueMediaFile(res object) (object, error) {
 		return nil, mediaNotFound(res, path)
 	}
 	claims := mediaClaims{
-		Version: 1, Kind: "media-file-exact", FilePath: canonical, Download: res["disposition"] == "attachment",
+		Version: 1, Kind: "media-file-exact", FilePath: canonical, Download: download,
 		Device: strconv.FormatUint(device, 10), Inode: strconv.FormatUint(inode, 10),
 		ExpiresAt: time.Now().Add(time.Hour).UnixMilli(),
 	}
@@ -67,6 +104,9 @@ func (s *Server) issueMediaFile(res object) (object, error) {
 		return nil, err
 	}
 	out["fileRevision"] = fmt.Sprintf("%s:%s:%d:%d", claims.Device, claims.Inode, info.Size(), info.ModTime().UnixNano())
+	if !strings.HasPrefix(mime, "image/") {
+		return out, nil
+	}
 	header, _ := io.ReadAll(io.NewSectionReader(f, 0, 256<<10))
 	if width, height := imageDimensions(header); width != 0 && height != 0 {
 		out["imageDimensions"] = object{"width": width, "height": height}
@@ -109,8 +149,8 @@ func (s *Server) serveMediaFile(w http.ResponseWriter, r *http.Request, payload 
 		assetMissing(w, r)
 		return
 	}
-	mime := iconMIME[strings.ToLower(filepath.Ext(claims.FilePath))]
-	if mime == "" {
+	mime := mediaFileMIME(claims.FilePath)
+	if !claims.Download && mime == "" {
 		assetMissing(w, r)
 		return
 	}
@@ -135,5 +175,12 @@ func (s *Server) serveMediaFile(w http.ResponseWriter, r *http.Request, payload 
 		w.Header().Set("Content-Disposition", downloadDisposition(name))
 		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	}
+	if mime == "text/html" {
+		const policy = "sandbox; default-src 'none'; style-src 'unsafe-inline'; " +
+			"img-src data:; base-uri 'none'; form-action 'none'"
+		w.Header().Set("Content-Security-Policy", policy)
+		mime = "text/html; charset=utf-8"
+	}
+	w.Header().Set("Cache-Control", "private, no-store")
 	serveAssetFile(w, r, f, mime, true)
 }
