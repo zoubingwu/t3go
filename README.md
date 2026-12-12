@@ -46,7 +46,7 @@ The upstream column describes the official release, including its [10 built-in d
 | Claude Agent | Built-in driver | ✅ Conversation, system instruction delivery and continuation tested with a protocol fixture. |
 | Grok Build | The current upstream driver uses the Cursor SDK (`cursor`). Earlier versions also offered Grok over ACP (`grok`). | ❌ Both harnesses are unsupported. |
 | fx | Built-in driver | 🧪 ACP adapter. |
-| OpenCode | OpenCode 1.x and 2.x | ✅ HTTP/SSE fixtures cover tasks, continuation and instruction delivery on 1.x and 2.x. Owned-process fixtures check server registration and disabled skills in both versions. |
+| OpenCode | OpenCode 1.x and 2.x | ✅ HTTP/SSE fixtures cover tasks, continuation and instruction delivery on 1.x and 2.x. Owned-process fixtures check server registration and disabled skills in both versions. Protocol fixtures cover usage permission changes and 2.x workspace limits and budgets. |
 | Antigravity (`agy`) | Built-in driver | ✅ CLI sign-in and cancellation. The ACP fixture covers approvals, file edits and continuation after restart. |
 | Kiro | Built-in driver | ✅ ACP task execution and instruction delivery across turns, mode changes and compaction tested with a fixture. |
 | Pi | Built-in driver | ✅ Pi 1.7.0 tested with a loopback model, including file approval and continuation. |
