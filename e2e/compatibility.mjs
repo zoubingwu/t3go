@@ -82,8 +82,11 @@ async function stop(){if(!child||child.exitCode!==null||child.signalCode!==null)
 try{
   const url=await start();const base=url.origin;
   const req=(route,options)=>fetch(base+route,options);
-  assert.equal((await req('/')).status,404);
-  assert.equal((await req('/projects/example')).status,404);
+  const page = await req('/');
+  assert.equal(page.status, 200);
+  assert.ok((await page.text()).includes('<title>t3go</title>'));
+  assert.equal((await req('/projects/example')).status,200);
+  for (const route of ['/issues', '/pull-requests', '/unknown/example']) assert.equal((await req(route)).status,404);
   const descriptor = await (await req('/.well-known/t3/environment')).json();
   assert.equal(descriptor.serverVersion, (await readFile(new URL('../UPSTREAM_VERSION', import.meta.url), 'utf8')).trim());
   const runtime = JSON.parse(await readFile(path.join(dir, 'userdata', 'server-runtime.json'), 'utf8'));
@@ -188,5 +191,5 @@ try{
   for (const value of [restartToken, client.cookie, 'Example conversation', 'local reply']) {
     assert.ok(!serverLog.includes(value), 'unexpected content in debug server log');
   }
-  console.log(workspaceMode+' passed: API-only server, protocol version, authentication, one-use pairing, project replay, Codex stdio approval and streaming fixture, thread persistence, local-only trace and restart.');
+  console.log(workspaceMode+' passed: embedded client entry, protocol version, authentication, one-use pairing, project replay, Codex stdio approval and streaming fixture, thread persistence, local-only trace and restart.');
 } finally {socket?.close();await stop();collector.close();await rm(dir,{recursive:true,force:true});}

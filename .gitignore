@@ -9,3 +9,6 @@
 /internal/server/previewaria/renderer.js
 /internal/extras/*.js
 /internal/extras/*.mjs
+
+/web/node_modules/
+/web/dist/

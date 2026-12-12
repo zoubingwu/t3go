@@ -1,0 +1,11 @@
+{
+  "name": "t3go-web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "sh build.sh"
+  },
+  "devDependencies": {
+    "playwright-core": "1.65.2"
+  }
+}

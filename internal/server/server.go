@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 
 	"t3go/internal/httpbody"
+	"t3go/internal/web"
 )
 
 type Config struct {
@@ -204,7 +205,7 @@ func (s *Server) descriptor() object {
 	if kind := environmentMachine(); kind != "" {
 		platform["machine"] = kind
 	}
-	return object{"environmentId": s.id, "label": s.environmentLabel(), "platform": platform, "serverVersion": s.UpstreamVersion, "databaseMigration": s.migrationHead, "orchestrationProtocolVersion": 2, "capabilities": object{"environmentName": true, "threadWorkspaceMoves": true, "repositoryIdentity": true, "connectionProbe": true, "accessTokenRenewal": true, "secretSourceCheck": true, "environmentThemes": true, "databaseStorage": true, "storageCleanup": true, "storageCleanupRun": true, "projectWorktreeCleanup": true, "settledWorktreeCleanup": true, "worktreesDirectory": true, "usageLimitSources": true, "usagePriceOverrides": true, "threadRestartContinuation": true, "usageModelAliases": true, "threadVisitedTracking": true, "threadSettlement": true, "threadPinning": true, "threadPinReorder": true, "threadActiveReorder": true, "threadSnooze": true, "threadAutoSettleOptOut": true, "linkedThreadRefreshes": true, "mcpModeLimitHeader": true, "linkFence": true, "peerLinkPairingCodes": true, "linkClientPairing": true, "linkPairingForLink": true, "linkThreadStream": true, "shellThreadFamilies": true, "shellOlderSettled": true}}
+	return object{"environmentId": s.id, "label": s.environmentLabel(), "platform": platform, "serverVersion": s.UpstreamVersion, "databaseMigration": s.migrationHead, "orchestrationProtocolVersion": 2, "capabilities": object{"deviceHub": false, "standaloneIssueTrackers": false, "environmentName": true, "threadWorkspaceMoves": true, "repositoryIdentity": true, "connectionProbe": true, "accessTokenRenewal": true, "secretSourceCheck": true, "environmentThemes": true, "databaseStorage": true, "storageCleanup": true, "storageCleanupRun": true, "projectWorktreeCleanup": true, "settledWorktreeCleanup": true, "worktreesDirectory": true, "usageLimitSources": true, "usagePriceOverrides": true, "threadRestartContinuation": true, "usageModelAliases": true, "threadVisitedTracking": true, "threadSettlement": true, "threadPinning": true, "threadPinReorder": true, "threadActiveReorder": true, "threadSnooze": true, "threadAutoSettleOptOut": true, "linkedThreadRefreshes": true, "mcpModeLimitHeader": true, "linkFence": true, "peerLinkPairingCodes": true, "linkClientPairing": true, "linkPairingForLink": true, "linkThreadStream": true, "shellThreadFamilies": true, "shellOlderSettled": true}}
 }
 
 //go:embed mobilelinks/*.json
@@ -300,6 +301,10 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if s.DevURL != "" && loopback((&url.URL{Host: r.Host}).Hostname()) {
 			http.Redirect(w, r, strings.TrimRight(s.DevURL, "/")+r.URL.RequestURI(), 302)
+			return
+		}
+		if r.Method == http.MethodGet || r.Method == http.MethodHead {
+			web.Serve(w, r, s.id)
 			return
 		}
 		http.NotFound(w, r)
@@ -562,7 +567,7 @@ func Serve(ctx context.Context, c Config) error {
 	if announcement != "" {
 		fmt.Println(announcement)
 	}
-	if c.Browser && c.DevURL != "" {
+	if c.Browser && (c.Mode == "web" || c.DevURL != "") {
 		go func() {
 			if err := openBrowser(link); err != nil {
 				fmt.Fprintln(os.Stderr, err)

@@ -2,3 +2,6 @@
 internal/server/schema.sql -text whitespace=-blank-at-eol
 internal/server/message-search-triggers.sql -text whitespace=-blank-at-eol
 internal/server/upgrade-015.sql -text whitespace=-blank-at-eol
+
+# Unified diff context includes a space on unchanged blank lines.
+web/core.patch whitespace=-blank-at-eol

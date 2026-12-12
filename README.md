@@ -1,6 +1,6 @@
 # t3go
 
-**T3 Code in Go.** A lightweight, self-hosted server and CLI for the official T3 Code mobile app. Run coding agents on your own machine over Tailscale, with no outbound telemetry.
+**T3 Code in Go.** A lightweight, self-hosted server and CLI with an embedded browser client and support for the official T3 Code mobile app. Run coding agents on your own machine over Tailscale, with no outbound telemetry.
 
 ## Quick start
 
@@ -16,9 +16,19 @@ t3go serve --base-dir "$HOME/.t3go" --host "$(tailscale ip -4)" --port 3774
 t3go pair --base-dir "$HOME/.t3go"
 ```
 
-Scan the single-use QR code in the official mobile app. Projects, conversations and pairing data persist in the selected data directory.
+Open the printed pairing URL in your browser or scan the single-use QR code in the official mobile app. Projects, conversations and pairing data persist in the selected data directory.
 
 Run `t3go update` for the latest stable release or `t3go update <version>` for a specific version. If you use v0.1.2 or earlier, install v0.1.3 manually first. Restart a foreground server to use the new binary. For a managed macOS or Linux service, run `t3go service install` with its original `--base-dir`.
+
+## Browser client
+
+Run `t3go` in your project directory to start the server and open the client in your default browser. With an existing `t3go serve` or managed service, use the URL printed by `t3go pair` once, then bookmark the server origin. The browser connects directly to the same server as the mobile app.
+
+The embedded UI builds directly from the [T3 Code v0.1.15 React app](https://github.com/pingdotgg/t3code/tree/v0.1.15/apps/web). The [source patch](web/core.patch) selects the local pairing, project, thread and settings routes. Chat uses the upstream composer, timeline, session state and RPC client. The build excludes the pull request and issue panels, desktop shell, hosted sign-in and office document viewers.
+
+The client includes all upstream settings routes, search and deep links. Individual controls follow the upstream desktop, permission and server capability checks. The interface and terminal use fonts installed on the device. Font family and size can be changed under Appearance. English and Simplified Chinese ship with the client. Ordinary Go builds embed one checked-in gzip-compressed tar archive and do not require Node.js.
+
+To rebuild the assets, run `pnpm --dir web run build`, then `make build`. This fetches the pinned source, applies the patch and installs its frozen dependency graph in a temporary checkout. Set `T3CODE_SOURCE` to a local clone containing the pinned tag to reuse it. Commit the patch and regenerated assets together. To run the browser fixture with Chrome installed, use `pnpm --dir web install --frozen-lockfile` and `node web/e2e.mjs ./t3go`. The upstream frontend is distributed under its [MIT license](web/UPSTREAM-LICENSE).
 
 ## Server logs
 
@@ -49,7 +59,7 @@ The upstream column describes the official release, including its [10 built-in d
 | GitHub | Pull requests, reviews, issues and CI | ✅ PR creation, reviews, issues, CI logs and reruns verified against protocol fixtures. |
 | Other code hosts | Azure DevOps, Bitbucket, Cursor Origin, Forgejo, GitCafe, GitLab and TanStack Source | 🟡 GitLab host settings persist across restart and match the official settings fixture. Integrated pull request and issue operations are available on GitHub. Local Git works with other remotes. |
 | Linear issue tracking | Connect a Linear account, select a team for a project, and manage issues and comments. | ❌ The built-in issue tracker supports GitHub Issues only. |
-| Web UI, desktop app and T3 Connect | Bundled clients and hosted connectivity | ❌ Use the official mobile app over a direct tailnet connection. |
+| Web UI, desktop app and T3 Connect | Bundled clients and hosted connectivity | 🟡 Source builds include a compact browser client for local pairing, chat and settings. Desktop packaging and T3 Connect are unavailable. |
 | Voice and device control | Voice transcription and device host | ❌ Unavailable. |
 | Workflow scripting | Workflow scripting SDK | 🟡 Requires the optional extras build. |
 | Browser preview | Preview, input, rendering and recording | 🟡 Selected preview, input and status APIs. Server-side preview downloads Chrome Headless Shell on first use. Accessibility rendering requires extras. Full HTML rendering and recording are unavailable. |
