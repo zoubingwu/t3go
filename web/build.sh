@@ -12,4 +12,4 @@ test "$(git -C "$src" rev-parse HEAD)" = "$revision"
 git -C "$src" apply "$root/web/core.patch"
 (cd "$src" && pnpm --filter @t3tools/web... install --frozen-lockfile)
 (cd "$src/apps/web" && APP_VERSION=$(cat "$root/VERSION") pnpm exec vp build --config core.config.ts)
-node "$root/web/pack.mjs" "$src/apps/web/dist"
+python3 "$root/web/pack.py" "$src/apps/web/dist"

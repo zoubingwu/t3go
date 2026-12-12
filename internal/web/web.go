@@ -2,19 +2,46 @@
 package web
 
 import (
+	"archive/tar"
 	"bytes"
 	"compress/gzip"
-	"embed"
+	_ "embed"
 	"io"
 	"mime"
 	"net/http"
 	"path"
 	"strings"
+	"sync"
 	"time"
 )
 
-//go:embed assets/*.gz
-var assets embed.FS
+//go:embed client.tar.gz
+var archive []byte
+
+// Expand the client once, when the first browser requests it.
+var loadAssets = sync.OnceValues(func() (map[string][]byte, error) {
+	compressed, err := gzip.NewReader(bytes.NewReader(archive))
+	if err != nil {
+		return nil, err
+	}
+	defer compressed.Close()
+	files := make(map[string][]byte)
+	reader := tar.NewReader(compressed)
+	for {
+		entry, err := reader.Next()
+		if err == io.EOF {
+			return files, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		data := make([]byte, entry.Size)
+		if _, err := io.ReadFull(reader, data); err != nil {
+			return nil, err
+		}
+		files[entry.Name] = data
+	}
+})
 
 func pageRoute(route, environmentID string) bool {
 	switch route {
@@ -38,10 +65,15 @@ func Serve(w http.ResponseWriter, r *http.Request, environmentID string) {
 			http.NotFound(w, r)
 			return
 		}
-		name = path.Base(r.URL.Path)
+		name = strings.TrimPrefix(r.URL.Path, "/")
 	}
-	data, err := assets.ReadFile("assets/" + name + ".gz")
+	files, err := loadAssets()
 	if err != nil {
+		http.Error(w, "Invalid web archive", http.StatusInternalServerError)
+		return
+	}
+	data, ok := files[name]
+	if !ok {
 		http.NotFound(w, r)
 		return
 	}
@@ -51,21 +83,5 @@ func Serve(w http.ResponseWriter, r *http.Request, environmentID string) {
 	h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; connect-src 'self' blob:; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 	h.Set("Content-Type", mime.TypeByExtension(path.Ext(name)))
 	h.Set("Cache-Control", "no-cache")
-	h.Add("Vary", "Accept-Encoding")
-	if strings.Contains(","+strings.ReplaceAll(r.Header.Get("Accept-Encoding"), " ", "")+",", ",gzip,") {
-		h.Set("Content-Encoding", "gzip")
-	} else {
-		reader, err := gzip.NewReader(bytes.NewReader(data))
-		if err != nil {
-			http.Error(w, "Invalid web asset", 500)
-			return
-		}
-		defer reader.Close()
-		data, err = io.ReadAll(reader)
-		if err != nil {
-			http.Error(w, "Invalid web asset", 500)
-			return
-		}
-	}
 	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(data))
 }

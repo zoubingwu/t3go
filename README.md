@@ -26,7 +26,7 @@ Run `t3go` in your project directory to start the server and open the client in 
 
 The embedded UI builds directly from the [T3 Code v0.1.15 React app](https://github.com/pingdotgg/t3code/tree/v0.1.15/apps/web). The [source patch](web/core.patch) selects the local pairing, project, thread and settings routes. Chat uses the upstream composer, timeline, session state and RPC client. The build excludes the pull request and issue panels, desktop shell, hosted sign-in and office document viewers.
 
-The General, Appearance, Chat, Projects and Providers settings pages use the upstream controls. English and Simplified Chinese ship with the client. The complete production assets, including fonts and licenses, must fit within 10,000,000 bytes before compression. Ordinary Go builds embed the checked-in gzip files and do not require Node.js.
+The General, Appearance, Chat, Projects and Providers settings pages use the upstream controls. English and Simplified Chinese ship with the client. The complete production assets, including fonts and licenses, must fit within 10,000,000 bytes before compression. Ordinary Go builds embed one checked-in gzip-compressed tar archive and do not require Node.js.
 
 To rebuild the assets, run `pnpm --dir web run build`, then `make build`. This fetches the pinned source, applies the patch and installs its frozen dependency graph in a temporary checkout. Set `T3CODE_SOURCE` to a local clone containing the pinned tag to reuse it. Commit the patch and regenerated assets together. To run the browser fixture with Chrome installed, use `pnpm --dir web install --frozen-lockfile` and `node web/e2e.mjs ./t3go`. The upstream frontend is distributed under its [MIT license](web/UPSTREAM-LICENSE).
 
