@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.8 - 2026-12-12
+
+- Open the embedded T3 Code browser client by running `t3go`, or use `t3go pair` with an existing server. Manage projects and threads, stream replies, answer questions, approve commands, and interrupt or continue work. The browser connects directly to your server.
+- Use the upstream settings pages, including Appearance, local fonts and the theme editor. Create, duplicate and edit custom themes in the browser.
+- Paired devices can renew expired one-hour access tokens within a rolling 30-day session window. Browser pairing supports the device-proof headers used by the upstream client.
+- Follow server activity in the terminal, including connections, agent turns and approval requests. Use `--log-level debug` for RPC timings or `--log-ws-events` for subscription updates.
+
 ## 0.1.7 - 2026-12-11
 
 - Fix stalled replies in the mobile app. When an agent sends a burst of text and pauses, the server now delivers the remaining text within its 200 ms batching window so the conversation can update before the reply finishes.

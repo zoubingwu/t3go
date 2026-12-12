@@ -40,7 +40,7 @@ For a managed service, `t3go service status --base-dir "$HOME/.t3go"` shows the 
 
 The upstream column describes the official release, including its [10 built-in drivers](https://github.com/pingdotgg/t3code/blob/v0.1.15/apps/server/src/provider/builtInDrivers.ts). ✅ means the stated workflow matches upstream behavior. A protocol fixture can establish this match. 🟡 means partial support, 🧪 implemented with compatibility still unverified, and ❌ unavailable.
 
-| Harness or feature | T3 Code 0.1.15 (upstream) | t3go 0.1.7 |
+| Harness or feature | T3 Code 0.1.15 (upstream) | t3go 0.1.8 |
 | --- | --- | --- |
 | Codex | Built-in driver | ✅ Previously tested with the official iOS app over Tailscale. Protocol tests cover context delivery, approvals, live reply chunks while the provider pauses, interruption, continuation after restart, and answering asynchronous questions after a turn ends and the server restarts. |
 | Claude Agent | Built-in driver | ✅ Conversation, system instruction delivery and continuation tested with a protocol fixture. |
@@ -59,7 +59,7 @@ The upstream column describes the official release, including its [10 built-in d
 | GitHub | Pull requests, reviews, issues and CI | ✅ PR creation, reviews, issues, CI logs and reruns verified against protocol fixtures. |
 | Other code hosts | Azure DevOps, Bitbucket, Cursor Origin, Forgejo, GitCafe, GitLab and TanStack Source | 🟡 GitLab host settings persist across restart and match the official settings fixture. Integrated pull request and issue operations are available on GitHub. Local Git works with other remotes. |
 | Linear issue tracking | Connect a Linear account, select a team for a project, and manage issues and comments. | ❌ The built-in issue tracker supports GitHub Issues only. |
-| Web UI, desktop app and T3 Connect | Bundled clients and hosted connectivity | 🟡 Source builds include a compact browser client for local pairing, chat and settings. Desktop packaging and T3 Connect are unavailable. |
+| Web UI, desktop app and T3 Connect | Bundled clients and hosted connectivity | 🟡 Release binaries include the upstream browser UI for pairing, project and thread navigation, streaming chat, approvals and settings. Desktop packaging and T3 Connect are unavailable. |
 | Voice and device control | Voice transcription and device host | ❌ Unavailable. |
 | Workflow scripting | Workflow scripting SDK | 🟡 Requires the optional extras build. |
 | Browser preview | Preview, input, rendering and recording | 🟡 Selected preview, input and status APIs. Server-side preview downloads Chrome Headless Shell on first use. Accessibility rendering requires extras. Full HTML rendering and recording are unavailable. |
