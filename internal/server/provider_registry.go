@@ -271,7 +271,7 @@ func (s *Server) providerIdentity(id string, entry object, sel selectionProvider
 		base["versionAdvisory"] = unknownVersion(base)
 	}
 	if driver == "opencode" {
-		base["usageLimits"] = unsupportedUsage(base)
+		base["usageLimits"] = openCodeAccessStatus(entry, base)
 	}
 	label := policyContract.Drivers[driver].Label
 	if !sel.enabled {

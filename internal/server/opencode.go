@@ -41,7 +41,7 @@ func configuredOpenCode(cfg object) (openCodeServer, error) {
 	return openCodeServer{base: strings.TrimRight(u.String(), "/"), password: rawString(cfg, "serverPassword")}, nil
 }
 
-func (s openCodeServer) request(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
+func (s openCodeServer) sendRequest(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, s.base+path, body)
 	if err != nil {
 		return nil, err
@@ -60,7 +60,11 @@ func (s openCodeServer) request(ctx context.Context, method, path string, body i
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := openCodeHTTP.Do(req)
+	return openCodeHTTP.Do(req)
+}
+
+func (s openCodeServer) request(ctx context.Context, method, path string, body io.Reader) (*http.Response, error) {
+	resp, err := s.sendRequest(ctx, method, path, body)
 	if err != nil {
 		return nil, errors.New("Could not reach the OpenCode server.")
 	}
@@ -140,12 +144,13 @@ func (s *Server) probeOpenCode(ctx context.Context, instance string, entry, row 
 	client, release, err := s.openCodeConnection(ctx, instance, entry)
 	if err != nil {
 		row["message"] = err.Error()
-		row["usageLimits"] = object{"checkedAt": row["checkedAt"], "windows": []object{}, "unavailable": object{"reason": "probeFailed", "message": "OpenCode could not read workspace usage."}}
+		row["usageLimits"] = openCodeUsageFailure(row, workspaceUsageError)
 		return
 	}
 	defer release()
 	row["installed"], row["version"] = true, client.version
 	if client.legacy {
+		row["usageLimits"] = openCodeLocalUsage(ctx, entry, row)
 		client.directory = s.Cwd
 		client.probeLegacyCatalog(ctx, row)
 		return
@@ -160,6 +165,7 @@ func (s *Server) probeOpenCode(ctx context.Context, instance string, entry, row 
 	if strings.TrimSpace(rawString(asObject(entry["config"]), "serverUrl")) == "" {
 		query = "?" + url.Values{"location[directory]": {s.Cwd}}.Encode()
 	}
+	row["usageLimits"] = client.workspaceUsage(ctx, query, entry, row)
 	if err := client.get(ctx, "/api/model"+query, &catalog); err != nil || catalog.Data == nil {
 		row["message"] = "OpenCode could not load its model list."
 		return
