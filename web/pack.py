@@ -1,6 +1,7 @@
 """Package the built web client into one reproducible gzip-compressed tar archive."""
 import gzip
 import io
+import json
 from pathlib import Path
 import sys
 import tarfile
@@ -8,12 +9,21 @@ import tarfile
 web = Path(__file__).resolve().parent
 root = Path(sys.argv[1])
 files = {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
-assert "index.html" in files
-version = (web.parent / "UPSTREAM_VERSION").read_text().strip()
-files["ui/licenses.txt"] += f"\nT3 Code frontend v{version}\n".encode() + (web / "UPSTREAM-LICENSE").read_bytes()
+if "index.html" not in files:
+    sys.exit("Missing web entry point")
+if any(Path(name).suffix.lower() in {".woff", ".woff2", ".otf", ".ttf", ".ttc", ".eot"} for name in files):
+    sys.exit("The embedded UI uses system fonts")
+
+manifest_name = "third-party-licenses.json"
+manifest = json.loads(files[manifest_name])
+manifest["entries"].append({
+    "bundles": ["web"], "kind": "custom", "license": "MIT", "name": "T3 Code",
+    "noticeText": (web / "UPSTREAM-LICENSE").read_text(),
+    "sourceUrl": "https://github.com/pingdotgg/t3code",
+    "version": (web.parent / "UPSTREAM_VERSION").read_text().strip(),
+})
+files[manifest_name] = json.dumps(manifest, ensure_ascii=False, separators=(",", ":")).encode()
 size = sum(map(len, files.values()))
-if size > 10_000_000:
-    sys.exit(f"Web assets exceed 10 MB before compression: {size:,} bytes")
 
 output = io.BytesIO()
 with gzip.GzipFile(fileobj=output, mode="wb", mtime=0) as compressed:

@@ -45,7 +45,13 @@ var loadAssets = sync.OnceValues(func() (map[string][]byte, error) {
 
 func pageRoute(route, environmentID string) bool {
 	switch route {
-	case "/", "/pair", "/new", "/settings", "/settings/general", "/settings/chat", "/settings/appearance", "/settings/providers", "/settings/projects":
+	case "/", "/pair", "/new", "/welcome", "/settings",
+		"/settings/about", "/settings/access", "/settings/appearance", "/settings/archived", "/settings/beta",
+		"/settings/browser", "/settings/chat", "/settings/connections", "/settings/devices", "/settings/diagnostics",
+		"/settings/diffs", "/settings/general", "/settings/integrations", "/settings/keybindings", "/settings/labs",
+		"/settings/maintenance", "/settings/open-source-licenses", "/settings/projects", "/settings/providers",
+		"/settings/scheduled-tasks", "/settings/secrets", "/settings/snap-shot", "/settings/source-control",
+		"/settings/storage", "/settings/threads", "/settings/tools", "/settings/voice", "/settings/worktrees":
 		return true
 	}
 	parts := strings.Split(strings.TrimPrefix(route, "/"), "/")
@@ -61,7 +67,7 @@ func pageRoute(route, environmentID string) bool {
 func Serve(w http.ResponseWriter, r *http.Request, environmentID string) {
 	name := "index.html"
 	if !pageRoute(r.URL.EscapedPath(), environmentID) {
-		if !strings.HasPrefix(r.URL.Path, "/ui/") || strings.TrimPrefix(r.URL.Path, "/ui/") != path.Base(r.URL.Path) {
+		if r.URL.Path != "/third-party-licenses.json" && !strings.HasPrefix(r.URL.Path, "/ui/") {
 			http.NotFound(w, r)
 			return
 		}

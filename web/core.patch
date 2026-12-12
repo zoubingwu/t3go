@@ -9,10 +9,11 @@ index 00000000..f65f45ca
 +export const bundledThemes = {};
 diff --git a/apps/web/core.config.ts b/apps/web/core.config.ts
 new file mode 100644
-index 00000000..efc6b575
+index 00000000..b3cf1cc1
 --- /dev/null
 +++ b/apps/web/core.config.ts
-@@ -0,0 +1,55 @@
+@@ -0,0 +1,61 @@
++import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
 +import { defineConfig } from "vite-plus";
 +import react from "@vitejs/plugin-react";
 +import tailwind from "@tailwindcss/vite";
@@ -20,7 +21,7 @@ index 00000000..efc6b575
 +import { vite as gtCompiler } from "@generaltranslation/compiler";
 +
 +const routes =
-+  /^(__root|_chat|_chat\.(index|new|\$environmentId\.\$threadId|draft\.\$draftId|settings(\.(general|chat|appearance|providers|projects))?)|pair|projects\.\$projectKey|threads\.\$environmentId\.\$threadId)\.tsx$/;
++  /^(__root|_chat|_chat\.(index|new|\$environmentId\.\$threadId|draft\.\$draftId|settings(\.[a-z-]+)?)|welcome|pair|projects\.\$projectKey|threads\.\$environmentId\.\$threadId)\.tsx$/;
 +export default defineConfig({
 +  plugins: [
 +    tanstackRouter({
@@ -51,6 +52,11 @@ index 00000000..efc6b575
 +            );
 +      },
 +    },
++    thirdPartyLicensesPlugin({
++      bundleName: "web",
++      configFile: new URL("../../third-party-licenses.config.json", import.meta.url),
++      packageManifests: [],
++    }),
 +    gtCompiler(),
 +    react({ compiler: true, include: /\/apps\/web\/src\/.*\.tsx$/ }),
 +    tailwind(),
@@ -66,7 +72,7 @@ index 00000000..efc6b575
 +  },
 +  define: { "import.meta.env.APP_VERSION": JSON.stringify(process.env.APP_VERSION) },
 +  worker: { format: "es" },
-+  build: { assetsDir: "ui", license: { fileName: "ui/licenses.txt" }, reportCompressedSize: false },
++  build: { assetsDir: "ui", reportCompressedSize: false },
 +});
 diff --git a/apps/web/index.html b/apps/web/index.html
 index 7f8be6fa..144b1356 100644
@@ -2757,390 +2763,64 @@ index 9cffca24..fed2b82e 100644
  function LinkPage({
    title,
    description,
-diff --git a/apps/web/src/components/settings/AppearanceSettingsPanel.tsx b/apps/web/src/components/settings/AppearanceSettingsPanel.tsx
-index 34806fc0..94f8f9c9 100644
---- a/apps/web/src/components/settings/AppearanceSettingsPanel.tsx
-+++ b/apps/web/src/components/settings/AppearanceSettingsPanel.tsx
-@@ -1,8 +1,6 @@
- import type { CSSProperties } from "react";
--import { useState } from "react";
- import { msg, useGT, useMessages, type Msg } from "gt-react";
- import {
--  DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE,
-   DEFAULT_UNIFIED_SETTINGS,
-   type ChatWidth,
-   type HtmlPreviewWidth,
-@@ -20,7 +18,6 @@ import {
-   type SidebarStageBackdropVariant,
-   useEnvironmentStageLabel,
- } from "../SidebarStageBackdrop";
--import { useCustomThemes } from "../../hooks/useCustomThemes";
- import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
- import { useTheme } from "../../hooks/useTheme";
- import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
-@@ -34,10 +31,6 @@ import {
-   SettingsSection,
- } from "./settingsLayout";
- import { useSearchableSetting } from "./settingsSearch";
--import { AdvancedSettings } from "./AdvancedSettings";
--import { PanelAnimationsPreview } from "./PanelAnimationsPreview";
--import { TypographySection } from "./TypographySettings";
--import { ThreadDetailsItemsRow } from "./ThreadDetailsItemsRow";
- import { SidebarRowLayoutRow } from "./SidebarRowLayoutRow";
+diff --git a/apps/web/src/components/settings/IntegrationsSettings.tsx b/apps/web/src/components/settings/IntegrationsSettings.tsx
+index 062323ae..94abb8f3 100644
+--- a/apps/web/src/components/settings/IntegrationsSettings.tsx
++++ b/apps/web/src/components/settings/IntegrationsSettings.tsx
+@@ -863,27 +863,36 @@ export function PullRequestLinksOpenInAppSetting() {
  
- const ENVIRONMENT_IDENTIFICATION_LABELS: Record<EnvironmentIdentificationMode, string> = {
-@@ -95,20 +88,9 @@ const EFFORT_DISPLAY_LABELS: Record<EffortDisplay, string | Msg> = {
- 
- export function AppearanceSettingsPanel() {
-   const searchableSetting = useSearchableSetting();
--  const {
--    appearanceMode,
--    refreshTheme,
--    resolvedTheme,
--    setAppearanceMode,
--    setTheme,
--    setThemeHalf,
--    theme,
--    themeHalves,
--  } = useTheme();
-+  const { appearanceMode, setAppearanceMode, theme, themeHalves } = useTheme();
+ function DeviceIntegrationSettings() {
    const gt = useGT();
-   const m = useMessages();
--  const customThemes = useCustomThemes();
--  const [isImportThemeOpen, setIsImportThemeOpen] = useState(false);
+-  const { search, environment: selected } = useSettingsScope();
++  const { search, environment: selected, connectedEnvironments } = useSettingsScope();
    const settings = useScopedSettings();
-   const updateSettings = useUpdateScopedSettings();
-   const environmentStageLabel = useEnvironmentStageLabel();
-@@ -161,16 +143,9 @@ export function AppearanceSettingsPanel() {
-         <div id={searchableSetting("theme").id}>
-           <ThemeLibrary
-             appearanceMode={appearanceMode}
--            customThemes={customThemes}
--            initialAppearance={resolvedTheme}
--            refreshTheme={refreshTheme}
--            isImportOpen={isImportThemeOpen}
-             setAppearanceMode={setAppearanceMode}
--            setTheme={setTheme}
--            setThemeHalf={setThemeHalf}
-             theme={theme}
-             themeHalves={themeHalves}
--            onImportOpenChange={setIsImportThemeOpen}
-           />
-         </div>
+   const connected = selected?.connection.phase === "connected" && selected.serverConfig !== null;
+-  const environmentId = connected ? selected.environmentId : null;
++  const unavailable = connectedEnvironments.some(
++    (environment) => environment.serverConfig?.environment.capabilities.deviceHub === false,
++  );
++  const environmentId = connected && !unavailable ? selected.environmentId : null;
+ 
+   const { state } = useDeviceState(environmentId);
+ 
+   return (
+     <>
+       <SettingsSection id="devices" title={gt`Devices`}>
+-        <DeviceIntegrationControls
+-          key={`${environmentId}:${JSON.stringify(search)}`}
+-          environmentId={environmentId}
+-          enabled={settings.enableDeviceSupport}
+-          agentAccessEnabled={settings.enableAgentDeviceAccess}
+-        />
++        <SettingsUnavailableGroup
++          message={unavailable ? gt`Device Hub is unavailable on this server.` : undefined}
++        >
++          <DeviceIntegrationControls
++            key={`${environmentId}:${JSON.stringify(search)}`}
++            environmentId={environmentId}
++            enabled={settings.enableDeviceSupport}
++            agentAccessEnabled={settings.enableAgentDeviceAccess}
++          />
++        </SettingsUnavailableGroup>
        </SettingsSection>
-@@ -342,7 +317,7 @@ export function AppearanceSettingsPanel() {
-             </div>
-           }
-         />
--        <ThreadDetailsItemsRow />
-+
-         <SidebarRowLayoutRow />
-         <SettingsRow
-           {...searchableSetting("effort-display")}
-@@ -402,139 +377,7 @@ export function AppearanceSettingsPanel() {
-             />
-           }
-         />
--        <AdvancedSettings
--          targetIds={[
--            searchableSetting("panel-animations").id,
--            searchableSetting("environment-identification").id,
--            // Environment identification's search result lands on this section.
--            "appearance-interface",
--            searchableSetting("composer-context").id,
--          ]}
--        >
--          <SettingsRow
--            {...searchableSetting("panel-animations")}
--            description={gt`Set how fast panels open and close.`}
--            control={
--              <div className="grid w-full grid-cols-[5rem_minmax(0,1fr)] items-center gap-3 sm:w-auto sm:grid-cols-[7rem_13rem] sm:gap-4">
--                <PanelAnimationsPreview durationMs={settings.panelAnimationDurationMs} />
--                <div className="flex w-full items-center gap-3">
--                  <output
--                    className="min-w-16 rounded-md bg-muted px-2 py-1 text-center font-mono text-xs font-medium tabular-nums text-foreground"
--                    htmlFor="panel-animation-duration"
--                  >
--                    {settings.panelAnimationDurationMs} ms
--                  </output>
--                  <input
--                    aria-label={gt`Panel animation duration`}
--                    className="settings-slider min-w-0 flex-1"
--                    id="panel-animation-duration"
--                    max={MAX_PANEL_ANIMATION_DURATION_MS}
--                    min={MIN_PANEL_ANIMATION_DURATION_MS}
--                    onChange={(event) => {
--                      const panelAnimationDurationMs = Number(event.currentTarget.value);
--                      if (
--                        Number.isInteger(panelAnimationDurationMs) &&
--                        panelAnimationDurationMs >= MIN_PANEL_ANIMATION_DURATION_MS &&
--                        panelAnimationDurationMs <= MAX_PANEL_ANIMATION_DURATION_MS
--                      ) {
--                        updateSettings({ panelAnimationDurationMs });
--                      }
--                    }}
--                    step={25}
--                    style={panelAnimationDurationSliderStyle}
--                    type="range"
--                    value={settings.panelAnimationDurationMs}
--                  />
--                </div>
--              </div>
--            }
--            resetAction={
--              settings.panelAnimationDurationMs !==
--              DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs ? (
--                <SettingResetButton
--                  ariaLabel={gt`Reset panel animations to default`}
--                  onClick={() =>
--                    updateSettings({
--                      panelAnimationDurationMs: DEFAULT_UNIFIED_SETTINGS.panelAnimationDurationMs,
--                    })
--                  }
--                />
--              ) : null
--            }
--          />
--          <SettingsRow
--            {...searchableSetting("environment-identification")}
--            description={environmentIdentificationDescription}
--            resetAction={
--              settings.environmentIdentificationMode !== DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE ? (
--                <SettingResetButton
--                  ariaLabel={gt`Reset environment identification to default`}
--                  onClick={() =>
--                    updateSettings({
--                      environmentIdentificationMode: DEFAULT_ENVIRONMENT_IDENTIFICATION_MODE,
--                    })
--                  }
--                />
--              ) : null
--            }
--            control={
--              <Select
--                value={settings.environmentIdentificationMode}
--                onValueChange={(value) => {
--                  const option = environmentIdentificationOptionList.find(
--                    ([optionValue]) => optionValue === value,
--                  );
--                  if (option) updateSettings({ environmentIdentificationMode: option[0] });
--                }}
--              >
--                <SelectTrigger
--                  size="sm"
--                  className="w-full sm:w-40"
--                  aria-label={gt`Environment identification`}
--                >
--                  <SelectValue>{environmentIdentificationLabel}</SelectValue>
--                </SelectTrigger>
--                <SelectPopup align="end" alignItemWithTrigger={false}>
--                  {environmentIdentificationOptionList.map(([value, label]) => (
--                    <SelectItem hideIndicator key={value} value={value}>
--                      {m(label)}
--                    </SelectItem>
--                  ))}
--                </SelectPopup>
--              </Select>
--            }
--          />
--          <SettingsRow
--            {...searchableSetting("composer-context")}
--            description={gt`Keep branch and worktree controls below the composer after a thread starts.`}
--            resetAction={
--              settings.persistComposerContextStrip !==
--              DEFAULT_UNIFIED_SETTINGS.persistComposerContextStrip ? (
--                <SettingResetButton
--                  ariaLabel={gt`Reset composer context to default`}
--                  onClick={() =>
--                    updateSettings({
--                      persistComposerContextStrip:
--                        DEFAULT_UNIFIED_SETTINGS.persistComposerContextStrip,
--                    })
--                  }
--                />
--              ) : null
--            }
--            control={
--              <Switch
--                checked={settings.persistComposerContextStrip}
--                onCheckedChange={(checked) =>
--                  updateSettings({ persistComposerContextStrip: Boolean(checked) })
--                }
--                aria-label={gt`Keep composer context visible in active threads`}
--              />
--            }
--          />
--        </AdvancedSettings>
-       </SettingsSection>
--
--      <TypographySection />
-     </SettingsPageContainer>
+-      <DeviceSourcesSettings
+-        supportsEas={state.supportsEasHosts === true}
+-        supportsSimlock={state.supportsSimlockHosts === true}
+-      />
++      {!unavailable && connectedEnvironments.length > 0 ? (
++        <DeviceSourcesSettings
++          supportsEas={state.supportsEasHosts === true}
++          supportsSimlock={state.supportsSimlockHosts === true}
++        />
++      ) : null}
+     </>
    );
  }
-diff --git a/apps/web/src/components/settings/ProjectSettingsPanel.tsx b/apps/web/src/components/settings/ProjectSettingsPanel.tsx
-index cb2380d2..75a44247 100644
---- a/apps/web/src/components/settings/ProjectSettingsPanel.tsx
-+++ b/apps/web/src/components/settings/ProjectSettingsPanel.tsx
-@@ -53,8 +53,6 @@ import {
- } from "./ProjectFaviconPickerDialog";
- import { ProjectActionsSettings } from "./ProjectActionsSettings";
- import { ProjectDefaultsSettings } from "./ProjectDefaultsSettings";
--import { ProjectRepositoriesSettings } from "./ProjectRepositoriesSettings";
--import { ProjectWorktreeLayoutSettings } from "./ProjectWorktreeLayoutSettings";
- import {
-   defaultProjectIcon,
-   hasDefaultProjectIcon,
-@@ -691,8 +689,6 @@ function ProjectDetail({
-         </SettingsSection>
-         <ProjectDefaultsSettings category="project" />
-         <ProjectActionsSettings />
--        <ProjectRepositoriesSettings members={group.memberProjects} />
--        <ProjectWorktreeLayoutSettings members={group.memberProjects} />
-         {checkoutChoices}
-         <SettingsSection title={gt`Danger`}>
-           <SettingsRow
-diff --git a/apps/web/src/components/settings/ProjectsSettings.tsx b/apps/web/src/components/settings/ProjectsSettings.tsx
-index 66b81b60..1a9050b8 100644
---- a/apps/web/src/components/settings/ProjectsSettings.tsx
-+++ b/apps/web/src/components/settings/ProjectsSettings.tsx
-@@ -1,5 +1,4 @@
- import { EnvironmentId } from "@t3tools/contracts";
--import { Link } from "@tanstack/react-router";
- import { T, useGT } from "gt-react";
- import { LayersIcon } from "lucide-react";
- 
-@@ -8,7 +7,7 @@ import { ProjectActionsSettings } from "./ProjectActionsSettings";
- import { ProjectSettingsPanel } from "./ProjectSettingsPanel";
- import { useSettingsScope } from "./SettingsScopeContext";
- import { SettingsScopeNotice } from "./SettingsScopeNotice";
--import { SettingsPageContainer, SettingsRow } from "./settingsLayout";
-+import { SettingsPageContainer } from "./settingsLayout";
- import { ALL_ENVIRONMENTS_VALUE, selectEnvironmentAxis } from "./settingsScopeAxis";
- 
- export function ProjectsSettings() {
-@@ -40,23 +39,6 @@ export function ProjectsSettings() {
-       (scope.reason === "project-missing" || scope.reason === "checkout-missing"));
-   return (
-     <div className="flex min-h-0 flex-1 flex-col">
--      {environment ? (
--        <div className="shrink-0 border-b border-border/60 px-6 py-3">
--          <SettingsRow
--            title={gt`Import projects and their threads`}
--            description={environment.label}
--            control={
--              <Button
--                size="sm"
--                variant="outline"
--                render={<Link to="/welcome" hash={`projects:${environment.environmentId}`} />}
--              >
--                <T context="verb, opens a page">Open</T>
--              </Button>
--            }
--          />
--        </div>
--      ) : null}
-       {value.project && projectScope ? (
-         <ProjectSettingsPanel
-           projectKey={value.project}
-diff --git a/apps/web/src/components/settings/ProviderAuthenticationSection.tsx b/apps/web/src/components/settings/ProviderAuthenticationSection.tsx
-index 749f2343..6916ddf9 100644
---- a/apps/web/src/components/settings/ProviderAuthenticationSection.tsx
-+++ b/apps/web/src/components/settings/ProviderAuthenticationSection.tsx
-@@ -14,7 +14,7 @@ import type {
-   ServerProvider,
- } from "@t3tools/contracts";
- import { msg, T, useGT, useMessages, Var } from "gt-react";
--import { lazy, Suspense, useRef, useState } from "react";
-+import { useRef, useState } from "react";
- import { CopyIcon } from "lucide-react";
- 
- import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
-@@ -31,8 +31,6 @@ import { RedactedSensitiveText } from "./RedactedSensitiveText";
- import { SharedTooltipTrigger } from "../ui/shared-tooltip";
- import { readProviderAuthCallbackMode } from "./providerSignInRouting";
- 
--const ProviderAuthTerminal = lazy(() => import("./ProviderAuthTerminal"));
--
- export function ProviderAuthenticationSection({
-   environmentId,
-   environmentLabel,
-@@ -375,60 +373,9 @@ export function ProviderAuthenticationSection({
-             </p>
-           ) : null}
-           {interaction?.type === "terminal" ? (
--            <div className="py-2">
--              <Suspense
--                fallback={
--                  <p className="text-xs text-muted-foreground">
--                    <T>Loading sign-in terminal…</T>
--                  </p>
--                }
--              >
--                <ProviderAuthTerminal
--                  key={`${auth?.flowId}:${interaction.id}`}
--                  output={interaction.output}
--                  outputOffset={interaction.outputOffset}
--                  onResponse={(response) => {
--                    if (readOnly || !auth?.flowId) return;
--                    for (
--                      let offset = 0;
--                      offset < Math.max(1, response.data.length);
--                      offset += 4_096
--                    ) {
--                      terminalQueue.current.push({
--                        instanceId,
--                        flowId: auth.flowId,
--                        interactionId: interaction.id,
--                        response: {
--                          ...response,
--                          data: response.data.slice(offset, offset + 4_096),
--                        },
--                      });
--                    }
--                    if (terminalSending.current) return;
--                    terminalSending.current = true;
--                    void (async () => {
--                      while (terminalQueue.current.length > 0) {
--                        const input = terminalQueue.current.shift()!;
--                        const result = await respond({ environmentId, input });
--                        if (result._tag !== "Success") {
--                          terminalQueue.current = [];
--                          if (!isAtomCommandInterrupted(result))
--                            setError(gt`The provider sign-in terminal is no longer available.`);
--                          break;
--                        }
--                      }
--                    })()
--                      .catch(() => {
--                        terminalQueue.current = [];
--                        setError(gt`Could not send input to the provider sign-in terminal.`);
--                      })
--                      .finally(() => {
--                        terminalSending.current = false;
--                      });
--                  }}
--                />
--              </Suspense>
--            </div>
-+            <p>
-+              <T>Complete provider sign-in from the server terminal.</T>
-+            </p>
-           ) : null}
-           {interaction?.type === "credentials" ? (
-             <ProviderAuthCredentialsForm
 diff --git a/apps/web/src/components/settings/ProviderSettingsPanel.tsx b/apps/web/src/components/settings/ProviderSettingsPanel.tsx
-index d8d4c1ed..4808a830 100644
+index d8d4c1ed..9e00589c 100644
 --- a/apps/web/src/components/settings/ProviderSettingsPanel.tsx
 +++ b/apps/web/src/components/settings/ProviderSettingsPanel.tsx
-@@ -107,7 +107,6 @@ import { useSecretSources } from "./SecretSourceInput";
- import { TextGeneratorsSettings } from "./TextGeneratorsSettings";
- import { UsageProviderSettings } from "./UsageProviderSettings";
- import { ProviderSetupSection, readAntigravityAuthMethod } from "./ProviderSetupSection";
--import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
- import { CodexSetupSection, CodexManagedRuntimeFields } from "./CodexSetupSection";
- import { readCodexSetupMode } from "./CodexSetupSection.logic";
- import { getProviderReinstallCommand } from "./providerStatus";
-@@ -1445,7 +1444,10 @@ function ProviderInstanceRow({
+@@ -1445,7 +1445,10 @@ function ProviderInstanceRow({
                })
              }
            />
@@ -3152,665 +2832,54 @@ index d8d4c1ed..4808a830 100644
            // The server offers install only for the default command, so no binary path is custom here.
            <ProviderSetupSection
              environmentId={environmentId}
-@@ -1457,19 +1459,6 @@ function ProviderInstanceRow({
-             onEnable={() => actions.enableInstance(instanceId, { ...instance, enabled: true })}
-             displayName={driverOption?.label ?? liveProvider.displayName ?? String(driver)}
-           />
--        ) : mode === "editor" &&
--          !readOnly &&
--          liveProvider &&
--          (liveProvider.setup?.canAuthenticate ||
--            (liveProvider.driver === "acpRegistry" && liveProvider.installed)) ? (
--          <ProviderAuthenticationSection
--            key={`${environmentId}:${instanceId}`}
--            environmentId={environmentId}
--            environmentLabel={environmentLabel}
--            instanceId={instanceId}
--            provider={liveProvider}
--            readOnly={readOnly}
--          />
+@@ -1460,6 +1463,7 @@ function ProviderInstanceRow({
          ) : mode === "editor" &&
            !readOnly &&
-           driver === "cursor" &&
-diff --git a/apps/web/src/components/settings/ProviderSetupSection.tsx b/apps/web/src/components/settings/ProviderSetupSection.tsx
-index 70fa6962..4cf0ac00 100644
---- a/apps/web/src/components/settings/ProviderSetupSection.tsx
-+++ b/apps/web/src/components/settings/ProviderSetupSection.tsx
-@@ -23,7 +23,6 @@ import { serverEnvironment } from "../../state/server";
- import { useAtomCommand } from "../../state/use-atom-command";
- import { Button } from "../ui/button";
- import { SettingsRow } from "./settingsLayout";
--import { ProviderAuthenticationSection } from "./ProviderAuthenticationSection";
- import { SharedTooltipTrigger } from "../ui/shared-tooltip";
- 
- interface ProviderSetupSectionProps {
-@@ -340,14 +339,6 @@ function ProviderSetupActions({
-         }
-       />
- 
--      <ProviderAuthenticationSection
--        environmentId={environmentId}
--        environmentLabel={environmentLabel}
--        instanceId={instanceId}
--        provider={provider}
--        readOnly={false}
--      />
--
-       {error || queryError ? (
-         <div className="grid gap-2 px-3 py-3 sm:px-4">
-           <p role="alert" className="text-destructive [overflow-wrap:anywhere]">
-diff --git a/apps/web/src/components/settings/SettingsPanels.tsx b/apps/web/src/components/settings/SettingsPanels.tsx
-index 36fa88a0..ce293cdf 100644
---- a/apps/web/src/components/settings/SettingsPanels.tsx
-+++ b/apps/web/src/components/settings/SettingsPanels.tsx
-@@ -2,7 +2,6 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
- import { m as resolveMessage } from "~/i18n/messages";
+           liveProvider &&
++          driver !== "codex" &&
+           (liveProvider.setup?.canAuthenticate ||
+             (liveProvider.driver === "acpRegistry" && liveProvider.installed)) ? (
+           <ProviderAuthenticationSection
+diff --git a/apps/web/src/components/settings/SettingsScopeContext.tsx b/apps/web/src/components/settings/SettingsScopeContext.tsx
+index 3971599c..2c8cc5a5 100644
+--- a/apps/web/src/components/settings/SettingsScopeContext.tsx
++++ b/apps/web/src/components/settings/SettingsScopeContext.tsx
+@@ -1,10 +1,11 @@
+-import { type EnvironmentId, T3_PROJECT_FILE_NAME, type T3ProjectFile } from "@t3tools/contracts";
++import { AuthFilesystemReadScope, type EnvironmentId, T3_PROJECT_FILE_NAME, type T3ProjectFile } from "@t3tools/contracts";
+ import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
  import { useAtomValue } from "@effect/atom-react";
- import { NotificationSettings } from "./NotificationSettings";
--import { SidebarNavigationSettings } from "./SidebarNavigationSettings";
- import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
- import { PRIVACY_POLICY_URL } from "../../legalLinks";
- import { CheckIcon } from "lucide-react";
-@@ -902,7 +901,6 @@ export function GeneralSettingsPanel() {
-       </SettingsSection>
+ import { AsyncResult, Atom } from "effect/reactivity";
+ import { useMessages } from "gt-react";
+ import { createContext, type ReactNode, useContext } from "react";
  
-       <SettingsSection id="sidebar" title={gt`Sidebar`}>
--        <SidebarNavigationSettings />
-         <SettingsRow
-           {...setting("project-grouping")}
-           description={<T>Combine matching repositories across environments.</T>}
-diff --git a/apps/web/src/components/settings/SettingsSidebarNav.tsx b/apps/web/src/components/settings/SettingsSidebarNav.tsx
-index 70c0d9eb..cd63a1c9 100644
---- a/apps/web/src/components/settings/SettingsSidebarNav.tsx
-+++ b/apps/web/src/components/settings/SettingsSidebarNav.tsx
-@@ -1,12 +1,4 @@
--import {
--  lazy,
--  Suspense,
--  useEffect,
--  useRef,
--  useState,
--  type ComponentType,
--  type KeyboardEvent,
--} from "react";
-+import { useEffect, useRef, useState, type ComponentType, type KeyboardEvent } from "react";
++import { environmentSession, sessionHasScope } from "../../state/session";
+ import { environmentCatalog } from "../../connection/catalog";
  import {
-   ArchiveIcon,
-   FlaskConicalIcon,
-@@ -44,7 +36,6 @@ import { Kbd } from "../ui/kbd";
- import { PickerRowContent } from "../ui/picker-row-content";
- import {
-   SidebarContent,
--  SidebarFooter,
-   SidebarGroup,
-   SidebarMenu,
-   SidebarMenuButton,
-@@ -82,17 +73,6 @@ const SnapShotIcon = createLucideIcon("snap-shot", [
-   ["circle", { cx: "12", cy: "12", r: "1.5", key: "lens" }],
- ]);
+   type EnvironmentPresentation,
+@@ -33,6 +34,7 @@ const memberProjectFilesAtom = Atom.family((membersKey: string) => {
+   return Atom.make((get) => {
+     const files = new Map<string, T3ProjectFile | null>();
+     for (const [environmentId, workspaceRoot, physicalProjectKey] of members) {
++      if (!sessionHasScope(get(environmentSession.sessionStateAtom(environmentId)), AuthFilesystemReadScope)) continue;
+       const result = get(
+         getProjectFileQueryAtom(environmentId, workspaceRoot, T3_PROJECT_FILE_NAME),
+       );
+diff --git a/apps/web/src/components/settings/SourceControlSettings.tsx b/apps/web/src/components/settings/SourceControlSettings.tsx
+index a50e2c8f..d1883bc1 100644
+--- a/apps/web/src/components/settings/SourceControlSettings.tsx
++++ b/apps/web/src/components/settings/SourceControlSettings.tsx
+@@ -648,7 +648,9 @@ export function SourceControlSettingsPanel() {
+           onScan={handleScan}
+         />
+       )}
+-      {environmentId === null ? null : (
++      {environmentId === null ||
++      environment?.serverConfig?.environment.capabilities.standaloneIssueTrackers ===
++        false ? null : (
+         <IssueTrackerSettings key={environmentId} environmentId={environmentId} />
+       )}
  
--const T3ConnectSidebarSignIn = lazy(() =>
--  import("../clerk/T3ConnectSidebarSignIn").then((module) => ({
--    default: module.T3ConnectSidebarSignIn,
--  })),
--);
--const T3ConnectSidebarAvatar = lazy(() =>
--  import("../clerk/T3ConnectSidebarSignIn").then((module) => ({
--    default: module.T3ConnectSidebarAvatar,
--  })),
--);
--
- const SETTINGS_SECTION_ICONS: Readonly<
-   Record<SettingsPath, ComponentType<{ className?: string }>>
- > = {
-@@ -151,11 +131,20 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
-   const [compactSearchOpen, setCompactSearchOpen] = useState(false);
-   const [activeResultIndex, setActiveResultIndex] = useState(0);
-   const [scrollActiveResult, setScrollActiveResult] = useState(true);
--  const searchableItems = useAvailableSettingsSearchItems();
-+  const kept = new Set([
-+    "/settings/projects",
-+    "/settings/general",
-+    "/settings/chat",
-+    "/settings/appearance",
-+    "/settings/providers",
-+  ]);
-+  const searchableItems = useAvailableSettingsSearchItems().filter((item) => kept.has(item.to));
-   const navGroups = settingsNavGroups(
-     useHasSecretProvidersEnvironment(),
-     useHasMcpGatewayEnvironment(),
--  );
-+  )
-+    .map((group) => ({ ...group, paths: group.paths.filter((path) => kept.has(path)) }))
-+    .filter((group) => group.paths.length > 0);
-   const results = searchSettings(query, searchableItems, m);
-   const isSearching = query.trim().length > 0;
-   const hasResults = results.length > 0;
-@@ -468,14 +457,6 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
-           </div>
-         </SidebarGroup>
-       </SidebarContent>
--      <SidebarFooter className="max-md:hidden">
--        <Suspense fallback={null}>
--          <T3ConnectSidebarSignIn />
--        </Suspense>
--        <Suspense fallback={null}>
--          <T3ConnectSidebarAvatar />
--        </Suspense>
--      </SidebarFooter>
-     </nav>
-   );
- }
-diff --git a/apps/web/src/components/settings/ThemeSettings.tsx b/apps/web/src/components/settings/ThemeSettings.tsx
-index f087f6f9..85193738 100644
---- a/apps/web/src/components/settings/ThemeSettings.tsx
-+++ b/apps/web/src/components/settings/ThemeSettings.tsx
-@@ -1,24 +1,9 @@
--import {
--  CheckIcon,
--  CopyIcon,
--  MoonIcon,
--  PaintbrushIcon,
--  PenLineIcon,
--  PlusIcon,
--  SunIcon,
--  Trash2Icon,
--  UploadIcon,
--} from "lucide-react";
-+import { CopyIcon, MoonIcon, PenLineIcon, SunIcon, Trash2Icon, UploadIcon } from "lucide-react";
- import { useState, type ReactElement } from "react";
--import { useEnvironmentThemeDefinitions } from "../../hooks/useEnvironmentTheme";
--import { readThemeHalvesRaw } from "../../hooks/useTheme";
- import { cn } from "../../lib/utils";
- import {
-   getThemeDefinition,
--  singleAppearanceOf,
-   getThemeModes,
--  removeCustomThemes,
--  serializeThemeFile,
-   type ThemeAppearance,
-   type ThemeDefinition,
-   type ThemeHalves,
-@@ -28,21 +13,10 @@ import {
-   IRIS_THEME,
-   OCEAN_THEME,
- } from "../../themePalette";
--import {
--  AlertDialog,
--  AlertDialogClose,
--  AlertDialogDescription,
--  AlertDialogFooter,
--  AlertDialogHeader,
--  AlertDialogPopup,
--  AlertDialogTitle,
--} from "../ui/alert-dialog";
- import { Button } from "../ui/button";
- import { stackedThreadToast, toastManager } from "../ui/toast";
- import { SharedTooltipTrigger } from "../ui/shared-tooltip";
--import { ThemeImportDialog } from "./ThemeImportDialog";
- import { useSearchableSetting } from "./settingsSearch";
--import { useThemeEditorStore } from "./themeEditorStore";
- import {
-   STANDARD_THEME_CARDS,
-   getThemeCardDefinition,
-@@ -53,7 +27,7 @@ import {
-   type ThemeMode,
- } from "./ThemePreviewCircles";
- import { ThemeWireframe } from "./ThemeWireframe";
--import { T, useGT, plural, part } from "gt-react";
-+import { T, useGT } from "gt-react";
- 
- const MAINTAINER_THEMES: ReadonlyArray<ThemeDefinition> = [
-   T3_CHAT_THEME,
-@@ -539,46 +513,17 @@ function CustomThemeCollectionCard({
- 
- export function ThemeLibrary({
-   theme,
--  setTheme,
-   appearanceMode,
-   setAppearanceMode,
--  customThemes,
--  initialAppearance,
--  refreshTheme,
--  isImportOpen,
--  onImportOpenChange,
-   themeHalves,
--  setThemeHalf,
- }: {
-   theme: string;
--  setTheme: (theme: string) => boolean;
-   appearanceMode: ThemeMode;
-   setAppearanceMode: (mode: ThemeMode) => boolean;
--  customThemes: ReadonlyArray<ThemeDefinition>;
--  initialAppearance: ThemeAppearance;
--  refreshTheme: () => void;
--  isImportOpen: boolean;
--  onImportOpenChange: (open: boolean) => void;
-   themeHalves: ThemeHalves | null;
--  setThemeHalf: (appearance: ThemeAppearance, themeId: string | null) => boolean;
- }) {
-   const setting = useSearchableSetting();
-   const gt = useGT();
--  const openThemeEditor = useThemeEditorStore((store) => store.openThemeEditor);
--  const environmentThemes = useEnvironmentThemeDefinitions();
--  const [themeRemovalTarget, setThemeRemovalTarget] = useState<{
--    theme: ThemeDefinition;
--    collectionThemes: ReadonlyArray<ThemeDefinition>;
--  } | null>(null);
--  const [isThemeRemovalOpen, setIsThemeRemovalOpen] = useState(false);
--  const [themeIdsToRemove, setThemeIdsToRemove] = useState<ReadonlyArray<string>>([]);
--  const themeIdsToRemoveSet = new Set(themeIdsToRemove);
--  const removeDialogTheme = themeRemovalTarget?.theme;
--  const removeDialogCollectionThemes = themeRemovalTarget?.collectionThemes ?? [];
--  const canRemoveCollection = removeDialogCollectionThemes.length > 1;
--  const removeDialogCollectionLabel =
--    removeDialogTheme?.collection?.label ?? removeDialogTheme?.label;
--
-   const notifyThemeSaveFailure = () => {
-     toastManager.add(
-       stackedThreadToast({
-@@ -589,86 +534,10 @@ export function ThemeLibrary({
-     );
-   };
- 
--  const notifyThemeRemovalFailure = () => {
--    toastManager.add(
--      stackedThreadToast({
--        type: "error",
--        title: gt`Couldn’t remove theme`,
--        description: gt`Try again.`,
--      }),
--    );
--  };
--
--  const persistTheme = (nextTheme: string) => {
--    const didSave = setTheme(nextTheme);
--    if (!didSave) notifyThemeSaveFailure();
--    return didSave;
--  };
--
--  const handleRemoveTheme = (
--    customTheme: ThemeDefinition,
--    collectionThemes: ReadonlyArray<ThemeDefinition>,
--  ) => {
--    setThemeRemovalTarget({ theme: customTheme, collectionThemes });
--    setThemeIdsToRemove(collectionThemes.length > 1 ? [] : [customTheme.id]);
--    setIsThemeRemovalOpen(true);
--  };
--
--  const handleConfirmRemoveTheme = () => {
--    if (!themeRemovalTarget) return;
--    const removedIds = new Set(themeIdsToRemove);
--    if (removedIds.size === 0) return;
--    const removesBase = removedIds.has(getThemeDefinition(theme)?.id ?? "");
--    // Read raw halves before persistTheme clears them; themeHalves omits published themes not yet streamed
--    // in.
--    const storedHalves = readThemeHalvesRaw();
--    if (removesBase && !persistTheme(appearanceMode === "system" ? "system" : appearanceMode)) {
--      return;
--    }
--    for (const appearance of ["light", "dark"] as const) {
--      const half = storedHalves[appearance];
--      if (half === undefined) continue;
--      const next = half && removedIds.has(half) ? null : removesBase ? half : undefined;
--      if (next !== undefined && !setThemeHalf(appearance, next)) {
--        notifyThemeRemovalFailure();
--        return;
--      }
--    }
--    try {
--      removeCustomThemes([...removedIds]);
--    } catch {
--      notifyThemeRemovalFailure();
--      return;
--    }
--    setIsThemeRemovalOpen(false);
--  };
--
-   const baseCardId = getThemeDefinition(theme)?.id ?? null;
-   const lightOwner = themeHalves?.light ?? baseCardId;
-   const darkOwner = themeHalves?.dark ?? baseCardId;
- 
--  const assignHalf = (appearance: ThemeAppearance, cardId: string | null) => {
--    const otherAppearance = appearance === "light" ? "dark" : "light";
--    // To restore one default appearance, move the themed base to the opposite explicit half.
--    if (cardId === null && baseCardId !== null) {
--      // Read raw before persistTheme clears the mix; unstreamed published halves must not fall back to the
--      // base.
--      const otherOwner = readThemeHalvesRaw()[otherAppearance] ?? baseCardId;
--      if (!persistTheme(appearanceMode === "system" ? "system" : appearanceMode)) return;
--      if (!setThemeHalf(otherAppearance, otherOwner)) {
--        setTheme(theme);
--        notifyThemeSaveFailure();
--      }
--      return;
--    }
--    if (!setThemeHalf(appearance, cardId)) {
--      notifyThemeSaveFailure();
--    }
--  };
--
--  const activeThemeForAppearance =
--    getThemeDefinition((initialAppearance === "light" ? lightOwner : darkOwner) ?? "") ?? null;
--
-   const cardDefById = (id: string | null): ThemeCardDefinition => {
-     if (id === null) return STANDARD_THEME_CARDS[0]!;
-     const definition = getThemeDefinition(id);
-@@ -684,18 +553,6 @@ export function ThemeLibrary({
-     if (!setAppearanceMode(mode)) notifyThemeSaveFailure();
-   };
- 
--  const handlePairPick = (cardId: string | null) => (mode: ThemeMode) => {
--    if (mode === "system") return;
--    assignHalf(mode, cardId);
--  };
--
--  const pickedModesFor = (cardId: string | null): ThemeMode[] => {
--    const rings: ThemeMode[] = [];
--    if (lightOwner === cardId) rings.push("light");
--    if (darkOwner === cardId) rings.push("dark");
--    return rings;
--  };
--
-   const wireframeColors = (appearance: ThemeAppearance) =>
-     pickColors(appearance === "light" ? lightOwner : darkOwner, appearance);
- 
-@@ -753,295 +610,12 @@ export function ThemeLibrary({
-     </div>
-   );
- 
--  const customThemeCollections = [
--    ...customThemes
--      .reduce((groups, customTheme) => {
--        const groupId = customTheme.collection
--          ? `collection:${customTheme.collection.id}`
--          : `theme:${customTheme.id}`;
--        const group = groups.get(groupId);
--        if (group) group.push(customTheme);
--        else groups.set(groupId, [customTheme]);
--        return groups;
--      }, new Map<string, ThemeDefinition[]>())
--      .entries(),
--  ];
--
--  const renderPairGrid = () => (
--    <div
--      className="grid w-full gap-2"
--      style={{ gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 16rem), 1fr))" }}
--    >
--      {STANDARD_THEME_CARDS.map((standardTheme) => (
--        <ThemeLibraryCard
--          activeModes={pickedModesFor(null)}
--          isActive={false}
--          key={standardTheme.id}
--          onDuplicate={() =>
--            openThemeEditor({
--              editingThemeId: null,
--              seedThemeId: null,
--              seedName: gt`${{ label: standardTheme.label }} copy`,
--              initialAppearance,
--            })
--          }
--          onUse={() => persistTheme(appearanceMode === "system" ? "system" : appearanceMode)}
--          onUseMode={handlePairPick(null)}
--          theme={standardTheme}
--        />
--      ))}
--      {MAINTAINER_THEMES.map((maintainerTheme) => {
--        const card = getThemeCardDefinition(maintainerTheme);
--        return (
--          <ThemeLibraryCard
--            activeModes={pickedModesFor(maintainerTheme.id)}
--            isActive={false}
--            key={maintainerTheme.id}
--            onDuplicate={() =>
--              openThemeEditor({
--                editingThemeId: null,
--                seedThemeId: maintainerTheme.id,
--                seedName: gt`${{ label: maintainerTheme.label }} copy`,
--                initialAppearance,
--              })
--            }
--            onUse={() => persistTheme(maintainerTheme.id)}
--            onUseMode={handlePairPick(maintainerTheme.id)}
--            theme={card}
--          />
--        );
--      })}
--      {environmentThemes
--        .filter(
--          // Saved themes win id resolution; show only their card to avoid duplicate keys.
--          (environmentTheme) => !customThemes.some((theme) => theme.id === environmentTheme.id),
--        )
--        .map((environmentTheme) => (
--          <ThemeLibraryCard
--            activeModes={pickedModesFor(environmentTheme.id)}
--            isActive={false}
--            key={environmentTheme.id}
--            onDuplicate={() =>
--              openThemeEditor({
--                editingThemeId: null,
--                seedThemeId: environmentTheme.id,
--                seedName: gt`${{ label: environmentTheme.label }} copy`,
--                initialAppearance,
--              })
--            }
--            onUse={() => {
--              const half = singleAppearanceOf(environmentTheme);
--              if (half === null) persistTheme(environmentTheme.id);
--              else assignHalf(half, environmentTheme.id);
--            }}
--            onUseMode={handlePairPick(environmentTheme.id)}
--            theme={getThemeCardDefinition(environmentTheme)}
--          />
--        ))}
--      {customThemeCollections.map(([collectionId, themes]) => (
--        <CustomThemeCollectionCard
--          activeModesFor={pickedModesFor}
--          key={collectionId}
--          onDownload={(customTheme) =>
--            downloadThemeFile(`${customTheme.id}.json`, serializeThemeFile(customTheme))
--          }
--          onDuplicate={(customTheme) =>
--            openThemeEditor({
--              editingThemeId: null,
--              seedThemeId: customTheme.id,
--              seedName: gt`${{ label: customTheme.label }} copy`,
--              initialAppearance,
--            })
--          }
--          onEdit={(customTheme) =>
--            openThemeEditor({
--              editingThemeId: customTheme.id,
--              seedThemeId: null,
--              seedName: null,
--              initialAppearance,
--            })
--          }
--          onRemove={(customTheme) => handleRemoveTheme(customTheme, themes)}
--          onUse={(customTheme) => {
--            const modes = getThemeModes(customTheme);
--            if (modes.length === 1) assignHalf(modes[0]!, customTheme.id);
--            else persistTheme(customTheme.id);
--          }}
--          onUseMode={(customTheme, mode) => handlePairPick(customTheme.id)(mode)}
--          themes={themes}
--        />
--      ))}
--    </div>
--  );
--
-   return (
-     <div className="space-y-3">
-       <h3 className="flex min-h-7 items-center px-3 text-base font-semibold text-foreground sm:px-4">
-         {setting("color-scheme").title}
-       </h3>
-       {renderModeTiles()}
--      <div className="flex min-h-8 flex-wrap items-center justify-between gap-3 px-3 pt-5 sm:px-4">
--        <h3 className="text-base font-semibold text-foreground">{setting("theme").title}</h3>
--        <div className="flex flex-wrap items-center justify-end gap-2">
--          <Button
--            size="xs"
--            variant="outline"
--            onClick={() =>
--              openThemeEditor({
--                editingThemeId: null,
--                seedThemeId: activeThemeForAppearance?.id ?? null,
--                seedName: null,
--                initialAppearance,
--              })
--            }
--          >
--            <PaintbrushIcon />
--            <T>Create theme</T>
--          </Button>
--          <Button size="xs" variant="outline" onClick={() => onImportOpenChange(true)}>
--            <PlusIcon />
--            <T>Add theme</T>
--          </Button>
--        </div>
--      </div>
--      {renderPairGrid()}
--      <ThemeImportDialog
--        onImportedMany={(importedThemes, { updated }) => {
--          if (updated) refreshTheme();
--          const title = updated
--            ? gt`${plural(
--                { count: importedThemes.length },
--                {
--                  "=1": part`${{ label: importedThemes[0]!.label }} updated`,
--                  other: part`${{ count: importedThemes.length }} themes updated`,
--                },
--              )}`
--            : gt`${plural(
--                { count: importedThemes.length },
--                {
--                  "=1": part`${{ label: importedThemes[0]!.label }} added`,
--                  other: part`${{ count: importedThemes.length }} themes added`,
--                },
--              )}`;
--          toastManager.add(
--            stackedThreadToast({
--              type: "success",
--              title,
--              description: importedThemes.map((imported) => imported.label).join(", "),
--            }),
--          );
--        }}
--        onImported={(importedTheme) => {
--          const modes = getThemeModes(importedTheme);
--          if (modes.length === 1) {
--            assignHalf(modes[0]!, importedTheme.id);
--            toastManager.add(
--              stackedThreadToast({
--                type: "success",
--                title: gt`${{ label: importedTheme.label }} added`,
--                description:
--                  modes[0] === "light"
--                    ? gt`It’s now your light theme.`
--                    : gt`It’s now your dark theme.`,
--              }),
--            );
--            return true;
--          }
--          if (!persistTheme(importedTheme.id)) return false;
--          toastManager.add(
--            stackedThreadToast({
--              type: "success",
--              title: gt`${{ label: importedTheme.label }} added`,
--              description: gt`It’s now active.`,
--            }),
--          );
--          return true;
--        }}
--        onOpenChange={onImportOpenChange}
--        open={isImportOpen}
--      />
--      <AlertDialog open={isThemeRemovalOpen} onOpenChange={setIsThemeRemovalOpen}>
--        <AlertDialogPopup>
--          <AlertDialogHeader>
--            <AlertDialogTitle>
--              {canRemoveCollection
--                ? gt`Remove themes from “${{ removeDialogCollectionLabel }}”?`
--                : gt`Remove “${{ label: removeDialogTheme?.label }}”?`}
--            </AlertDialogTitle>
--            <AlertDialogDescription>
--              {canRemoveCollection
--                ? gt`Select the variants you want to remove. You can restore them by importing the extension again.`
--                : gt`You can bring it back anytime by importing its JSON file.`}
--            </AlertDialogDescription>
--          </AlertDialogHeader>
--          {canRemoveCollection ? (
--            <div className="grid max-h-72 grid-cols-1 gap-2 overflow-y-auto px-6 pb-6 sm:grid-cols-2">
--              {removeDialogCollectionThemes.map((customTheme) => {
--                const checked = themeIdsToRemoveSet.has(customTheme.id);
--                const card = getThemeCardDefinition(customTheme);
--                const checkboxId = `remove-theme-${customTheme.id}`;
--                return (
--                  <label
--                    className="group relative flex min-h-28 cursor-pointer flex-col items-center justify-center gap-2 rounded-lg border border-border/70 bg-muted/25 p-3 has-checked:border-ring has-checked:bg-accent/20 hover:bg-muted/40"
--                    htmlFor={checkboxId}
--                    key={customTheme.id}
--                  >
--                    <span className="absolute right-2 top-2 inline-grid size-5 grid-cols-1 sm:size-4">
--                      <input
--                        checked={checked}
--                        className="col-start-1 row-start-1 size-full appearance-none rounded-sm border border-input bg-background outline-none checked:border-primary checked:bg-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring checked:focus-visible:inset-ring-3 checked:focus-visible:inset-ring-background dark:not-checked:bg-input/32 forced-colors:appearance-auto"
--                        id={checkboxId}
--                        name="themes-to-remove"
--                        type="checkbox"
--                        onChange={(event) => {
--                          const shouldRemove = event.currentTarget.checked;
--                          setThemeIdsToRemove((current) =>
--                            shouldRemove
--                              ? [...current, customTheme.id]
--                              : current.filter((themeId) => themeId !== customTheme.id),
--                          );
--                        }}
--                      />
--                      <CheckIcon className="pointer-events-none col-start-1 row-start-1 size-3.5 shrink-0 self-center justify-self-center stroke-primary-foreground opacity-0 group-has-checked:opacity-100 sm:size-3" />
--                    </span>
--                    <span className="flex min-h-12 items-center justify-center gap-1">
--                      {card.previews.map((preview) => (
--                        <span
--                          className="flex size-11 shrink-0 items-center justify-center"
--                          key={preview.mode}
--                        >
--                          <span className="flex scale-75">
--                            <ThemePreviewCircle colors={preview.colors} mode={preview.mode} />
--                          </span>
--                        </span>
--                      ))}
--                    </span>
--                    <p className="max-w-full truncate text-center text-base font-medium text-foreground sm:text-sm">
--                      {customTheme.label}
--                    </p>
--                  </label>
--                );
--              })}
--            </div>
--          ) : null}
--          <AlertDialogFooter>
--            <AlertDialogClose render={<Button variant="outline" />}>
--              <T>Cancel</T>
--            </AlertDialogClose>
--            <Button
--              disabled={themeIdsToRemove.length === 0}
--              variant="destructive"
--              onClick={handleConfirmRemoveTheme}
--            >
--              {canRemoveCollection
--                ? themeIdsToRemove.length > 0
--                  ? gt`Remove selected (${{ count: themeIdsToRemove.length }})`
--                  : gt`Remove selected`
--                : gt`Remove theme`}
--            </Button>
--          </AlertDialogFooter>
--        </AlertDialogPopup>
--      </AlertDialog>
-     </div>
-   );
- }
 diff --git a/apps/web/src/components/sidebar/SidebarChrome.tsx b/apps/web/src/components/sidebar/SidebarChrome.tsx
 index 41d7914b..87b0d60c 100644
 --- a/apps/web/src/components/sidebar/SidebarChrome.tsx
@@ -4087,19 +3156,6 @@ index ef635c7b..19263d56 100644
  
  export function resolveWebLocaleSelection(
    language: string,
-diff --git a/apps/web/src/inter.css b/apps/web/src/inter.css
-new file mode 100644
-index 00000000..b57dce31
---- /dev/null
-+++ b/apps/web/src/inter.css
-@@ -0,0 +1,7 @@
-+@font-face {
-+  font-family: "Inter Variable";
-+  font-style: normal;
-+  font-weight: 100 900;
-+  font-display: swap;
-+  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2");
-+}
 diff --git a/apps/web/src/lib/heicDecoder.ts b/apps/web/src/lib/heicDecoder.ts
 index 351bc2d3..b479bbd1 100644
 --- a/apps/web/src/lib/heicDecoder.ts
@@ -4142,16 +3198,49 @@ index 2b912415..43963847 100644
  
  export function lucideIconByName(name: string): LucideIcon | undefined {
    const icon = lucideExports[toPascalName(name)];
+diff --git a/apps/web/src/lib/t3ProjectFileDefaults.ts b/apps/web/src/lib/t3ProjectFileDefaults.ts
+index ef9d357b..1072e7b9 100644
+--- a/apps/web/src/lib/t3ProjectFileDefaults.ts
++++ b/apps/web/src/lib/t3ProjectFileDefaults.ts
+@@ -1,4 +1,5 @@
+ import {
++  AuthFilesystemReadScope,
+   T3_PROJECT_FILE_NAME,
+   type EnvironmentId,
+   type ProjectReadFileResult,
+@@ -13,6 +14,7 @@ import {
+   getProjectFileQueryAtom,
+   resolveProjectFileQueryData,
+ } from "~/components/files/projectFilesQueryState";
++import { readEnvironmentScope } from "~/state/session";
+ import { appAtomRegistry } from "~/rpc/atomRegistry";
+ 
+ function toT3ProjectFile(
+@@ -38,6 +40,7 @@ export async function readT3ProjectFile(
+   workspaceRoot: string,
+   signal?: AbortSignal,
+ ): Promise<T3ProjectFile | null> {
++  if (!readEnvironmentScope(environmentId, AuthFilesystemReadScope)) return null;
+   const query = getProjectFileQueryAtom(environmentId, workspaceRoot, T3_PROJECT_FILE_NAME);
+   // A refresh that fails, or stalls on a reconnecting host, keeps the last file read.
+   const lastRead = Option.getOrNull(AsyncResult.value(appAtomRegistry.get(query)));
+@@ -60,6 +63,7 @@ export function peekT3ProjectFile(
+   environmentId: EnvironmentId,
+   workspaceRoot: string,
+ ): T3ProjectFile | null | undefined {
++  if (!readEnvironmentScope(environmentId, AuthFilesystemReadScope)) return null;
+   const result = appAtomRegistry.get(
+     getProjectFileQueryAtom(environmentId, workspaceRoot, T3_PROJECT_FILE_NAME),
+   );
 diff --git a/apps/web/src/main.tsx b/apps/web/src/main.tsx
-index 4a39af78..a4e8d308 100644
+index 4a39af78..6307bbb2 100644
 --- a/apps/web/src/main.tsx
 +++ b/apps/web/src/main.tsx
-@@ -1,12 +1,10 @@
+@@ -1,12 +1,9 @@
  import React from "react";
  import ReactDOM from "react-dom/client";
  
 -import "@fontsource-variable/inter";
-+import "./inter.css";
  import "./index.css";
  
  import { trackKeyboardLayout } from "./keyboardLayout";
@@ -4160,7 +3249,7 @@ index 4a39af78..a4e8d308 100644
  import { startAppServices } from "./appInit";
  import { AppRoot } from "./AppRoot";
  import { whenLocaleReady } from "./i18n/runtime";
-@@ -17,47 +15,15 @@ import.meta.hot?.dispose(stopTrackingKeyboardLayout);
+@@ -17,47 +14,15 @@ import.meta.hot?.dispose(stopTrackingKeyboardLayout);
  
  const router = startAppServices();
  
@@ -4664,6 +3753,49 @@ index a8704a23..6f53082e 100644
  );
  
  function seekable(audio: HTMLAudioElement, seconds: number) {
+diff --git a/apps/web/src/terminal/ghostty/surface.ts b/apps/web/src/terminal/ghostty/surface.ts
+index ee599c4c..8b41eaf5 100644
+--- a/apps/web/src/terminal/ghostty/surface.ts
++++ b/apps/web/src/terminal/ghostty/surface.ts
+@@ -18,7 +18,6 @@ import {
+   type GhosttyCellRange,
+   type GhosttyCellMetrics,
+ } from "./renderer";
+-import symbolsFontUrl from "./fonts/SymbolsNerdFontMono-Regular.woff2?url";
+ import { isMonospaceFamily } from "../../appearanceFonts";
+ import { observeResize } from "../../lib/observeResize";
+ import { msg, onCurrentMessagesChange } from "gt-react";
+@@ -55,19 +54,6 @@ export interface GhosttyTerminalFont {
+   readonly size?: number;
+ }
+ 
+-let symbolsFontLoad: Promise<void> | null = null;
+-
+-function ensureTerminalSymbolsFont(): Promise<void> {
+-  if (symbolsFontLoad !== null) return symbolsFontLoad;
+-  symbolsFontLoad = (async () => {
+-    try {
+-      const face = new FontFace("Symbols Nerd Font Mono", `url(${symbolsFontUrl})`);
+-      document.fonts.add(await face.load());
+-    } catch {}
+-  })();
+-  return symbolsFontLoad;
+-}
+-
+ function quoteTerminalFontFamilies(list: string): string {
+   return list
+     .split(",")
+@@ -754,10 +740,6 @@ export class GhosttyTerminalSurface {
+     const stopObservingI18n = onCurrentMessagesChange(updateAccessibleNames);
+     try {
+       const fontSize = terminalFontSize(options.font?.size);
+-      try {
+-        // Load bundled fonts before measuring; fallback metrics would size the wrong grid.
+-        await ensureTerminalSymbolsFont();
+-      } catch {}
+       const fontFamily = await loadTerminalFontFamily(options.font?.family, fontSize);
+       const metrics = measureGhosttyCell(context, fontSize, fontFamily);
+       const grid = terminalGridSize(
 diff --git a/packages/client-runtime/src/readAloud.ts b/packages/client-runtime/src/readAloud.ts
 index 2b6de870..0586256a 100644
 --- a/packages/client-runtime/src/readAloud.ts
@@ -4687,62 +3819,17 @@ index 2b6de870..0586256a 100644
      };
      if (request !== requests) return;
      const speech = readAloudSpeech(markdown, settings.skipCodeBlocks, words);
-diff --git a/apps/web/src/components/settings/SettingsScopeContext.tsx b/apps/web/src/components/settings/SettingsScopeContext.tsx
-index 3971599c..2c8cc5a5 100644
---- a/apps/web/src/components/settings/SettingsScopeContext.tsx
-+++ b/apps/web/src/components/settings/SettingsScopeContext.tsx
-@@ -1,10 +1,11 @@
--import { type EnvironmentId, T3_PROJECT_FILE_NAME, type T3ProjectFile } from "@t3tools/contracts";
-+import { AuthFilesystemReadScope, type EnvironmentId, T3_PROJECT_FILE_NAME, type T3ProjectFile } from "@t3tools/contracts";
- import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
- import { useAtomValue } from "@effect/atom-react";
- import { AsyncResult, Atom } from "effect/reactivity";
- import { useMessages } from "gt-react";
- import { createContext, type ReactNode, useContext } from "react";
- 
-+import { environmentSession, sessionHasScope } from "../../state/session";
- import { environmentCatalog } from "../../connection/catalog";
- import {
-   type EnvironmentPresentation,
-@@ -33,6 +34,7 @@ const memberProjectFilesAtom = Atom.family((membersKey: string) => {
-   return Atom.make((get) => {
-     const files = new Map<string, T3ProjectFile | null>();
-     for (const [environmentId, workspaceRoot, physicalProjectKey] of members) {
-+      if (!sessionHasScope(get(environmentSession.sessionStateAtom(environmentId)), AuthFilesystemReadScope)) continue;
-       const result = get(
-         getProjectFileQueryAtom(environmentId, workspaceRoot, T3_PROJECT_FILE_NAME),
-       );
-diff --git a/apps/web/src/lib/t3ProjectFileDefaults.ts b/apps/web/src/lib/t3ProjectFileDefaults.ts
-index ef9d357b..1072e7b9 100644
---- a/apps/web/src/lib/t3ProjectFileDefaults.ts
-+++ b/apps/web/src/lib/t3ProjectFileDefaults.ts
-@@ -1,4 +1,5 @@
- import {
-+  AuthFilesystemReadScope,
-   T3_PROJECT_FILE_NAME,
-   type EnvironmentId,
-   type ProjectReadFileResult,
-@@ -13,6 +14,7 @@ import {
-   getProjectFileQueryAtom,
-   resolveProjectFileQueryData,
- } from "~/components/files/projectFilesQueryState";
-+import { readEnvironmentScope } from "~/state/session";
- import { appAtomRegistry } from "~/rpc/atomRegistry";
- 
- function toT3ProjectFile(
-@@ -38,6 +40,7 @@ export async function readT3ProjectFile(
-   workspaceRoot: string,
-   signal?: AbortSignal,
- ): Promise<T3ProjectFile | null> {
-+  if (!readEnvironmentScope(environmentId, AuthFilesystemReadScope)) return null;
-   const query = getProjectFileQueryAtom(environmentId, workspaceRoot, T3_PROJECT_FILE_NAME);
-   // A refresh that fails, or stalls on a reconnecting host, keeps the last file read.
-   const lastRead = Option.getOrNull(AsyncResult.value(appAtomRegistry.get(query)));
-@@ -60,6 +63,7 @@ export function peekT3ProjectFile(
-   environmentId: EnvironmentId,
-   workspaceRoot: string,
- ): T3ProjectFile | null | undefined {
-+  if (!readEnvironmentScope(environmentId, AuthFilesystemReadScope)) return null;
-   const result = appAtomRegistry.get(
-     getProjectFileQueryAtom(environmentId, workspaceRoot, T3_PROJECT_FILE_NAME),
-   );
+diff --git a/packages/contracts/src/environment.ts b/packages/contracts/src/environment.ts
+index 4a1b2693..f718d02f 100644
+--- a/packages/contracts/src/environment.ts
++++ b/packages/contracts/src/environment.ts
+@@ -242,6 +242,9 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
+   issueLinkedThreads: Schema.optionalKey(Schema.Boolean),
+   /** Keeps more than one account per standalone issue tracker; older servers keep one. */
+   issueTrackerAccounts: Schema.optionalKey(Schema.Boolean),
++  /** An embedded server can explicitly opt out of the device and tracker services. */
++  deviceHub: Schema.optionalKey(Schema.Boolean),
++  standaloneIssueTrackers: Schema.optionalKey(Schema.Boolean),
+   /** Max count-windowed stream chunks a single WebSocket Ack releases when `?ackWindow=<n>` is set. */
+   wsAckWindow: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
+ });

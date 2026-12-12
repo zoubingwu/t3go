@@ -176,17 +176,44 @@ try {
         await viewer.close();
         await button("Settings").click();
         await page.locator('[data-settings-section="/settings/appearance"]').click();
+        const family = page.getByRole("textbox", { name: "Interface font family" });
+        await family.fill("Arial");
+        await family.press("Tab");
+        await page.waitForFunction(() =>
+          getComputedStyle(document.documentElement).getPropertyValue("--font-sans").includes("Arial"),
+        );
         await button("Use dark mode").click();
         await page.reload();
         await page.locator("html.dark").waitFor();
         assert.equal(await button("Use dark mode").getAttribute("aria-pressed"), "true");
+        await family.waitFor();
+        assert.equal(await family.inputValue(), "Arial");
         await capture("settings");
+        await family.scrollIntoViewIfNeeded();
+        await capture("fonts");
         assert.equal(await page.locator('[data-settings-section="/settings/general"]').count(), 1);
         await page.locator('[data-settings-section="/settings/providers"]').click();
         await page.getByText("Codex", { exact: true }).first().waitFor();
         await page.locator('[data-settings-section="/settings/projects"]').click();
         await page.waitForURL("**/settings/projects*");
-        assert.equal(await page.getByRole("link", { name: /pull requests|issues/i }).count(), 0);
+        const sections = await page.locator("[data-settings-section]").evaluateAll((links) =>
+          links.map((link) => link.dataset.settingsSection),
+        );
+        assert.ok(sections.includes("/settings/keybindings") && sections.includes("/settings/labs"));
+        for (const section of sections) {
+          await page.locator(`[data-settings-section="${section}"]`).click();
+          await page.waitForURL((url) => url.pathname === section);
+          await page.locator(`[data-settings-section="${section}"][aria-current="page"]`).waitFor();
+          await page.locator('[data-workspace-area="settings"]').waitFor();
+          if (section === "/settings/devices") {
+            assert.equal(await page.getByRole("switch", { name: "Device hub", exact: true }).isEnabled(), false);
+          }
+        }
+        await page.goto(base + "/settings/open-source-licenses");
+        await page.getByRole("button", { name: /T3 Code.*MIT/ }).waitFor();
+        await page.goto(base + "/settings/storage");
+        await page.waitForURL("**/settings/maintenance");
+        assert.equal(await page.locator('a[href^="/issues"], a[href^="/pull-requests"]').count(), 0);
         await page.setViewportSize({ width: 390, height: 844 });
         await page.goto(threadUrl);
         await button("Expand composer").click();
