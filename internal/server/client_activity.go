@@ -8,6 +8,7 @@ import (
 type clientActivityLease struct {
 	updated, expires     time.Time
 	foreground, lowPower bool
+	providers            []string
 }
 
 func (c *socket) reportClientActivity(input object) {
@@ -32,7 +33,38 @@ func (c *socket) reportClientActivity(input object) {
 		}
 		delete(c.activity, oldest)
 	}
-	c.activity[id] = clientActivityLease{t, t.Add(ttl), input["visible"] == true && (input["focused"] == true || input["recentlyInteracted"] == true), input["lowPowerMode"] == "true"}
+	lease := clientActivityLease{
+		updated: t, expires: t.Add(ttl),
+		foreground: input["visible"] == true && (input["focused"] == true || input["recentlyInteracted"] == true),
+		lowPower:   input["lowPowerMode"] == "true",
+	}
+	for _, scope := range providerRows(input["scopes"]) {
+		if scope["type"] == "provider-status" {
+			lease.providers = append(lease.providers, rawString(scope, "instanceId"))
+		}
+	}
+	c.activity[id] = lease
+}
+
+// An empty instance ID requests status for all enabled providers.
+func (s *Server) providerDemand(performance, pauseLowPower bool) map[string]bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	ids := map[string]bool{}
+	for _, connections := range s.connections {
+		for c := range connections {
+			for _, lease := range c.activity {
+				if !lease.expires.After(now) || (!performance && !lease.foreground) || (pauseLowPower && lease.lowPower) {
+					continue
+				}
+				for _, id := range lease.providers {
+					ids[id] = true
+				}
+			}
+		}
+	}
+	return ids
 }
 
 func (s *Server) hasForegroundClient() bool {

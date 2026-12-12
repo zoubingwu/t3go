@@ -33,6 +33,7 @@ const interrupted = new Set();
 const activeTurns = new Map();
 let rejectedSteer = false;
 let clientInfo;
+let listedModels = false;
 for await (const line of readline.createInterface({ input: process.stdin })) {
   const { method, id, params } = JSON.parse(line);
   if (!method) {
@@ -219,7 +220,11 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
       continue;
     }
     result = limits;
-  } else if (method === "model/list") result = { data: JSON.parse(process.env.T3GO_FIXTURE_MODELS ?? "[]"), nextCursor: null };
+  } else if (method === "model/list") {
+    const fresh = listedModels && quotaConfig()?.models;
+    listedModels = true;
+    result = { data: fresh || JSON.parse(process.env.T3GO_FIXTURE_MODELS ?? "[]"), nextCursor: null };
+  }
   if(method==="turn/start" && process.env.T3GO_FIXTURE_START_ACK_GATE){
     const gate=process.env.T3GO_FIXTURE_START_ACK_GATE;
     writeFileSync(gate+".accepted",JSON.stringify({threadId:params.threadId,turnId:turn.id}));

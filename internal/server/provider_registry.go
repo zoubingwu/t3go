@@ -67,17 +67,56 @@ func sortProviderRows(rows []object) {
 	})
 }
 
+type providerSchedule struct {
+	interval                   time.Duration
+	performance, pauseLowPower bool
+}
+
+func (s *Server) providerSchedule() providerSchedule {
+	settings, _ := s.settings()
+	activity := asObject(settings["backgroundActivity"])
+	config, values := backgroundSelectionFrom(activity).normalized()
+	ms, _ := values["providerHealthRefreshInterval"].(float64)
+	if legacy, ok := settings["providerHealthRefreshInterval"].(float64); ok && activity["profile"] == "balanced" {
+		ms = legacy
+	}
+	return providerSchedule{
+		interval:      time.Duration(ms) * time.Millisecond,
+		performance:   config["profile"] == "performance",
+		pauseLowPower: values["pauseWhenClientLowPower"] == true,
+	}
+}
+
 func (s *Server) watchProviders(ctx context.Context) {
 	defer s.jobs.Done()
-	for {
-		_, _ = s.refreshProviderRegistry(ctx, nil, false)
+	refresh := func(demand map[string]bool) {
+		_, _ = s.refreshRegistry(ctx, nil, false, demand)
 		if s.refreshManifest(ctx, time.Hour, false) {
 			_, _ = s.refreshProviderRegistry(ctx, nil, false)
+		}
+	}
+	refresh(nil)
+	schedule := s.providerSchedule()
+	var tick <-chan time.Time
+	for {
+		if tick == nil && schedule.interval > 0 {
+			tick = time.After(schedule.interval)
 		}
 		select {
 		case <-ctx.Done():
 			return
 		case <-s.providers.changed:
+			refresh(nil)
+			next := s.providerSchedule()
+			if schedule.interval != next.interval {
+				tick = nil
+			}
+			schedule = next
+		case <-tick:
+			tick = nil
+			if demand := s.providerDemand(schedule.performance, schedule.pauseLowPower); len(demand) > 0 {
+				refresh(demand)
+			}
 		}
 	}
 }
@@ -96,6 +135,10 @@ func providerEntries(settings object) object {
 }
 
 func (s *Server) refreshProviderRegistry(ctx context.Context, input object, explicit bool) ([]object, error) {
+	return s.refreshRegistry(ctx, input, explicit, nil)
+}
+
+func (s *Server) refreshRegistry(ctx context.Context, input object, explicit bool, demand map[string]bool) ([]object, error) {
 	reg := &s.providers
 	select {
 	case reg.refresh <- struct{}{}:
@@ -129,7 +172,9 @@ func (s *Server) refreshProviderRegistry(ctx context.Context, input object, expl
 		signature := sha256.Sum256([]byte(jsonValue([]any{manifest.UpdatedAt, entry, selected.enabled, selected.key, settings["enableProviderUpdateChecks"]})))
 		sigs[key] = signature
 		old := reg.byID[key]
-		if old != nil && reg.signatures[key] == signature && !(explicit && !cwdRequest && (id == "" || id == key)) {
+		requested := explicit && !cwdRequest && (id == "" || id == key)
+		periodic := selected.enabled && (demand[""] || demand[key])
+		if old != nil && reg.signatures[key] == signature && !requested && !periodic {
 			next[key] = old
 			continue
 		}
