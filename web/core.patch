@@ -3309,7 +3309,7 @@ index 4a39af78..6307bbb2 100644
 +    }
    });
 diff --git a/apps/web/src/routes/__root.tsx b/apps/web/src/routes/__root.tsx
-index ab490c49..1fa61edb 100644
+index ab490c49..9117c327 100644
 --- a/apps/web/src/routes/__root.tsx
 +++ b/apps/web/src/routes/__root.tsx
 @@ -3,7 +3,6 @@ import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/envir
@@ -3320,7 +3320,7 @@ index ab490c49..1fa61edb 100644
    createRootRoute,
    type ErrorComponentProps,
    useLocation,
-@@ -12,38 +11,19 @@ import {
+@@ -12,38 +11,20 @@ import {
  } from "@tanstack/react-router";
  import { msg, T, useGT, Var } from "gt-react";
  import { CheckIcon, CopyIcon } from "lucide-react";
@@ -3350,7 +3350,7 @@ index ab490c49..1fa61edb 100644
 -import { ProjectCloneToastCoordinator } from "../components/ProjectCloneToastCoordinator";
 -import { ConnectDeviceApprovalCoordinator } from "../components/ConnectDeviceApprovalCoordinator";
 -import { ChatGptWelcomeCoordinator } from "../components/settings/ChatGptWelcomeCoordinator";
--import { ThemeEditorHost } from "../components/settings/ThemeEditorHost";
+ import { ThemeEditorHost } from "../components/settings/ThemeEditorHost";
  import { useCopyToClipboard } from "../hooks/useCopyToClipboard";
  import { Button } from "../components/ui/button";
  import { StandalonePage, StandalonePageHeader } from "../components/ui/standalone-page";
@@ -3360,7 +3360,7 @@ index ab490c49..1fa61edb 100644
  import { useClientSettings } from "../hooks/useSettings";
  import {
    deriveLogicalProjectKeyFromSettings,
-@@ -51,65 +31,15 @@ import {
+@@ -51,65 +32,15 @@ import {
    selectProjectGroupingSettings,
  } from "@t3tools/client-runtime/state/project-grouping";
  import { useUiStateStore } from "../uiStateStore";
@@ -3427,7 +3427,7 @@ index ab490c49..1fa61edb 100644
    component: RootRouteView,
    errorComponent: RootRouteErrorView,
    notFoundComponent: RootRouteNotFoundView,
-@@ -158,97 +88,18 @@ function RootRouteView() {
+@@ -158,96 +89,18 @@ function RootRouteView() {
  function RootRouteBranch() {
    const pathname = useLocation({ select: (location) => location.pathname });
    const { authGateState } = Route.useRouteContext();
@@ -3523,16 +3523,15 @@ index ab490c49..1fa61edb 100644
 -        </FirstRunGate>
 -      )}
 -      {/* Above both shells and the router, so drafts survive navigation, including to /welcome. */}
--      <ThemeEditorHost />
 +      <EventRouter skipInitialBootstrapNavigation={false} />
 +      <CommandPalette>
 +        <AppSidebarLayout showSidebar>
 +          <Outlet />
 +        </AppSidebarLayout>
 +      </CommandPalette>
+       <ThemeEditorHost />
      </>
    );
- }
 diff --git a/apps/web/src/routes/_chat.index.tsx b/apps/web/src/routes/_chat.index.tsx
 index ad6961f9..738a0daa 100644
 --- a/apps/web/src/routes/_chat.index.tsx
