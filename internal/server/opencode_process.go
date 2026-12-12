@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -43,6 +44,9 @@ func (s *Server) openCodeConnection(ctx context.Context, id string, entry object
 		}
 		return client, func() {}, err
 	}
+	// Consent changes do not change the running OpenCode process.
+	entry = maps.Clone(entry)
+	delete(entry, "usageAccess")
 	pool := &s.openCode
 	key := sha256.Sum256([]byte(id + "\x00" + jsJSON(entry)))
 	pool.mu.Lock()

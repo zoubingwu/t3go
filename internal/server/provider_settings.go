@@ -127,7 +127,7 @@ func providerEnvelope(stored object) object {
 			entry[key] = strings.Trim(text, jsWhitespace)
 		}
 	}
-	for _, key := range []string{"enabled", "config"} {
+	for _, key := range []string{"enabled", "usageAccess", "config"} {
 		if v, ok := stored[key]; ok {
 			entry[key] = v
 		}
