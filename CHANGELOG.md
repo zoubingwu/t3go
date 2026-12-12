@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.9 - 2026-12-13
+
+- Open file links and attachments in the embedded browser client. Play audio and video, add WebVTT captions, preview PDFs and images, and try fonts with your own sample text. Playback and inline PDF support depend on the browser.
+- Switch between source and rendered Markdown, SVG, static HTML, CSV and TSV tables, or expandable JSON, JSON Lines and XML trees. Inspect the first 4 KiB of a file in hex or download the original.
+- Open workspace files in the official T3 Code web client using signed file links. Audio and video support seeking.
+- See updated Codex models while connected and choose Standard or Fast on supported models.
+- Control access to OpenCode usage data. With permission, view available usage limits and workspace budgets in OpenCode 2.x.
+
 ## 0.1.8 - 2026-12-12
 
 - Open the embedded T3 Code browser client by running `t3go`, or use `t3go pair` with an existing server. Manage projects and threads, stream replies, answer questions, approve commands, and interrupt or continue work. The browser connects directly to your server.
