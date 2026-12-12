@@ -65,13 +65,39 @@ for (const binary of process.argv.slice(2)) {
           assert.notEqual(replacement.fileRevision, asset.fileRevision);
         }
       }
+      for (const [resource, mime] of [
+        [{ _tag: "workspace-file", threadId, path: "page.html" }, "text/html"],
+        [{ _tag: "media-file", threadId, path: "film.mp4" }, "video/mp4"],
+        [{ _tag: "draft-workspace-file", cwd: workspaceRoot, path: "audio.wav" }, "audio/wav"],
+        [{ _tag: "workspace-file", threadId, path: "report.pdf" }, "application/pdf"],
+        [{ _tag: "media-file", threadId, path: "type.woff2" }, "font/woff2"],
+        [{ _tag: "media-file", threadId, path: "raw.bin", disposition: "attachment" }, "application/octet-stream"],
+      ]) {
+        await writeFile(join(workspaceRoot, resource.path), "0123456789");
+        const asset = await call("assets.createUrl", { resource });
+        const seek = mime.startsWith("audio/") || mime.startsWith("video/");
+        const response = await fetch(auth.base + asset.relativeUrl, {
+          headers: seek ? { range: "bytes=3-5" } : {},
+        });
+        assert.equal(response.status, seek ? 206 : 200, resource.path);
+        assert.equal(response.headers.get("content-type").split(";")[0], mime);
+        const body = await response.text();
+        if (mime === "text/html") assert.ok(body.includes("0123456789"));
+        else assert.equal(body, seek ? "345" : "0123456789");
+        if (mime === "text/html") assert.match(response.headers.get("content-security-policy"), /sandbox/);
+        if (resource.disposition) assert.match(response.headers.get("content-disposition"), /^attachment/);
+      }
+      const rejected = await firstFrame(auth, "assets.createUrl", {
+        resource: { _tag: "media-file", threadId, path: "raw.bin" },
+      });
+      assert.equal(rejected._tag, "Failure");
       db.prepare("UPDATE auth_sessions SET scopes=?").run('["orchestration:read"]');
       const denied = await firstFrame(auth, "assets.createUrl", {
         resource: { _tag: "media-file", threadId, path: image },
       });
       assert.equal(denied._tag, "Failure");
     });
-    console.log(binary + " serves signed Markdown image URLs for absolute and relative paths");
+    console.log(binary + " serves signed file previews, range requests and downloads");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

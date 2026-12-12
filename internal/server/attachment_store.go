@@ -31,6 +31,8 @@ func attachmentNameExt(name string) string {
 
 func attachmentImageExt(mime, name string) string {
 	switch strings.ToLower(mime) {
+	case "image/apng":
+		return ".png"
 	case "image/jpeg", "image/jpg":
 		return ".jpg"
 	case "image/x-icon", "image/vnd.microsoft.icon":

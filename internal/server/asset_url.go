@@ -171,7 +171,8 @@ func (s *Server) issueAssetURL(res object) (object, error) {
 	if res["_tag"] == "tool-output-image" {
 		return s.issueToolImage(res)
 	}
-	if res["_tag"] == "media-file" {
+	switch res["_tag"] {
+	case "media-file", "workspace-file", "draft-workspace-file":
 		return s.issueMediaFile(res)
 	}
 	if res["_tag"] != "project-favicon" {
