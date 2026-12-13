@@ -246,5 +246,5 @@ func (s *Server) serveAttachment(w http.ResponseWriter, r *http.Request, payload
 	if t := strings.ToLower(c.MIME); strings.HasPrefix(t, "audio/") || strings.HasPrefix(t, "video/") {
 		h.Set("Cache-Control", "private, no-store")
 	}
-	serveAssetFile(w, r, f, mime, false)
+	serveAssetFile(w, r, f, mime, assetAttachment)
 }

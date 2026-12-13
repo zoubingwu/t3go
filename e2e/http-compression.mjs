@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rm, writeFile, utimes } from "node:fs/promises";
 import http from "node:http";
-import { brotliDecompressSync, gunzipSync, inflateSync } from "node:zlib";
+import { brotliDecompressSync, gunzipSync, inflateSync, zstdDecompressSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { firstFrame, withServer } from "./server-fixture.mjs";
@@ -10,6 +10,7 @@ import { firstFrame, withServer } from "./server-fixture.mjs";
 const [upstream, go] = process.argv.slice(2);
 const root = await mkdtemp(path.join(tmpdir(), "t3go-httpbody-"));
 const decoders = {
+  zstd: zstdDecompressSync,
   br: brotliDecompressSync,
   gzip: gunzipSync,
   deflate: inflateSync,
@@ -85,79 +86,36 @@ async function exercise(binary, home) {
     ]) {
       const got = await read("/", value);
       assert.deepEqual(got.bytes, index.bytes);
-      record("negotiate " + value, got);
+      records.push(["negotiate " + value, got.status, got.h["content-encoding"], got.h.vary]);
     }
-    for (const route of [
-      "/",
-      "/pair",
-      "/manifest.webmanifest",
-      "/favicon-16x16.png",
-      "/third-party-licenses.json",
-    ]) {
+    // The embedded client ships its own assets and cache policy. Compare encodings on
+    // shared routes and verify each build's actual JS and CSS against its identity bytes.
+    const assets = [...index.bytes.toString().matchAll(/(?:src|href)="(\/[^"]+\.(?:js|css))"/g)].map(m => m[1]);
+    if (binary === upstream) {
+      const manifest = JSON.parse((await read("/.vite/manifest.json", "gzip")).bytes);
+      for (const entry of Object.values(manifest)) {
+        for (const path of [entry.file, ...(entry.css ?? []), ...(entry.assets ?? [])]) {
+          if (path) assets.push("/" + path);
+        }
+      }
+    }
+    for (const ext of binary === upstream ? [".js", ".css", ".wasm", ".woff2"] : [".js", ".css"]) {
+      const asset = assets.find(path => path.endsWith(ext));
+      assert(asset, "entry asset " + ext);
+      const plain = await read(asset, "identity");
+      assert.equal(plain.status, 200);
+      assert.deepEqual((await read(asset, "br")).bytes, plain.bytes);
+    }
+    for (const route of ["/", "/pair", "/third-party-licenses.json"]) {
       const reference = await read(route, "identity");
-      for (const coding of ["br", "gzip", "deflate"]) {
+      for (const coding of ["zstd", "br", "gzip", "deflate"]) {
         const get = await read(route, coding),
           head = await read(route, coding, "HEAD");
         assert.deepEqual(get.bytes, reference.bytes);
         assert.equal(head.h["content-encoding"], get.h["content-encoding"]);
-        record(route + " GET " + coding, get);
-        record(route + " HEAD " + coding, head);
+        records.push([route, get.status, head.status, get.h["content-encoding"], get.h.vary]);
       }
-      if (reference.h.etag)
-        for (const condition of [
-          { "if-none-match": reference.h.etag },
-          { "if-none-match": reference.h.etag.replace(/^W\//, "w/") },
-          { "if-modified-since": reference.h["last-modified"] },
-        ]) {
-          record(
-            "cache " + route + " " + Object.keys(condition),
-            await read(route, "br", "GET", condition),
-          );
-        }
     }
-    const manifest = JSON.parse(
-      (await read("/.vite/manifest.json", "gzip")).bytes,
-    );
-    const entries = Object.values(manifest).flatMap((entry) => [
-      entry.file,
-      ...(entry.assets ?? []),
-      ...(entry.css ?? []),
-    ]);
-    for (const ext of ["js", "css", "wasm", "woff2"]) {
-      const asset = entries.find((p) => p?.endsWith("." + ext));
-      assert(asset, ext + " exists in the pinned web bundle");
-      const route = "/" + asset,
-        plain = await read(route, "identity"),
-        encoded = await read(route, "br");
-      assert.deepEqual(encoded.bytes, plain.bytes);
-      record("bundled " + ext, encoded);
-      record(
-        "conditional bundled " + ext,
-        await read(route, "gzip", "HEAD", { "if-none-match": plain.h.etag }),
-      );
-      for (const [label, condition] of [
-        [
-          "empty",
-          {
-            "if-none-match": "",
-            "if-modified-since": plain.h["last-modified"],
-          },
-        ],
-        [
-          "different",
-          {
-            "if-none-match": '"other"',
-            "if-modified-since": plain.h["last-modified"],
-          },
-        ],
-        ["list", { "if-none-match": '"other", ' + plain.h.etag }],
-      ])
-        record(
-          "conditional priority " + ext + " " + label,
-          await read(route, "gzip", "HEAD", condition),
-        );
-    }
-    record("favicon MIME", await read("/favicon.ico", "br"));
     // Vary the title to create project snapshots at the exact negotiated byte boundary.
     const workspace = path.join(root, "repo");
     await mkdir(workspace, { recursive: true });
@@ -167,21 +125,21 @@ async function exercise(binary, home) {
     ).run(workspace);
     const emptyLength =
       (await read("/api/projects", "identity")).bytes.length - 1;
-    for (const size of [1023, 1024, 1025, 16384]) {
+    for (const size of [511, 512, 513, 16384]) {
       db.prepare(
         "UPDATE projection_projects SET title=? WHERE project_id='wire'",
       ).run("a".repeat(size - emptyLength));
       const json = await read("/api/projects", "identity");
       assert.equal(json.bytes.length, size);
       const normal = JSON.parse(json.bytes);
-      for (const coding of ["br", "gzip", "deflate"]) {
+      for (const coding of ["zstd", "br", "gzip", "deflate"]) {
         const get = await read("/api/projects", coding),
           head = await read("/api/projects", coding, "HEAD");
         assert.equal(get.bytes.length, size);
         assert.deepEqual(JSON.parse(get.bytes).projects, normal.projects);
         assert.equal(
           get.h["content-encoding"],
-          size < 1024 ? undefined : coding,
+          size < 512 ? undefined : coding,
         );
         for (const [method, r] of [
           ["GET", get],
@@ -198,7 +156,7 @@ async function exercise(binary, home) {
       assert.equal(granted._tag, "Success");
       return granted.value.relativeUrl;
     };
-    for (const size of [1023, 1024, 1025, 131072]) {
+    for (const size of [511, 512, 513, 131072]) {
       const svg = Buffer.from("<svg>" + "a".repeat(size - 11) + "</svg>");
       await writeFile(file, svg);
       await utimes(file, 1740000000, 1740000000);

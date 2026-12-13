@@ -43,7 +43,7 @@ func (s *Server) serveThemeBackground(w http.ResponseWriter, r *http.Request, id
 			defer f.Close()
 			current, err := f.Stat()
 			if err == nil && os.SameFile(current, before) && current.Size() <= backgroundMaxBytes {
-				serveAssetFile(w, r, f, iconMIME[ext], true)
+				serveAssetFile(w, r, f, iconMIME[ext], assetMedia)
 				return
 			}
 		}

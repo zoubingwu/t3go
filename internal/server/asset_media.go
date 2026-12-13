@@ -182,5 +182,5 @@ func (s *Server) serveMediaFile(w http.ResponseWriter, r *http.Request, payload 
 		mime = "text/html; charset=utf-8"
 	}
 	w.Header().Set("Cache-Control", "private, no-store")
-	serveAssetFile(w, r, f, mime, true)
+	serveAssetFile(w, r, f, mime, assetMedia)
 }
