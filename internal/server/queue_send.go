@@ -553,3 +553,27 @@ func (s *Server) recordServerNotice(tx *sql.Tx, c sidebarCommand, input object, 
 	seq, err = c.applyChangeBatch(tx, changes, ts, seq)
 	return nil, seq, err
 }
+
+func (s *Server) commitServerNotice(tx *sql.Tx, command sidebarCommand, ts string, seq int64, messageID, message string, notice object) error {
+	var start *turn
+	if notice != nil {
+		input := object{"type": "message.dispatch", "commandId": command.id, "threadId": command.thread, "messageId": messageID, "text": message, "notification": notice, "attachments": []any{}, "createdBy": "agent", "creationSource": "server", "dispatchMode": object{"type": "queue_after_active"}}
+		var err error
+		start, seq, err = s.recordServerNotice(tx, command, input, ts, seq)
+		if err != nil {
+			return err
+		}
+	}
+	if _, err := command.receipt(tx, ts, seq, nil); err != nil {
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.signalStream("shell", false)
+	s.signalStream("thread/"+command.thread, false)
+	if start != nil {
+		s.startTurn(start, message, nil)
+	}
+	return nil
+}

@@ -173,30 +173,12 @@ func (s *Server) recordLinkOutcome(tx *sql.Tx, card, outcome object, retry bool)
 	if err != nil {
 		return err
 	}
-	var start *turn
 	var message string
-	wake := !retry && shell["archivedAt"] == nil && shell["deletedAt"] == nil
-	if wake {
-		var notice object
+	var notice object
+	if !retry && shell["archivedAt"] == nil && shell["deletedAt"] == nil {
 		message, notice = linkAnswerNotice(card)
-		input := object{"type": "message.dispatch", "commandId": command.id, "threadId": thread, "messageId": "message:link-request:" + rawString(card, "id"), "text": message, "notification": notice, "attachments": []any{}, "createdBy": "agent", "creationSource": "server", "dispatchMode": object{"type": "queue_after_active"}}
-		start, seq, err = s.recordServerNotice(tx, command, input, ts, seq)
-		if err != nil {
-			return err
-		}
 	}
-	if _, err := command.receipt(tx, ts, seq, nil); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	s.signalStream("shell", false)
-	s.signalStream("thread/"+thread, false)
-	if start != nil {
-		s.startTurn(start, message, nil)
-	}
-	return nil
+	return s.commitServerNotice(tx, command, ts, seq, "message:link-request:"+rawString(card, "id"), message, notice)
 }
 
 func linkAnswerNotice(card object) (string, object) {

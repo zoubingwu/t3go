@@ -19,8 +19,13 @@ async function exercise(client, remote) {
   const observations = {};
   try {
     await Promise.all([mkdir(clientDir), mkdir(remoteDir)]);
+    const noticeGate = {
+      T3GO_FIXTURE_NEXT_TEXT: "launch completion probe",
+      T3GO_FIXTURE_NEXT_GATE: join(dir, "finish-launch"),
+    };
     const remoteEnv = {
       ...(await peerProvider(remoteDir)),
+      ...noticeGate,
       T3CODE_ENVIRONMENT_LABEL: "Peer",
     };
     await withServer(
@@ -334,6 +339,7 @@ async function exercise(client, remote) {
               remoteDB,
               id,
               await readFile(renewed.key, "utf8"),
+              noticeGate.T3GO_FIXTURE_NEXT_GATE,
               observations,
             );
             const header = {
@@ -477,6 +483,7 @@ async function exercise(client, remote) {
           },
           {
             ...(await peerProvider(clientDir)),
+            ...noticeGate,
             T3CODE_ENVIRONMENT_LABEL: "Client",
           },
         );

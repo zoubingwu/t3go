@@ -452,6 +452,9 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 			} else {
 				result, issue = s.mcpReadCall(r.Context(), caller, name, args)
 			}
+			if name == "t3_thread_launch" && caller.thread != "" && args["notifyOnCompletion"] == true && result["isError"] == false {
+				s.watchLaunch(caller, str(args, "environmentId"), result)
+			}
 			if issue != "" {
 				if stateless {
 					result = mcpTextError(issue)

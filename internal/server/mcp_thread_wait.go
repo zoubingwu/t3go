@@ -66,30 +66,38 @@ func (s *Server) mcpThreadWait(ctx context.Context, caller mcpCaller, args objec
 	if !ok {
 		timeout = 30000
 	}
-	sub := &streamSubscription{topic: "thread/" + id, wake: make(chan struct{}, 1)}
+	result, err := q.wait(ctx, s, time.Duration(max(1, min(45000, timeout)))*time.Millisecond)
+	if err != nil {
+		return mcpQueueError(err)
+	}
+	return mcpToolResult(mcpResultJSON(storageContracts.Roots["peer-result:t3_thread_wait"], result))
+}
+
+func (q threadWaitQuery) wait(ctx context.Context, s *Server, timeout time.Duration) (object, error) {
+	sub := &streamSubscription{topic: "thread/" + q.thread, wake: make(chan struct{}, 1)}
 	s.mu.Lock()
 	s.subs[sub] = struct{}{}
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); delete(s.subs, sub); s.mu.Unlock() }()
-	deadline := time.NewTimer(time.Duration(max(1, min(45000, timeout))) * time.Millisecond)
+	deadline := time.NewTimer(timeout)
 	defer deadline.Stop()
 	expired := false
 	for {
 		result, err := q.read(ctx, s)
 		if err != nil {
-			return mcpQueueError(err)
+			return nil, err
 		}
 		if q.run == "" {
 			q.run = rawString(result, "runId")
 		}
 		if result["timedOut"] != true || expired {
-			return mcpToolResult(mcpResultJSON(storageContracts.Roots["peer-result:t3_thread_wait"], result))
+			return result, nil
 		}
 		select {
 		case <-ctx.Done():
-			return mcpQueueError(ctx.Err())
+			return nil, ctx.Err()
 		case <-s.ctx.Done():
-			return mcpQueueError(s.ctx.Err())
+			return nil, s.ctx.Err()
 		case <-deadline.C:
 			expired = true
 		case <-sub.wake:
