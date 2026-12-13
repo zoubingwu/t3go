@@ -1203,9 +1203,9 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		run, e = c.runScheduledTask(ctx, rawString(f.Payload, "id"), "manual")
 		v = object{"task": run["task"]}
 	case "scheduledTasks.upsert":
-		v, e = c.saveScheduledTask(ctx, f.Payload)
+		v, e = c.saveScheduledTask(ctx, f.Payload, c.scope("terminal:operate"))
 	case "scheduledTasks.setEnabled":
-		v, e = c.setScheduledTaskEnabled(ctx, rawString(f.Payload, "id"), f.Payload["enabled"] == true)
+		v, e = c.setScheduledTaskEnabled(ctx, rawString(f.Payload, "id"), f.Payload["enabled"] == true, c.scope("terminal:operate"))
 	case "scheduledTasks.delete":
 		v, e = c.deleteScheduledTask(ctx, rawString(f.Payload, "id"))
 	case "scheduledTasks.rotateWebhookToken":

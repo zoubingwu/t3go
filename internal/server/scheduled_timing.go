@@ -42,7 +42,7 @@ func nextScheduledTaskTime(schedule object, at time.Time) *string {
 	return &value
 }
 
-func (s *Server) setScheduledTaskEnabled(ctx context.Context, id string, enabled bool) (object, error) {
+func (s *Server) setScheduledTaskEnabled(ctx context.Context, id string, enabled, canRunShell bool) (object, error) {
 	task, err := s.scheduledTask(ctx, id)
 	if err != nil {
 		return nil, err
@@ -53,6 +53,11 @@ func (s *Server) setScheduledTaskEnabled(ctx context.Context, id string, enabled
 	at := time.Now()
 	var next *string
 	if enabled {
+		if task["gateScript"] != nil {
+			if reason := s.gateDenial(canRunShell); reason != "" {
+				return nil, scheduledTaskError(id, reason, nil)
+			}
+		}
 		if reason := rawString(task, "blockedByPolicy"); reason != "" {
 			return nil, scheduledTaskError(id, reason, nil)
 		}
@@ -67,7 +72,7 @@ func (s *Server) setScheduledTaskEnabled(ctx context.Context, id string, enabled
 	}
 	ts := iso(at)
 	var updated string
-	err = s.db.QueryRowContext(ctx, "UPDATE scheduled_tasks SET enabled=?,next_run_at=?,updated_at=? WHERE task_id=? RETURNING task_id", enabled, next, ts, id).Scan(&updated)
+	err = s.db.QueryRowContext(ctx, "UPDATE scheduled_tasks SET enabled=?,next_run_at=?,updated_at=? WHERE task_id=? AND gate_script IS ? RETURNING task_id", enabled, next, ts, id, task["gateScript"]).Scan(&updated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, scheduledTaskError(id, "Schedule task not found.", nil)
 	}

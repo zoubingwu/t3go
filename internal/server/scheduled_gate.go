@@ -8,9 +8,23 @@ import (
 	"time"
 )
 
+// A gate runs in the server shell, outside the agent's runtime restrictions.
+func (s *Server) gateDenial(canRunShell bool) string {
+	if !canRunShell {
+		return "Scheduled gate scripts require terminal access."
+	}
+	if s.policy.clampMode("full-access") != "full-access" {
+		return s.policy.refuse("scheduled gate scripts", "").Error()
+	}
+	return ""
+}
+
 // A nonzero exit skips this occurrence without changing the last run's outcome.
 func (s *Server) checkScheduleGate(ctx context.Context, task object, script string) (bool, *string) {
 	failure := func(message string) (bool, *string) { return false, &message }
+	if reason := s.gateDenial(true); reason != "" {
+		return failure(reason)
+	}
 	project := rawString(task, "projectId")
 	worktree := ""
 	if task["threadId"] != nil {

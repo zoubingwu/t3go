@@ -230,7 +230,7 @@ func (s *Server) mcpSaveSchedule(ctx context.Context, caller mcpCaller, args obj
 		return failure
 	}
 	normalizeScheduleSaveInput(input)
-	saved, err := s.saveScheduledTask(ctx, input)
+	saved, err := s.saveScheduledTask(ctx, input, limits.mode == "full-access" && limits.interaction == "default")
 	if err != nil {
 		prefix := "Could not update scheduled task: "
 		if create {
