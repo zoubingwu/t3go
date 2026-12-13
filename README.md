@@ -48,7 +48,7 @@ For a managed service, `t3go service status --base-dir "$HOME/.t3go"` shows the 
 
 The upstream column describes the official release, including its [10 built-in drivers](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/server/src/provider/builtInDrivers.ts). ✅ means the stated workflow matches upstream behavior. A protocol fixture can establish this match. 🟡 means partial support, 🧪 implemented with compatibility still unverified, and ❌ unavailable.
 
-| Harness or feature | T3 Code 0.1.16 (upstream) | t3go 0.1.9 |
+| Harness or feature | T3 Code 0.1.16 (upstream) | t3go 0.1.10 |
 | --- | --- | --- |
 | Codex | Built-in driver | ✅ Previously tested with the official iOS app over Tailscale. Protocol tests cover live model list updates, Standard/Fast selection, context delivery, approvals, live reply chunks while the provider pauses, interruption, continuation after restart, and answering asynchronous questions after a turn ends and the server restarts. |
 | Claude Agent | Built-in driver | ✅ Conversation, system instruction delivery and continuation tested with a protocol fixture. |

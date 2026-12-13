@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.1.10 - 2026-12-13
+
+- Connect to the T3 Code v0.1.16 API and use the updated embedded browser client. Enable thread groups in Settings → Labs, follow subagents in the side panel, search terminal output and quote selected file lines in chat.
+- Upload files up to 2 GiB over loopback or eligible Tailscale connections. Other routes and MCP uploads keep the 50 MiB limit.
+- Request a completion notice with `notifyOnCompletion` when launching a local or linked thread. The caller receives one notice after the first run and its delegated work finish, even if the launch was retried. Delivery is best effort for up to 24 hours.
+- Run a shell script before a scheduled task and skip that occurrence if the script exits with a nonzero status. Editing or enabling a gated task requires terminal access or full-access MCP in default interaction mode. Managed policies below Full access block script execution.
+- Resume terminal output after reconnecting and use Zstandard compression on supported HTTP clients. Linking machines still requires authorization and no longer needs a Labs switch.
+- Upgrade the local database to schema 135 and improve search for Markdown link labels.
+
 ## 0.1.9 - 2026-12-13
 
 - Open file links and attachments in the embedded browser client. Play audio and video, add WebVTT captions, preview PDFs and images, and try fonts with your own sample text. Playback and inline PDF support depend on the browser.
