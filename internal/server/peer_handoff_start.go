@@ -183,9 +183,6 @@ func (s *Server) startPeerHandoff(ctx context.Context, args object) (object, err
 	if len(links) == 0 {
 		return nil, handoffError("refused", "That environment is not linked.")
 	}
-	if !s.linksEnabled() {
-		return nil, handoffError("refused", peerLabsDisabled)
-	}
 	if project == "" {
 		match := s.handoffProjectMatch(ctx, t, env)
 		project = rawString(match, "projectId")
@@ -224,9 +221,6 @@ func (s *Server) settlePeerHandoff(ctx context.Context, id string) (object, erro
 	if move["state"] != "departing" {
 		s.recoveringMoves.Delete(id)
 		return move, nil
-	}
-	if !s.linksEnabled() {
-		return nil, handoffError("refused", peerLabsDisabled)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()

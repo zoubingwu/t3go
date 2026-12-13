@@ -123,7 +123,7 @@ func printAuthJSON(v any) error {
 }
 
 func authCLIError(tag, msg string) error {
-	fmt.Printf("[%s] ERROR (#2): %s: %s\n", time.Now().Format("15:04:05.000"), tag, msg)
+	fmt.Fprintf(os.Stderr, "[%s] ERROR (#2): %s: %s\n", time.Now().Format("15:04:05.000"), tag, msg)
 	return ErrCLIReported
 }
 

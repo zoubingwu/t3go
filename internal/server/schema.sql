@@ -1,4 +1,4 @@
--- SQLite schema from an empty official T3 Code v0.1.15 database.
+-- SQLite schema from an empty official T3 Code v0.1.16 database.
 
 CREATE TABLE "effect_sql_migrations" (
   migration_id integer PRIMARY KEY NOT NULL,
@@ -453,7 +453,7 @@ CREATE TABLE scheduled_tasks (
       last_run_status TEXT NOT NULL,
       last_run_error TEXT,
       run_count INTEGER NOT NULL
-    , webhook_token TEXT, webhook_secret TEXT, last_run_webhook_delivery_id TEXT, thread_mode TEXT NOT NULL DEFAULT 'new_thread', pending_outcome_thread_id TEXT, pending_outcome_message_id TEXT);
+    , webhook_token TEXT, webhook_secret TEXT, last_run_webhook_delivery_id TEXT, thread_mode TEXT NOT NULL DEFAULT 'new_thread', pending_outcome_thread_id TEXT, pending_outcome_message_id TEXT, gate_script TEXT);
 
 CREATE TABLE orchestration_v2_legacy_imports (
       thread_id TEXT PRIMARY KEY,

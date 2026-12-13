@@ -145,12 +145,6 @@ func (s *Server) mcpHTTP(w http.ResponseWriter, r *http.Request) {
 		c.limitMode, c.limitInteraction = mode, interaction
 	}
 	if c.Peer == 1 {
-		settings, err := s.readEffectiveSettings()
-		if err != nil || settings["linkedEnvironmentsEnabled"] != true {
-			w.Header().Set("Cache-Control", "no-store")
-			response(w, 403, object{"error": "linked_environments_off", "message": "Linked environments is off on this machine. Turn it on in its Settings → Labs."})
-			return
-		}
 		c.linkedSender = mcpLinkedSender(r.Header.Get("T3-Sender-Thread"))
 		w.Header().Set("T3-Link-Expires-At", expiry)
 	}

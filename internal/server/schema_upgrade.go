@@ -13,6 +13,51 @@ import (
 var schema015 string
 
 func upgradeSchema(tx *sql.Tx, head int) error {
+	if head < 133 {
+		if err := upgradeThrough133(tx, head); err != nil {
+			return err
+		}
+	}
+	if head < 134 {
+		if err := refreshLinkLabels(tx); err != nil {
+			return err
+		}
+	}
+	if head < 135 {
+		_, err := tx.Exec("ALTER TABLE scheduled_tasks ADD COLUMN gate_script TEXT")
+		return err
+	}
+	return nil
+}
+
+func refreshLinkLabels(tx *sql.Tx) error {
+	var after string
+	for {
+		var id, text string
+		var stored sql.NullString
+		err := tx.QueryRow(`SELECT message_id, json_extract(payload_json,'$.text'), search_text
+			FROM orchestration_v2_projection_messages
+			WHERE message_id > ? AND streaming=0 AND payload_json LIKE '%](%'
+			AND json_valid(payload_json) AND json_type(payload_json,'$.text')='text'
+			ORDER BY message_id LIMIT 1`, after).Scan(&id, &text, &stored)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		after = id
+		next := messageSearchText(text)
+		if (!stored.Valid && next == nil) || (stored.Valid && next == stored.String) {
+			continue
+		}
+		if _, err := tx.Exec("UPDATE orchestration_v2_projection_messages SET search_text=? WHERE message_id=?", next, id); err != nil {
+			return err
+		}
+	}
+}
+
+func upgradeThrough133(tx *sql.Tx, head int) error {
 	for _, section := range strings.Split(schema015, "-- migration ")[1:] {
 		number, body, _ := strings.Cut(section, "\n")
 		id, err := strconv.Atoi(number)

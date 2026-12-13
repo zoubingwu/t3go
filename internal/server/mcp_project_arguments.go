@@ -75,7 +75,7 @@ func mcpProjectObject(n storageShape, obj object, path string, issues *[]string)
 				continue
 			}
 		}
-		if key == "upload" && field == storageContracts.Roots["AttachmentCreateUploadUrlInput"] {
+		if key == "upload" && field == storageContracts.Roots["AgentAttachmentCreateUploadUrlInput"] {
 			out[key] = decodeMcpUpload(field, value, fieldPath, issues)
 		} else if key == "schedule" && field == storageContracts.Nodes[storageContracts.Roots["mcp-input:schedule_task"]].Fields["schedule"] {
 			out[key] = decodeMcpTaskSchedule(value, fieldPath, issues)
@@ -100,6 +100,10 @@ func mcpShapeVariants(id int) []int {
 
 func decodeMcpProjectField(id int, v any, key, path string, issues *[]string) any {
 	variants := mcpShapeVariants(id)
+	if key == "defaultModelSelection" && v != nil && asObject(v) == nil {
+		*issues = append(*issues, "Expected object\n  at "+path)
+		return nil
+	}
 	if obj := asObject(v); obj != nil && len(variants) > 1 {
 		// Untagged object unions, including stored secrets and secret references, can share the same JSON type.
 		for _, child := range variants {
@@ -135,7 +139,7 @@ variantLoop:
 				}
 			}
 			if obj != nil {
-				if child == storageContracts.Roots["ModelSelection"] {
+				if child == storageContracts.Roots["ModelSelection"] || key == "defaultModelSelection" {
 					if _, present := obj["model"]; !present {
 						*issues = append(*issues, "Missing key\n  at "+settingPath(path, "model"))
 						return nil

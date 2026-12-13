@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"hash/maphash"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/google/uuid"
@@ -27,7 +29,11 @@ func (e *threadLaunchFailure) Unwrap() error { return e.rpcFailure }
 func launchFailure(p object, operation string, cause any) error {
 	id := rawString(p, "commandId")
 	detail := object{"name": "ThreadLaunchError", "message": fmt.Sprintf("Thread launch %s failed during %s.", id, operation), "cause": cause}
-	return &threadLaunchFailure{&rpcFailure{object{"_tag": "OrchestrationV2ThreadLaunchError", "commandId": id, "projectId": p["projectId"], "message": "Failed to launch thread", "cause": detail}}, operation, cause}
+	failure := object{"_tag": "OrchestrationV2ThreadLaunchError", "commandId": id, "projectId": p["projectId"], "message": "Failed to launch thread", "cause": detail}
+	if asObject(cause)["name"] == "OrchestratorThreadAlreadyExistsError" {
+		failure["threadIdTaken"] = true
+	}
+	return &threadLaunchFailure{&rpcFailure{failure}, operation, cause}
 }
 
 type projectionWriteError struct {
@@ -72,6 +78,14 @@ func (s *Server) launchWithOrigin(p object, origin *mcpLaunchOrigin) (out object
 	strategy := asObject(p["workspaceStrategy"])
 	scratchRoot, _ := s.scratchRoot()
 	isScratch := scratchRoot == root
+	if origin == nil && !isScratch && projectErr == nil && strategy["type"] == "worktree" && len(arrayField(strategy, "repositories")) == 0 {
+		// A client can request a worktree in a plain folder. An agent must get the checkout it requested.
+		if _, err := os.Stat(filepath.Join(root, ".git")); os.IsNotExist(err) && gitRead(s.ctx, root, "rev-parse", "--show-toplevel") == "" {
+			if plan, err := s.selectedTaskPlan(s.ctx, project, title, nil); err == nil && plan == nil {
+				strategy = object{"type": "root"}
+			}
+		}
+	}
 	if isScratch && strategy["type"] == "worktree" {
 		strategy = object{"type": "root"}
 	}
@@ -199,6 +213,11 @@ func (s *Server) launchWithOrigin(p object, origin *mcpLaunchOrigin) (out object
 		return nil, launchFailure(p, "create-thread", err.Error())
 	}
 	if !resumed && !newWorktree && initial == nil {
+		if branch == nil && worktree != nil {
+			if current := gitRead(s.ctx, rawString(strategy, "worktreePath"), "branch", "--show-current"); current != "" {
+				branch = current
+			}
+		}
 		_, err = s.dispatch(object{"type": "thread.metadata.update", "commandId": command + ":workspace", "threadId": id, "branch": branch, "worktreePath": worktree})
 		if err != nil {
 			return nil, launchFailure(p, "update-thread", err.Error())
@@ -271,6 +290,9 @@ func (w *launchWorkspace) claim(p object, message object, branch, worktree any, 
 		source = "web"
 	}
 	cmd := object{"type": "thread.create", "threadId": id, "commandId": command, "projectId": project, "title": p["title"], "createdBy": "user", "creationSource": source, "modelSelection": p["modelSelection"], "runtimeMode": p["runtimeMode"], "interactionMode": p["interactionMode"], "branch": branch, "worktreePath": worktree}
+	if p["group"] != nil {
+		cmd["group"] = p["group"]
+	}
 	if w.origin != nil {
 		cmd["createdBy"] = "agent"
 		cmd["_mcpLaunchOrigin"] = w.origin

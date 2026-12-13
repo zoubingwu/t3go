@@ -9,8 +9,8 @@ const source = path.resolve(process.argv[2]);
 const revision = execFileSync("git", ["-C", source, "rev-parse", "HEAD"], {
   encoding: "utf8",
 }).trim();
-if (revision !== "4a68c84103da3859d8b363a009216590b1b795ed")
-  throw Error("Expected the v0.1.15 checkout");
+if (revision !== "64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff")
+  throw Error("Expected the v0.1.16 checkout");
 const contracts = await import(
   path.join(source, "packages/contracts/src/index.ts")
 );
@@ -43,6 +43,10 @@ function describe(ast) {
       (k) => k === "id" || /Ids?$/.test(k),
     );
     if (keys.length) node.idKeys = keys;
+  }
+  if (ast === contracts.ChatFileAttachment.ast) {
+    node.fields.fullSizeBytes = node.fields.sizeBytes;
+    node.order.push("fullSizeBytes");
   }
   if (ast._tag === "Declaration")
     node.type =
@@ -153,10 +157,12 @@ for (const name of [
   "ProviderRuntimeModeLimitsInput",
   "AssetCreateUrlInput",
   "AttachmentCreateUploadUrlInput",
+  "AgentAttachmentCreateUploadUrlInput",
   "ThreadIssueKey",
   "IssueLinkedThreadsResult",
   "AttachmentDeleteInput",
   "PersistChatAttachmentsInput",
+  "ThreadGroup",
 ]) {
   roots[name] = describe(contracts[name].ast);
 }
@@ -183,6 +189,7 @@ for (const [key, type] of Object.entries({
       "thread.issue.link",
       "thread.issue.unlink",
       "thread.tag.set",
+      "thread.group.set",
       "thread.pin",
       "thread.unpin",
       "thread.pin.reorder",
@@ -593,6 +600,9 @@ for (const name of ["schedule_task", "list_scheduled_tasks", "delete_scheduled_t
   roots["peer-result:"+name] = describe(tool.successSchema.ast);
 }
 const { ThreadToolkit } = await import(path.join(source, "apps/server/src/mcp/toolkits/thread/tools.ts"));
+const groupTool = ThreadToolkit.tools.t3_thread_group;
+roots["mcp-input:t3_thread_group"] = describe(groupTool.parametersSchema.ast);
+roots["peer-result:t3_thread_group"] = describe(groupTool.successSchema.ast);
 const runScheduled = ThreadToolkit.tools.run_scheduled_task_now;
 roots["mcp-input:run_scheduled_task_now"] = describe(runScheduled.parametersSchema.ast);
 roots["peer-result:run_scheduled_task_now"] = describe(runScheduled.successSchema.ast);
@@ -603,6 +613,9 @@ for (const [name, tool] of Object.entries(AttachmentToolkit.tools)) {
 const threadSearch = ThreadToolkit.tools.t3_thread_search;
 roots["mcp-input:t3_thread_search"] = describe(threadSearch.parametersSchema.ast);
 roots["peer-result:t3_thread_search"] = describe(threadSearch.successSchema.ast);
+const forceStop = OrchestratorToolkit.tools.t3_thread_force_stop;
+roots["mcp-input:t3_thread_force_stop"] = describe(forceStop.parametersSchema.ast);
+roots["peer-result:t3_thread_force_stop"] = describe(forceStop.successSchema.ast);
 const interruptTool = OrchestratorToolkit.tools.t3_thread_interrupt;
 roots["mcp-input:t3_thread_interrupt"] = describe(interruptTool.parametersSchema.ast);
 roots["peer-result:t3_thread_interrupt"] = describe(interruptTool.successSchema.ast);

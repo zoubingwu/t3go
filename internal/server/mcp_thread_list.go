@@ -303,10 +303,16 @@ func mcpPullPreview(t object) ([]json.RawMessage, int, int) {
 
 func (s *Server) mcpListedItem(caller mcpCaller, t object) json.RawMessage {
 	s.prepareMcpThread(caller, t)
-	return json.RawMessage(orderedIdentityJSON(t, strings.Fields("threadId projectId title link createdBy creationSource status latestRunId providerInstanceId model runtimeMode interactionMode linkedPullRequest pullRequests pullRequestCount openPullRequestCount settled settledAt snoozed snoozedUntil pinned blockedOnThreadWait pendingBackgroundTasks parentThreadId relationshipToParent delegatedFrom itemCount createdAt updatedAt")...))
+	t["waitingForInput"] = t["pendingRuntimeRequest"] != nil
+	return json.RawMessage(orderedIdentityJSON(t, strings.Fields("threadId projectId title link createdBy creationSource status latestRunId providerInstanceId model runtimeMode interactionMode linkedPullRequest pullRequests pullRequestCount openPullRequestCount settled settledAt snoozed snoozedUntil pinned group blockedOnThreadWait pendingBackgroundTasks waitingForInput parentThreadId relationshipToParent delegatedFrom itemCount createdAt updatedAt")...))
 }
 
 func (s *Server) prepareMcpThread(caller mcpCaller, t object) {
+	if t["group"] == nil || !s.groupsEnabled() {
+		delete(t, "group")
+	} else {
+		t["group"] = json.RawMessage(orderedIdentityJSON(asObject(t["group"]), "id", "name"))
+	}
 	t["threadId"] = t["id"]
 	t["link"] = s.mcpThreadLink(caller, rawString(t, "id"), rawString(t, "title"))
 	model, lineage := asObject(t["modelSelection"]), asObject(t["lineage"])

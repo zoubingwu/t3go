@@ -2,7 +2,6 @@
   "formats": {
     "aac": "audio/aac",
     "aiff": "audio/aiff",
-    "apng": "image/apng",
     "avi": "video/x-msvideo",
     "avif": "image/avif",
     "bmp": "image/bmp",
@@ -21,7 +20,6 @@
     "ipynb": "application/x-ipynb+json",
     "jar": "application/java-archive",
     "jfif": "image/jpeg",
-    "jpe": "image/jpeg",
     "jpeg": "image/jpeg",
     "jpg": "image/jpeg",
     "m4a": "audio/mp4",
@@ -50,7 +48,6 @@
     "tif": "image/tiff",
     "tiff": "image/tiff",
     "ttf": "font/ttf",
-    "vtt": "text/vtt",
     "wav": "audio/wav",
     "weba": "audio/webm",
     "webm": "video/webm",

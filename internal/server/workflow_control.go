@@ -100,6 +100,9 @@ func (s *Server) deliverWorkflowSignal(ctx context.Context, sig workflowSignal, 
 			return nil, err
 		}
 		if wait == nil {
+			if delivery == "duplicate" {
+				return object{"delivery": "delivered", "alreadyDelivered": true}, nil
+			}
 			return object{"delivery": delivery}, nil
 		}
 		module := defs[wait.Tag].Module
@@ -168,7 +171,7 @@ func (s *Server) routeWorkflowSignal(ctx context.Context, id string, sig workflo
 		return "", nil, err
 	}
 	if seen {
-		return "delivered", nil, nil
+		return "duplicate", nil, nil
 	}
 	stamp := orderedIdentityJSON(sig.sender, "answeredBy", "answeredBySession", "answeredAt")
 	if open {

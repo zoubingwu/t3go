@@ -38,7 +38,7 @@ func (s *Server) mcpReadForgeThread(ctx context.Context, caller mcpCaller) (obje
 
 func (s *Server) readMcpForgeTargetThread(ctx context.Context, caller mcpCaller, id, readFailure string) (object, object) {
 	if id == "" {
-		return nil, mcpTextError("Pass threadId: this MCP client is not running inside a T3 thread.")
+		return nil, mcpTaggedError("PullRequestThreadRequiredError", "Pass threadId: this MCP client is not running inside a T3 thread.")
 	}
 	thread, err := s.mcpCallingThread(ctx, id)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
@@ -53,7 +53,7 @@ func (s *Server) readMcpForgeTargetThread(ctx context.Context, caller mcpCaller,
 			}
 		}
 		link := caller.queueLimits(owner).link
-		showLinks := s.linksEnabled() && caller.Peer != 1 && (link == nil || link["access"] == "full-access")
+		showLinks := caller.Peer != 1 && (link == nil || link["access"] == "full-access")
 		hint := s.missingThreadMessage(s.exportReaders, id, "Thread "+id+" was not found.", showLinks)
 		return nil, mcpTextError(hint)
 	}
@@ -77,7 +77,7 @@ func (s *Server) mcpPullList(ctx context.Context, args object, caller mcpCaller)
 	if cursor := str(args, "cursor"); cursor != "" {
 		decoded, ok := mcpPullListCursor(cursor)
 		if !ok {
-			return mcpTextError("This cursor is not from this tool. Pass a nextCursor from its last result.")
+			return mcpTaggedError("PullRequestCursorInvalidError", "This cursor is not from this tool. Pass a nextCursor from its last result.")
 		}
 		input["cursors"] = decoded
 	}

@@ -75,9 +75,6 @@ func (r peerReadResponse) unreachable(cause any) *rpcFailure {
 }
 
 func (s *Server) withPeerThread(ctx context.Context, input object, route, extra string, receive func(peerReadResponse) error) error {
-	if !s.linksEnabled() {
-		return peerReadFailure("disabled", nil, linkedEnvironmentsOff, nil)
-	}
 	id := rawString(input, "environmentId")
 	links, err := s.readPeerLinks(ctx, id)
 	if err != nil {

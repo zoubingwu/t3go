@@ -48,10 +48,6 @@ type turn struct {
 
 func event(tx *sql.Tx, thread, command, kind string, payload object, instance any) (int64, error) {
 	ts := now()
-	key := "event:thread:" + launchIDPart(thread)
-	if command != "" {
-		key += ":command:" + launchIDPart(command)
-	}
 	meta := object{"providerInstanceId": instance}
 	run, node := payload["runId"], payload["nodeId"]
 	switch kind {
@@ -70,7 +66,7 @@ func event(tx *sql.Tx, thread, command, kind string, payload object, instance an
 	if node != nil {
 		meta["nodeId"] = node
 	}
-	return appendThreadEvent(tx, key+":"+uuid.NewString(), thread, command, kind, ts, payload, meta)
+	return appendThreadEvent(tx, newEventID(), thread, command, kind, ts, payload, meta)
 }
 
 func appendThreadEvent(tx *sql.Tx, key, thread, command, kind, ts string, payload, metadata object) (int64, error) {

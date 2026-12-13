@@ -138,7 +138,7 @@ async function exercise(binary, reference) {
         creationSource: "mobile",
         workspaceStrategy: { type: "existing_worktree", worktreePath: linked },
       };
-      await success("existing checkout no inferred branch", e);
+      await success("existing checkout infers branch", e);
       await records("existing", e.commandId);
       await success("changed strategy on replay", {
         ...e,
@@ -215,8 +215,11 @@ async function exercise(binary, reference) {
         baseRef,
         branch,
       });
+      await success("plain folder uses root", {
+        commandId: "plain-folder", projectId: "q", threadId: "plain-folder", workspaceStrategy: wt("new"),
+      });
+      await records("plain folder", "plain-folder");
       for (const [label, projectId, strategy] of [
-        ["non repository", "q", wt("new")],
         ["missing base", "p", wt("new", "missing")],
         ["existing branch", "p", wt("topic")],
         ["namespace conflict", "p", wt("topic/nested")],
@@ -355,13 +358,7 @@ async function exercise(binary, reference) {
         i,
         { event_id, metadata_json, payload_json, ...fields },
       ] of history.entries()) {
-        assert(
-          event_id.startsWith(
-            "event:thread:with-message:command:" +
-              encodeURIComponent(fields.command_id) +
-              ":",
-          ),
-        );
+        assert.match(event_id, /^event:[a-f\d-]{36}$/);
         check("preparation event " + i, {
           ...fields,
           metadata: JSON.parse(metadata_json),

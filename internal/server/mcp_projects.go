@@ -171,7 +171,7 @@ func mcpToolArguments(name string, args object, body []byte) string {
 		keys = strings.Fields("environmentId threadId states cursor")
 	case "pull_request_create":
 		required = "title"
-		keys = strings.Fields("environmentId title body base draft private")
+		keys = strings.Fields("environmentId head title body base draft private labels")
 	case "pull_request_read":
 		keys = strings.Fields("environmentId number repository include includeResolved cursor")
 	case "pull_request_list":
@@ -338,7 +338,7 @@ func mcpToolArguments(name string, args object, body []byte) string {
 					message = "Expected string"
 				}
 			}
-		case k == "addLabels" || k == "removeLabels" || k == "requestReviewers":
+		case k == "labels" || k == "addLabels" || k == "removeLabels" || k == "requestReviewers":
 			issues = append(issues, mcpUpdateNameIssues(k, value)...)
 		case k == "include":
 			issues = append(issues, mcpPullEnumIssues(k, value, mcpReadSections)...)

@@ -53,6 +53,9 @@ func shellThreadRows(tx *sql.Tx, predicate string, args ...any) ([]object, error
 			}
 			thread["visibleItemCount"] = thread["itemCount"].(float64) + float64(extra)
 		}
+		if thread["group"] == nil {
+			delete(thread, "group")
+		}
 		if tags := arrayField(thread, "tags"); len(tags) == 0 {
 			delete(thread, "tags")
 		}

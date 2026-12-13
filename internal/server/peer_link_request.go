@@ -146,7 +146,11 @@ func (s *Server) mcpEnvironmentLink(ctx context.Context, caller mcpCaller, args 
 			return recordError(err)
 		}
 		cause := command.dispatchCause("Run " + rawString(r, "id") + " is not active.")
-		_, err = command.reject(tx, now(), seq, cause, rawString(cause, "message"))
+		_, err = command.reject(tx, now(), seq, cause, rawString(cause, "cause"))
+		var rejected *rpcFailure
+		if errors.As(err, &rejected) && rejected.value["cause"] != nil && asObject(rejected.value["cause"])["name"] == "OrchestratorDispatchError" {
+			return recordError(errors.New(rawString(cause, "message")))
+		}
 		return recordError(err)
 	}
 	var turnID *string

@@ -7,6 +7,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
+	"unicode"
 
 	"github.com/google/uuid"
 )
@@ -37,6 +39,8 @@ func forkThreadRecord(parent, cmd, run object, ts string) object {
 	child := maps.Clone(parent)
 	delete(child, "delegatedFrom")
 	delete(child, "workflowRun")
+	delete(child, "group")
+	delete(child, "activeOrderAt")
 	for _, key := range []string{"titleRegeneration", "activeProviderThreadId", "archivedAt", "settledOverride", "settledAt", "snoozedUntil", "snoozedAt", "lastSnoozeWakeAt", "pinnedAt", "pinOrderKey", "activeOrderKey", "autoSettleDisabledAt", "guestShare", "lastVisitedAt", "opens", "deletedAt", "forkedFrom"} {
 		child[key] = nil
 	}
@@ -58,6 +62,19 @@ func forkThreadRecord(parent, cmd, run object, ts string) object {
 		child["forkedFrom"] = object{"type": "run", "threadId": parent["id"], "runId": run["id"]}
 	}
 	return child
+}
+
+func forkGroup(parent object) object {
+	if group := asObject(parent["group"]); group != nil {
+		return group
+	}
+	lineage := asObject(parent["lineage"])
+	if lineage["relationshipToParent"] == "subagent" || lineage["sideChat"] == true || lineage["workflowStep"] == true || parent["delegatedFrom"] != nil || parent["workflowRun"] != nil {
+		return nil
+	}
+	words := strings.FieldsFunc(rawString(parent, "title"), func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) })
+	name := strings.TrimSpace(utf16Prefix(strings.Join(words, " "), 80))
+	return object{"id": uuid.NewString(), "name": cmp.Or(name, "Thread group")}
 }
 
 func (s *Server) forkThread(cmd object, limits *queueCaller) (object, error) {
@@ -192,10 +209,21 @@ func (s *Server) forkThreadAtWorkspace(cmd object, limits *queueCaller, source, 
 			transfer["sourceTokenUsage"] = tokens
 		}
 	}
-	result, err := c.commitChanges(tx, []threadChange{
-		{"thread.created", ts, child, changeMeta(nil, nil, child["providerInstanceId"], nil), child},
-		{"context-transfer.created", ts, transfer, changeMeta(nil, nil, instance, nil), nil},
-	}, ts, 0)
+	changes := []threadChange{{"thread.created", ts, child, changeMeta(nil, nil, child["providerInstanceId"], nil), child}}
+	if cmd["sideChat"] != true && s.groupsEnabled() {
+		if group := forkGroup(parent); group != nil {
+			child["group"] = group
+			if parent["group"] == nil {
+				parent["group"] = group
+				changes = append(changes, threadChange{"thread.tags-updated", ts, parent, changeMeta(nil, nil, parent["providerInstanceId"], nil), parent})
+			}
+		}
+	}
+	changes = append(changes, threadChange{"context-transfer.created", ts, transfer, changeMeta(nil, nil, instance, nil), nil})
+	result, err := c.commitChanges(tx, changes, ts, 0)
+	if err == nil && len(changes) == 3 {
+		s.notify("thread/" + source)
+	}
 	if err == nil {
 		s.notify("shell")
 		s.notify("thread/" + c.thread)

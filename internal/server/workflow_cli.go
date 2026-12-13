@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 )
 
@@ -28,7 +29,7 @@ func WorkflowCLI(ctx context.Context, args []string, version string) error {
 	storeList.optionalArgument = true
 	storeSet := spec("key", "", false)
 	storeSet.secondArgument = "value"
-	list := spec("", "--status --tag --subject", true)
+	list := spec("", "--status --tag --subject --before --limit", true)
 	list.expected = map[string]string{"--status": strings.Join(workflowStatuses, " | ")}
 	cmd, err := parseCLIGroup(args, version, "t3go workflow", help, map[string]cliSubcommand{
 		"list": list, "show": spec("run", "", true), "questions": spec("", "--kind", true), "hooks": spec("", "", true),
@@ -79,13 +80,20 @@ func workflowCLIInput(cmd *cliArgs, help map[string]string) (object, error) {
 		action = cmd.sub
 	}
 	p := object{"action": action}
-	for flag, key := range map[string]string{"--run": "runId", "--wait": "wait", "--workflow": "workflow", "--channel": "channel", "--id": "signalId", "--status": "status", "--tag": "tag", "--subject": "subject", "--kind": "kind", "--reason": "reason", "--key": "idempotencyKey"} {
+	for flag, key := range map[string]string{"--run": "runId", "--wait": "wait", "--workflow": "workflow", "--channel": "channel", "--id": "signalId", "--status": "status", "--tag": "tag", "--before": "before", "--subject": "subject", "--kind": "kind", "--reason": "reason", "--key": "idempotencyKey"} {
 		if v := cmd.values[flag]; len(v) > 0 {
 			p[key] = v[0]
 		}
 	}
 	switch cmd.sub {
 	case "list":
+		if cmd.values["--limit"] != nil {
+			limit, err := strconv.Atoi(cmd.first("--limit"))
+			if err != nil || limit < 1 || limit > 500 {
+				return nil, policyUserError("Expected --limit to be an integer from 1 to 500.")
+			}
+			p["limit"] = limit
+		}
 		if status, ok := p["status"].(string); ok && !slices.Contains(workflowStatuses, status) {
 			fmt.Print(help[cmd.sub])
 			return nil, policyUserError("Invalid value for flag --status: " + jsJSON(status) + `. Expected: "` + strings.Join(workflowStatuses, `" | "`) + `"`)
@@ -136,14 +144,16 @@ func workflowCLIInput(cmd *cliArgs, help map[string]string) (object, error) {
 }
 
 type workflowCLIResult struct {
-	Run        json.RawMessage   `json:"run"`
-	Steps      []json.RawMessage `json:"steps"`
-	Runs       []json.RawMessage `json:"runs"`
-	Questions  []json.RawMessage `json:"questions"`
-	Hooks      []json.RawMessage `json:"hooks"`
-	Entries    []json.RawMessage `json:"entries"`
-	Delivery   string            `json:"delivery"`
-	Withdrawal string            `json:"withdrawal"`
+	AlreadyDelivered bool              `json:"alreadyDelivered"`
+	More             bool              `json:"more"`
+	Run              json.RawMessage   `json:"run"`
+	Steps            []json.RawMessage `json:"steps"`
+	Runs             []json.RawMessage `json:"runs"`
+	Questions        []json.RawMessage `json:"questions"`
+	Hooks            []json.RawMessage `json:"hooks"`
+	Entries          []json.RawMessage `json:"entries"`
+	Delivery         string            `json:"delivery"`
+	Withdrawal       string            `json:"withdrawal"`
 }
 
 func (m *threadToolClient) workflowCLI(ctx context.Context, cmd *cliArgs, input object, asJSON bool) error {
@@ -173,6 +183,13 @@ func (m *threadToolClient) workflowCLI(ctx context.Context, cmd *cliArgs, input 
 		if reply.Runs == nil {
 			return unexpectedTool(tool)
 		}
+		if reply.More && len(reply.Runs) > 0 {
+			var last cliWorkflowRun
+			if json.Unmarshal(reply.Runs[len(reply.Runs)-1], &last) != nil || last.RunID == "" {
+				return unexpectedTool(tool)
+			}
+			fmt.Fprintf(os.Stderr, "More runs follow: pass --before %s for the next page.\n", last.RunID)
+		}
 		listed := []json.RawMessage{}
 		for _, raw := range reply.Runs {
 			var run cliWorkflowRun
@@ -196,6 +213,10 @@ func (m *threadToolClient) workflowCLI(ctx context.Context, cmd *cliArgs, input 
 		}
 		return printWorkflowRun(reply, asJSON)
 	case "signal":
+		if reply.AlreadyDelivered {
+			fmt.Println("Already delivered.")
+			return nil
+		}
 		switch reply.Delivery {
 		case "delivered":
 			fmt.Println("Delivered.")

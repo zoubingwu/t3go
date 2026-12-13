@@ -1,7 +1,6 @@
 package server
 
 import (
-	"bytes"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -13,16 +12,12 @@ import (
 
 var webhookTokenInText = regexp.MustCompile(`(/(?:v1/hooks/[0-9a-f]{16}|api/hooks)/[^/\s"'\\\x{00a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}\x{feff}]+/)[A-Za-z0-9_-]+`)
 
-func mcpPretty(raw json.RawMessage) string {
+func mcpCompact(raw json.RawMessage) string {
 	canonical, err := legacyJSONStringify(raw)
 	if err != nil {
 		return ""
 	}
-	var b bytes.Buffer
-	if json.Indent(&b, []byte(canonical), "", "  ") != nil {
-		return ""
-	}
-	return b.String()
+	return canonical
 }
 
 func mcpDynamicInput(input json.RawMessage) json.RawMessage {
@@ -71,7 +66,7 @@ func mcpItemText(v object, raw json.RawMessage) any {
 				list = append(list, policyField{k, value})
 			}
 		}
-		return mcpPretty(policyObject(list))
+		return mcpCompact(policyObject(list))
 	}
 	switch v["type"] {
 	case "user_message", "assistant_message", "reasoning":
@@ -88,7 +83,7 @@ func mcpItemText(v object, raw json.RawMessage) any {
 		}
 		return lines(parts...)
 	case "user_input_request":
-		return mcpPretty(rawObjectField(raw, "questions"))
+		return mcpCompact(rawObjectField(raw, "questions"))
 	case "file_change":
 		var changes any
 		if v["additions"] != nil || v["deletions"] != nil {
@@ -106,7 +101,7 @@ func mcpItemText(v object, raw json.RawMessage) any {
 	case "approval_request":
 		return lines(first("prompt", "requestKind"), v["reason"])
 	case "checkpoint":
-		return mcpPretty(rawObjectField(raw, "files"))
+		return mcpCompact(rawObjectField(raw, "files"))
 	case "run_interrupt_request", "run_interrupt_result", "system_notice":
 		return v["message"]
 	case "error":
@@ -196,6 +191,9 @@ func mcpTimelineEntry(tx *sql.Tx, row, args object) (mcpTextItem, error) {
 		entry.units = unitsOf(webhookTokenInText.ReplaceAllString(text, "${1}[withheld]"))
 		if args["itemId"] != nil {
 			entry.offset = mcpInt(args, "textOffset", 0, len(entry.units))
+			if i := entry.offset; i > 0 && i < len(entry.units) && utf16.IsSurrogate(rune(entry.units[i])) && entry.units[i] >= 0xdc00 && entry.units[i-1] >= 0xd800 && entry.units[i-1] < 0xdc00 {
+				entry.offset--
+			}
 		}
 	}
 	return entry, nil
@@ -214,16 +212,12 @@ func mcpEnd(units []uint16, start, count int) int {
 
 func (e mcpTextItem) render(chars int, title any) json.RawMessage {
 	row := e.row
-	row["title"], row["text"], row["textTruncated"], row["nextTextOffset"] = title, nil, false, nil
+	row["title"], row["text"], row["textTruncated"] = title, nil, false
+	delete(row, "nextTextOffset")
 	if e.units != nil {
 		end := mcpEnd(e.units, e.offset, chars)
 		part := e.units[e.offset:end]
-		if len(part) > 0 && part[0] >= 0xdc00 && part[0] <= 0xdfff {
-			// A caller-supplied offset may start on the second half of an emoji.
-			row["text"] = json.RawMessage(fmt.Sprintf(`"\u%04x`, part[0]) + jsJSON(string(utf16.Decode(part[1:])))[1:])
-		} else {
-			row["text"] = string(utf16.Decode(part))
-		}
+		row["text"] = string(utf16.Decode(part))
 		if end < len(e.units) {
 			row["textTruncated"], row["nextTextOffset"] = true, end
 		}

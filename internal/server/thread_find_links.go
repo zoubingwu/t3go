@@ -232,7 +232,8 @@ func (r *findTextRenderer) fileText(href, tag, label string) bool {
 		clean := strings.TrimPrefix(strings.TrimSpace(strings.ReplaceAll(label, "\\", "/")), "./")
 		source := strings.TrimSuffix(f.source, "/")
 		if clean != "" && label != href && clean != source && !strings.HasSuffix(source, "/"+clean) {
-			r.text.WriteString(label + " ")
+			r.text.WriteString(label)
+			return true
 		}
 	}
 	parts := []string{path.Base(f.target)}

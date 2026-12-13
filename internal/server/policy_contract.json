@@ -118,10 +118,10 @@
     "projectSettingsOverrides": 2,
     "providerInstances": 1,
     "textGenerators": 1,
-    "secretProviders": 1478,
+    "secretProviders": 1494,
     "usagePriceOverrides": 2,
     "usageModelAliases": 2,
-    "mcpServers": 2061
+    "mcpServers": 2096
   },
   "secrets": {
     "providers": {
@@ -264,11 +264,14 @@
     "hiddenThreadTags": [],
     "hideTaggedThreads": false,
     "guestSharingEnabled": false,
-    "linkedEnvironmentsEnabled": false,
+    "threadGroupsEnabled": false,
     "workflowsEnabled": false,
     "workflowSkippedRunsKept": 500,
-    "promptSuggestionsEnabled": false,
+    "promptSuggestionsEnabled": true,
+    "backgroundCompactionEnabled": false,
     "mcpGatewayEnabled": false,
+    "dismissedMcpSignIns": [],
+    "disabledAgentMcpServers": [],
     "sidebarAutoSettleKeepPullRequests": false,
     "sidebarAutoSettleOnMerge": true,
     "backgroundActivity": {

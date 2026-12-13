@@ -423,7 +423,7 @@ func (s *Server) paletteMessages(ctx context.Context, query string, limit int, o
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		row.text = tokenInHook.ReplaceAllString(labelLink.ReplaceAllString(row.text, "${2}"), "${1}[withheld]")
+		row.text = tokenInHook.ReplaceAllString(readableMessage(row.text), "${1}[withheld]")
 		quality, offset := match.match(row.text)
 		if quality == 0 {
 			continue

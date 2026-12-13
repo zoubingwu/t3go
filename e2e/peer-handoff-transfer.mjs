@@ -18,10 +18,6 @@ async function project(db, repo) {
     "INSERT INTO projection_projects(project_id,title,workspace_root,scripts_json,created_at,updated_at) VALUES('p','Project',?,'[]',?,?)",
   ).run(repo, at, at);
 }
-const enable = (rpc) =>
-  rpc.call("server.updateSettings", {
-    patch: { linkedEnvironmentsEnabled: true },
-  });
 try {
   const from = path.join(tmp, "from"),
     to = path.join(tmp, "to"),
@@ -49,7 +45,6 @@ try {
       await project(db, b);
       const remote = await connect(auth);
       try {
-        assert.equal((await enable(remote))._tag, "Success");
         const descriptor = await (
           await get("/.well-known/t3/environment")
         ).json();
@@ -79,7 +74,6 @@ try {
                 );
                 return out.value;
               };
-              assert.equal((await enable(local))._tag, "Success");
               await check("peerLinks.link", {
                 url: auth.base,
                 pairingCode: credential,

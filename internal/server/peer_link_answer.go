@@ -205,7 +205,7 @@ func linkAnswerNotice(card object) (string, object) {
 	switch card["linkStatus"] {
 	case "linked":
 		label := rawString(card, "linkedLabel")
-		text = "The user linked " + label + " with " + rawString(card, "linkedAccess") + " access. Pass environmentId " + rawString(card, "linkedEnvironmentId") + " to act there."
+		text = "The user linked " + label + " with " + rawString(card, "linkedAccess") + " access. Pass environmentId " + rawString(card, "linkedEnvironmentId") + " to act there: to run a task there and report back in this conversation, use delegate_task with target.environmentId " + rawString(card, "linkedEnvironmentId") + ". Use t3_thread_handoff only when the user asks to move this conversation there."
 		outcome, summary = "completed", "Linked "+label
 	case "failed":
 		text = "Linking " + target + " failed: " + rawString(card, "failure") + ". Call t3_environment_link again if the user still wants it."
@@ -214,7 +214,7 @@ func linkAnswerNotice(card object) (string, object) {
 		text = "The user declined to link " + target + "."
 		outcome, summary = "cancelled", "Declined to link "+target
 	}
-	return text, object{"source": object{"kind": "background_task"}, "outcome": outcome, "summary": summary}
+	return text, object{"sourceRunId": card["runId"], "source": object{"kind": "background_task"}, "outcome": outcome, "summary": summary}
 }
 
 func applyNotificationItem(item, notice object) {

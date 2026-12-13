@@ -340,6 +340,29 @@
                 }
               ]
             },
+            "group": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "additionalProperties": true
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "blockedOnThreadWait": {
               "anyOf": [
                 {
@@ -415,6 +438,16 @@
                 }
               ]
             },
+            "waitingForInput": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
             "parentThreadId": {
               "anyOf": [
                 {
@@ -438,6 +471,20 @@
                   "type": "null"
                 }
               ]
+            },
+            "readOnly": {
+              "anyOf": [
+                {
+                  "type": "boolean",
+                  "enum": [
+                    true
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A subagent its provider runs. Read it, but t3_thread_send refuses it; to change its work, message its parent thread. Absent when the thread takes messages."
             },
             "delegatedFrom": {
               "anyOf": [

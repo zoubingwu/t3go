@@ -779,21 +779,6 @@ export async function peerMcpChecks(
       id,
       observations,
     );
-    const enabled = async (value) =>
-      assert.equal(
-        (
-          await firstFrame(peer, "server.updateSettings", {
-            patch: { linkedEnvironmentsEnabled: value },
-          })
-        )._tag,
-        "Success",
-      );
-    await enabled(false);
-    try {
-      await call("forward disabled on peer", "t3_project_list");
-    } finally {
-      await enabled(true);
-    }
     return account;
   } finally {
     setUrls.run(original, id);

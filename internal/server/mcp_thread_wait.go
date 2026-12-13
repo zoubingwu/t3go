@@ -59,7 +59,7 @@ func (s *Server) mcpThreadWait(ctx context.Context, caller mcpCaller, args objec
 		}
 	}
 	if target == nil || target["deletedAt"] != nil {
-		return s.mcpMissingThread(s.exportReaders, id, "Thread "+id+" was not found.", s.linksEnabled() && caller.Peer != 1 && (limits.link == nil || limits.link["access"] == "full-access"))
+		return s.mcpMissingThread(s.exportReaders, id, "Thread "+id+" was not found.", caller.Peer != 1 && (limits.link == nil || limits.link["access"] == "full-access"))
 	}
 	q := threadWaitQuery{thread: id, run: str(args, "runId"), caller: caller.thread, delegated: args["untilDelegatedWorkSettled"] == true, output: args["untilOutput"] == true}
 	timeout, ok := args["timeoutMs"].(float64)

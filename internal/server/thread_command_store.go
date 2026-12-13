@@ -9,6 +9,7 @@ import (
 )
 
 type sidebarCommand struct {
+	groupsEnabled  bool
 	id, op, thread string
 	edit           *queuedEdit
 	control        *runControl
@@ -181,6 +182,8 @@ func (s *Server) prepareSidebarCommand(input object, caller *queueCaller) sideba
 		c.control = &runControl{}
 	}
 	switch c.op {
+	case "thread.group.set":
+		c.groupsEnabled = s.groupsEnabled()
 	case "thread.metadata.update":
 		if asObject(input["continuation"]) != nil {
 			c.continuation = &metadataContinuation{server: s}

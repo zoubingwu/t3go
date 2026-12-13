@@ -297,6 +297,16 @@
             },
             "search": {
               "type": "boolean"
+            },
+            "internalComments": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             }
           },
           "required": [
@@ -410,6 +420,16 @@
               },
               "createdAt": {
                 "type": "string"
+              },
+              "internal": {
+                "anyOf": [
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -572,7 +592,7 @@
   {
     "name": "comment_on_issue",
     "title": "Comment on issue",
-    "description": "Post a comment on an issue.",
+    "description": "Post a comment on an issue. On a Jira Service Management issue it is an internal note the customer never sees unless audience is public. Never resend a refused internal note as public.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -589,6 +609,14 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 65536
+        },
+        "audience": {
+          "type": "string",
+          "enum": [
+            "internal",
+            "public"
+          ],
+          "description": "Defaults to internal. public replies to the customer; set it only when the user asked to reply to them."
         }
       },
       "required": [

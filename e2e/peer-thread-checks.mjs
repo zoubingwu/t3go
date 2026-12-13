@@ -136,21 +136,6 @@ export async function peerThreadChecks(
   observations["absent thread still reachable"] = local
     .prepare("SELECT last_error IS NULL AS ok FROM peer_environment_links")
     .get().ok;
-  const settings = (which, on) =>
-    firstFrame(which, "server.updateSettings", {
-      patch: { linkedEnvironmentsEnabled: on },
-    });
-  await settings(peer, false);
-  await denied("relay rejected remotely", {}, "rejected");
-  assert.equal(
-    local.prepare("SELECT last_error FROM peer_environment_links").get()
-      .last_error,
-    observations["relay rejected remotely"].cause[0].error.message,
-  );
-  await settings(peer, true);
-  await settings(auth, false);
-  await denied("relay disabled locally", {}, "disabled");
-  await settings(auth, true);
   const saved = local.prepare("SELECT * FROM peer_environment_links").get();
   local.prepare("UPDATE peer_environment_links SET expires_at=linked_at").run();
   await denied("relay expired", {}, "expired");
@@ -252,11 +237,12 @@ export async function peerThreadChecks(
     assert.equal(stopped.cause[0]._tag, "Interrupt");
     observations["cancelled peer subscription"] = true;
     if (process.env.T3GO_CHECK_PEER_STREAM_EXPIRY) {
-      const settings = (enabled) =>
-        firstFrame(peer, "server.updateSettings", {
-          patch: { linkedEnvironmentsEnabled: enabled },
-        });
-      assert.equal((await settings(false))._tag, "Success");
+      const { sid } = JSON.parse(
+        Buffer.from(authHeaders.authorization.slice(7).split(".")[0], "base64url"),
+      );
+      const { expires_at } = db.prepare("SELECT expires_at FROM auth_sessions WHERE session_id=?").get(sid);
+      const expire = db.prepare("UPDATE auth_sessions SET expires_at=? WHERE session_id=?");
+      expire.run(new Date(0).toISOString(), sid);
       try {
         for (;;) {
           const { done, value } = await reader.read();
@@ -272,7 +258,7 @@ export async function peerThreadChecks(
         assert.equal(exit.cause[0].error.reason, "unreachable");
         observations["closed peer subscription"] = exit;
       } finally {
-        await settings(true);
+        expire.run(expires_at, sid);
       }
     }
   } finally {

@@ -31,11 +31,6 @@ var mcpLinkTools = sync.OnceValue(func() []object {
 	return tools
 })
 
-func (s *Server) linksEnabled() bool {
-	settings, _ := s.readEffectiveSettings()
-	return settings["linkedEnvironmentsEnabled"] == true
-}
-
 func (s *Server) mcpEnvironmentLinks(ctx context.Context, caller mcpCaller) object {
 	_, limits, refusal := s.mcpLinkCaller(ctx, caller, false)
 	if refusal != nil {

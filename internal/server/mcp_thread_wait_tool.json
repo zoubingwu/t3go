@@ -1,7 +1,7 @@
 {
   "name": "t3_thread_wait",
   "title": "Wait for a T3 thread",
-  "description": "Wait for a thread's run to finish. No `runId`: latest. Idle: at once. On timeout, with `next` end your turn; without, call again.",
+  "description": "Wait for a thread's run. No `runId`: latest. Idle: at once. On timeout, with `next` end your turn; without, call again.",
   "inputSchema": {
     "type": "object",
     "properties": {
@@ -15,7 +15,8 @@
         "type": "string"
       },
       "timeoutMs": {
-        "type": "number"
+        "type": "number",
+        "description": "Default 30000, max 45000."
       },
       "untilDelegatedWorkSettled": {
         "type": "boolean",

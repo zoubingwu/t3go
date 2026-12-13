@@ -80,6 +80,9 @@ func (v threadChange) eventThread(c sidebarCommand) string {
 			return owner
 		}
 	}
+	if c.op == "thread.fork" && v.kind == "thread.tags-updated" {
+		return rawString(v.payload, "id")
+	}
 	if v.kind == "plan.updated" {
 		return rawString(v.payload, "threadId")
 	}
@@ -97,11 +100,7 @@ func (v threadChange) append(tx *sql.Tx, c sidebarCommand, receiptID string) (in
 			return 0, err
 		}
 	}
-	allocator := c.thread
-	if v.kind == "plan.updated" {
-		allocator = owner
-	}
-	return threadEventRow(tx, scopedEventID(allocator, c.id), owner, receiptID, v.kind, v.at, v.payload, v.meta)
+	return threadEventRow(tx, newEventID(), owner, receiptID, v.kind, v.at, v.payload, v.meta)
 }
 
 func (v threadChange) project(tx *sql.Tx, c sidebarCommand) error {

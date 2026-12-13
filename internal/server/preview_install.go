@@ -16,7 +16,7 @@ import (
 	"time"
 )
 
-// The shell and its checksums are pinned by T3 Code 0.1.15.
+// The shell and its checksums are pinned by T3 Code 0.1.16.
 const previewChromeVersion = "158.0.8127.88"
 
 type chromeArchive struct {

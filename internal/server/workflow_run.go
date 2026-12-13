@@ -63,7 +63,11 @@ func (s *Server) workflowRun(ctx context.Context, id string) (object, error) {
 	if err != nil {
 		return nil, err
 	}
-	return object{"run": run, "steps": steps, "references": refs}, tx.Commit()
+	questions, err := workflowQuestions(tx, "AND w.run_id=?", id)
+	if err != nil {
+		return nil, err
+	}
+	return object{"run": run, "steps": steps, "references": refs, "questions": questions}, tx.Commit()
 }
 
 const workflowRunSelect = `SELECT json_object('runId',run_id,'workflow',workflow,'version',version,

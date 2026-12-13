@@ -179,7 +179,6 @@ async function visit(binary, prior) {
       redirect_uris: Array(10).fill(uri),
     });
     const peer = { ...metadata, software_id: "t3code-peer-link" };
-    await register("peer disabled", peer);
     const args = {
       client_id: prior ?? id,
       redirect_uri: "http://localhost:5321/return?app=A",
@@ -206,6 +205,9 @@ async function visit(binary, prior) {
       ["bad challenge", { code_challenge: "!".repeat(43) }],
       ["response type", { response_type: "token" }],
       ["resource", { resource: "https://another.test/mcp" }],
+      ["resource query", { resource: base + "/mcp///?a" }],
+      ["resource empty query", { resource: base + "/mcp?" }],
+      ["resource userinfo", { resource: base.replace("://", "://user@") + "/mcp" }],
       ["resource fragment", { resource: base + "/mcp#" }],
       ["invalid resource", { resource: "/mcp" }],
     ])
@@ -214,7 +216,7 @@ async function visit(binary, prior) {
     await ask("empty state", { state: "", response_type: "token" });
     // Successful authorization preserves the raw query, including the current port inside the resource.
     const local = await ask("resource accepted", {
-      resource: base + "/mcp///?a",
+      resource: base + "/mcp///",
     });
     assert.equal(local.status, 302);
     const approval = (name, p, h = {}) =>
@@ -530,18 +532,8 @@ async function visit(binary, prior) {
     });
     assert.equal((await status.json()).authenticated, false);
     records.push(["MCP bearer limited to MCP", true]);
-    await writeFile(
-      home + "/userdata/settings.json",
-      JSON.stringify({ linkedEnvironmentsEnabled: true }),
-    );
-    try {
-      for (let i = 0; i < 50; i++) {
-        const result = await register("peer enabled", peer);
-        if (result.status === 201) break;
-        records.pop();
-        assert(i < 49, "settings change was not observed");
-        await delay(50);
-      }
+    {
+      assert.equal((await register("peer", peer)).status, 201);
       const peerId = records.at(-1)[3].client_id;
       const peerArgs = { ...p, client_id: peerId };
       const peerDecision = await decision(
@@ -611,21 +603,6 @@ async function visit(binary, prior) {
       assert.equal(leases[0], expiry());
       assert(Math.abs(Date.parse(expiry()) - Date.now() - 30 * 86400000) < 3000);
       records.push(["concurrent peer requests renew one persisted deadline", true]);
-      await writeFile(home + "/userdata/settings.json", "{}");
-      for (let i = 0; ; i++) {
-        const off = await peerProbe();
-        if (off.status === 403) {
-          records.push([
-            "linked environment disabled",
-            off.status,
-            await off.json(),
-            off.headers.get("t3-link-expires-at"),
-          ]);
-          break;
-        }
-        assert(i < 100);
-        await delay(30);
-      }
       setDeadline(Date.now() - 60000);
       const ended = await peerProbe();
       records.push([
@@ -638,8 +615,6 @@ async function visit(binary, prior) {
       delete token.data.access_token;
       assert(Math.abs(token.data.expires_in - 2592000) < 2);
       token.data.expires_in = 2592000;
-    } finally {
-      await writeFile(home + "/userdata/settings.json", "{}");
     }
     if (!prior) original = id;
     else reissued = id;

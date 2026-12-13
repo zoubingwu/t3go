@@ -109,7 +109,7 @@ async function persisted(binary, dir) {
               /^\d{4}-\d\d-\d\dT/.test(value)
             )
               return "clock";
-            if (typeof value === "string" && value.startsWith("event:thread:"))
+            if (typeof value === "string" && value.startsWith("event:"))
               return value.replace(/:[a-f0-9-]{36}$/, ":UUID");
             return value;
           }),

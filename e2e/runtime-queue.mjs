@@ -285,14 +285,7 @@ function state(db) {
     .map((row) => {
       assert.equal(row.correlation_id, row.command_id);
       assert(row.command_id.endsWith(":" + row.stream_id + ":" + row.occurred_at));
-      const prefix =
-        "event:thread:" +
-        encodeURIComponent(row.stream_id) +
-        ":command:" +
-        encodeURIComponent(row.command_id) +
-        ":";
-      assert(row.event_id.startsWith(prefix));
-      assert.match(row.event_id.slice(prefix.length), /^[\da-f-]{36}$/);
+      assert.match(row.event_id, /^event:[a-f\d-]{36}$/);
       const { event_id, payload_json, metadata_json, ...rest } = row;
       return { ...rest, payload: JSON.parse(payload_json), metadata: JSON.parse(metadata_json) };
     });

@@ -144,6 +144,8 @@ async function exercise(binary, dir, reference) {
       ["list", "--status", "skipped", "--json"],
       ["list", "--tag", "pr", "--json"],
       ["list", "--subject", "https://github.com/acme/repo/pull/1"],
+      ["list", "--limit", "1", "--json"],
+      ["list", "--limit", "1", "--before", "r", "--json"],
       ["show", "r"],
       ["show", "r", "--json"],
       ["show", "missing"],

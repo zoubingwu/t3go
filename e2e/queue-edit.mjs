@@ -46,7 +46,7 @@ async function exercise(binary, dir) {
       JSON.stringify(v, (_, x) => {
         if (typeof x !== "string") return x;
         for (const [from, to] of replacements) x = x.replaceAll(from, to);
-        if (x.startsWith("event:thread:")) return x.replace(/:[0-9a-f-]{36}$/, ":uuid");
+        if (x.startsWith("event:")) return x.replace(/:[0-9a-f-]{36}$/, ":uuid");
         if (/^\d{4}-\d\d-\d\dT/.test(x) && Math.abs(Date.now() - Date.parse(x)) < 300000)
           return "now";
         return x.replaceAll(dir, "DIR");
