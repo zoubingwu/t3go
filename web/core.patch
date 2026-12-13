@@ -832,10 +832,10 @@ index 279e1b70..c6855384 100644
      </I18nProvider>
    );
 diff --git a/apps/web/src/appInit.tsx b/apps/web/src/appInit.tsx
-index 14ef2777..47b28947 100644
+index a8c1dae0..8c8bd8a2 100644
 --- a/apps/web/src/appInit.tsx
 +++ b/apps/web/src/appInit.tsx
-@@ -11,25 +11,17 @@ import { msg, onCurrentMessagesChange } from "gt-react";
+@@ -11,9 +11,6 @@ import { msg, onCurrentMessagesChange } from "gt-react";
  
  import { applyAppearanceContrast } from "./appearanceContrast";
  import { applyAppearanceFontVariables, TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "./appearanceFonts";
@@ -843,7 +843,10 @@ index 14ef2777..47b28947 100644
 -import { startBrowserProfileReporting } from "./browser/BrowserProfileReporter";
 -import { startPreviewTitleRecording } from "./browserHistoryStore";
  import { setServerRelayTelemetry } from "./cloud/publicConfig";
- import { retainThreadOverlaysForThread } from "./components/chat/threadOverlayRetention";
+ import {
+   dismissChatOverlays,
+@@ -21,18 +18,13 @@ import {
+ } from "./components/chat/threadOverlayRetention";
  import { resolveWindowTitleThreadStatus } from "./components/Sidebar.logic";
  import { startBackgroundThreadAnnouncements } from "./components/BackgroundThreadAnnouncer";
 -import { startSshPasswordPromptQueue } from "./components/desktop/SshPasswordPromptDialog";
@@ -861,7 +864,7 @@ index 14ef2777..47b28947 100644
  import { APP_BASE_NAME, APP_DISPLAY_NAME, APP_STAGE_LABEL } from "./branding";
  import { resolveServerBackedAppDisplayName, resolveWindowTitle } from "./branding.logic";
  import { isElectron } from "./env";
-@@ -288,11 +280,6 @@ export function startAppServices(): AppRouter {
+@@ -305,11 +297,6 @@ export function startAppServices(): AppRouter {
    startBrowserChromeThemeSync(router);
    startDefaultThemeAdoption();
    startModelPreferencesMigration();
@@ -873,7 +876,7 @@ index 14ef2777..47b28947 100644
    installChatRouteCommands(router);
    installCommandPaletteCommands(router);
    registerOpenFavoriteEditorCommand();
-@@ -314,7 +301,6 @@ export function startAppServices(): AppRouter {
+@@ -331,7 +318,6 @@ export function startAppServices(): AppRouter {
    startWorkspaceFocus(router);
    startBackgroundThreadAnnouncements(appAtomRegistry, router);
    startThreadVisitedMigration(appAtomRegistry);
@@ -881,7 +884,7 @@ index 14ef2777..47b28947 100644
  
    startKeybindingsUpdateToasts();
    startSlowRpcRequestToasts();
-@@ -322,8 +308,6 @@ export function startAppServices(): AppRouter {
+@@ -339,8 +325,6 @@ export function startAppServices(): AppRouter {
    startLegacyThreadMigrationToast();
    startPermissionUpdateNotices(router);
    startThreadNotifications(appAtomRegistry, router);
@@ -904,10 +907,10 @@ index bf5b76f0..c22d18d0 100644
    injectedDesktopAppBranding?.stageLabel ??
    resolveWebAppStageLabel({
 diff --git a/apps/web/src/components/ChatMarkdown.tsx b/apps/web/src/components/ChatMarkdown.tsx
-index be42a413..4ad21876 100644
+index 145c5d81..61a66f77 100644
 --- a/apps/web/src/components/ChatMarkdown.tsx
 +++ b/apps/web/src/components/ChatMarkdown.tsx
-@@ -223,7 +223,6 @@ import type { Element as HastElement } from "hast";
+@@ -228,7 +228,6 @@ import type { Element as HastElement } from "hast";
  import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
  import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
  import { splitMarkdownBlocks } from "./chat/markdownStreamBlocks";
@@ -915,7 +918,7 @@ index be42a413..4ad21876 100644
  import { MarkdownTable } from "./chat/MarkdownTable";
  import { MarkdownDetails } from "./chat/MarkdownDetails";
  import {
-@@ -1997,24 +1996,6 @@ const CHAT_MARKDOWN_COMPONENTS = {
+@@ -2062,24 +2061,6 @@ const CHAT_MARKDOWN_COMPONENTS = {
          </Suspense>
        </RenderErrorBoundary>
      );
@@ -941,18 +944,23 @@ index be42a413..4ad21876 100644
        return (
          <PreviewableMarkdownFence
 diff --git a/apps/web/src/components/ChatView.tsx b/apps/web/src/components/ChatView.tsx
-index 564d6f18..689caa69 100644
+index 43b91ff6..767b53b7 100644
 --- a/apps/web/src/components/ChatView.tsx
 +++ b/apps/web/src/components/ChatView.tsx
-@@ -55,7 +55,6 @@ import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
+@@ -1,3 +1,4 @@
++import { ThreadSubagentsPanel } from "./chat/ThreadSubagentsPanel";
+ import { m } from "../i18n/messages";
+ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+ import { useGT, useMessages, plural, part as gtPart } from "gt-react";
+@@ -56,7 +57,6 @@ import { recallCheckoutIsRepo, rememberCheckoutIsRepo } from "./ChatView.logic";
  import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
  import { useStableCallback } from "../hooks/useStableCallback";
  import { useProjectScriptEditing } from "./chat/useProjectScriptEditing";
 -import { RightPanelSurfaceContent } from "./chat/RightPanelSurfaceContent";
- import { usePendingThreadRequests } from "./chat/usePendingThreadRequests";
- import { isScratchProject } from "@t3tools/client-runtime/state/projects";
- import { resolveWorktreeRepositorySelection } from "@t3tools/client-runtime/state/thread-repositories";
-@@ -211,7 +210,6 @@ import {
+ import {
+   filterNonRolledBackSubagentShells,
+   hasAnyThreadSubagents,
+@@ -221,7 +221,6 @@ import {
  } from "../rightPanelStore";
  import { isPreviewSupportedInRuntime, useThreadPreviewState } from "../previewStateStore";
  import { previewRuntimeTabId } from "../browser/previewRuntimeTabId";
@@ -960,7 +968,7 @@ index 564d6f18..689caa69 100644
  import { useThreadPreviewCanvasSource } from "./preview/threadPreviewMiniPlayerState";
  import {
    createChatCanvasStore,
-@@ -221,15 +219,12 @@ import {
+@@ -231,15 +230,12 @@ import {
  import { usePreviewSession } from "./preview/usePreviewSession";
  
  import {
@@ -976,7 +984,7 @@ index 564d6f18..689caa69 100644
    threadHandoffSendBlockReason,
    useThreadHandoffBannerItem,
  } from "./chat/ThreadHandoffBanner";
-@@ -332,13 +327,12 @@ import {
+@@ -346,13 +342,12 @@ import {
    type ComposerPromptHistory,
  } from "./chat/composerPromptHistory";
  import { DraftHeroHeadline } from "./chat/DraftHeroHeadline";
@@ -991,7 +999,7 @@ index 564d6f18..689caa69 100644
    RevertConfirmHost,
  } from "./chat/ChatOverlayHosts";
  import type { AssistantCitationRequest } from "./chat/AssistantCitationSource";
-@@ -356,15 +350,7 @@ import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
+@@ -370,15 +365,7 @@ import { useOpenSurfaceInMainView } from "../hooks/useOpenSurfaceInMainView";
  import { useRemoteOpenState } from "~/remoteOpen";
  import { shouldShowOpenInPicker } from "./chat/OpenInPicker.logic";
  import { useOpenFavoriteEditorShortcut } from "./chat/OpenInPickerShortcut";
@@ -1007,7 +1015,7 @@ index 564d6f18..689caa69 100644
  import { NoActiveThreadState } from "./NoActiveThreadState";
  import {
    offersWorkspaceModes,
-@@ -430,9 +416,6 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
+@@ -448,9 +435,6 @@ import { useOrchestrationCommand } from "../state/use-orchestration-command";
  import { useAtomQueryRunner } from "../state/use-atom-query-runner";
  import { observeResize } from "~/lib/observeResize";
  import { ThreadVisitWatermark } from "./chat/ThreadVisitWatermark";
@@ -1017,7 +1025,7 @@ index 564d6f18..689caa69 100644
  import type { RightPanelTabsHandle } from "./RightPanelTabs";
  import { useDraftEnvironmentRouting } from "./chat/useDraftEnvironmentRouting";
  import { branchMismatchBannerItem, extensionStatusBannerItem } from "./chat/ThreadActivityBanners";
-@@ -452,6 +435,7 @@ import {
+@@ -471,6 +455,7 @@ import {
    type LocalThreadErrorEntry,
    makeThreadErrorSetter,
  } from "./ChatView.logic";
@@ -1025,7 +1033,7 @@ index 564d6f18..689caa69 100644
  
  const EMPTY_PROVIDERS: ServerProvider[] = [];
  const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set([
-@@ -463,7 +447,6 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set([
+@@ -482,7 +467,6 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<string> = new Set([
  ]);
  const EMPTY_PROVIDER_MODELS: ServerProvider["models"] = [];
  const EMPTY_USAGE_LIMIT_SOURCES: UsageLimitSourceSnapshots = [];
@@ -1033,16 +1041,16 @@ index 564d6f18..689caa69 100644
  
  const EMPTY_FEEDBACK_SUBMISSIONS: ReadonlyArray<CodexFeedbackSubmission> = [];
  const EMPTY_PROVIDER_SKILLS: ServerProvider["skills"] = [];
-@@ -1293,7 +1276,7 @@ export default function ChatView(props: ChatViewProps) {
+@@ -1349,7 +1333,7 @@ export default function ChatView(props: ChatViewProps) {
    );
    const canReuseTerminal = activeThreadKnownSessionsRaw !== null;
-   const previewPanelOpen = activeRightPanelKind === "preview" && browserAvailable;
+   const previewPanelOpen = activeRightPanelSurface?.kind === "preview" && browserAvailable;
 -  const rightPanelOpen = rightPanelState.isOpen;
 +  const rightPanelOpen = false;
    const { active: panelAnimationsActive, durationMs: panelAnimationDurationMs } =
      usePanelAnimationSettings();
-   const rightPanelPresenceValue = {
-@@ -3729,99 +3712,6 @@ export default function ChatView(props: ChatViewProps) {
+   // `usePanelPresence` keeps the last open value and compares it by identity, so it takes the
+@@ -3875,102 +3859,6 @@ export default function ChatView(props: ChatViewProps) {
      return embedded ? null : <NoActiveThreadState />;
    }
  
@@ -1051,6 +1059,7 @@ index 564d6f18..689caa69 100644
 -      surface={renderedRightPanelSurface}
 -      activeSurfaceId={activeRightPanelSurface?.id ?? null}
 -      threadRef={activeThreadRef}
+-      serverThreadRef={routeKind === "server" ? routeThreadRef : null}
 -      environmentId={activeThread.environmentId}
 -      visible={rightPanelOpen}
 -      composerDraftTarget={composerDraftTarget}
@@ -1062,6 +1071,8 @@ index 564d6f18..689caa69 100644
 -      onSendAnnotation={sendPreviewAnnotationStable}
 -      onCloseSurface={closeRightPanelSurface}
 -      sideChatParentPanel={sideChatParentPanel}
+-      onBackToSubagents={subagentsSurfaceAvailable ? addSubagentsSurfaceStable : undefined}
+-      onOpenInMainView={openSurfaceInMainView}
 -      terminal={{
 -        launchContext: activeTerminalLaunchContext ?? null,
 -        keybindings,
@@ -1142,7 +1153,7 @@ index 564d6f18..689caa69 100644
    const workspaceFileDropHandlers = makeWorkspaceFileDropHandlers({
      setDragActive: setIsWorkspaceFileDragActive,
      addFiles: addDroppedFilesToComposer,
-@@ -3842,10 +3732,6 @@ export default function ChatView(props: ChatViewProps) {
+@@ -3991,10 +3879,6 @@ export default function ChatView(props: ChatViewProps) {
        ref={setWorkspaceLayoutElement}
        className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
      >
@@ -1153,7 +1164,7 @@ index 564d6f18..689caa69 100644
        <div
          className={cn(
            "flex min-h-0 min-w-0 flex-col overflow-x-hidden",
-@@ -3878,14 +3764,6 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4027,14 +3911,6 @@ export default function ChatView(props: ChatViewProps) {
                COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
              )}
            >
@@ -1168,17 +1179,30 @@ index 564d6f18..689caa69 100644
              <ChatHeader
                activeThreadEnvironmentId={activeThread.environmentId}
                activeThreadId={activeThread.id}
-@@ -3901,9 +3779,6 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4049,13 +3925,17 @@ export default function ChatView(props: ChatViewProps) {
+               parentThreadLink={headerParentThreadLink}
                onOpenThread={onOpenRelatedThreadStable}
                rightPanelOpen={inlineRightPanelOwnsTitleBar}
-               onNewThreadInProject={handleNewThreadInActiveProjectStable}
+-              // A pop-out is pinned to its thread, so its project is a label there.
+-              {...(poppedOut ? {} : { onNewThreadInProject: handleNewThreadInActiveProjectStable })}
 -              {...(activeDraftLogicalProjectKey
 -                ? { onOpenProjectSettings: handleOpenDraftProjectSettingsStable }
 -                : {})}
++              onNewThreadInProject={handleNewThreadInActiveProjectStable}
                {...(threadFindEnabled ? { onFindInThread: openThreadFindStable } : {})}
              />
++            {subagentsSurfaceAvailable && !embedded ? (
++              <button
++                className="no-drag shrink-0 rounded px-2 py-1 text-xs hover:bg-muted"
++                onClick={addSubagentsSurfaceStable}
++              >
++                {gt`Subagents`}
++              </button>
++            ) : null}
            </header>
-@@ -4430,17 +4305,6 @@ export default function ChatView(props: ChatViewProps) {
+         )}
+ 
+@@ -4583,17 +4463,6 @@ export default function ChatView(props: ChatViewProps) {
                </div>
              </div>
  
@@ -1196,7 +1220,7 @@ index 564d6f18..689caa69 100644
              {embedded ? null : (
                <>
                  <BranchRestoreConfirmHost
-@@ -4449,182 +4313,12 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4602,185 +4471,18 @@ export default function ChatView(props: ChatViewProps) {
                    canWriteSourceControl={canWriteSourceControl}
                    onConfirm={handleSwitchCheckoutToThreadStable}
                  />
@@ -1361,6 +1385,7 @@ index 564d6f18..689caa69 100644
 -          onAddPullRequest={addPullRequestSurfaceStable}
 -          onAddPullRequests={addPullRequestsSurfaceStable}
 -          onAddDevice={addDeviceSurfaceStable}
+-          onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
 -          onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
 -          browserAvailable={canOperatePreview && browserAvailable}
 -          terminalAvailable={activeProject !== null && canOperateTerminal}
@@ -1369,27 +1394,37 @@ index 564d6f18..689caa69 100644
 -          pullRequestAvailable={pullRequestSurfaceAvailable}
 -          pullRequestsAvailable={linkedItemsSurfaceAvailable}
 -          deviceAvailable={activeThreadRef !== null}
+-          subagentsAvailable={subagentsSurfaceAvailable}
+-          subagentsStatus={subagentsTabStatus}
 -          sideChatAvailable={sideChat.available}
 -          sideChatDisabledReason={sideChatDisabledReason}
 -        >
 -          {rightPanelContent}
 -        </ChatRightPanel>
--      ) : null}
++      {!embedded && activeThreadRef && rightPanelState.isOpen && activeRightPanelSurface?.kind === "subagents" ? (
++        <aside className="relative flex min-h-0 w-96 max-w-[90vw] flex-col border-l bg-background max-md:absolute max-md:inset-y-0 max-md:right-0 max-md:z-20">
++          <button className="self-end px-3 py-1" aria-label="Close" onClick={closeActiveRightPanelSurfaceStable}>×</button>
++          <ThreadSubagentsPanel threadRef={activeThreadRef} />
++        </aside>
+       ) : null}
 -
        <RevertConfirmHost
          threadKey={routeThreadKey}
          environmentId={environmentId}
-@@ -4633,9 +4327,16 @@ export default function ChatView(props: ChatViewProps) {
+@@ -4789,11 +4491,17 @@ export default function ChatView(props: ChatViewProps) {
          worktreePath={activeThread?.worktreePath ?? null}
          onConfirm={onConfirmRevertStable}
        />
 -      {embedded ? null : <LinkPullRequestDialogHost />}
--      {embedded || backgroundThread ? null : <ThreadHandoffFollower shell={activeThreadShell} />}
+-      {embedded || backgroundThread || poppedOut ? null : (
+-        <ThreadHandoffFollower shell={activeThreadShell} />
+-      )}
 -      <ThreadVisitWatermark threadRef={routeThreadRef} />
 +
 +      {canOperateThread ? <ThreadVisitWatermark threadRef={routeThreadRef} /> : null}
 +      {!backgroundThread && activeThreadRef && activeRightPanelSurface?.kind === "file" ? (
 +        <PreviewDialog
++          composerDraftTarget={composerDraftTarget}
 +          surface={activeRightPanelSurface}
 +          threadRef={activeThreadRef}
 +          draftRoot={isServerThread ? null : gitCwd}
@@ -1400,7 +1435,7 @@ index 564d6f18..689caa69 100644
          threadKey={routeThreadKey}
          onAttachFile={canAttachPreviewFile ? onAttachPreviewFile : undefined}
 diff --git a/apps/web/src/components/CommandPalette.tsx b/apps/web/src/components/CommandPalette.tsx
-index 60a7bbbd..e7defa12 100644
+index 0168e41f..694945bb 100644
 --- a/apps/web/src/components/CommandPalette.tsx
 +++ b/apps/web/src/components/CommandPalette.tsx
 @@ -2,8 +2,6 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
@@ -1412,9 +1447,9 @@ index 60a7bbbd..e7defa12 100644
  
  import {
    scopedThreadKey,
-@@ -65,11 +63,9 @@ import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
- import {
+@@ -66,11 +64,9 @@ import {
    ArrowLeftIcon,
+   BotIcon,
    BugIcon,
 -  ChartNoAxesColumnIcon,
    CheckIcon,
@@ -1424,7 +1459,7 @@ index 60a7bbbd..e7defa12 100644
    FolderGit2Icon,
    FolderIcon,
    FolderPlusIcon,
-@@ -82,11 +78,8 @@ import {
+@@ -83,11 +79,8 @@ import {
    MonitorIcon,
    PinIcon,
    PinOffIcon,
@@ -1436,7 +1471,7 @@ index 60a7bbbd..e7defa12 100644
  } from "lucide-react";
  import { openThreadFind } from "./chat/threadFindStore";
  import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
-@@ -279,12 +272,7 @@ import {
+@@ -283,12 +276,7 @@ import {
  } from "./CommandPaletteResults";
  import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
  import { Checkbox } from "./ui/checkbox";
@@ -1449,7 +1484,7 @@ index 60a7bbbd..e7defa12 100644
  import { primaryServerKeybindingsAtom } from "../state/server";
  import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
  import { CommandDialog, CommandDialogPopup, CommandFooterAction } from "./ui/command";
-@@ -298,10 +286,6 @@ import {
+@@ -302,10 +290,6 @@ import {
    pickableProjectGroups,
  } from "@t3tools/client-runtime/state/project-grouping";
  import { buildSidebarProjectPickerEntries } from "../sidebarProjectGrouping";
@@ -1460,7 +1495,7 @@ index 60a7bbbd..e7defa12 100644
  import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
  import { threadRecentUse } from "@t3tools/shared/paletteSearch";
  import { SharedTooltipTrigger } from "./ui/shared-tooltip";
-@@ -431,19 +415,13 @@ function CommandPaletteDialog(props: {
+@@ -442,19 +426,13 @@ function CommandPaletteDialog(props: {
        }}
      >
        <CommandPalettePopupMountMarker />
@@ -1487,7 +1522,7 @@ index 60a7bbbd..e7defa12 100644
      </CommandDialogPopup>
    );
  }
-@@ -1675,50 +1653,6 @@ function OpenCommandPaletteDialog(props: {
+@@ -1749,73 +1727,6 @@ function OpenCommandPaletteDialog(props: {
      });
    }
  
@@ -1521,6 +1556,29 @@ index 60a7bbbd..e7defa12 100644
 -    });
 -  }
 -
+-  if (activeThread != null) {
+-    const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+-    const hasSubagents =
+-      activeThread.pendingBackgroundTasks.some((task) => task.kind === "subagent") ||
+-      (activeThread.runningSubagentCount ?? 0) > 0 ||
+-      hasAnyThreadSubagents({
+-        currentThreadId: activeThread.id,
+-        projection: activeThreadProjection,
+-        shells: activeDescendantSubagentShells,
+-      });
+-    actionItems.push({
+-      kind: "action",
+-      value: "action:open-thread-subagents",
+-      searchTerms: ["subagents", "agents", "lineage", "delegated", "children", "panel"],
+-      title: gt`Show subagents`,
+-      disabled: !hasSubagents,
+-      icon: <BotIcon className={ITEM_ICON_CLASS} />,
+-      run: async () => {
+-        useRightPanelStore.getState().open(threadRef, "subagents");
+-      },
+-    });
+-  }
+-
 -  if (activeThread !== null && canShareActiveThreadWithGuest) {
 -    const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
 -    actionItems.push({
@@ -1538,7 +1596,7 @@ index 60a7bbbd..e7defa12 100644
    if (activeThread !== null) {
      const thread = activeThread;
      actionItems.push({
-@@ -1758,32 +1692,6 @@ function OpenCommandPaletteDialog(props: {
+@@ -1855,32 +1766,6 @@ function OpenCommandPaletteDialog(props: {
  
    actionItems.push(...currentThreadActionItems);
  
@@ -1571,7 +1629,7 @@ index 60a7bbbd..e7defa12 100644
    if (newProjectEnvironmentOptions.length > 0) {
      actionItems.push({
        kind: "action",
-@@ -1847,106 +1755,6 @@ function OpenCommandPaletteDialog(props: {
+@@ -1944,106 +1829,6 @@ function OpenCommandPaletteDialog(props: {
    actionItems.push(changeThemeItem);
    actionItems.push(changeAppearanceItem);
  
@@ -1679,7 +1737,7 @@ index 60a7bbbd..e7defa12 100644
      const title =
        direction === 1 ? gt`Focus Next Workspace Area` : gt`Focus Previous Workspace Area`;
 diff --git a/apps/web/src/components/Sidebar.tsx b/apps/web/src/components/Sidebar.tsx
-index 8377ced3..cab1e4d5 100644
+index 2ed4e087..f3f4584d 100644
 --- a/apps/web/src/components/Sidebar.tsx
 +++ b/apps/web/src/components/Sidebar.tsx
 @@ -11,7 +11,6 @@ import {
@@ -1690,22 +1748,22 @@ index 8377ced3..cab1e4d5 100644
  import { useAtomValue } from "@effect/atom-react";
  import * as Option from "effect/Option";
  import { Atom } from "effect/reactivity";
-@@ -2581,12 +2580,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
-                         detail: preset.whenLabel,
-                         disabled: !canOperateThreads(selectedThreads, true),
-                       })),
--                      {
--                        id: "snooze:custom",
--                        label: gt`Custom…`,
--                        separatorBefore: snoozePresets.length > 0,
--                        disabled: !canOperateThreads(selectedThreads, true),
--                      },
-                     ],
-                   },
-                 ]
-@@ -2641,15 +2634,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
-       )
+@@ -2862,12 +2861,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+                           detail: preset.whenLabel,
+                           disabled: !canOperateThreads(selectedThreads, true),
+                         })),
+-                        {
+-                          id: "snooze:custom",
+-                          label: gt`Custom…`,
+-                          separatorBefore: snoozePresets.length > 0,
+-                          disabled: !canOperateThreads(selectedThreads, true),
+-                        },
+                       ],
+                     },
+                   ]
+@@ -2952,15 +2945,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
          return;
+       }
        if (clicked.value?.startsWith("snooze:")) {
 -        const preset =
 -          clicked.value === "snooze:custom"
@@ -1723,9 +1781,9 @@ index 8377ced3..cab1e4d5 100644
 +          selectedThreads[0]!.environmentId,
 +        );
          if (preset) {
-           const coSnoozingKeys = new Set(threadKeys);
-           clearSelection();
-@@ -2944,15 +2934,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
+           await snoozeThreads(selectedThreads, preset);
+         }
+@@ -3209,15 +3199,12 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
          )
            return;
          if (clicked.value?.startsWith("snooze:")) {
@@ -1767,10 +1825,10 @@ index d0882a5d..82deb587 100644
 +import { MessagesSquare } from "lucide-react";
 +export const T3Wordmark = MessagesSquare;
 diff --git a/apps/web/src/components/ThreadStatusIndicators.tsx b/apps/web/src/components/ThreadStatusIndicators.tsx
-index f79d4cdf..e41bfec4 100644
+index 04e81bfc..ad15a4f2 100644
 --- a/apps/web/src/components/ThreadStatusIndicators.tsx
 +++ b/apps/web/src/components/ThreadStatusIndicators.tsx
-@@ -47,7 +47,6 @@ import {
+@@ -48,7 +48,6 @@ import {
  } from "./chat/rightPanelSurfacePreload";
  import { Button } from "./ui/button";
  import { revealThreadTerminal } from "../lib/revealThreadTerminal";
@@ -1778,7 +1836,7 @@ index f79d4cdf..e41bfec4 100644
  
  import { useEnvironmentQuery } from "../state/query";
  import {
-@@ -999,8 +998,6 @@ export function ThreadTerminalStatusButton({
+@@ -1089,8 +1088,6 @@ export function ThreadTerminalStatusButton({
              "inline-flex shrink-0 cursor-pointer items-center justify-center rounded-sm outline-none hover:opacity-80 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
              status?.colorClass,
            )}
@@ -1788,7 +1846,7 @@ index f79d4cdf..e41bfec4 100644
            onKeyDown={(event) => event.stopPropagation()}
            onClick={(event) => {
 diff --git a/apps/web/src/components/chat/ChatComposer.tsx b/apps/web/src/components/chat/ChatComposer.tsx
-index 99b5a69d..cfbbfd3d 100644
+index 40a4e252..e3491cf6 100644
 --- a/apps/web/src/components/chat/ChatComposer.tsx
 +++ b/apps/web/src/components/chat/ChatComposer.tsx
 @@ -1,5 +1,4 @@
@@ -1797,15 +1855,7 @@ index 99b5a69d..cfbbfd3d 100644
  import { useComposerTypingGuard } from "./useComposerTypingGuard";
  import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferences";
  import type { ComposerAttachmentInsertion } from "../composerAttachmentInsertion";
-@@ -168,7 +167,6 @@ import { attachmentUploadBlockReason } from "../../lib/attachmentUploadState";
- import { useDictationShortcut } from "../../speech/useDictationShortcut";
- import { useDictationSubmissionShortcut } from "../../speech/useDictationSubmissionShortcut";
- import { useEnvironmentSpeechInput } from "../../speech/useEnvironmentSpeechInput";
--import { ComposerSpeechButton, ComposerSpeechRecordingPill } from "./ComposerSpeechButton";
- import type { AssistantCitationSourceAnchor } from "~/lib/assistantTextSelection";
- import { shortcutLabelForCommand, type ShortcutMatchContext } from "../../keybindings";
- import {
-@@ -266,8 +264,6 @@ import { ComposerPromptLengthValidation } from "./ComposerPromptLengthValidation
+@@ -284,8 +283,6 @@ import { ComposerPromptLengthValidation } from "./ComposerPromptLengthValidation
  import { pendingDraftWork } from "./pendingDraftWork";
  import { importComposerThreadAttachment } from "./composerThreadImport";
  import { observeResize } from "~/lib/observeResize";
@@ -1814,7 +1864,7 @@ index 99b5a69d..cfbbfd3d 100644
  import { toastManager } from "../ui/toast";
  import { m as resolveMessage } from "../../i18n/messages";
  import { ArrowRightIcon, BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
-@@ -344,6 +340,8 @@ import { composerCommandKeyHandler } from "./composerCommandKey";
+@@ -363,6 +360,8 @@ import { composerCommandKeyHandler } from "./composerCommandKey";
  import { promptSuggestionToAccept, usePromptSuggestion } from "./usePromptSuggestion";
  import { useFreshSessionArmed } from "./freshSessionArms";
  
@@ -1823,34 +1873,12 @@ index 99b5a69d..cfbbfd3d 100644
  function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
    const armed = Date.now() <= deadline.current;
    deadline.current = 0;
-@@ -4664,46 +4662,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
-                     hideCompactToggle={dictationTakesFooter}
+@@ -4949,24 +4948,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
+                     hideCompactToggle={false}
                      keepFullHistory={props.keepFullHistory}
                      onToggleKeepFullHistory={props.onToggleKeepFullHistory}
 -                  >
--                    {speechInput.available ? (
--                      <>
--                        <ComposerSpeechRecordingPill
--                          state={speechInput.state}
--                          progress={null}
--                          finishShortcutLabel={dictationShortcutLabel}
--                          cancelShortcutLabel="Esc"
--                          level={speechInput.level}
--                          recordingStartedAt={speechInput.recordingStartedAt}
--                          disabled={dictationDisabled}
--                          onStart={() => void speechInput.start()}
--                          onStop={() => void speechInput.stop()}
--                          onCancel={() => speechInput.cancel()}
--                          onSkipPostProcessing={() => speechInput.skipPostProcessing()}
--                        />
--                        <ComposerSpeechButton
--                          state={speechInput.state}
--                          shortcutLabel={dictationShortcutLabel}
--                          disabled={dictationDisabled}
--                          onStart={() => void speechInput.start()}
--                        />
--                      </>
--                    ) : null}
+-                    {speechControls}
 -                    <VoiceInputSetup
 -                      environmentId={speechInput.transcriptionEnvironmentId}
 -                      open={speechInput.setup.open}
@@ -1920,10 +1948,10 @@ index 42a36502..c02e61b5 100644
  
    // The compiler requires JSX to recognize this component; `use` alone does not suffice.
 diff --git a/apps/web/src/components/chat/PanelLayoutControls.tsx b/apps/web/src/components/chat/PanelLayoutControls.tsx
-index 07c5bc32..dd0215a6 100644
+index 75c51d6a..a929eb99 100644
 --- a/apps/web/src/components/chat/PanelLayoutControls.tsx
 +++ b/apps/web/src/components/chat/PanelLayoutControls.tsx
-@@ -16,7 +16,6 @@ import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
+@@ -17,7 +17,6 @@ import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
  import { useMobileSidebarSheetMounted } from "../ui/sidebar";
  import { Toggle } from "../ui/toggle";
  import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -1931,7 +1959,7 @@ index 07c5bc32..dd0215a6 100644
  
  /** Matches the right inset of `ThreadPanelHeaderControl`. */
  const THREAD_PANEL_HEADER_INSET_PX = 12;
-@@ -113,8 +112,6 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
+@@ -115,8 +114,6 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
            <Toggle
              className="shrink-0 [-webkit-app-region:no-drag]"
              pressed={terminalOpen}
@@ -1984,34 +2012,45 @@ index 54e8e0a4..e48099ac 100644
        wordClassName={WORD_CLASS_NAME}
      />
 diff --git a/apps/web/src/components/chat/UserMessageReviewCommentCard.tsx b/apps/web/src/components/chat/UserMessageReviewCommentCard.tsx
-index 14ee8190..c09eb621 100644
+index 8635e268..b68ba687 100644
 --- a/apps/web/src/components/chat/UserMessageReviewCommentCard.tsx
 +++ b/apps/web/src/components/chat/UserMessageReviewCommentCard.tsx
-@@ -1,11 +1,6 @@
+@@ -1,19 +1,6 @@
  import { use } from "react";
  import { useMessages } from "gt-react";
 -import { FileDiff } from "@pierre/diffs/react";
- import { isUserAuthoredReviewComment } from "@t3tools/shared/reviewCommentFormat";
+-import {
+-  isUserAuthoredReviewComment,
+-  resolveReviewCommentSectionTitle,
+-} from "@t3tools/shared/reviewCommentFormat";
 -import { useRenderedAppearance } from "../../hooks/useTheme";
 -import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
--import { getRenderablePatch, useDiffThemeName, resolveFileDiffPath } from "../../lib/diffRendering";
+-import {
+-  DIFF_SURFACE_THEME_UNSAFE_CSS,
+-  getRenderablePatch,
+-  useDiffThemeName,
+-  resolveFileDiffPath,
+-} from "../../lib/diffRendering";
 -import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
++import { isUserAuthoredReviewComment, resolveReviewCommentSectionTitle } from "@t3tools/shared/reviewCommentFormat";
  import ChatMarkdown from "../ChatMarkdown";
  import type { MarkdownExtensions } from "../../markdown/wordsHast";
  import { reviewCommentRangeText, reviewCommentSectionText } from "~/lib/composerContextRecords";
-@@ -25,11 +20,8 @@ export default function UserMessageReviewCommentCard({
+@@ -33,12 +20,9 @@ export default function UserMessageReviewCommentCard({
    comment: ReviewCommentContext;
  }) {
    const m = useMessages();
 -  const renderedAppearance = useRenderedAppearance();
 -  const diffThemeName = useDiffThemeName(renderedAppearance);
    const ctx = use(TimelineRowCtx);
-   const patch = buildReviewCommentRenderablePatch(comment);
+-  const patch = buildReviewCommentRenderablePatch(comment);
 -  const renderablePatch = getRenderablePatch(patch, `review-comment:${comment.id}`, undefined, m);
+   const sectionTitle = resolveReviewCommentSectionTitle(comment);
++  const patch = buildReviewCommentRenderablePatch(comment);
  
    return (
      <div className="space-y-2 rounded-lg border border-border/70 bg-background/70 p-3">
-@@ -64,27 +56,7 @@ export default function UserMessageReviewCommentCard({
+@@ -73,29 +57,7 @@ export default function UserMessageReviewCommentCard({
            className="text-foreground"
          />
        )}
@@ -2025,7 +2064,9 @@ index 14ee8190..c09eb621 100644
 -                collapsed: false,
 -                diffStyle: "unified",
 -                theme: diffThemeName,
+-                themeType: renderedAppearance,
 -                preferredHighlighter: PREFERRED_HIGHLIGHTER,
+-                unsafeCSS: DIFF_SURFACE_THEME_UNSAFE_CSS,
 -              }}
 -            />
 -          ))}
@@ -2096,7 +2137,7 @@ index 7db0f31e..c1dd544a 100644
 +export const preloadIssueDetailPanel = preloadRightPanelSurface;
 +export const preloadThreadPullRequestsPanel = preloadRightPanelSurface;
 diff --git a/apps/web/src/components/files/AttachmentFilePreview.tsx b/apps/web/src/components/files/AttachmentFilePreview.tsx
-index 1a412175..edac5d71 100644
+index 1a412175..39943680 100644
 --- a/apps/web/src/components/files/AttachmentFilePreview.tsx
 +++ b/apps/web/src/components/files/AttachmentFilePreview.tsx
 @@ -8,12 +8,9 @@ import { readFilePreviewResponse } from "@t3tools/client-runtime/file-preview";
@@ -2138,7 +2179,7 @@ index 1a412175..edac5d71 100644
  import {
    FILE_SURFACE_SUBHEADER_CLASS,
    FileSurfaceAction,
-@@ -61,48 +58,27 @@ import {
+@@ -61,48 +58,32 @@ import {
  } from "./fileSurfaceChrome";
  import { RenderedMarkdownFind } from "./RenderedMarkdownFind";
  
@@ -2157,7 +2198,11 @@ index 1a412175..edac5d71 100644
 -);
 -
 -const SourcePreview = lazy(() => import("./ReadOnlySourcePreview"));
--
++import SourceWithSelection from "./ReadOnlySourcePreview";
++import { nextFileCommentId } from "./fileCommentAnnotations";
++import { buildFileReviewComment } from "~/reviewCommentContext";
++import { useComposerDraftStore, type DraftId } from "~/composerDraftStore";
+ 
  const STALE_URL_MS = 5 * 60_000;
  
 -const blobKeys = new WeakMap<Blob, string>();
@@ -2197,7 +2242,15 @@ index 1a412175..edac5d71 100644
    if (mode === "markdown")
      return rendered ? resolve(msg("Show markdown source")) : resolve(msg("Show rendered markdown"));
    if (mode === "table") return rendered ? resolve(msg("Show source")) : resolve(msg("Show table"));
-@@ -137,20 +113,34 @@ export function AttachmentFilePreview(props: {
+@@ -124,6 +105,7 @@ export function AttachmentFilePreview(props: {
+   /** Shows the source only, for a host that owns the rendered view and its toggle. */
+   sourceOnly?: boolean;
+   threadRef?: ScopedThreadRef;
++  composerDraftTarget?: ScopedThreadRef | DraftId;
+   origin?: string;
+   onAttachFile?: AttachPreviewFile | undefined;
+   onRemove?: () => void;
+@@ -137,20 +119,34 @@ export function AttachmentFilePreview(props: {
    const isClientHost = useAtomValue(clientHostEnvironmentAtom(props.asset?.environmentId ?? null));
    const isLocalFile = !!props.file || isClientHost;
    const embedded = props.actionsTarget !== undefined;
@@ -2243,7 +2296,7 @@ index 1a412175..edac5d71 100644
    const attachmentId =
      props.asset && "attachmentId" in props.asset ? props.asset.attachmentId : undefined;
    const gt = useGT();
-@@ -184,8 +174,6 @@ export function AttachmentFilePreview(props: {
+@@ -184,8 +180,6 @@ export function AttachmentFilePreview(props: {
          description: error.message,
        }),
    });
@@ -2252,7 +2305,7 @@ index 1a412175..edac5d71 100644
    const assetResource = props.asset && "resource" in props.asset ? props.asset.resource : null;
    const attachmentResource = attachmentId
      ? {
-@@ -196,16 +184,18 @@ export function AttachmentFilePreview(props: {
+@@ -196,16 +190,18 @@ export function AttachmentFilePreview(props: {
          disposition: "inline" as const,
        }
      : null;
@@ -2278,7 +2331,7 @@ index 1a412175..edac5d71 100644
    const prepareDownload = useAssetUrlRefresh(props.asset?.environmentId ?? null, downloadResource);
    const [saving, setSaving] = useState(false);
    const [attaching, setAttaching] = useState(false);
-@@ -217,7 +207,7 @@ export function AttachmentFilePreview(props: {
+@@ -217,7 +213,7 @@ export function AttachmentFilePreview(props: {
    const [content, setContent] = useState<{ text: string; truncated: boolean } | null>(null);
    const [error, setError] = useState<string | null>(null);
    const [contentError, setContentError] = useState<string | null>(null);
@@ -2287,7 +2340,7 @@ index 1a412175..edac5d71 100644
    const authorizedAt = useRef(0);
    // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- creates a URL for the local file and revokes it on cleanup
    useEffect(() => {
-@@ -266,17 +256,19 @@ export function AttachmentFilePreview(props: {
+@@ -266,17 +262,19 @@ export function AttachmentFilePreview(props: {
        cancelled = true;
      };
      // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Retry must reauthorize the remote file.
@@ -2314,7 +2367,7 @@ index 1a412175..edac5d71 100644
      const controller = new AbortController();
      // oxlint-disable-next-line react/set-state-in-effect -- A new external resource must clear the previous response before loading.
      setContent(null);
-@@ -297,9 +289,7 @@ export function AttachmentFilePreview(props: {
+@@ -297,9 +295,7 @@ export function AttachmentFilePreview(props: {
          ? { ok: true, body: file.stream() }
          : await fetch(url, {
              signal: controller.signal,
@@ -2325,7 +2378,7 @@ index 1a412175..edac5d71 100644
              cache: revision === 0 ? "default" : "reload",
            });
        const result = await readFilePreviewResponse(response, controller.signal);
-@@ -309,18 +299,14 @@ export function AttachmentFilePreview(props: {
+@@ -309,18 +305,14 @@ export function AttachmentFilePreview(props: {
          setContentError(thrownErrorMessage(cause, m) ?? m(msg("Could not load this file.")));
      });
      return () => controller.abort();
@@ -2346,7 +2399,7 @@ index 1a412175..edac5d71 100644
  
    const readFile = async () => {
      if (props.file) return props.file;
-@@ -334,11 +320,9 @@ export function AttachmentFilePreview(props: {
+@@ -334,11 +326,9 @@ export function AttachmentFilePreview(props: {
    const save = () => {
      setSaving(true);
      void settlePromise(async () => {
@@ -2361,7 +2414,7 @@ index 1a412175..edac5d71 100644
        const anchor = document.createElement("a");
        anchor.href = downloadUrl;
        anchor.download = props.name;
-@@ -361,156 +345,108 @@ export function AttachmentFilePreview(props: {
+@@ -361,156 +351,129 @@ export function AttachmentFilePreview(props: {
    const extension =
      dotIndex > 0 && dotIndex < basename.length - 1 ? basename.slice(dotIndex + 1) : null;
  
@@ -2464,7 +2517,28 @@ index 1a412175..edac5d71 100644
 +          </ScrollArea>
 +        </RenderedMarkdownFind>
 +      ) : (
-+        <ReadOnlySourcePreview name={props.name} text={content.text} wordWrap={wordWrap} />
++        hostPath && props.composerDraftTarget ? (
++          <SourceWithSelection
++            name={props.name}
++            text={content.text}
++            wordWrap={wordWrap}
++            onQuoteSelection={(selection) => {
++              if (!props.composerDraftTarget) return;
++              useComposerDraftStore.getState().addReviewComment(
++                props.composerDraftTarget,
++                buildFileReviewComment({
++                  id: nextFileCommentId(),
++                  filePath: hostPath,
++                  text: "",
++                  ...selection,
++                }),
++              );
++              props.onClose?.();
++            }}
++          />
++        ) : (
++          <ReadOnlySourcePreview name={props.name} text={content.text} wordWrap={wordWrap} />
++        )
 +      )
 +    ) : kind === "font" ? (
        <FontFilePreview src={url} name={props.name} />
@@ -2603,7 +2677,7 @@ index 1a412175..edac5d71 100644
            {formatAttachmentSize(props.sizeBytes, messages, locale)}
          </span>
        ) : null}
-@@ -527,7 +463,16 @@ export function AttachmentFilePreview(props: {
+@@ -527,7 +490,16 @@ export function AttachmentFilePreview(props: {
            <WrapTextIcon className="size-3.5" />
          </FileSurfaceAction>
        ) : null}
@@ -2621,7 +2695,7 @@ index 1a412175..edac5d71 100644
          <FileSurfaceAction
            label={renderedToggleLabel(renderedMode, rendered, messages)}
            pressed={rendered}
-@@ -542,35 +487,12 @@ export function AttachmentFilePreview(props: {
+@@ -542,35 +514,12 @@ export function AttachmentFilePreview(props: {
            )}
          </FileSurfaceAction>
        ) : null}
@@ -2659,7 +2733,7 @@ index 1a412175..edac5d71 100644
          >
            {isCopied ? <CheckIcon className="size-3.5" /> : <CopyIcon className="size-3.5" />}
          </FileSurfaceAction>
-@@ -629,7 +551,10 @@ export function AttachmentFilePreview(props: {
+@@ -629,7 +578,10 @@ export function AttachmentFilePreview(props: {
            createPortal(actions, props.actionsTarget)
          ) : null
        ) : (
@@ -2672,7 +2746,7 @@ index 1a412175..edac5d71 100644
            {actions}
          </div>
 diff --git a/apps/web/src/components/files/BrowserDocumentFrame.tsx b/apps/web/src/components/files/BrowserDocumentFrame.tsx
-index 338d6c71..d1cc986e 100644
+index 80ccec02..314284b4 100644
 --- a/apps/web/src/components/files/BrowserDocumentFrame.tsx
 +++ b/apps/web/src/components/files/BrowserDocumentFrame.tsx
 @@ -28,18 +28,13 @@ import {
@@ -2944,10 +3018,10 @@ index e6919783..58def4f5 100644
 +  return <img {...props} />;
  }
 diff --git a/apps/web/src/components/promptLinks/NewThreadLinkView.tsx b/apps/web/src/components/promptLinks/NewThreadLinkView.tsx
-index 9cffca24..fed2b82e 100644
+index d0b50413..9d596858 100644
 --- a/apps/web/src/components/promptLinks/NewThreadLinkView.tsx
 +++ b/apps/web/src/components/promptLinks/NewThreadLinkView.tsx
-@@ -9,8 +9,6 @@ import {
+@@ -10,8 +10,6 @@ import {
  } from "@t3tools/client-runtime/operations/projects";
  import {
    findPromptLinkProjects,
@@ -2956,7 +3030,7 @@ index 9cffca24..fed2b82e 100644
    resolvePromptLinkModelSelection,
  } from "@t3tools/client-runtime/prompt-links";
  import {
-@@ -18,7 +16,6 @@ import {
+@@ -19,7 +17,6 @@ import {
    squashAtomCommandFailure,
  } from "@t3tools/client-runtime/state/runtime";
  import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
@@ -2964,7 +3038,7 @@ index 9cffca24..fed2b82e 100644
  import {
    type NewThreadLink,
    type PromptLinkRepository,
-@@ -26,7 +23,6 @@ import {
+@@ -27,7 +24,6 @@ import {
  } from "@t3tools/shared/promptLinks";
  import { useAtomValue } from "@effect/atom-react";
  import { useLocation, useNavigate } from "@tanstack/react-router";
@@ -2972,7 +3046,7 @@ index 9cffca24..fed2b82e 100644
  import { T, useGT } from "gt-react";
  import { type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
  
-@@ -39,12 +35,10 @@ import { useProjects, useThreadShells, waitForProject } from "~/state/entities";
+@@ -40,12 +36,10 @@ import { useProjects, useThreadShells, waitForProject } from "~/state/entities";
  import { appAtomRegistry } from "~/rpc/atomRegistry";
  import { useEnvironments, usePrimaryEnvironmentId } from "~/state/environments";
  import { environmentPresentations } from "~/state/presentation";
@@ -2986,7 +3060,7 @@ index 9cffca24..fed2b82e 100644
  import { sortScopedProjectsForSidebar } from "../Sidebar.logic";
  import { Button } from "../ui/button";
  import { Empty, EmptyDescription, EmptyHeader, EmptyTitle } from "../ui/empty";
-@@ -52,7 +46,7 @@ import { SidebarInset } from "../ui/sidebar";
+@@ -53,7 +47,7 @@ import { SidebarInset } from "../ui/sidebar";
  import { stackedThreadToast, toastManager } from "../ui/toast";
  import { suggestAppAccessForRemote } from "../sourceControlAppAccessToast";
  import { WorkspacePageHeader } from "../WorkspacePageHeader";
@@ -3038,7 +3112,7 @@ index 9cffca24..fed2b82e 100644
    const locationKey = useLocation({ select: (location) => location.state.__TSR_key ?? "" });
    const gt = useGT();
    const navigate = useNavigate();
-@@ -193,7 +161,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
+@@ -195,7 +163,7 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
        });
        return;
      }
@@ -3047,7 +3121,7 @@ index 9cffca24..fed2b82e 100644
    };
  
    const openWithoutProject = () => {
-@@ -257,59 +225,19 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
+@@ -271,57 +239,19 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
        });
        return;
      }
@@ -3103,14 +3177,13 @@ index 9cffca24..fed2b82e 100644
        setLaunch({ kind: "scratch" });
      } else if (project === undefined) {
        setState({ status: "missing-repository", repository });
-       setLaunch({ kind: "settled" });
 -    } else if (link.kind === "pull-request") {
 -      setState({ status: "pull-request-checkout", project });
--      setLaunch({ kind: "settled" });
++      setLaunch({ kind: "settled" });
      } else {
        setLaunch({ kind: "draft", project });
      }
-@@ -384,59 +312,9 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
+@@ -395,62 +325,9 @@ export function NewThreadLinkView({ link }: { readonly link: NewThreadLink }) {
          </LinkPage>
        );
      }
@@ -3129,6 +3202,7 @@ index 9cffca24..fed2b82e 100644
 -  readonly link: Extract<NewThreadLink, { kind: "pull-request" }>;
 -  readonly project: EnvironmentProject;
 -}) {
+-  const locationKey = useLocation({ select: (location) => location.state.__TSR_key ?? "" });
 -  const { handoff, startHandoff } = usePullRequestHandoffs({
 -    environmentId: project.environmentId,
 -    detail: {
@@ -3154,12 +3228,14 @@ index 9cffca24..fed2b82e 100644
 -      <Button
 -        size="sm"
 -        disabled={handoff !== null}
--        onClick={() =>
--          void startHandoff(
+-        onClick={async () => {
+-          openedLinkKeys.add(locationKey);
+-          const result = await startHandoff(
 -            "prompt-link",
 -            link.prompt === null ? null : { prompt: link.prompt.text },
--          )
--        }
+-          );
+-          if (result === "failed") openedLinkKeys.delete(locationKey);
+-        }}
 -      >
 -        {handoff !== null ? gt`Checking out...` : gt`Check out`}
 -      </Button>
@@ -3224,10 +3300,10 @@ index 062323ae..94abb8f3 100644
    );
  }
 diff --git a/apps/web/src/components/settings/ProviderSettingsPanel.tsx b/apps/web/src/components/settings/ProviderSettingsPanel.tsx
-index d8d4c1ed..9e00589c 100644
+index f32cdc67..95b228f4 100644
 --- a/apps/web/src/components/settings/ProviderSettingsPanel.tsx
 +++ b/apps/web/src/components/settings/ProviderSettingsPanel.tsx
-@@ -1445,7 +1445,10 @@ function ProviderInstanceRow({
+@@ -1446,7 +1446,10 @@ function ProviderInstanceRow({
                })
              }
            />
@@ -3239,7 +3315,7 @@ index d8d4c1ed..9e00589c 100644
            // The server offers install only for the default command, so no binary path is custom here.
            <ProviderSetupSection
              environmentId={environmentId}
-@@ -1460,6 +1463,7 @@ function ProviderInstanceRow({
+@@ -1461,6 +1464,7 @@ function ProviderInstanceRow({
          ) : mode === "editor" &&
            !readOnly &&
            liveProvider &&
@@ -3248,7 +3324,7 @@ index d8d4c1ed..9e00589c 100644
              (liveProvider.driver === "acpRegistry" && liveProvider.installed)) ? (
            <ProviderAuthenticationSection
 diff --git a/apps/web/src/components/settings/SettingsScopeContext.tsx b/apps/web/src/components/settings/SettingsScopeContext.tsx
-index 3971599c..2c8cc5a5 100644
+index 1efa0288..30b43a6b 100644
 --- a/apps/web/src/components/settings/SettingsScopeContext.tsx
 +++ b/apps/web/src/components/settings/SettingsScopeContext.tsx
 @@ -1,10 +1,11 @@
@@ -3262,9 +3338,9 @@ index 3971599c..2c8cc5a5 100644
  
 +import { environmentSession, sessionHasScope } from "../../state/session";
  import { environmentCatalog } from "../../connection/catalog";
- import {
-   type EnvironmentPresentation,
-@@ -33,6 +34,7 @@ const memberProjectFilesAtom = Atom.family((membersKey: string) => {
+ import { type EnvironmentPresentation, useEnvironments } from "../../state/environments";
+ import { localEnvironmentIdAtom } from "../../state/primaryEnvironment";
+@@ -30,6 +31,7 @@ const memberProjectFilesAtom = Atom.family((membersKey: string) => {
    return Atom.make((get) => {
      const files = new Map<string, T3ProjectFile | null>();
      for (const [environmentId, workspaceRoot, physicalProjectKey] of members) {
@@ -3424,10 +3500,10 @@ index 41d7914b..87b0d60c 100644
        )}
        <SidebarThreadUndoNotice />
 diff --git a/apps/web/src/components/sidebar/SidebarThreadRow.tsx b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
-index 338fcbf0..712fde8b 100644
+index 7e908ea5..3774cae2 100644
 --- a/apps/web/src/components/sidebar/SidebarThreadRow.tsx
 +++ b/apps/web/src/components/sidebar/SidebarThreadRow.tsx
-@@ -6,7 +6,6 @@ import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
+@@ -7,7 +7,6 @@ import { ThreadTerminalStatusButton } from "../ThreadStatusIndicators";
  import { discardComposerDraft } from "../../lib/discardComposerDraft";
  import { formatWorktreePathForDisplay } from "../../worktreeCleanup";
  import { contextMenuSourceOf } from "../../contextMenuSource";
@@ -3435,7 +3511,7 @@ index 338fcbf0..712fde8b 100644
  import { useSupportsMultiplePullRequests } from "~/hooks/useSupportsMultiplePullRequests";
  import { useDeadlinePassed } from "~/hooks/useDeadline";
  import { resolveThreadCurrentPullRequestLink } from "@t3tools/client-runtime/thread-pull-requests";
-@@ -141,7 +140,7 @@ import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../provi
+@@ -139,7 +138,7 @@ import { shouldShowInstanceBadge, type ProviderInstanceEntry } from "../../provi
  import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
  import { InlineButton } from "../ui/button";
  import { Kbd } from "../ui/kbd";
@@ -3444,7 +3520,7 @@ index 338fcbf0..712fde8b 100644
  import { SharedTooltipTrigger } from "../ui/shared-tooltip";
  import {
    SidebarThreadHostPressureIcon,
-@@ -518,16 +517,6 @@ function SnoozeMenuButton(props: {
+@@ -523,16 +522,6 @@ function SnoozeMenuButton(props: {
              <MenuItemDetail>{preset.whenLabel}</MenuItemDetail>
            </MenuItem>
          ))}
@@ -3462,21 +3538,24 @@ index 338fcbf0..712fde8b 100644
      </Menu>
    );
 diff --git a/apps/web/src/components/threadActionMenu.logic.ts b/apps/web/src/components/threadActionMenu.logic.ts
-index 18dbf3f9..22d07c27 100644
+index cf9d0cbc..24f6a18f 100644
 --- a/apps/web/src/components/threadActionMenu.logic.ts
 +++ b/apps/web/src/components/threadActionMenu.logic.ts
-@@ -220,11 +220,6 @@ export function buildThreadActionMenuItems(
-                     label: preset.label,
-                     detail: preset.whenLabel,
-                   })),
--                  {
--                    id: "snooze:custom" as const,
--                    label: resolve(msg("Custom…")),
--                    separatorBefore: state.snoozePresets.length > 0,
--                  },
-                 ],
+@@ -594,7 +594,13 @@ export function buildThreadActionMenuItems(
+                 label: resolve(msg({ context: "verb, snooze the thread" })`Snooze`),
+                 icon: "clock",
+                 disabled: !state.canSnoozeNow,
+-                children: snoozeChildren(state.snoozePresets, resolve),
++                children: [
++                  ...state.snoozePresets.map((preset) => ({
++                    id: `snooze:${preset.id}` as const,
++                    label: preset.label,
++                    detail: preset.whenLabel,
++                  })),
++                ],
                },
          ]
+       : []),
 diff --git a/apps/web/src/components/ui/standalone-page.tsx b/apps/web/src/components/ui/standalone-page.tsx
 index 987c4c09..4b34ffbf 100644
 --- a/apps/web/src/components/ui/standalone-page.tsx
@@ -3503,17 +3582,18 @@ index 987c4c09..4b34ffbf 100644
        </div>
        <h1 className="mt-6 text-xl leading-tight font-semibold">{title}</h1>
 diff --git a/apps/web/src/hooks/useThreadActionMenu.ts b/apps/web/src/hooks/useThreadActionMenu.ts
-index 5a0a3a72..86d791a7 100644
+index c7766b8e..5a559dc6 100644
 --- a/apps/web/src/hooks/useThreadActionMenu.ts
 +++ b/apps/web/src/hooks/useThreadActionMenu.ts
-@@ -1,6 +1,5 @@
+@@ -6,7 +6,6 @@ import {
+ } from "../components/ThreadGroupDialog";
  import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
  import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 -import { requestCustomSnooze } from "../components/customSnoozeDialogStore";
  import { openGuestShareDialog } from "../components/chat/guestShareDialogState";
  import {
    type AtomCommandResult,
-@@ -179,15 +178,12 @@ export function useThreadActionMenu(input: {
+@@ -201,16 +200,13 @@ export function useThreadActionMenu(input: {
          return;
        }
        if (action.startsWith("snooze:")) {
@@ -3526,15 +3606,17 @@ index 5a0a3a72..86d791a7 100644
 -                timestampFormat,
 -                threadRef.environmentId,
 -              );
+-        if (!preset || snoozeAndAdvance(threadRef, preset)) return;
 +        const preset = pickSnoozePreset(
 +          snoozePresets,
 +          action.slice("snooze:".length),
 +          timestampFormat,
 +          threadRef.environmentId,
 +        );
-         if (!preset) return;
++        if (!preset) return;
          const result = await snoozeThread(threadRef, preset.snoozedUntil);
          if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+           failureToast(m(msg("Failed to snooze thread")), squashAtomCommandFailure(result));
 diff --git a/apps/web/src/i18n/initializeI18n.ts b/apps/web/src/i18n/initializeI18n.ts
 index 51ba395f..735d4fbd 100644
 --- a/apps/web/src/i18n/initializeI18n.ts
@@ -3640,7 +3722,7 @@ index ef9d357b..1072e7b9 100644
      getProjectFileQueryAtom(environmentId, workspaceRoot, T3_PROJECT_FILE_NAME),
    );
 diff --git a/apps/web/src/main.tsx b/apps/web/src/main.tsx
-index 4a39af78..6307bbb2 100644
+index c447d6c9..6307bbb2 100644
 --- a/apps/web/src/main.tsx
 +++ b/apps/web/src/main.tsx
 @@ -1,12 +1,9 @@
@@ -3651,7 +3733,7 @@ index 4a39af78..6307bbb2 100644
  import "./index.css";
  
  import { trackKeyboardLayout } from "./keyboardLayout";
--import { hasCloudPublicConfig } from "./cloud/publicConfig";
+-import { hasCloudPublicConfig, resolveCloudPublicConfig } from "./cloud/publicConfig";
 -import { isElectron } from "./env";
  import { startAppServices } from "./appInit";
  import { AppRoot } from "./AppRoot";
@@ -3660,17 +3742,17 @@ index 4a39af78..6307bbb2 100644
  
  const router = startAppServices();
  
--const clerkPublishableKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined;
+-const cloudConfig = resolveCloudPublicConfig();
+-const { clerkPublishableKey } = cloudConfig;
 -
 -const app = <AppRoot router={router} />;
 -
 -// Split by runtime to keep Clerk out of local startup and clerk-js out of browser builds.
--const managedAuthShellModule =
--  clerkPublishableKey && hasCloudPublicConfig()
--    ? isElectron
--      ? import("./components/clerk/ElectronManagedAuthShell")
--      : import("./components/clerk/BrowserManagedAuthShell")
--    : null;
+-const managedAuthShellModule = hasCloudPublicConfig(cloudConfig)
+-  ? isElectron
+-    ? import("./components/clerk/ElectronManagedAuthShell")
+-    : import("./components/clerk/BrowserManagedAuthShell")
+-  : null;
 -
 -const initialRouteLoad = router.load();
 -if (isElectron) {
@@ -3716,10 +3798,13 @@ index 4a39af78..6307bbb2 100644
 +    }
    });
 diff --git a/apps/web/src/routes/__root.tsx b/apps/web/src/routes/__root.tsx
-index ab490c49..9117c327 100644
+index 7f809d5f..d29e8698 100644
 --- a/apps/web/src/routes/__root.tsx
 +++ b/apps/web/src/routes/__root.tsx
-@@ -3,7 +3,6 @@ import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/envir
+@@ -1,9 +1,9 @@
++import { ThreadGroupDialogHost } from "../components/ThreadGroupDialog";
+ import { type ServerLifecycleWelcomePayload } from "@t3tools/contracts";
+ import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
  import {
    Outlet,
    Link,
@@ -3727,7 +3812,7 @@ index ab490c49..9117c327 100644
    createRootRoute,
    type ErrorComponentProps,
    useLocation,
-@@ -12,38 +11,20 @@ import {
+@@ -12,41 +12,20 @@ import {
  } from "@tanstack/react-router";
  import { msg, T, useGT, Var } from "gt-react";
  import { CheckIcon, CopyIcon } from "lucide-react";
@@ -3740,6 +3825,8 @@ index ab490c49..9117c327 100644
 -import { CustomSnoozeDialogHost, UseInAnotherAppDialogHost } from "../components/LazyRootDialogs";
 -import { AddProjectToMachineDialogHost } from "../components/AddProjectToMachineDialog";
 -import { ThreadHandoffDialogHost } from "../components/chat/ThreadHandoffDialog";
+-import { ThreadGroupDialogHost } from "../components/ThreadGroupDialog";
+-import { ThreadPopoutHost } from "../components/ThreadPopoutHost";
 -import { GuestShareDialogHost } from "../components/chat/GuestShareControls";
  import { ThreadWorkspaceDialogHost } from "../components/chat/ThreadWorkspaceDialog";
  import { ConfirmDialogHost } from "../components/ConfirmDialogHost";
@@ -3754,6 +3841,7 @@ index ab490c49..9117c327 100644
 -import { DesktopWebLinkCoordinator } from "../components/desktop/DesktopWebLinkCoordinator";
 -import { RunningThreadKeepAlive } from "../components/desktop/RunningThreadKeepAlive";
 -import { ReopenClosedViewShortcut } from "../components/ReopenClosedViewShortcut";
+-import { isShellLessPage } from "../components/sidebar/mainAppLocation";
 -import { ProjectCloneToastCoordinator } from "../components/ProjectCloneToastCoordinator";
 -import { ConnectDeviceApprovalCoordinator } from "../components/ConnectDeviceApprovalCoordinator";
 -import { ChatGptWelcomeCoordinator } from "../components/settings/ChatGptWelcomeCoordinator";
@@ -3767,7 +3855,7 @@ index ab490c49..9117c327 100644
  import { useClientSettings } from "../hooks/useSettings";
  import {
    deriveLogicalProjectKeyFromSettings,
-@@ -51,65 +32,15 @@ import {
+@@ -54,74 +33,19 @@ import {
    selectProjectGroupingSettings,
  } from "@t3tools/client-runtime/state/project-grouping";
  import { useUiStateStore } from "../uiStateStore";
@@ -3785,8 +3873,13 @@ index ab490c49..9117c327 100644
  import { isChunkLoadError } from "../lib/chunkReloadGuard";
 -import { shouldResumeSnapShotSetupOnStartup } from "../lib/snapShotSetupResume";
  
+ // Confirming a hosted pairing link strips its token from the URL, which reloads the routes; the
+ // page must stay on its result instead of falling through to the hosted app.
+ let hostedPairingPageOpened = false;
+ 
  export const Route = createRootRoute({
 -  beforeLoad: async ({ location }) => {
+-    if (location.pathname !== "/pair") hostedPairingPageOpened = false;
 -    // Guest links open on the owner's tunnel host in a browser with no T3 session, and must
 -    // not trigger pairing or an environment connection.
 -    if (location.pathname === GUEST_PAGE_PATH) {
@@ -3797,7 +3890,11 @@ index ab490c49..9117c327 100644
 -      };
 -    }
 -
--    if (location.pathname === "/pair" && hasHostedPairingRequest(new URL(window.location.href))) {
+-    if (
+-      location.pathname === "/pair" &&
+-      (hostedPairingPageOpened || hasHostedPairingRequest(new URL(window.location.href)))
+-    ) {
+-      hostedPairingPageOpened = true;
 -      return {
 -        authGateState: {
 -          status: "hosted-pairing",
@@ -3834,37 +3931,28 @@ index ab490c49..9117c327 100644
    component: RootRouteView,
    errorComponent: RootRouteErrorView,
    notFoundComponent: RootRouteNotFoundView,
-@@ -158,96 +89,18 @@ function RootRouteView() {
+@@ -170,94 +94,18 @@ function RootRouteView() {
  function RootRouteBranch() {
    const pathname = useLocation({ select: (location) => location.pathname });
    const { authGateState } = Route.useRouteContext();
 -  const primaryEnvironmentAuthenticated = authGateState.status === "authenticated";
 -  // A sync IPC read; the setting only changes across a relaunch.
 -  const [localEnvironmentDisabled] = useState(isLocalEnvironmentDisabled);
+-  const isWelcome = /^\/welcome\/?$/.test(pathname);
 -  // Once true, stays true: a visit to /welcome means the bootstrap already chose a route.
--  const [returningFromWelcome, setReturningFromWelcome] = useState(pathname === "/welcome");
--  if (pathname === "/welcome" && !returningFromWelcome) setReturningFromWelcome(true);
+-  const [returningFromWelcome, setReturningFromWelcome] = useState(isWelcome);
+-  if (isWelcome && !returningFromWelcome) setReturningFromWelcome(true);
 -  const hostedPromptLinkLanding = useHostedPromptLinkLanding(
 -    authGateState.status === "hosted-static",
 -  );
 -
--  if (pathname === GUEST_PAGE_PATH) return <Outlet />;
--
--  if (
--    pathname === "/pair" ||
--    pathname === "/connect" ||
--    pathname === "/connect-agent" ||
--    pathname === "/approve-agent"
--  ) {
--    return <Outlet />;
--  }
+-  if (isShellLessPage(pathname)) return <Outlet />;
 -
 -  // Handle links before onboarding redirects lose them.
 -  if (hostedPromptLinkLanding !== null) {
 -    return hostedPromptLinkLanding;
 -  }
 -
--  const isWelcome = pathname === "/welcome";
 -  if (authGateState.status !== "authenticated" && authGateState.status !== "hosted-static") {
 -    return <Outlet />;
 -  }
@@ -3875,11 +3963,9 @@ index ab490c49..9117c327 100644
 +  if (pathname === "/pair" || authGateState.status !== "authenticated") return <Outlet />;
 +  return (
      <>
+-      {/* Pairing links confirm through ConfirmDialogHost, so this mounts alongside it. */}
 -      {primaryEnvironmentAuthenticated || localEnvironmentDisabled ? (
--        <>
--          <DesktopAppActivationCoordinator />
--          <DesktopWebLinkCoordinator />
--        </>
+-        <DesktopWebLinkCoordinator />
 -      ) : null}
 -      {isElectron ? <RunningThreadKeepAlive /> : null}
 -      <RelayClientInstallDialog />
@@ -3887,12 +3973,14 @@ index ab490c49..9117c327 100644
 -      <SshPasswordPromptDialog />
 -      <SnapShotCoordinator />
 -      <ReopenClosedViewShortcut />
+-      {/* Each of these draws in the window the user works in when it opens: see DialogWindow. */}
        <ConfirmDialogHost />
        <WorktreeLayoutApprovalDialogHost />
 -      <CustomSnoozeDialogHost />
+-      <ThreadGroupDialogHost />
 -      <GuestShareDialogHost />
 -      <ThreadHandoffDialogHost />
-       <ThreadWorkspaceDialogHost />
+-      <ThreadWorkspaceDialogHost />
 -      <ProjectCloneToastCoordinator />
 -      <ConnectDeviceApprovalCoordinator />
 -      <AddProjectToMachineDialogHost />
@@ -3906,12 +3994,19 @@ index ab490c49..9117c327 100644
 -      <AppSidebarLayout showSidebar={!isWelcome}>
 -        <Outlet />
 -      </AppSidebarLayout>
+-      {/* Beside the layout, so a pop-out does not read the main window's sidebar state. */}
+-      <ThreadPopoutHost />
 -    </CommandPalette>
 -  );
 -
 -  return (
 -    <>
 -      <ChatGptWelcomeCoordinator />
+-      {/* Outside the Welcome/app branch: leaving Welcome remounts that subtree, which would drop
+-          an activation in flight, such as the one that opens a project from Welcome. */}
+-      {primaryEnvironmentAuthenticated || localEnvironmentDisabled ? (
+-        <DesktopAppActivationCoordinator />
+-      ) : null}
 -      {isWelcome ? (
 -        <>
 -          {appHosts}
@@ -3930,6 +4025,7 @@ index ab490c49..9117c327 100644
 -        </FirstRunGate>
 -      )}
 -      {/* Above both shells and the router, so drafts survive navigation, including to /welcome. */}
++      <ThreadGroupDialogHost /><ThreadWorkspaceDialogHost />
 +      <EventRouter skipInitialBootstrapNavigation={false} />
 +      <CommandPalette>
 +        <AppSidebarLayout showSidebar>
@@ -3979,7 +4075,7 @@ index ad6961f9..738a0daa 100644
 +  component: IndexDraftLanding,
  });
 diff --git a/apps/web/src/routes/_chat.new.tsx b/apps/web/src/routes/_chat.new.tsx
-index c48b327d..6e68c7e9 100644
+index b7995476..46a3fb72 100644
 --- a/apps/web/src/routes/_chat.new.tsx
 +++ b/apps/web/src/routes/_chat.new.tsx
 @@ -12,7 +12,7 @@ function NewThreadLinkRoute() {
@@ -4108,7 +4204,7 @@ index d636c0a9..e7a17217 100644
      }
      throw redirect({
 diff --git a/apps/web/src/shortcuts/commandPaletteCommands.ts b/apps/web/src/shortcuts/commandPaletteCommands.ts
-index 43359d2f..3a6a8d48 100644
+index fee8725d..8af5a248 100644
 --- a/apps/web/src/shortcuts/commandPaletteCommands.ts
 +++ b/apps/web/src/shortcuts/commandPaletteCommands.ts
 @@ -8,7 +8,6 @@ import {
@@ -4119,7 +4215,7 @@ index 43359d2f..3a6a8d48 100644
  import { toastManager } from "../components/ui/toast";
  import { getThemeSnapshot, setAppearanceMode } from "../hooks/useTheme";
  import { m } from "../i18n/messages";
-@@ -103,21 +102,7 @@ export function installCommandPaletteCommands(
+@@ -100,21 +99,7 @@ export function installCommandPaletteCommands(
          if (event.repeat) return;
          dispatchCommandPalette({ _tag: "OpenChangeTheme" });
        },
@@ -4160,10 +4256,10 @@ index a8704a23..6f53082e 100644
  
  function seekable(audio: HTMLAudioElement, seconds: number) {
 diff --git a/apps/web/src/terminal/ghostty/surface.ts b/apps/web/src/terminal/ghostty/surface.ts
-index ee599c4c..8b41eaf5 100644
+index e7de96f3..1247b324 100644
 --- a/apps/web/src/terminal/ghostty/surface.ts
 +++ b/apps/web/src/terminal/ghostty/surface.ts
-@@ -18,7 +18,6 @@ import {
+@@ -26,7 +26,6 @@ import {
    type GhosttyCellRange,
    type GhosttyCellMetrics,
  } from "./renderer";
@@ -4171,39 +4267,51 @@ index ee599c4c..8b41eaf5 100644
  import { isMonospaceFamily } from "../../appearanceFonts";
  import { observeResize } from "../../lib/observeResize";
  import { msg, onCurrentMessagesChange } from "gt-react";
-@@ -55,19 +54,6 @@ export interface GhosttyTerminalFont {
+@@ -63,25 +62,6 @@ export interface GhosttyTerminalFont {
    readonly size?: number;
  }
  
--let symbolsFontLoad: Promise<void> | null = null;
+-// A canvas draws with its own document's fonts, and a thread pop-out is another document.
+-const symbolsFontLoads = new WeakMap<Document, Promise<void>>();
 -
--function ensureTerminalSymbolsFont(): Promise<void> {
--  if (symbolsFontLoad !== null) return symbolsFontLoad;
--  symbolsFontLoad = (async () => {
+-function ensureTerminalSymbolsFont(doc: Document): Promise<void> {
+-  const loading = symbolsFontLoads.get(doc);
+-  if (loading !== undefined) return loading;
+-  const load = (async () => {
 -    try {
--      const face = new FontFace("Symbols Nerd Font Mono", `url(${symbolsFontUrl})`);
--      document.fonts.add(await face.load());
+-      const DocumentFontFace = doc.defaultView?.FontFace ?? FontFace;
+-      // An empty pop-out document has no URL of its own to resolve the font against.
+-      const url = new URL(symbolsFontUrl, document.baseURI).href;
+-      const face = new DocumentFontFace("Symbols Nerd Font Mono", `url(${url})`);
+-      doc.fonts.add(await face.load());
 -    } catch {}
 -  })();
--  return symbolsFontLoad;
+-  symbolsFontLoads.set(doc, load);
+-  return load;
 -}
 -
  function quoteTerminalFontFamilies(list: string): string {
    return list
      .split(",")
-@@ -754,10 +740,6 @@ export class GhosttyTerminalSurface {
+@@ -778,15 +758,7 @@ export class GhosttyTerminalSurface {
      const stopObservingI18n = onCurrentMessagesChange(updateAccessibleNames);
      try {
        const fontSize = terminalFontSize(options.font?.size);
 -      try {
 -        // Load bundled fonts before measuring; fallback metrics would size the wrong grid.
--        await ensureTerminalSymbolsFont();
+-        await ensureTerminalSymbolsFont(mount.ownerDocument);
 -      } catch {}
-       const fontFamily = await loadTerminalFontFamily(options.font?.family, fontSize);
+-      const fontFamily = await loadTerminalFontFamily(
+-        mount.ownerDocument.fonts,
+-        options.font?.family,
+-        fontSize,
+-      );
++      const fontFamily = await loadTerminalFontFamily(mount.ownerDocument.fonts, options.font?.family, fontSize);
        const metrics = measureGhosttyCell(context, fontSize, fontFamily);
        const grid = terminalGridSize(
+         mount.clientWidth,
 diff --git a/packages/client-runtime/src/readAloud.ts b/packages/client-runtime/src/readAloud.ts
-index 2b6de870..0586256a 100644
+index af5c81cf..0bfb76a2 100644
 --- a/packages/client-runtime/src/readAloud.ts
 +++ b/packages/client-runtime/src/readAloud.ts
 @@ -31,7 +31,6 @@ import {
@@ -4226,10 +4334,10 @@ index 2b6de870..0586256a 100644
      if (request !== requests) return;
      const speech = readAloudSpeech(markdown, settings.skipCodeBlocks, words);
 diff --git a/packages/contracts/src/environment.ts b/packages/contracts/src/environment.ts
-index 4a1b2693..f718d02f 100644
+index f77598ef..d97a28fe 100644
 --- a/packages/contracts/src/environment.ts
 +++ b/packages/contracts/src/environment.ts
-@@ -242,6 +242,9 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
+@@ -257,6 +257,9 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
    issueLinkedThreads: Schema.optionalKey(Schema.Boolean),
    /** Keeps more than one account per standalone issue tracker; older servers keep one. */
    issueTrackerAccounts: Schema.optionalKey(Schema.Boolean),

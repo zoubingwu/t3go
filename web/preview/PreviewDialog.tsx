@@ -1,3 +1,4 @@
+import type { DraftId } from "~/composerDraftStore";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import type { RightPanelSurface } from "~/rightPanelStore";
 import { Dialog, DialogPopup, DialogTitle } from "~/components/ui/dialog";
@@ -6,11 +7,13 @@ import { AttachmentFilePreview } from "./AttachmentFilePreview";
 export function PreviewDialog({
   surface,
   threadRef,
+  composerDraftTarget,
   draftRoot,
   onClose,
 }: {
   surface: Extract<RightPanelSurface, { kind: "file" }>;
   threadRef: ScopedThreadRef;
+  composerDraftTarget: ScopedThreadRef | DraftId;
   draftRoot: string | null;
   onClose: () => void;
 }) {
@@ -44,6 +47,7 @@ export function PreviewDialog({
           }
           origin={attachment ? "Attachment" : "File"}
           threadRef={threadRef}
+          composerDraftTarget={composerDraftTarget}
           onClose={onClose}
         />
       </DialogPopup>
