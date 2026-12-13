@@ -1,7 +1,7 @@
 [
   {
     "name": "t3_environment_read",
-    "description": "Read this server's identity and preferences. Providers and models: `orchestrator_capabilities`.",
+    "description": "Read this server's identity, preferences and current machine load. To pick the least loaded machine, read each linked environment and compare `machine`. Providers and models: `orchestrator_capabilities`.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -120,6 +120,146 @@
           "required": [
             "backgroundActivity",
             "sourceControlWritingStyle"
+          ],
+          "additionalProperties": true
+        },
+        "machine": {
+          "type": "object",
+          "properties": {
+            "pressure": {
+              "type": "object",
+              "properties": {
+                "memory": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "elevated",
+                    "severe"
+                  ]
+                },
+                "cpu": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "elevated",
+                    "severe"
+                  ]
+                },
+                "io": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "elevated",
+                    "severe"
+                  ]
+                },
+                "disk": {
+                  "type": "string",
+                  "enum": [
+                    "none",
+                    "elevated",
+                    "severe"
+                  ]
+                }
+              },
+              "required": [
+                "memory",
+                "cpu",
+                "io",
+                "disk"
+              ],
+              "additionalProperties": true,
+              "description": "Whether work here is stalling, by cause. `none` is fine even when busy; `elevated` slows agents; `severe` stalls or fails them."
+            },
+            "cpuCount": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            },
+            "cpuUsedPercent": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "memoryAvailableGb": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            },
+            "memoryTotalGb": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                }
+              ]
+            },
+            "diskFreeGb": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "Infinity",
+                    "-Infinity",
+                    "NaN"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "pressure",
+            "cpuCount",
+            "cpuUsedPercent",
+            "memoryAvailableGb",
+            "memoryTotalGb",
+            "diskFreeGb"
           ],
           "additionalProperties": true
         }

@@ -16,6 +16,7 @@ func cancelledTask(task object, ts string) object {
 // A parent may reference the same task from more than one card.
 func appTaskChanges(task object, nodes, items []object, ts string) []threadChange {
 	meta := changeMeta(nil, task["id"], nil, nil)
+	meta["cleanup"] = true
 	changes := []threadChange{{"subagent.updated", ts, task, meta, nil}}
 	if n := recordWithField(nodes, "id", task["id"]); n != nil {
 		p := maps.Clone(n)

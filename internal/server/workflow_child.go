@@ -59,6 +59,26 @@ func (s *Server) workflowRunOperation(ctx context.Context, owner string, op work
 	return value, err
 }
 
+const workflowBefore = "(started_at,rowid) < (SELECT started_at,rowid FROM workflow_runs WHERE run_id=?)"
+
+func workflowPageSize(filter object) int {
+	if n, ok := filter["limit"].(float64); ok {
+		return int(n)
+	}
+	return 500
+}
+
+func checkWorkflowCursor(tx *sql.Tx, before string) error {
+	var found bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM workflow_runs WHERE run_id=?)", before).Scan(&found); err != nil {
+		return err
+	}
+	if !found {
+		return workflowError("No run " + before + " to list after.")
+	}
+	return nil
+}
+
 func (s *Server) authoredWorkflowRuns(ctx context.Context, filter object) ([]object, error) {
 	where := []string{"1=1"}
 	var args []any
@@ -91,9 +111,20 @@ func (s *Server) authoredWorkflowRuns(ctx context.Context, filter object) ([]obj
 		return nil, err
 	}
 	defer tx.Rollback()
+	if before := rawString(filter, "before"); before != "" {
+		if err := checkWorkflowCursor(tx, before); err != nil {
+			return nil, fmt.Errorf("runs' `before` names no run: %s.", before)
+		}
+		add(workflowBefore, before)
+	}
+	limit := workflowPageSize(filter)
+	if v, ok := filter["limit"]; ok && (v != float64(limit) || limit < 1 || limit > 500) {
+		return nil, fmt.Errorf("runs' `limit` is a whole number from 1 to 500, not %v.", v)
+	}
+	args = append(args, limit)
 	return objects(tx, `SELECT json_object('id',run_id,'workflow',workflow,'key',idempotency_key,'title',title,'status',status,'detail',detail,
 	'tags',json(tags_json),'subject',json(subject_json),'startedAt',started_at,'endedAt',ended_at)
-	FROM workflow_runs r WHERE `+strings.Join(where, " AND ")+" ORDER BY started_at DESC,rowid DESC LIMIT 500", args...)
+	FROM workflow_runs r WHERE `+strings.Join(where, " AND ")+" ORDER BY started_at DESC,rowid DESC LIMIT ?", args...)
 }
 
 // A child can finish while its parent is still journaling the start step. Buffer the outcome

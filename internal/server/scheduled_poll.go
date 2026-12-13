@@ -70,6 +70,9 @@ func (s *Server) skipDueOccurrence(ctx context.Context, task object, at time.Tim
 			reason = &msg
 		}
 	}
+	return s.skipScheduledTask(ctx, task, at, reason)
+}
+func (s *Server) skipScheduledTask(ctx context.Context, task object, at time.Time, reason *string) (bool, error) {
 	next := nextScheduledTaskTime(asObject(task["schedule"]), at)
 	result, err := s.db.ExecContext(ctx, `UPDATE scheduled_tasks SET next_run_at=?,updated_at=?,
 		last_run_status=CASE WHEN ? IS NOT NULL AND last_run_status IS ? AND last_run_error IS ? THEN 'failed' ELSE last_run_status END,

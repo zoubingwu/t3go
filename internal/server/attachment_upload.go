@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,38 @@ import (
 
 	"github.com/google/uuid"
 )
+
+const standardFileLimit = 50 << 20
+const directFileLimit = 2 << 30
+
+var tailnetV4 = netip.MustParsePrefix("100.64.0.0/10")
+var tailnetV6 = netip.MustParsePrefix("fd7a:115c:a1e0::/48")
+
+func fileUploadCapabilities(r *http.Request) object {
+	peer, err := netip.ParseAddrPort(r.RemoteAddr)
+	if err != nil || r.Header.Values("Cf-Ray") != nil {
+		return nil
+	}
+	addr := peer.Addr().Unmap()
+	forwarded := r.Header.Values("X-Forwarded-For")
+	if addr.IsLoopback() && len(forwarded) > 0 {
+		chain := strings.Split(forwarded[len(forwarded)-1], ",")
+		ip, err := netip.ParseAddr(strings.TrimSpace(chain[len(chain)-1]))
+		if err != nil {
+			return nil
+		}
+		addr = ip.Unmap()
+	}
+	tailscale := tailnetV4.Contains(addr) || tailnetV6.Contains(addr)
+	if !addr.IsLoopback() && !tailscale {
+		return nil
+	}
+	caps := object{"maxUploadBytes": directFileLimit}
+	if tailscale && len(forwarded) == 0 && r.Header.Values("Forwarded") == nil {
+		caps["tailscalePeer"] = true
+	}
+	return caps
+}
 
 const uploadPrefix = "/api/attachments/upload/"
 
@@ -80,6 +113,10 @@ func (s *Server) serveUpload(w http.ResponseWriter, r *http.Request) {
 	}
 	if r.Header.Get("Content-Length") != "" && r.ContentLength != c.Size {
 		uploadReply(w, 400, "Content-Length must match the upload size.")
+		return
+	}
+	if c.Type == "file" && c.Size > standardFileLimit && fileUploadCapabilities(r) == nil {
+		uploadReply(w, http.StatusRequestEntityTooLarge, "This connection accepts files up to 50 MB.")
 		return
 	}
 	status, detail := s.storeUpload(c, r.Body)

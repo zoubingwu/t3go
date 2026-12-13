@@ -7,6 +7,16 @@ import (
 	"time"
 )
 
+func (s *Server) groupsEnabled() bool {
+	settings, err := s.settings()
+	return err == nil && settings["threadGroupsEnabled"] == true
+}
+
+func sameThreadGroup(a, b any) bool {
+	x, y := asObject(a), asObject(b)
+	return x["id"] == y["id"] && x["name"] == y["name"]
+}
+
 func isProjectedThreadCommand(op string) bool {
 	_, ok := storageContracts.Roots[op]
 	return (op == "notification.delivery.accept" || op == retryPreparation || op == "checkpoint.rollback" || op == "provider.switch" || op == "provider-session.detach" || op == "subagent.stop" || op == "run.interrupt" || op == queuePromote || op == "queue.resume" || strings.HasPrefix(op, "thread.") || strings.HasPrefix(op, "queued-run.")) && ok
@@ -28,6 +38,19 @@ func (c sidebarCommand) apply(tx *sql.Tx, t, input object, ts string) (string, o
 	if c.op == "thread.issue.link" || c.op == "thread.issue.unlink" {
 		updateIssueLinks(t, input, ts)
 		return "thread.issue-synced", t, "", nil
+	}
+	if c.op == "thread.group.set" {
+		if !c.groupsEnabled {
+			return "", nil, "Thread groups is off on this machine. Turn it on in its Settings → Labs.", nil
+		}
+		if expected, ok := input["expectedGroup"]; ok && !sameThreadGroup(expected, t["group"]) {
+			return "", nil, "The thread group changed. Review its membership and try again.", nil
+		}
+		if sameThreadGroup(input["group"], t["group"]) {
+			return "", nil, "", nil
+		}
+		t["group"] = input["group"]
+		return "thread.tags-updated", t, "", nil
 	}
 	if t["archivedAt"] != nil && c.op != "thread.tag.set" {
 		return "", nil, "Thread " + c.thread + " is archived.", nil
@@ -82,7 +105,7 @@ func (c sidebarCommand) apply(tx *sql.Tx, t, input object, ts string) (string, o
 		if t["pinnedAt"] != nil || t["settledOverride"] == "settled" {
 			return "", nil, "Thread " + c.thread + " is not active and cannot be reordered.", nil
 		}
-		t["activeOrderKey"] = input["orderKey"]
+		t["activeOrderKey"], t["activeOrderAt"] = input["orderKey"], ts
 		event = "thread.active-reordered"
 	case "thread.unsnooze":
 		wakeThread(t, ts)

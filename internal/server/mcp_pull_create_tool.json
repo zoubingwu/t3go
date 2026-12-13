@@ -1,11 +1,14 @@
 {
   "name": "pull_request_create",
   "title": "Create pull request",
-  "description": "Push this thread's branch, then open its PR and link it, or return its open PR.",
+  "description": "Push this thread's branch, or `head` when you work in another worktree, then open its PR and link it, or return its open PR.",
   "inputSchema": {
     "type": "object",
     "properties": {
       "environmentId": {
+        "type": "string"
+      },
+      "head": {
         "type": "string"
       },
       "title": {
@@ -23,6 +26,14 @@
       "private": {
         "type": "boolean",
         "description": "Visible to writers only; the branch never reaches origin. Fails on a host without private PRs."
+      },
+      "labels": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "minItems": 1,
+        "maxItems": 25
       }
     },
     "required": [
@@ -45,6 +56,9 @@
         "maximum": 9007199254740991
       },
       "url": {
+        "type": "string"
+      },
+      "headBranch": {
         "type": "string"
       },
       "created": {
@@ -77,6 +91,7 @@
       "repository",
       "number",
       "url",
+      "headBranch",
       "created"
     ],
     "additionalProperties": true

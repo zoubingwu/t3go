@@ -85,7 +85,7 @@ try {
             k === "event_id" ||
             (k === "id" &&
               typeof x === "string" &&
-              x.startsWith("event:thread:"))
+              x.startsWith("event:"))
               ? x.replace(/[a-f0-9-]{36}$/, "<event>")
               : typeof x === "number" && labels.has(x)
                 ? labels.get(x)

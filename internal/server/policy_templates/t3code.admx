@@ -74,6 +74,12 @@
       <enabledValue><decimal value="1" /></enabledValue>
       <disabledValue><decimal value="0" /></disabledValue>
     </policy>
+    <policy name="LinkedEnvironments" class="Machine" displayName="$(string.LinkedEnvironments)" explainText="$(string.LinkedEnvironments_Help)" key="SOFTWARE\Policies\T3Tools\T3Code" valueName="LinkedEnvironments">
+      <parentCategory ref="T3Code" />
+      <supportedOn ref="SUPPORTED_T3Code" />
+      <enabledValue><decimal value="1" /></enabledValue>
+      <disabledValue><decimal value="0" /></disabledValue>
+    </policy>
     <policy name="Telemetry" class="Machine" displayName="$(string.Telemetry)" explainText="$(string.Telemetry_Help)" key="SOFTWARE\Policies\T3Tools\T3Code" valueName="Telemetry">
       <parentCategory ref="T3Code" />
       <supportedOn ref="SUPPORTED_T3Code" />

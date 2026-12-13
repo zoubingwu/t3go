@@ -95,6 +95,7 @@ func rawObjectField(data json.RawMessage, field string) json.RawMessage {
 }
 
 type socket struct {
+	fileUploads   object
 	log           *slog.Logger
 	activity      map[string]clientActivityLease // Guarded by Server.mu.
 	connectionCtx context.Context
@@ -338,7 +339,7 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	defer conn.CloseNow()
 	clientCaps := strings.Split(r.URL.Query().Get("clientCapabilities"), ",")
-	c := &socket{connectionCtx: ctx, Server: s, conn: conn, session: session, frameParts: r.URL.Query().Has("frameParts"), secretReferences: slices.Contains(clientCaps, "settingsSecretReferences"), httpUsageLimitSources: slices.Contains(clientCaps, "httpUsageLimitSources")}
+	c := &socket{fileUploads: fileUploadCapabilities(r), connectionCtx: ctx, Server: s, conn: conn, session: session, frameParts: r.URL.Query().Has("frameParts"), secretReferences: slices.Contains(clientCaps, "settingsSecretReferences"), httpUsageLimitSources: slices.Contains(clientCaps, "httpUsageLimitSources")}
 	var expiry string
 	if e := s.db.QueryRow("SELECT expires_at FROM auth_sessions WHERE session_id=? AND revoked_at IS NULL", session.ID).Scan(&expiry); e != nil {
 		return
@@ -1042,6 +1043,10 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		v = c.providerModeLimits(f.Payload)
 	case "server.getConfig":
 		v, e = c.config()
+		if e == nil && c.fileUploads != nil {
+			env := asObject(asObject(v)["environment"])
+			asObject(env["capabilities"])["fileAttachments"] = c.fileUploads
+		}
 	case "orchestration.forceStopThread":
 		v, e = c.forceStopThread(ctx, f.Payload)
 	case "orchestration.launchThread":
@@ -1198,9 +1203,9 @@ func (c *socket) unary(ctx context.Context, f rpcFrame) {
 		run, e = c.runScheduledTask(ctx, rawString(f.Payload, "id"), "manual")
 		v = object{"task": run["task"]}
 	case "scheduledTasks.upsert":
-		v, e = c.saveScheduledTask(ctx, f.Payload)
+		v, e = c.saveScheduledTask(ctx, f.Payload, c.scope("terminal:operate"))
 	case "scheduledTasks.setEnabled":
-		v, e = c.setScheduledTaskEnabled(ctx, rawString(f.Payload, "id"), f.Payload["enabled"] == true)
+		v, e = c.setScheduledTaskEnabled(ctx, rawString(f.Payload, "id"), f.Payload["enabled"] == true, c.scope("terminal:operate"))
 	case "scheduledTasks.delete":
 		v, e = c.deleteScheduledTask(ctx, rawString(f.Payload, "id"))
 	case "scheduledTasks.rotateWebhookToken":

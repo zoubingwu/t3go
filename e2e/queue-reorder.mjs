@@ -16,7 +16,7 @@ const normalize = (v) =>
       if (typeof x !== "string") return x;
       if (/^\d{4}-\d\d-\d\dT/.test(x) && Math.abs(Date.now() - Date.parse(x)) < 300000)
         return "now";
-      if (x.startsWith("event:thread:")) return x.replace(/:[a-f0-9-]{36}$/, ":UUID");
+      if (x.startsWith("event:")) return x.replace(/:[a-f0-9-]{36}$/, ":UUID");
       return x;
     }),
   );

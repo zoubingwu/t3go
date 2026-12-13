@@ -3,9 +3,10 @@ package server
 import (
 	"context"
 	"fmt"
-
+	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const childPRReport = "End your reply with: PR <full URL>, head <SHA>, checks and reviews <state>."
@@ -119,6 +120,24 @@ func (c *createPullCheckout) postPull(ctx context.Context, args object, head for
 	return f
 }
 
+func pullHeadWorktree(ctx context.Context, cwd, branch string) (string, error) {
+	ref := "refs/heads/" + branch
+	if gitRun(ctx, cwd, 5*time.Second, "show-ref", "--verify", "--quiet", "--", ref).code != 0 {
+		return "", createGitError("createPullRequest", "This repository has no local branch "+branch+". Nothing was pushed.")
+	}
+	common := gitRead(ctx, cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	path := gitWorktrees(ctx, cwd, common)[branch]
+	if path == "" {
+		return "", createGitError("createPullRequest", branch+" is not checked out in any worktree of this repository. Nothing was pushed. Check it out in a worktree, then try again.")
+	}
+	own, err := os.Stat(common)
+	other, otherErr := os.Stat(gitRead(ctx, path, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+	if err != nil || otherErr != nil || !os.SameFile(own, other) {
+		return "", createGitError("createPullRequest", path+", where Git lists "+branch+", is not a worktree of this repository now. Nothing was pushed. Run git worktree repair or prune, then try again.")
+	}
+	return path, nil
+}
+
 func (s *Server) mcpCreatePull(ctx context.Context, caller mcpCaller, thread, args object) object {
 	project, err := projectFrom(s.exportReaders, rawString(thread, "projectId"))
 	if err != nil || project == nil || project["deletedAt"] != nil {
@@ -127,6 +146,13 @@ func (s *Server) mcpCreatePull(ctx context.Context, caller mcpCaller, thread, ar
 	cwd := rawString(thread, "worktreePath")
 	if cwd == "" {
 		cwd = rawString(project, "workspaceRoot")
+	}
+	headBranch := str(args, "head")
+	if headBranch != "" {
+		cwd, err = pullHeadWorktree(ctx, cwd, headBranch)
+		if err != nil {
+			return mcpTextError(err.Error())
+		}
 	}
 	if caller.hookReply != "" && (launchWorkspace{s: s, thread: caller.thread, asker: caller.thread}).projectCommandRefusal() != "" {
 		record, approved := s.mcpThreads.takeHook(caller.thread, caller.hookState)
@@ -148,6 +174,9 @@ func (s *Server) mcpCreatePull(ctx context.Context, caller mcpCaller, thread, ar
 		return mcpTextError(createGitError("createPullRequest", "GitHub has no private pull requests. Nothing was pushed. Leave out private to open a public one.").Error())
 	}
 	branch := gitRead(ctx, cwd, "symbolic-ref", "--quiet", "--short", "HEAD")
+	if headBranch != "" && headBranch != branch {
+		return mcpTextError(createGitError("createPullRequest", headBranch+" is no longer checked out at "+cwd+". No pull request was opened. Try again.").Error())
+	}
 	if branch == "" {
 		return mcpTextError(createGitError("runPrStep", "Cannot create a pull request from detached HEAD.").Error())
 	}
@@ -213,6 +242,12 @@ func (s *Server) mcpCreatePull(ctx context.Context, caller mcpCaller, thread, ar
 	}
 	if skipped {
 		result["note"] = mcpPushHooksSkipped
+	}
+	if labels := arrayField(args, "labels"); len(labels) > 0 {
+		fields := object{"host": key.host, "repository": key.repository, "number": key.number, "projectId": project["id"], "labels": mcpUpdateNames(labels), "applied": true}
+		if _, err := s.mutatePullDiscussion(ctx, "setLabels", fields); err != nil {
+			result["note"] = strings.TrimSpace(rawString(result, "note") + " Its labels could not be added. Add them with pull_request_update, which says why if it fails.")
+		}
 	}
 	if asObject(thread["lineage"])["relationshipToParent"] == "subagent" {
 		result["next"] = childPRReport

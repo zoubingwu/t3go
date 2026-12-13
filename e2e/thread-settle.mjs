@@ -27,7 +27,7 @@ try {
             Math.abs(Date.parse(x) - Date.now()) < 3600000
           )
             return "clock";
-          if (typeof x === "string" && x.startsWith("event:thread:"))
+          if (typeof x === "string" && x.startsWith("event:"))
             return x.replace(/:[a-f0-9-]{36}$/, ":UUID");
           return x;
         }),

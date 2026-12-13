@@ -19,12 +19,26 @@ func (s *Server) mcpThreadOrganize(ctx context.Context, caller mcpCaller, args o
 		return mcpQueueError(refusal)
 	}
 	id := cmp.Or(rawString(args, "threadId"), caller.thread)
-	if _, failure := s.mcpThreadTarget(caller, limits, id, true); failure != nil {
+	target, failure := s.mcpThreadTarget(caller, limits, id, true)
+	if failure != nil {
 		return failure
 	}
 	action := rawString(args, "action")
 	cmd := object{"type": "thread." + action, "threadId": id, "commandId": "mcp:" + uuid.NewString()}
 	switch action {
+	case "group", "ungroup":
+		cmd["type"], cmd["group"] = "thread.group.set", nil
+		if action == "group" {
+			group := asObject(args["group"])
+			if group == nil {
+				return mcpToolFailure("invalid_request", "group requires `group` with an id and name.")
+			}
+			current := asObject(target["group"])
+			if current != nil && current["id"] != group["id"] {
+				return mcpToolFailure("invalid_request", "Thread is already in the group "+jsJSON(current["name"])+" ("+rawString(current, "id")+"). Use ungroup first to move it.")
+			}
+			cmd["group"], cmd["expectedGroup"] = group, target["group"]
+		}
 	case "settle":
 		if run := rawString(parent, "activeRunId"); id == caller.thread && run != "" {
 			requested := now()

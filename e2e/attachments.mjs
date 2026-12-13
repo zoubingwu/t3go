@@ -171,6 +171,15 @@ async function exercise(binary, reference) {
     check("signing key read failure", await mint(c, imgInput));
     await rm(keyPath, { recursive: true });
     const up = await upload("default image", imgInput);
+    const config = ok(await firstFrame(c, "server.getConfig", {}));
+    assert.equal(config.environment.capabilities.fileAttachments.maxUploadBytes, 2 ** 31);
+    const large = ok(await mint(c, {
+      type: "file", name: "large.bin", mimeType: "application/octet-stream", sizeBytes: 2 ** 31,
+    }));
+    for (const headers of [{ "cf-ray": "test" }, { "x-forwarded-for": "192.0.2.1" }]) {
+      const [status] = await post(c, large.relativeUrl, "x", true, headers);
+      assert.equal(status, 413);
+    }
     check("sweep", await readdir(dir));
     const posted = await post(c, up.relativeUrl, img, false, {
       origin: "https://example.invalid",
@@ -376,7 +385,7 @@ async function exercise(binary, reference) {
       ["invalid MIME", { ...imgInput, type: "image", mimeType: "text/plain" }],
       ["unknown type", { ...imgInput, type: "other" }],
       ["oversized image", { ...imgInput, type: "image", sizeBytes: 10485761 }],
-      ["oversized file", { ...imgInput, type: "file", sizeBytes: 52428801 }],
+      ["oversized file", { ...imgInput, type: "file", sizeBytes: 2147483649 }],
     ]) {
       check("input " + label, await mint(c, p));
     }

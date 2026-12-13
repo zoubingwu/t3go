@@ -1,6 +1,6 @@
 // Drive the real RPC, inspect the durable event and projection, and reconnect.
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -15,7 +15,8 @@ const future = "2099-07-03T10:00:00+08:00";
 try {
   for (const [i, bin] of bins.entries()) {
     const dir = path.join(base, String(i));
-    await mkdir(dir);
+    await mkdir(path.join(dir, "userdata"), { recursive: true });
+    await writeFile(path.join(dir, "userdata/settings.json"), JSON.stringify({ threadGroupsEnabled: true }));
     const times = new Map();
     const seen = new Set();
     const normalize = (x) =>
@@ -24,7 +25,7 @@ try {
         : JSON.parse(
             JSON.stringify(x, (k, v) =>
               typeof v === "string"
-                ? (times.get(v) ?? v.replace(/^(event:thread:.*:)[a-f\d-]{36}$/, "$1UUID"))
+                ? (times.get(v) ?? v.replace(/^event:[a-f\d-]{36}$/, "event:UUID"))
                 : v,
             ),
           );
@@ -140,6 +141,14 @@ try {
           "first detail delta",
           detail.list.find((x) => x.kind === "event"),
         );
+        const group = { id: "release_1", name: "Release" };
+        await send(make("group.set", "join", { group, expectedGroup: null }));
+        assert.deepEqual(state(tid).group, group);
+        await send(make("group.set", "same", { group }));
+        await send(make("group.set", "stale", { group: null, expectedGroup: null }));
+        assert.deepEqual(state(tid).group, group);
+        await send(make("group.set", "leave", { group: null, expectedGroup: group }));
+        assert.equal(state(tid).group, null);
         for (const [j, [value, on]] of [
           ["urgent", true],
           ["Urgent", true],

@@ -423,6 +423,15 @@ func (s *Server) dispatchThreadTx(tx *sql.Tx, cmd object) (object, error) {
 			return nil, errors.New("invalid thread mode")
 		}
 		t = object{"id": id, "projectId": projectID, "title": str(cmd, "title"), "createdBy": cmd["createdBy"], "creationSource": cmd["creationSource"], "providerInstanceId": instance, "modelSelection": model, "runtimeMode": cmd["runtimeMode"], "interactionMode": cmd["interactionMode"], "branch": cmd["branch"], "worktreePath": cmd["worktreePath"], "pullRequests": []any{}, "activeProviderThreadId": nil, "lineage": object{"rootThreadId": id, "parentThreadId": nil, "relationshipToParent": nil}, "forkedFrom": nil, "createdAt": ts, "updatedAt": ts, "archivedAt": nil, "settledOverride": nil, "settledAt": nil, "snoozedUntil": nil, "snoozedAt": nil, "lastVisitedAt": nil, "deletedAt": nil}
+		if raw, exists := cmd["group"]; exists {
+			group, valid := decodeStoredShape(storageContracts.Roots["ThreadGroup"], raw, "")
+			if !valid {
+				return nil, errors.New("invalid thread group")
+			}
+			if s.groupsEnabled() {
+				t["group"] = group
+			}
+		}
 		if origin, ok := cmd["_mcpLaunchOrigin"].(*mcpLaunchOrigin); ok {
 			if origin.titleRenamed {
 				t["titleRenamed"] = true
@@ -484,12 +493,8 @@ func appendCommandEvent(tx *sql.Tx, id, command, event, ts string, provider any,
 }
 
 func appendCommandEventMeta(tx *sql.Tx, id, command, event, ts string, meta, payload object) (int64, error) {
-	return appendScopedCommandEvent(tx, id, id, command, event, ts, meta, payload)
+	return threadEventRow(tx, newEventID(), id, command, event, ts, payload, meta)
 }
-func appendScopedCommandEvent(tx *sql.Tx, id, allocator, command, event, ts string, meta, payload object) (int64, error) {
-	return threadEventRow(tx, scopedEventID(allocator, command), id, command, event, ts, payload, meta)
-}
-
-func scopedEventID(allocator, command string) string {
-	return "event:thread:" + launchIDPart(allocator) + ":command:" + launchIDPart(command) + ":" + uuid.NewString()
+func newEventID() string {
+	return "event:" + uuid.Must(uuid.NewV7()).String()
 }

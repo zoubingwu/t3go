@@ -21,7 +21,7 @@ var workflowToolSchema = sync.OnceValue(func() object {
 	return tool
 })
 
-var workflowFields = strings.Fields("action workflow input idempotencyKey runId status tag subject kind wait key channel value signalId reason")
+var workflowFields = strings.Fields("action workflow input idempotencyKey runId status tag subject kind wait key channel value signalId reason before limit")
 var workflowActions = strings.Fields("list read questions store hooks start signal resume cancel withdraw store_set store_delete")
 var workflowStatuses = strings.Fields("running waiting paused completed stopped skipped cancelled")
 
@@ -50,10 +50,14 @@ func validateWorkflowArgs(args object) string {
 					msg += " | null"
 				}
 			}
+		case key == "limit":
+			if n, ok := v.(float64); !ok || n < 1 || n > 500 || n != float64(int(n)) {
+				msg = "Expected an integer from 1 to 500"
+			}
 		case !isString:
 			msg = "Expected string | null"
 		case key == "reason":
-		case slices.Contains([]string{"workflow", "idempotencyKey", "runId", "signalId"}, key):
+		case slices.Contains([]string{"workflow", "idempotencyKey", "runId", "signalId", "before"}, key):
 			s = strings.Trim(s, jsWhitespace)
 			args[key] = s
 			if s == "" {
@@ -160,6 +164,12 @@ func (s *Server) workflowAction(ctx context.Context, action string, args object,
 			key = "questions"
 		}
 		if !loaded {
+			if action == "list" && (args["before"] != nil || args["limit"] != nil) {
+				if before := rawString(args, "before"); before != "" {
+					return nil, workflowError("No run " + before + " to list after.")
+				}
+				return object{"runs": []object{}, "more": false}, nil
+			}
 			return object{key: []object{}}, nil
 		}
 		tx, err := s.exportReaders.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -185,7 +195,13 @@ func (s *Server) workflowAction(ctx context.Context, action string, args object,
 		if err != nil {
 			return nil, err
 		}
-		return object{key: rows}, tx.Commit()
+		result := object{key: rows}
+		if action == "list" && (args["limit"] != nil || args["before"] != nil) {
+			limit := workflowPageSize(args)
+			result["more"] = len(rows) > limit
+			result[key] = rows[:min(len(rows), limit)]
+		}
+		return result, tx.Commit()
 	case "hooks":
 		return s.workflowHooks(ctx)
 	}
@@ -229,6 +245,20 @@ func workflowList(tx *sql.Tx, args object) ([]object, error) {
 	if subject, ok := args["subject"].(string); ok {
 		where = append(where, "(subject_url=? OR subject_key=?)")
 		params = append(params, subject, subject)
+	}
+	if args["limit"] != nil || args["before"] != nil {
+		if args["status"] == nil {
+			where = append(where, "NOT (status='skipped' AND parent_run_id IS NULL)")
+		}
+		if before := rawString(args, "before"); before != "" {
+			if err := checkWorkflowCursor(tx, before); err != nil {
+				return nil, err
+			}
+			where = append(where, workflowBefore)
+			params = append(params, before)
+		}
+		params = append(params, workflowPageSize(args)+1)
+		return objects(tx, workflowRunSelect+" WHERE "+strings.Join(where, " AND ")+" ORDER BY started_at DESC,rowid DESC LIMIT ?", params...)
 	}
 	if len(where) == 0 {
 		return objects(tx, workflowRunSelect+workflowRecentFilter)
@@ -315,5 +345,5 @@ func workflowResultJSON(result object) string {
 			result[key] = out
 		}
 	}
-	return orderedIdentityJSON(result, "run", "steps", "runs", "questions", "hooks", "entries", "delivery", "withdrawal")
+	return orderedIdentityJSON(result, "run", "steps", "runs", "more", "questions", "hooks", "entries", "delivery", "alreadyDelivered", "withdrawal")
 }

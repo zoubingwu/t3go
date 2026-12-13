@@ -136,7 +136,7 @@ func settledThread(t object, at any, ts string) {
 		t["updatedAt"] = ts
 	}
 	t["settledOverride"] = "settled"
-	for _, key := range []string{"unsettledAt", "snoozedUntil", "snoozedAt", "pinnedAt", "pinOrderKey", "activeOrderKey"} {
+	for _, key := range []string{"unsettledAt", "snoozedUntil", "snoozedAt", "pinnedAt", "pinOrderKey", "activeOrderKey", "activeOrderAt"} {
 		t[key] = nil
 	}
 	if r := asObject(t["limitRecovery"]); r != nil {

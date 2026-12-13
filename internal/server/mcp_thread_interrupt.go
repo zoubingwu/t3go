@@ -26,7 +26,7 @@ func (s *Server) mcpThreadInterrupt(ctx context.Context, caller mcpCaller, args 
 	t, err := s.mcpCallingThread(ctx, id)
 	limits := caller.queueLimits(parent)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && (t == nil || t["deletedAt"] != nil) {
-		return s.mcpMissingThread(s.exportReaders, id, "Thread "+id+" was not found.", s.linksEnabled() && caller.Peer != 1 && (limits.link == nil || limits.link["access"] == "full-access"))
+		return s.mcpMissingThread(s.exportReaders, id, "Thread "+id+" was not found.", caller.Peer != 1 && (limits.link == nil || limits.link["access"] == "full-access"))
 	}
 	if err != nil {
 		return mcpQueueError(mcpReadFailure(id))

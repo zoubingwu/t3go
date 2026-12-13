@@ -1,0 +1,55 @@
+{
+  "name": "t3_thread_force_stop",
+  "title": "Force stop a T3 thread",
+  "description": "Force stop a thread's specified run after it ignores Stop. Can kill the thread's agent process. Use only when the user asks to force stop. For a delegate, use `task_cancel`.",
+  "inputSchema": {
+    "type": "object",
+    "properties": {
+      "environmentId": {
+        "type": "string"
+      },
+      "threadId": {
+        "type": "string"
+      },
+      "runId": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "threadId",
+      "runId"
+    ]
+  },
+  "outputSchema": {
+    "type": "object",
+    "properties": {
+      "outcome": {
+        "type": "string",
+        "enum": [
+          "killed",
+          "released",
+          "releasing",
+          "shared"
+        ]
+      },
+      "sharedWithThreadIds": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      }
+    },
+    "required": [
+      "outcome",
+      "sharedWithThreadIds"
+    ],
+    "additionalProperties": true
+  },
+  "annotations": {
+    "title": "Force stop a T3 thread",
+    "readOnlyHint": false,
+    "destructiveHint": true,
+    "idempotentHint": false,
+    "openWorldHint": true
+  }
+}

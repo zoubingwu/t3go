@@ -99,7 +99,7 @@ func (s *Server) serveAsset(w http.ResponseWriter, r *http.Request) {
 		serveAssetBytes(w, r, png, "image/png")
 		return
 	}
-	serveAssetFile(w, r, f, iconMIME[suffix], false)
+	serveAssetFile(w, r, f, iconMIME[suffix], assetIcon)
 }
 
 func serveAssetBytes(w http.ResponseWriter, r *http.Request, b []byte, mime string) {
@@ -162,7 +162,15 @@ func assetRange(raw string, size int64) (int, int64, int64) {
 	return 206, first, last - first + 1
 }
 
-func serveAssetFile(w http.ResponseWriter, r *http.Request, f *os.File, mime string, weakETag bool) {
+type assetFileKind int
+
+const (
+	assetAttachment assetFileKind = iota
+	assetIcon
+	assetMedia
+)
+
+func serveAssetFile(w http.ResponseWriter, r *http.Request, f *os.File, mime string, kind assetFileKind) {
 	info, err := f.Stat()
 	if err != nil {
 		assetMissing(w, r)
@@ -175,6 +183,11 @@ func serveAssetFile(w http.ResponseWriter, r *http.Request, f *os.File, mime str
 	if _, has := r.Header["If-Range"]; !has && r.Method == "GET" {
 		status, first, length = assetRange(r.Header.Get("Range"), info.Size())
 	}
+	tag := fmt.Sprintf("\"%x-%x\"", info.Size(), info.ModTime().UnixMilli())
+	if kind != assetAttachment {
+		tag = "W/" + tag
+	}
+	h.Set("ETag", tag)
 	if status == 416 {
 		h.Set("Content-Range", fmt.Sprintf("bytes */%d", info.Size()))
 		w.WriteHeader(status)
@@ -184,12 +197,7 @@ func serveAssetFile(w http.ResponseWriter, r *http.Request, f *os.File, mime str
 		h.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", first, first+length-1, info.Size()))
 	}
 	h.Set("Last-Modified", info.ModTime().UTC().Format(http.TimeFormat))
-	tag := fmt.Sprintf("\"%x-%x\"", info.Size(), info.ModTime().UnixMilli())
-	if weakETag {
-		tag = "W/" + tag
-	}
-	h.Set("ETag", tag)
-	if weakETag && (r.Method == "HEAD" || length == 0) {
+	if kind == assetMedia && (r.Method == "HEAD" || length == 0) {
 		h.Set("Content-Length", strconv.FormatInt(length, 10))
 		w.WriteHeader(status)
 		return

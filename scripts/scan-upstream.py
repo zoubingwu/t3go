@@ -1,4 +1,4 @@
-"""Rebuild the 0.1.15 backend inventory from a clean upstream tag and its released CLI."""
+"""Rebuild the 0.1.16 backend inventory from a clean upstream tag and its released CLI."""
 
 import argparse
 import json
@@ -11,7 +11,7 @@ from concurrent.futures import ThreadPoolExecutor
 from functools import cache
 from pathlib import Path
 
-PIN = "4a68c84103da3859d8b363a009216590b1b795ed"
+PIN = "64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff"
 GITHUB = f"https://github.com/pingdotgg/t3code/blob/{PIN}/"
 ROOT = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
@@ -30,9 +30,9 @@ def checked(*command):
 if checked("git", "-C", up, "rev-parse", "HEAD") != PIN or checked(
     "git", "-C", up, "status", "--porcelain", "--untracked-files=no"
 ):
-    raise ValueError("Use a clean checkout of v0.1.15")
-if not re.fullmatch(r"(?:t3 v?)?0\.1\.15", checked(args.cli, "--version")):
-    raise ValueError("Expected the released t3 0.1.15 CLI")
+    raise ValueError("Use a clean checkout of v0.1.16")
+if not re.fullmatch(r"(?:t3 v?)?0\.1\.16", checked(args.cli, "--version")):
+    raise ValueError("Expected the released t3 0.1.16 CLI")
 
 
 @cache
@@ -362,7 +362,7 @@ for m in matches(forge, r'import\("@t3tools/source-control-([^/]+)/server/driver
 migration = server / "persistence/Migrations.ts"
 add(
     "Storage formats", "statev2.sqlite", "Same-version compatibility", link(migration),
-    "New databases use the final 0.1.15 schema. Both servers can open the current format.",
+    "New databases use the final 0.1.16 schema. Both servers can open the current format.",
 )
 
 # Include behavior with no transport registration, and group its upstream regression suites.
@@ -445,7 +445,7 @@ if out.exists():
                 raise ValueError(f"Invalid inventory row in {section}: {cells[0]}")
 
 lines = [
-    "# T3 Code 0.1.15 backend feature inventory",
+    "# T3 Code 0.1.16 backend feature inventory",
     "",
     f"Pinned upstream commit `{PIN}`. Reviewed evidence is retained on refresh. See the [release compatibility matrix](../README.md#compatibility-matrix).",
     "",

@@ -3,7 +3,7 @@ set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 version=$(cat "$root/UPSTREAM_VERSION")
-revision=4a68c84103da3859d8b363a009216590b1b795ed
+revision=64fe9a63cd58b36bf61ef950796c1a2f7fcfcbff
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 src=$tmp/t3code

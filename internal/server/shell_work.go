@@ -112,6 +112,9 @@ func (w *shellWork) apply(t object) {
 	}
 	t["providerInstanceHistory"] = history
 	t["pendingBackgroundTasks"] = w.pending(t)
+	if count := w.runningSubagents(t); count > 0 {
+		t["runningSubagentCount"] = count
+	}
 	t["blockedOnThreadWait"] = t["_activeStatus"] == "running" && w.waitOnly(rawString(t, "activeRunId"))
 }
 
@@ -156,6 +159,42 @@ func (w *shellWork) waitOnly(run string) bool {
 		wait = true
 	}
 	return wait
+}
+
+// The panel counts children during an active turn, even when the background list is hidden.
+func (w *shellWork) runningSubagents(t object) int {
+	if t["status"] == "rolled_back" {
+		return 0
+	}
+	children := map[string]string{}
+	add := func(task object) {
+		id := rawString(task, "taskId")
+		if task["kind"] == "subagent" && id != "" && children[id] == "" {
+			children[id] = rawString(task, "childThreadId")
+		}
+	}
+	for _, p := range w.providers {
+		if active := t["activeProviderThreadId"]; active != nil && active != p["id"] {
+			continue
+		}
+		for _, v := range arrayField(p, "pendingBackgroundTasks") {
+			add(asObject(v))
+		}
+	}
+	for _, v := range w.items {
+		if v["type"] == "subagent" {
+			add(shellItemTask(v))
+		}
+	}
+	seen := map[string]bool{}
+	count := 0
+	for _, child := range children {
+		if child == "" || !seen[child] {
+			count++
+			seen[child] = true
+		}
+	}
+	return count
 }
 
 func (w *shellWork) pending(t object) []object {

@@ -23,12 +23,18 @@
       "modelSelection": {
         "type": "object",
         "properties": {
-          "provider": {},
-          "instanceId": {},
-          "model": {},
-          "options": {}
+          "instanceId": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "options": {
+            "type": "object"
+          }
         },
         "required": [
+          "instanceId",
           "model"
         ]
       },
@@ -165,6 +171,10 @@
       "clientRequestId": {
         "type": "string"
       },
+      "notifyOnCompletion": {
+        "type": "boolean",
+        "description": "Wake you once when its first run ends, only to act on its result. Best effort."
+      },
       "delegatedFrom": {
         "type": "object",
         "properties": {
@@ -253,7 +263,38 @@
           "model": {},
           "options": {
             "anyOf": [
-              {},
+              {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "value": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "boolean"
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "value"
+                  ],
+                  "additionalProperties": true
+                }
+              },
+              {
+                "type": "object"
+              },
+              {
+                "type": "null"
+              },
               {
                 "type": "null"
               }

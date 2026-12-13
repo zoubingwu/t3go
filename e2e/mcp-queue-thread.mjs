@@ -153,9 +153,6 @@ async function run(binary, index, parked, childReads = false) {
         if (childReads === "peers") {
           const name = "t3_environment_links";
           const listing = async () => (await call("list", {}, null)).tools.find((t) => t.name === name);
-          assert.equal(await listing(), undefined);
-          records.hidden = await call("hidden", {}, name);
-          await ok("server.updateSettings", { patch: { linkedEnvironmentsEnabled: true } });
           records.catalogue = await listing();
           assert.equal(records.catalogue.name, name);
           const write = db.prepare(`INSERT INTO peer_environment_links(environment_id,secret_name,label,urls_json,access,linked_at,expires_at,last_error,fenced)

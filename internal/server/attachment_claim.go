@@ -211,10 +211,22 @@ func (s *Server) claimOne(c *attachmentClaim, thread string, a object, extension
 	if err != nil {
 		return nil, err
 	}
-	if a["sizeBytes"] != float64(info.Size()) {
+	size := a["sizeBytes"]
+	if a["type"] == "file" && a["fullSizeBytes"] != nil {
+		size = a["fullSizeBytes"]
+	}
+	if size != float64(info.Size()) {
 		return nil, refuse("stored size does not match")
 	}
 	dst := maps.Clone(a)
+	if a["type"] == "file" {
+		delete(dst, "fullSizeBytes")
+		dst["sizeBytes"] = size
+		if info.Size() > standardFileLimit {
+			dst["sizeBytes"] = float64(standardFileLimit)
+			dst["fullSizeBytes"] = size
+		}
+	}
 	newID := seg + "-" + uuid.NewString()
 	if extension != "" {
 		newID += "-" + strings.ToLower(extension)

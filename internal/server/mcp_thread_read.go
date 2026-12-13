@@ -79,6 +79,9 @@ func mcpReadRuns(tx *sql.Tx, id string, limit int) ([]object, error) {
 func mcpRunSummary(run object) json.RawMessage {
 	model := asObject(run["modelSelection"])
 	r := object{"runId": run["id"], "ordinal": run["ordinal"], "status": run["status"], "providerInstanceId": model["instanceId"], "model": model["model"], "executedModel": run["executedModel"]}
+	if run["executedModel"] == nil {
+		delete(r, "executedModel")
+	}
 	for _, key := range []string{"requestedAt", "startedAt", "completedAt"} {
 		r[key] = nil
 		if run[key] != nil {
@@ -109,7 +112,10 @@ func (s *Server) mcpReadDetail(tx *sql.Tx, caller mcpCaller, t object, runs []ob
 	}
 	t["status"] = mcpListedStatus(t)
 	s.prepareMcpThread(caller, t)
-	if !first {
+	if t["pullRequestCount"] == 0 {
+		delete(t, "pullRequestCount")
+	}
+	if !first || t["openPullRequestCount"] == 0 {
 		delete(t, "pullRequests")
 		delete(t, "openPullRequestCount")
 	}
@@ -126,8 +132,19 @@ func (s *Server) mcpReadDetail(tx *sql.Tx, caller mcpCaller, t object, runs []ob
 			t[key] = json.RawMessage(orderedIdentityJSON(p, fields...))
 		}
 	}
+	if t["lastTitleRegeneration"] == nil {
+		delete(t, "lastTitleRegeneration")
+	}
+	for _, key := range []string{"pinned", "blockedOnThreadWait"} {
+		if t[key] != true {
+			delete(t, key)
+		}
+	}
+	if len(t["pendingBackgroundTasks"].([]json.RawMessage)) == 0 {
+		delete(t, "pendingBackgroundTasks")
+	}
 	t["archived"], t["runCount"], t["pendingRequestCount"], t["itemCount"] = t["archivedAt"] != nil, runCount, requests, total
-	return json.RawMessage(orderedIdentityJSON(t, strings.Fields("threadId projectId title link createdBy creationSource status latestRunId activeRunId providerInstanceId model runtimeMode interactionMode linkedPullRequest pullRequests pullRequestCount openPullRequestCount titleRegeneration lastTitleRegeneration branch worktreePath parentThreadId relationshipToParent delegatedFrom runCount itemCount pendingRequestCount archived settled settledAt snoozed snoozedUntil pinned blockedOnThreadWait pendingBackgroundTasks createdAt updatedAt")...)), nil
+	return json.RawMessage(orderedIdentityJSON(t, strings.Fields("threadId projectId title link createdBy creationSource status latestRunId activeRunId providerInstanceId model runtimeMode interactionMode linkedPullRequest pullRequests pullRequestCount openPullRequestCount titleRegeneration lastTitleRegeneration branch worktreePath parentThreadId relationshipToParent delegatedFrom runCount itemCount pendingRequestCount archived settled settledAt snoozed snoozedUntil pinned group blockedOnThreadWait pendingBackgroundTasks createdAt updatedAt")...)), nil
 }
 
 func (s *Server) mcpThreadRead(ctx context.Context, caller mcpCaller, args, settings object) (object, error) {
@@ -150,7 +167,7 @@ func (s *Server) mcpThreadRead(ctx context.Context, caller mcpCaller, args, sett
 			parent, _ = threadRow(tx, caller.thread)
 		}
 		link := caller.queueLimits(parent).link
-		showLinks := settings["linkedEnvironmentsEnabled"] == true && caller.Peer != 1 && (link == nil || link["access"] == "full-access")
+		showLinks := caller.Peer != 1 && (link == nil || link["access"] == "full-access")
 		return s.mcpMissingThread(tx, id, "Thread "+id+" is no longer available.", showLinks), nil
 	}
 	idx, err := readHistoryIndex(tx, id, map[string]bool{})
@@ -159,7 +176,7 @@ func (s *Server) mcpThreadRead(ctx context.Context, caller mcpCaller, args, sett
 	}
 	all := idx["visibleTurnItems"].([]object)
 	window := mcpTimelineWindow(all, args)
-	runs, err := mcpReadRuns(tx, id, mcpInt(args, "runLimit", 10, 50))
+	runs, err := mcpReadRuns(tx, id, max(1, mcpInt(args, "runLimit", 1, 50)))
 	if err != nil {
 		return nil, err
 	}
@@ -168,13 +185,21 @@ func (s *Server) mcpThreadRead(ctx context.Context, caller mcpCaller, args, sett
 	if err != nil {
 		return nil, err
 	}
+	if args["runLimit"] == nil && !first || args["runLimit"] == float64(0) {
+		runs = nil
+	}
 	recent := make([]json.RawMessage, 0, len(runs))
 	for _, r := range runs {
 		recent = append(recent, mcpRunSummary(r))
 	}
-	envelope := object{"thread": detail, "recentRuns": recent, "items": []json.RawMessage{}, "nextPosition": nil, "hasMore": false, "earlierPosition": nil}
-	fields := strings.Fields("thread recentRuns items nextPosition hasMore earlierPosition")
+	envelope := object{"thread": detail, "recentRuns": recent, "items": []json.RawMessage{}, "nextPosition": nil, "hasMore": false, "note": "Some items are cut off (`textTruncated`). For the rest, raise `maxCharsPerItem`, or read again with that `itemId` and `textOffset=nextTextOffset`."}
+	if window.hasEarlier {
+		envelope["earlierPosition"] = 0
+	}
+	fields := strings.Fields("thread recentRuns items nextPosition hasMore earlierPosition note")
 	budget := max(15000, 30000-len(orderedIdentityJSON(envelope, fields...)))
+	delete(envelope, "earlierPosition")
+	truncated := false
 	if window.newestFirst {
 		slices.Reverse(window.rows)
 	}
@@ -192,6 +217,7 @@ func (s *Server) mcpThreadRead(ctx context.Context, caller mcpCaller, args, sett
 			}
 			raw = entry.fit(budget)
 		}
+		truncated = truncated || entry.row["textTruncated"] == true
 		items = append(items, raw)
 		budget -= len(raw) + 1
 		if firstPos == nil {
@@ -203,9 +229,12 @@ func (s *Server) mcpThreadRead(ctx context.Context, caller mcpCaller, args, sett
 		slices.Reverse(items)
 		firstPos, lastPos = lastPos, firstPos
 	}
+	if !truncated {
+		delete(envelope, "note")
+	}
 	trimmed := len(items) < len(window.rows)
 	envelope["items"], envelope["nextPosition"], envelope["hasMore"] = items, lastPos, window.hasMore || (!window.newestFirst && trimmed)
-	if window.hasEarlier || window.newestFirst && trimmed {
+	if firstPos != nil && (window.hasEarlier || window.newestFirst && trimmed) {
 		envelope["earlierPosition"] = firstPos
 	}
 	tasks, err := readPageTasks(tx, caller, asObject(idx["thread"]), items, mcpInt(args, "textOffset", 0, 1) > 0)

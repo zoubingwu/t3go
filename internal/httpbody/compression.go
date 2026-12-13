@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	"github.com/andybalholm/brotli"
+	"github.com/klauspost/compress/zstd"
 )
 
 var encodingMember = regexp.MustCompile("^([a-z0-9!#$%&'*+.^_`|~-]+)(?:[ \\t]*;[ \\t]*q=(0(?:\\.[0-9]{0,3})?|1(?:\\.0{0,3})?))?$")
@@ -34,7 +35,7 @@ func negotiate(header string) string {
 		q := match[2]
 		accepted[match[1]] = q == "" || strings.Trim(q, "0.") != ""
 	}
-	for _, name := range []string{"br", "gzip", "deflate"} {
+	for _, name := range []string{"zstd", "br", "gzip", "deflate"} {
 		allowed, set := accepted[name]
 		if allowed || (!set && accepted["*"]) {
 			return name
@@ -68,8 +69,11 @@ type encoder interface {
 
 func compressor(w io.Writer, coding string) encoder {
 	switch coding {
+	case "zstd":
+		z, _ := zstd.NewWriter(w, zstd.WithEncoderLevel(zstd.EncoderLevelFromZstd(5)), zstd.WithEncoderConcurrency(1))
+		return z
 	case "br":
-		return brotli.NewWriterLevel(w, 4)
+		return brotli.NewWriterLevel(w, 5)
 	case "gzip":
 		z, _ := gzip.NewWriterLevel(w, 6)
 		return z
@@ -162,7 +166,7 @@ func (w *writer) coding(size int64, hasBody bool) string {
 		return ""
 	}
 	vary(h)
-	if size >= 0 && size < 1024 {
+	if size >= 0 && size < 512 {
 		return ""
 	}
 	name := negotiate(strings.Join(w.request.Header.Values("Accept-Encoding"), ","))

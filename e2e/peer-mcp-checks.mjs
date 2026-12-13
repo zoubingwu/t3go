@@ -83,6 +83,47 @@ export async function mcpClient(auth, access) {
   return (await token.json()).access_token;
 }
 
+async function checkLaunchNotices(auth, db, bearer, caller, peer, gate, observations) {
+  const pending = [];
+  for (const environmentId of [undefined, peer]) {
+    const where = environmentId ?? "here";
+    const launch = () => outsideCall(auth.base, bearer, "t3_thread_launch", {
+      environmentId, projectId: "target", title: "Completion probe",
+      modelSelection: { instanceId: "codex", model: "fixture" },
+      clientRequestId: "notice-" + where, notifyOnCompletion: true,
+      message: "launch completion probe",
+    });
+    const reply = await launch();
+    assert.equal(reply.isError, false, reply.content[0].text);
+    const { threadId, runId, link } = reply.structuredContent;
+    assert(runId);
+    assert.equal((await launch()).structuredContent?.runId, runId);
+    const key = where + ":" + threadId + ":" + runId;
+    const notice = () => db.prepare(
+      "SELECT payload_json FROM orchestration_v2_projection_messages WHERE thread_id=? AND message_id=?",
+    ).get(caller, "message:launch-notice:" + key);
+    assert.equal(notice(), undefined);
+    pending.push({ environmentId, threadId, link, key, notice });
+  }
+  await writeFile(gate, "");
+  for (const { environmentId, threadId, link, key, notice } of pending) {
+    const scope = environmentId ? "linked" : "local";
+    const msg = JSON.parse((await until(notice, scope + " completion notice")).payload_json);
+    const suffix = environmentId ? " environmentId " + environmentId : "";
+    assert.equal(msg.text, "The thread you launched, " + (link ?? threadId) +
+      ", ended: completed. Read it with t3_thread_read threadId " + threadId + suffix + ".");
+    assert.equal(msg.createdBy, "agent");
+    assert.equal(msg.creationSource, "server");
+    assert.equal(db.prepare(
+      "SELECT count(*) AS n FROM orchestration_command_receipts WHERE command_id=? AND status='accepted'",
+    ).get("server:launch-notice:" + key).n, 1);
+    assert.deepEqual(msg.notification, {
+      source: { kind: "system" }, outcome: "completed", summary: "Launched thread completed",
+    });
+    observations[scope + " launch notice after retry"] = msg.notification;
+  }
+}
+
 export async function peerMcpChecks(
   auth,
   peer,
@@ -90,6 +131,7 @@ export async function peerMcpChecks(
   remoteDB,
   id,
   peerToken,
+  noticeGate,
   observations,
 ) {
   const account = await mcpClient(auth, "full-access");
@@ -769,6 +811,7 @@ export async function peerMcpChecks(
       observations["forget environment arguments " + JSON.stringify(args)] =
         reply.content;
     }
+    await checkLaunchNotices(auth, db, bearer, sourceId, id, noticeGate, observations);
     await pairFromCard(auth, peer, remoteDB, tid, observations);
     await linkRequestChecks(
       auth,
@@ -779,21 +822,6 @@ export async function peerMcpChecks(
       id,
       observations,
     );
-    const enabled = async (value) =>
-      assert.equal(
-        (
-          await firstFrame(peer, "server.updateSettings", {
-            patch: { linkedEnvironmentsEnabled: value },
-          })
-        )._tag,
-        "Success",
-      );
-    await enabled(false);
-    try {
-      await call("forward disabled on peer", "t3_project_list");
-    } finally {
-      await enabled(true);
-    }
     return account;
   } finally {
     setUrls.run(original, id);

@@ -34,7 +34,7 @@ func (s *Server) mcpThreadTarget(caller mcpCaller, limits queueCaller, id string
 }
 
 func (s *Server) missingMcpThreadTarget(caller mcpCaller, limits queueCaller, id string) object {
-	showLinks := s.linksEnabled() && caller.Peer != 1 && (limits.link == nil || limits.link["access"] == "full-access")
+	showLinks := caller.Peer != 1 && (limits.link == nil || limits.link["access"] == "full-access")
 	return s.mcpMissingThread(s.exportReaders, id, "The thread was not found.", showLinks)
 }
 

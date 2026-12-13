@@ -38,6 +38,8 @@ Enabled or Not Configured leaves T3 Connect available.</string>
       <string id="PreviewTunnel_Help">Disabled stops other devices from opening this machine's local servers through T3 Code: no in-app browser tabs loaded on the device, no Open on this device, no port forwarding. Browser tabs still stream from this machine.</string>
       <string id="WorktreeLayoutCommands">Allow project worktree layout commands</string>
       <string id="WorktreeLayoutCommands_Help">Disabled stops T3 Code from running the worktreeLayout commands a project's t3.json declares, whether or not a user approved them. Such a project gets no new worktree threads; existing thread folders are restored and removed without the project's commands.</string>
+      <string id="LinkedEnvironments">Allow linked environments</string>
+      <string id="LinkedEnvironments_Help">Disabled stops this machine from linking to other environments and from accepting links. Existing links stop working but can still be unlinked.</string>
       <string id="Telemetry">Allow usage data</string>
       <string id="Telemetry_Help">Disabled stops T3 Code from sending product usage data and relay connection traces. Enabled cannot turn them on for a user who turned them off.</string>
       <string id="AllowedDrivers">Allowed providers</string>

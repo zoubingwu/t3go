@@ -149,9 +149,6 @@ func (s *Server) linkPeer(ctx context.Context, input object) (*peerLink, error) 
 }
 
 func (s *Server) pairPeer(ctx context.Context, input object, keepCurrent bool) (*peerLink, bool, error) {
-	if !s.linksEnabled() {
-		return nil, false, peerFailure("disabled", linkedEnvironmentsOff)
-	}
 	addresses, err := selectPeerAddresses(ctx, input)
 	if err != nil {
 		return nil, false, err

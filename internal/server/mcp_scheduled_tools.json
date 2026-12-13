@@ -222,7 +222,15 @@
           "type": "string"
         },
         "prompt": {
-          "type": "string"
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Lists omit it unless `scheduledTaskId` is given."
         },
         "enabled": {
           "type": "boolean"
@@ -583,7 +591,6 @@
       "required": [
         "scheduledTaskId",
         "title",
-        "prompt",
         "enabled",
         "projectId",
         "boundThreadId",
@@ -635,7 +642,15 @@
                 "type": "string"
               },
               "prompt": {
-                "type": "string"
+                "anyOf": [
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "Lists omit it unless `scheduledTaskId` is given."
               },
               "enabled": {
                 "type": "boolean"
@@ -996,7 +1011,6 @@
             "required": [
               "scheduledTaskId",
               "title",
-              "prompt",
               "enabled",
               "projectId",
               "boundThreadId",

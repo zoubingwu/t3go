@@ -38,6 +38,21 @@ func (s *Server) runScheduled(ctx context.Context, id, trigger string, job *hook
 		if skip, err := s.skipDueOccurrence(ctx, task, start); skip || err != nil {
 			return object{"task": task}, err
 		}
+		if gate := rawString(task, "gateScript"); gate != "" {
+			passed, reason := s.checkScheduleGate(ctx, task, gate)
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			fresh, err := s.scheduledTask(ctx, id)
+			if err != nil || fresh["updatedAt"] != task["updatedAt"] {
+				return object{"task": task}, err
+			}
+			start = time.Now()
+			if !passed {
+				_, err = s.skipScheduledTask(ctx, task, start, reason)
+				return object{"task": task}, err
+			}
+		}
 	}
 	ts := iso(start)
 	if job != nil {

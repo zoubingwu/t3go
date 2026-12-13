@@ -14,7 +14,7 @@ import (
 )
 
 const scheduledTaskSelect = `SELECT json_object(
-	'id', task_id, 'title', title, 'prompt', prompt, 'enabled', enabled,
+	'id', task_id, 'title', title, 'gateScript',gate_script, 'prompt', prompt, 'enabled', enabled,
 	'projectId', project_id, 'threadId', thread_id, 'threadMode', thread_mode,
 	'runtimeMode', runtime_mode, 'interactionMode', interaction_mode, 'createdBy', created_by,
 	'creationSource', creation_source, 'createdAt', created_at, 'updatedAt', updated_at,
@@ -67,6 +67,9 @@ func (s *Server) scanScheduledTask(row interface{ Scan(...any) error }, relay st
 	var task object
 	if err := json.Unmarshal(raw, &task); err != nil {
 		return nil, err
+	}
+	if task["gateScript"] == nil {
+		delete(task, "gateScript")
 	}
 	id := rawString(task, "id")
 	shape := storageContracts.Roots["ScheduledTask"]

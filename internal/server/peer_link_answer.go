@@ -173,30 +173,12 @@ func (s *Server) recordLinkOutcome(tx *sql.Tx, card, outcome object, retry bool)
 	if err != nil {
 		return err
 	}
-	var start *turn
 	var message string
-	wake := !retry && shell["archivedAt"] == nil && shell["deletedAt"] == nil
-	if wake {
-		var notice object
+	var notice object
+	if !retry && shell["archivedAt"] == nil && shell["deletedAt"] == nil {
 		message, notice = linkAnswerNotice(card)
-		input := object{"type": "message.dispatch", "commandId": command.id, "threadId": thread, "messageId": "message:link-request:" + rawString(card, "id"), "text": message, "notification": notice, "attachments": []any{}, "createdBy": "agent", "creationSource": "server", "dispatchMode": object{"type": "queue_after_active"}}
-		start, seq, err = s.recordServerNotice(tx, command, input, ts, seq)
-		if err != nil {
-			return err
-		}
 	}
-	if _, err := command.receipt(tx, ts, seq, nil); err != nil {
-		return err
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	s.signalStream("shell", false)
-	s.signalStream("thread/"+thread, false)
-	if start != nil {
-		s.startTurn(start, message, nil)
-	}
-	return nil
+	return s.commitServerNotice(tx, command, ts, seq, "message:link-request:"+rawString(card, "id"), message, notice)
 }
 
 func linkAnswerNotice(card object) (string, object) {
@@ -205,7 +187,7 @@ func linkAnswerNotice(card object) (string, object) {
 	switch card["linkStatus"] {
 	case "linked":
 		label := rawString(card, "linkedLabel")
-		text = "The user linked " + label + " with " + rawString(card, "linkedAccess") + " access. Pass environmentId " + rawString(card, "linkedEnvironmentId") + " to act there."
+		text = "The user linked " + label + " with " + rawString(card, "linkedAccess") + " access. Pass environmentId " + rawString(card, "linkedEnvironmentId") + " to act there: to run a task there and report back in this conversation, use delegate_task with target.environmentId " + rawString(card, "linkedEnvironmentId") + ". Use t3_thread_handoff only when the user asks to move this conversation there."
 		outcome, summary = "completed", "Linked "+label
 	case "failed":
 		text = "Linking " + target + " failed: " + rawString(card, "failure") + ". Call t3_environment_link again if the user still wants it."
@@ -214,7 +196,7 @@ func linkAnswerNotice(card object) (string, object) {
 		text = "The user declined to link " + target + "."
 		outcome, summary = "cancelled", "Declined to link "+target
 	}
-	return text, object{"source": object{"kind": "background_task"}, "outcome": outcome, "summary": summary}
+	return text, object{"sourceRunId": card["runId"], "source": object{"kind": "background_task"}, "outcome": outcome, "summary": summary}
 }
 
 func applyNotificationItem(item, notice object) {

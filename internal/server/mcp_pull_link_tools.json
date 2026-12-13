@@ -2,7 +2,7 @@
   {
     "name": "link_pull_request",
     "title": "Link pull request to thread",
-    "description": "Link a PR to this thread. T3 shows its status and settles the thread on merge. For several PRs, use `link_pull_requests`.",
+    "description": "Link a PR to this thread. T3 shows its status. For several PRs, use `link_pull_requests`.",
     "inputSchema": {
       "type": "object",
       "properties": {
@@ -20,8 +20,7 @@
         },
         "number": {
           "type": "integer",
-          "minimum": 1,
-          "description": "With `repository`, when no `url`."
+          "minimum": 1
         },
         "host": {
           "type": "string"
@@ -225,8 +224,7 @@
         },
         "number": {
           "type": "integer",
-          "minimum": 1,
-          "description": "With `repository`, when no `url`."
+          "minimum": 1
         },
         "host": {
           "type": "string"

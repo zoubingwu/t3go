@@ -9,8 +9,6 @@ import (
 	"reflect"
 	"slices"
 	"sync"
-
-	"github.com/google/uuid"
 )
 
 func (s *Server) lockQueue(id string) *sync.Mutex {
@@ -137,11 +135,7 @@ func storeSystemThreadChange(tx *sql.Tx, thread string, v threadChange) error {
 			return err
 		}
 	}
-	prefix := "event:thread:" + launchIDPart(thread)
-	if v.kind == "provider-session.attached" || v.kind == "provider-session.updated" {
-		prefix += ":provider-session:" + launchIDPart(rawString(v.payload, "id"))
-	}
-	_, err := appendThreadEvent(tx, prefix+":"+uuid.NewString(), thread, "", v.kind, v.at, v.payload, v.meta)
+	_, err := appendThreadEvent(tx, newEventID(), thread, "", v.kind, v.at, v.payload, v.meta)
 	if err != nil {
 		return err
 	}
@@ -224,7 +218,7 @@ func (s *Server) prepareQueueDelivery(tx *sql.Tx, thread, run, msg, model object
 		}
 	}
 	command := "command:system:start-queued:" + rid
-	suffix := ":" + rid + ":event:thread:" + launchIDPart(id) + ":command:" + launchIDPart(command) + ":" + uuid.NewString()
+	suffix := ":" + rid + ":" + newEventID()
 	return enqueueLocalEffect(tx, sidebarCommand{id: command, thread: id}, "provider-turn.start", object{"type": "provider-turn.start", "runId": rid}, suffix, ts)
 }
 

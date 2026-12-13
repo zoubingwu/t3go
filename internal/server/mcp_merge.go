@@ -72,6 +72,12 @@ func mcpForgeWriteTool(name string) bool {
 	return name == "ci_rerun" || name == "write_pull_request_guides" || isMcpPullLinkWrite(name) || name == "pull_request_create" || name == "pull_request_merge" || name == "pull_request_update" || name == "pull_request_respond" || name == "pull_request_review"
 }
 
+func mcpTaggedError(tag, message string) object {
+	result := mcpTextError(message)
+	result["_meta"] = object{"website.effect/toolError": object{"kind": "failure", "tag": tag}}
+	return result
+}
+
 func mcpTextError(message string) object {
 	return object{"isError": true, "content": []object{{"type": "text", "text": message}}}
 }
@@ -115,7 +121,7 @@ func (s *Server) mcpPullWrite(ctx context.Context, name string, args object, cal
 		return mcpTextError("Approving needs expectedHeadSha: the headSha pull_request_read reported for the commits you reviewed.")
 	}
 	if thread == nil {
-		return mcpTextError("Pass threadId: this MCP client is not running inside a T3 thread.")
+		return mcpTaggedError("PullRequestThreadRequiredError", "Pass threadId: this MCP client is not running inside a T3 thread.")
 	}
 	if name == "pull_request_create" {
 		return s.mcpCreatePull(ctx, caller, thread, args)

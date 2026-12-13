@@ -122,7 +122,37 @@ async function checkToggles(db, frame, result) {
     result["toggle-invalid-" + i] = await frame(toggle, input);
 }
 
-async function checkSaves(db, frame, home, result) {
+async function checkGateAccess(db, frame, base) {
+  const id = "gate-access";
+  const save = (fields) => frame("scheduledTasks.upsert", { ...base, id, ...fields });
+  const { scopes } = db.prepare("SELECT scopes FROM auth_sessions LIMIT 1").get();
+  const access = db.prepare("UPDATE auth_sessions SET scopes=?");
+  const limited = JSON.stringify(["orchestration:read", "orchestration:operate"]);
+  const denied = (reply) => {
+    assert.equal(reply._tag, "Failure");
+    assert.match(reply.cause[0].error.message, /terminal access/);
+  };
+  try {
+    access.run(limited);
+    denied(await save({ gateScript: "exit 0" }));
+    assert.equal((await save({}))._tag, "Success");
+    access.run(scopes);
+    assert.equal((await save({ gateScript: "exit 0" }))._tag, "Success");
+    access.run(limited);
+    denied(await save({ enabled: true }));
+    denied(await save({ gateScript: null }));
+    denied(await frame(toggle, { id, enabled: true }));
+    assert.deepEqual(
+      { ...db.prepare("SELECT enabled,gate_script FROM scheduled_tasks WHERE task_id=?").get(id) },
+      { enabled: 0, gate_script: "exit 0" },
+    );
+  } finally {
+    access.run(scopes);
+    await frame(remove, { id });
+  }
+}
+
+async function checkSaves(db, frame, home, result, checkAccess) {
   const upsert = "scheduledTasks.upsert";
   const cmd = "save-command",
     projectId = "save-project",
@@ -160,6 +190,7 @@ async function checkSaves(db, frame, home, result) {
     }
     return task;
   }
+  if (checkAccess) await checkGateAccess(db, frame, base);
   const initial = await save({});
   assert.equal(initial.value?.task.id, id, JSON.stringify(initial));
   result.save = stable(initial);
@@ -647,7 +678,7 @@ async function run(binary) {
       async (db, _, client) => {
         const frame = (m, p = {}) => firstFrame(client, m, p);
         result.empty = await frame(list);
-        await checkSaves(db, frame, home, result);
+        await checkSaves(db, frame, home, result, binary === native);
         seed(db);
         result.sorted = await frame(list);
         assert.ok(result.sorted.tasks, JSON.stringify(result.sorted));

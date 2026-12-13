@@ -33,7 +33,7 @@ func (rpc mcpRPC) fail(status, code int, message, tag string) {
 }
 
 func (rpc mcpRPC) unsupported(version string) {
-	e := object{"code": -32022, "message": "Unsupported protocol version '" + version + "'", "data": object{"requested": version, "supported": []string{mcpLegacy, mcpStateless}}}
+	e := object{"code": -32022, "message": "Unsupported protocol version '" + version + "'; supported versions: " + mcpLegacy + ", " + mcpStateless, "data": object{"requested": version, "supported": []string{mcpLegacy, mcpStateless}}}
 	response(rpc.w, 400, object{"jsonrpc": "2.0", "id": rpc.id, "error": e})
 }
 
@@ -103,11 +103,19 @@ func mcpMediaStatus(r *http.Request) int {
 	return 0
 }
 
+func rejectMcpMedia(w http.ResponseWriter, status int) {
+	message := "Content-Type must be application/json"
+	if status == http.StatusNotAcceptable {
+		message = "Accept header must include both application/json and text/event-stream"
+	}
+	mcpRPC{w: w}.fail(status, -32600, message, "")
+}
+
 func (s *Server) mcpPost(w http.ResponseWriter, r *http.Request, caller mcpCaller) {
 	mediaStatus := mcpMediaStatus(r)
 	notification := strings.HasPrefix(r.Header.Get("Mcp-Method"), "notifications/") && r.Header.Get("Mcp-Protocol-Version") == mcpStateless
 	if mediaStatus != 0 && !notification {
-		w.WriteHeader(mediaStatus)
+		rejectMcpMedia(w, mediaStatus)
 		return
 	}
 	body, err := io.ReadAll(r.Body)
@@ -140,14 +148,14 @@ func (s *Server) mcpPost(w http.ResponseWriter, r *http.Request, caller mcpCalle
 		return
 	}
 	if mediaStatus != 0 {
-		w.WriteHeader(mediaStatus)
+		rejectMcpMedia(w, mediaStatus)
 		return
 	}
 	if batch, ok := input.([]any); ok {
 		if len(batch) == 0 {
 			rpc.fail(400, -32600, "Invalid Request", "InvalidRequest")
 		} else {
-			w.WriteHeader(400)
+			rpc.fail(400, -32600, "JSON-RPC batches are not supported; send each message in its own POST request", "InvalidRequest")
 		}
 		return
 	}
@@ -164,7 +172,7 @@ func (s *Server) mcpPost(w http.ResponseWriter, r *http.Request, caller mcpCalle
 	} else if hasSession && !stateless {
 		v, ok := s.mcpSessions.Load(r.Header.Get("Mcp-Session-Id"))
 		if !ok {
-			w.WriteHeader(404)
+			rpc.fail(404, -32600, "Unknown or expired MCP-Session-Id; send initialize without an MCP-Session-Id header to start a new session", "")
 			return
 		}
 		session = v.(*legacyMCPSession)
@@ -210,18 +218,20 @@ func (s *Server) mcpPost(w http.ResponseWriter, r *http.Request, caller mcpCalle
 func (s *Server) mcpToolAvailable(ctx context.Context, name string, caller mcpCaller) bool {
 	threadID := caller.thread
 	switch name {
-	case "t3_workflow":
+	case "t3_thread_group":
+		return s.groupsEnabled()
+	case "t3_workflow", "t3_thread_force_stop":
 		return threadID == ""
 	case "t3_environment_links", "t3_environment_link", "t3_environment_unlink":
-		return s.linksEnabled()
+		return true
 	case "watch_pull_request", "unwatch_pull_request":
 		return s.mcpWatchVisible(ctx, threadID)
 	case "orchestrator_capabilities":
 		return true
 	case "t3_thread_handoff":
-		return threadID != "" && s.linksEnabled()
+		return threadID != ""
 	case "t3_thread_import":
-		return caller.Peer == 1 && s.linksEnabled()
+		return caller.Peer == 1
 	case "tool_search", "t3_submit_output", "create_threads", "delegate_task", "task_status", "task_cancel", "t3_worktree_handoff", "t3_worktree_status", "request_secret":
 		return threadID != ""
 	case "t3_pending_request", "t3_thread_organize", "t3_thread_update", "t3_thread_configure", "t3_thread_transfer", "t3_thread_interrupt", "t3_thread_search", "t3_attachment_prepare_upload", "t3_attachment_discard", "t3_thread_send_attachments", "schedule_task", "run_scheduled_task_now", "list_scheduled_tasks", "delete_scheduled_task", "t3_theme_read", "t3_theme_set", "t3_environment_read", "t3_environment_preferences_update", "t3_mcp_servers_read", "t3_mcp_server_update", "t3_worktree_list", "t3_thread_launch", "t3_thread_wait", "t3_thread_send", "t3_thread_read", "t3_thread_list", "t3_queue", "t3_project_list", "t3_project_read", "t3_project_clone", "t3_project_create", "t3_project_update", "t3_project_delete", "list_thread_pull_requests":
@@ -237,13 +247,15 @@ func (s *Server) visibleMCPTools(ctx context.Context, caller mcpCaller) []object
 	if s.mcpForgeVisible(ctx, thread) {
 		tools = mcpTools()
 	}
-	if s.linksEnabled() {
-		at := slices.IndexFunc(tools, func(tool object) bool { return tool["name"] == "t3_queue" })
-		tools = slices.Insert(slices.Clone(tools), at, mcpLinkTools()...)
+	queueIndex := slices.IndexFunc(tools, func(tool object) bool { return tool["name"] == "t3_queue" })
+	tools = slices.Insert(slices.Clone(tools), queueIndex, mcpLinkTools()...)
+	if s.groupsEnabled() {
+		at := slices.IndexFunc(tools, func(t object) bool { return t["name"] == "t3_thread_organize" })
+		tools = slices.Insert(slices.Clone(tools), at+1, groupTool())
 	}
 	if thread == "" {
 		at := slices.IndexFunc(tools, func(t object) bool { return t["name"] == "t3_queue" })
-		tools = slices.Insert(slices.Clone(tools), at+1, workflowToolSchema())
+		tools = slices.Insert(slices.Clone(tools), at+1, workflowToolSchema(), forceStopTool())
 	} else {
 		tools = append(slices.Clone(previewTools()), tools...)
 		tools = append(tools, submitOutputToolSchema(), secretRequestSchema())
@@ -387,7 +399,7 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 				result = s.mcpThreadLaunch(r.Context(), caller, args)
 			} else if name == "t3_pending_request" {
 				result = s.mcpPendingRequest(r.Context(), caller, args)
-			} else if name == "t3_thread_organize" {
+			} else if name == "t3_thread_organize" || name == "t3_thread_group" {
 				result = s.mcpThreadOrganize(r.Context(), caller, args)
 			} else if name == "t3_thread_update" {
 				result = s.mcpThreadUpdate(r.Context(), caller, args)
@@ -395,6 +407,8 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 				result = s.mcpThreadConfigure(r.Context(), caller, args)
 			} else if name == "t3_thread_transfer" {
 				result = s.mcpThreadTransfer(r.Context(), caller, args)
+			} else if name == "t3_thread_force_stop" {
+				result = s.mcpForceStop(r.Context(), caller, args)
 			} else if name == "t3_thread_interrupt" {
 				result = s.mcpThreadInterrupt(r.Context(), caller, args)
 			} else if name == "t3_thread_search" {
@@ -438,6 +452,9 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 			} else {
 				result, issue = s.mcpReadCall(r.Context(), caller, name, args)
 			}
+			if name == "t3_thread_launch" && caller.thread != "" && args["notifyOnCompletion"] == true && result["isError"] == false {
+				s.watchLaunch(caller, str(args, "environmentId"), result)
+			}
 			if issue != "" {
 				if stateless {
 					result = mcpTextError(issue)
@@ -463,13 +480,13 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 		}
 		return
 	}
-	if stateless {
+	if stateless || result["isError"] == true {
 		meta := asObject(result["_meta"])
 		if meta == nil {
 			meta = object{}
 		}
 		if result["isError"] == true && meta["website.effect/toolError"] == nil {
-			detail := object{"kind": "failure"}
+			detail := object{"kind": "failure", "tag": "OrchestratorMcpFailure"}
 			parts := providerRows(result["content"])
 			if len(parts) > 0 {
 				var payload object
@@ -479,8 +496,10 @@ func (s *Server) mcpDispatch(rpc mcpRPC, r *http.Request, method string, params 
 			}
 			meta["website.effect/toolError"] = detail
 		}
-		meta[mcpMeta+"serverInfo"] = info
 		result["_meta"] = meta
+	}
+	if stateless {
+		asObject(result["_meta"])[mcpMeta+"serverInfo"] = info
 		if result["resultType"] == nil {
 			result["resultType"] = "complete"
 		}

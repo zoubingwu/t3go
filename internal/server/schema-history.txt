@@ -131,3 +131,5 @@ CleanMessageSearchIndex
 WorkflowRunResultPreviews
 DropCommandReceiptSequenceIndex
 StripStoredToolOutputImageBytes
+RefreshLinkLabelSearchText
+ScheduledTaskGateScript

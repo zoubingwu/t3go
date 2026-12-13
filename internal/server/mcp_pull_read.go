@@ -96,7 +96,7 @@ func (s *Server) mcpLocatedPull(ctx context.Context, thread, args object) (mcpPu
 func (s *Server) mcpPullRead(ctx context.Context, args object, caller mcpCaller) object {
 	page, ok := mcpPullReadWindowOf(args)
 	if !ok {
-		return mcpTextError("This cursor is not from this tool. Pass a nextCursor from its last result.")
+		return mcpTaggedError("PullRequestCursorInvalidError", "This cursor is not from this tool. Pass a nextCursor from its last result.")
 	}
 	thread, failure := s.mcpReadForgeThread(ctx, caller)
 	if failure != nil {

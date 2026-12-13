@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { connect, firstFrame, until, withServer } from "./server-fixture.mjs";
+import { connect, until, withServer } from "./server-fixture.mjs";
 
 const [official, native] = process.argv.slice(2).map((p) => resolve(p));
 const dir = await mkdtemp(join(tmpdir(), "t3go-environment-"));
@@ -78,11 +78,6 @@ async function exercise(binary, local, peer) {
   await run("invalid access", ["link", "--access", "bad"], 1);
   await run("missing file", ["link", "--from", "missing"], 1);
   await run("empty batch", ["link", "--from", "-"], 1, "  # comment\r\n");
-  await run("disabled", ["link", peer.base, "--pairing-code", "unused"], 1);
-  await writeFile(
-    join(local, "userdata/settings.json"),
-    JSON.stringify({ linkedEnvironmentsEnabled: true }),
-  );
   await run("code refused", ["link", peer.base, "--pairing-code", "unused"], 1);
   await run(
     "linked",
@@ -167,14 +162,6 @@ try {
     official,
     peerDir,
     async (_db, _get, peer) => {
-      assert.equal(
-        (
-          await firstFrame(peer, "server.updateSettings", {
-            patch: { linkedEnvironmentsEnabled: true },
-          })
-        )._tag,
-        "Success",
-      );
       const results = [];
       for (const [i, binary] of [official, native].entries()) {
         const local = join(dir, "client-" + i);

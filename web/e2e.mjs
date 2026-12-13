@@ -131,7 +131,9 @@ try {
         const preview = page.getByRole("dialog", { name: "release.csv" });
         await preview.getByRole("cell", { name: "macOS, Linux" }).waitFor();
         await preview.getByLabel("Show source").click();
-        assert.equal(await preview.locator("pre").textContent(), csv);
+        const lines = preview.locator("[data-line]");
+        await lines.first().waitFor();
+        assert.equal((await lines.allTextContents()).join("\n"), csv);
         await preview.getByLabel("Show hex").click();
         await preview.getByText(/00000000 +50 72 6f/).waitFor();
         await page.keyboard.press("Escape");
@@ -187,6 +189,14 @@ try {
         const viewerSubmit = viewer.getByRole("button", { name: "Submit message", exact: true });
         assert.ok((await viewerSubmit.count()) === 0 || !(await viewerSubmit.isEnabled()));
         await viewer.close();
+        await page.getByText("release.csv", { exact: true }).first().click();
+        await preview.getByLabel("Show source").click();
+        await lines.first().waitFor();
+        await page.bringToFront();
+        await lines.first().locator("span").first().dblclick({ position: { x: 4, y: 6 } });
+        await page.getByLabel("Quote selection in composer").click();
+        await preview.waitFor({ state: "hidden" });
+        await page.getByText("release.csv L1", { exact: true }).first().waitFor();
         await button("Settings").click();
         await page.locator('[data-settings-section="/settings/appearance"]').click();
         const family = page.getByRole("textbox", { name: "Interface font family" });

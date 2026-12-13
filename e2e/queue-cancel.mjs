@@ -17,7 +17,7 @@ const normal = (value) =>
       if (typeof v !== "string") return v;
       if (/^\d{4}-\d\d-\d\dT/.test(v) && Math.abs(Date.now() - Date.parse(v)) < 300000)
         return "now";
-      if (v.startsWith("event:thread:")) return v.replace(/:[a-f0-9-]{36}$/, ":id");
+      if (v.startsWith("event:")) return v.replace(/:[a-f0-9-]{36}$/, ":id");
       return v;
     }),
   );

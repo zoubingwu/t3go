@@ -5,6 +5,29 @@
     "inputSchema": {
       "type": "object",
       "properties": {
+        "group": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "name"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "source": {
           "type": "object",
           "properties": {
@@ -178,6 +201,33 @@
                 "snapshot"
               ],
               "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "subagentBranches": {
+          "anyOf": [
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "branch": {
+                    "type": "string"
+                  },
+                  "commit": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "branch",
+                  "commit"
+                ],
+                "additionalProperties": true
+              },
+              "maxItems": 500
             },
             {
               "type": "null"

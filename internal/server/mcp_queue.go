@@ -265,10 +265,7 @@ func (c queueCaller) checkWrite(tx *sql.Tx, input object) error {
 func (s *Server) mcpQueue(ctx context.Context, args object, caller mcpCaller) object {
 	action := rawString(args, "action")
 	write := action != "list" && action != "read"
-	settings, err := s.settings()
-	if err != nil {
-		return mcpQueueError(err)
-	}
+	var err error
 	if write && caller.thread == "" && !slices.Contains(caller.Scopes, "orchestration:operate") {
 		return mcpToolFailure("capability_denied", "This tool changes the environment, and this MCP client was approved for read-only access.")
 	}
@@ -316,7 +313,7 @@ func (s *Server) mcpQueue(ctx context.Context, args object, caller mcpCaller) ob
 		return mcpToolFailure("target_required", "Pass threadId: this MCP client is not running inside a T3 thread.")
 	}
 	if target == nil {
-		showLinks := settings["linkedEnvironmentsEnabled"] == true && caller.Peer != 1 && (limits.link == nil || limits.link["access"] == "full-access")
+		showLinks := caller.Peer != 1 && (limits.link == nil || limits.link["access"] == "full-access")
 		return s.mcpMissingThread(s.exportReaders, id, "The thread was not found.", showLinks)
 	}
 	if !write {

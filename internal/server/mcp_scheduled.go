@@ -58,7 +58,11 @@ func (s *Server) mcpSchedule(ctx context.Context, caller mcpCaller, name string,
 			break
 		}
 		if project == "" || project == task["projectId"] {
-			summaries = append(summaries, mcpTaskSummary(task))
+			summary := mcpTaskSummary(task)
+			if id == "" {
+				delete(summary, "prompt")
+			}
+			summaries = append(summaries, summary)
 		}
 	}
 	shape := storageContracts.Roots["peer-result:"+name]

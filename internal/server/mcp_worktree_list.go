@@ -34,7 +34,7 @@ func (s *Server) mcpWorktreeList(ctx context.Context, caller mcpCaller, args obj
 		}
 	}
 	if thread == nil || thread["deletedAt"] != nil {
-		hints := s.linksEnabled() && caller.Peer != 1 && (limits.link == nil || limits.link["access"] == "full-access")
+		hints := caller.Peer != 1 && (limits.link == nil || limits.link["access"] == "full-access")
 		return s.mcpMissingThread(s.exportReaders, id, "The thread was not found.", hints)
 	}
 	project, err := projectFrom(s.exportReaders, rawString(thread, "projectId"))

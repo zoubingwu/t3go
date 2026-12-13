@@ -12,9 +12,13 @@ import (
 const forceStopReason = "Force stopped by user"
 
 func (s *Server) forceStopThread(ctx context.Context, input object) (object, error) {
+	return s.forceStopAs(ctx, input, nil)
+}
+
+func (s *Server) forceStopAs(ctx context.Context, input object, limits *queueCaller) (object, error) {
 	thread := rawString(input, "threadId")
 	lock := s.lockQueue(thread)
-	target, others, err := s.commitForceStop(ctx, thread, rawString(input, "runId"))
+	target, others, err := s.commitForceStop(ctx, thread, rawString(input, "runId"), limits)
 	var done <-chan struct{}
 	if err == nil {
 		s.mu.Lock()
@@ -26,6 +30,10 @@ func (s *Server) forceStopThread(ctx context.Context, input object) (object, err
 	}
 	lock.Unlock()
 	if err != nil {
+		var refusal *mcpRefusal
+		if errors.As(err, &refusal) {
+			return nil, err
+		}
 		var failure *rpcFailure
 		if errors.As(err, &failure) {
 			return nil, failure
@@ -49,7 +57,7 @@ func (s *Server) forceStopThread(ctx context.Context, input object) (object, err
 	return object{"outcome": outcome, "sharedWithThreadIds": others}, nil
 }
 
-func (s *Server) commitForceStop(ctx context.Context, thread, requested string) (string, []string, error) {
+func (s *Server) commitForceStop(ctx context.Context, thread, requested string, limits *queueCaller) (string, []string, error) {
 	state := &s.codexSession
 	state.mu.Lock()
 	defer state.mu.Unlock()
@@ -61,6 +69,11 @@ func (s *Server) commitForceStop(ctx context.Context, thread, requested string) 
 	t, err := threadRow(tx, thread)
 	if err != nil {
 		return "", nil, err
+	}
+	if limits != nil {
+		if err := limits.permit(t, true); err != nil {
+			return "", nil, err
+		}
 	}
 	runs, err := storedObjects(tx, "OrchestrationV2RunJson", `SELECT payload_json FROM orchestration_v2_projection_runs WHERE thread_id=? AND status!='queued'
 	ORDER BY (status IN ('preparing','starting','running','waiting')) DESC,ordinal DESC LIMIT 1`, thread)

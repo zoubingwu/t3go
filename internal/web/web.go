@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"t3go/internal/httpbody"
 )
 
 //go:embed client.tar.gz
@@ -89,5 +91,10 @@ func Serve(w http.ResponseWriter, r *http.Request, environmentID string) {
 	h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; worker-src 'self' blob:; connect-src 'self' blob:; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 	h.Set("Content-Type", mime.TypeByExtension(path.Ext(name)))
 	h.Set("Cache-Control", "no-cache")
+	if r.Header.Get("Range") == "" {
+		h.Set("Accept-Ranges", "bytes")
+		httpbody.Stream(w, r, http.StatusOK, int64(len(data)), bytes.NewReader(data))
+		return
+	}
 	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(data))
 }

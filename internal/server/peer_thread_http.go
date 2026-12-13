@@ -27,10 +27,6 @@ func (s *Server) peerThreadHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(403, "not_a_link_session")
 		return
 	}
-	if !s.linksEnabled() {
-		refuse(403, "linked_environments_off")
-		return
-	}
 	query := r.URL.Query()
 	id := query.Get("thread")
 	if id == "" {
@@ -135,7 +131,7 @@ func (s *Server) servePeerThreadStream(w http.ResponseWriter, r *http.Request, i
 					return
 				}
 			case <-recheck.C:
-				if _, _, err := s.mcpClientSession(r, mcpBearer(r)); err != nil || !s.linksEnabled() {
+				if _, _, err := s.mcpClientSession(r, mcpBearer(r)); err != nil {
 					return
 				}
 			case <-sub.wake:

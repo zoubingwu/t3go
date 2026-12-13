@@ -19,8 +19,13 @@ async function exercise(client, remote) {
   const observations = {};
   try {
     await Promise.all([mkdir(clientDir), mkdir(remoteDir)]);
+    const noticeGate = {
+      T3GO_FIXTURE_NEXT_TEXT: "launch completion probe",
+      T3GO_FIXTURE_NEXT_GATE: join(dir, "finish-launch"),
+    };
     const remoteEnv = {
       ...(await peerProvider(remoteDir)),
+      ...noticeGate,
       T3CODE_ENVIRONMENT_LABEL: "Peer",
     };
     await withServer(
@@ -42,11 +47,6 @@ async function exercise(client, remote) {
           assert.equal(res.status, 200);
           return (await res.json()).credential;
         }
-        const enable = (auth) =>
-          firstFrame(auth, "server.updateSettings", {
-            patch: { linkedEnvironmentsEnabled: true },
-          });
-        assert.equal((await enable(peer))._tag, "Success");
         await withServer(
           client,
           clientDir,
@@ -72,8 +72,6 @@ async function exercise(client, remote) {
               );
               observations[name] = JSON.parse(normalized);
             };
-            await reject("feature disabled", {}, "disabled");
-            assert.equal((await enable(auth))._tag, "Success");
             await reject("local address", { url: auth.base }, "self");
             await reject(
               "invalid protocol",
@@ -341,6 +339,7 @@ async function exercise(client, remote) {
               remoteDB,
               id,
               await readFile(renewed.key, "utf8"),
+              noticeGate.T3GO_FIXTURE_NEXT_GATE,
               observations,
             );
             const header = {
@@ -417,31 +416,6 @@ async function exercise(client, remote) {
                 assert.equal(login.status, 200);
               }
             }
-            const settings = async (which, enabled) =>
-              assert.equal(
-                (
-                  await firstFrame(which, "server.updateSettings", {
-                    patch: { linkedEnvironmentsEnabled: enabled },
-                  })
-                )._tag,
-                "Success",
-              );
-            await settings(peer, false);
-            await direct("remote feature off", header, body, 403);
-            observations["remote refused"] = (
-              await pair("pairClient")
-            ).value.reason;
-            assert.equal(observations["remote refused"], "refused");
-            await settings(peer, true);
-            await settings(auth, false);
-            observations["local feature off"] = await pair("pairLink", {
-              access: "auto",
-            });
-            assert.equal(
-              observations["local feature off"].cause[0].error.reason,
-              "disabled",
-            );
-            await settings(auth, true);
             const originalScopes = db
               .prepare(
                 "SELECT scopes FROM auth_sessions WHERE method='browser-session-cookie'",
@@ -509,6 +483,7 @@ async function exercise(client, remote) {
           },
           {
             ...(await peerProvider(clientDir)),
+            ...noticeGate,
             T3CODE_ENVIRONMENT_LABEL: "Client",
           },
         );

@@ -46,7 +46,7 @@ function normalized(value) {
     JSON.stringify(value, (_, v) => {
       if (typeof v === "string" && v !== at && /^\d{4}-\d\d-\d\dT/.test(v))
         return "clock";
-      if (typeof v === "string" && v.startsWith("event:thread:"))
+      if (typeof v === "string" && v.startsWith("event:"))
         return v.replace(/:[a-f0-9-]{36}$/, ":uuid");
       return v;
     }),

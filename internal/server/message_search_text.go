@@ -13,8 +13,7 @@ const citationOpen = "[Assistant quote]("
 const jsWhitespace = " \t\n\v\f\r\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
 
 var citationLink = regexp.MustCompile(`\[Assistant quote\]\(t3-citation://v1/[^)` + jsWhitespace + `]+\)`)
-var labelLink = regexp.MustCompile(`(!?\[)([^\]\n]*)(\]\([^)` + jsWhitespace + `]*\))`)
-var escapedLabel = regexp.MustCompile(`\\([\\*_~&])|&#9[13];`)
+var escapedLabel = regexp.MustCompile(`\\([[:punct:]])|&#9[13];`)
 var citationOffset = regexp.MustCompile(`^[0-9]{1,16}$`)
 
 func jsLength(value string) int {
@@ -25,31 +24,109 @@ func jsLength(value string) int {
 	return n
 }
 func messageSearchText(text string) any {
-	if readable := readableMessage(text); readable != text {
+	if readable, changed := decodeSearchText(text); changed {
 		return readable
 	}
 	return nil
 }
 
 func readableMessage(value string) string {
+	plain, _ := decodeSearchText(value)
+	return plain
+}
+
+func decodeSearchText(value string) (string, bool) {
 	text := citationLink.ReplaceAllStringFunc(value, readableCitation)
-	return labelLink.ReplaceAllStringFunc(text, func(link string) string {
-		label := labelLink.FindStringSubmatch(link)[2]
-		decoded := escapedLabel.ReplaceAllStringFunc(label, func(escape string) string {
-			switch escape {
-			case "&#91;":
-				return "["
-			case "&#93;":
-				return "]"
-			default:
-				return escape[1:]
+	changed := text != value
+	var plain strings.Builder
+	start := 0
+	var brackets []int
+	for i := 0; i < len(text); i++ {
+		switch text[i] {
+		case '\\':
+			if i+1 < len(text) && text[i+1] != '\n' && text[i+1] != '\r' {
+				i++
 			}
-		})
-		if decoded == label {
-			return link
+		case '\r', '\n':
+			brackets = brackets[:0]
+		case '`':
+			end := i + 1
+			for end < len(text) && text[end] == '`' {
+				end++
+			}
+			line, _, _ := strings.Cut(text[end:], "\n")
+			if n := strings.Index(line, text[i:end]); n >= 0 {
+				i = end + n + end - i - 1
+			} else {
+				i = end - 1
+			}
+		case '[':
+			brackets = append(brackets, i)
+		case ']':
+			if len(brackets) == 0 {
+				continue
+			}
+			open := brackets[len(brackets)-1]
+			brackets = brackets[:len(brackets)-1]
+			if i+1 >= len(text) || text[i+1] != '(' {
+				continue
+			}
+			end := linkDestinationEnd(text, i+2)
+			if end < 0 {
+				continue
+			}
+			label := text[open+1 : i]
+			decoded := escapedLabel.ReplaceAllStringFunc(label, decodeLabelEscape)
+			changed = changed || label != decoded
+			if open > start && text[open-1] == '!' {
+				open--
+			}
+			plain.WriteString(text[start:open])
+			plain.WriteString(decoded)
+			start = end + 1
+			i = end
+			brackets = brackets[:0]
 		}
-		return decoded
-	})
+	}
+	if start == 0 {
+		return text, changed
+	}
+	plain.WriteString(text[start:])
+	return plain.String(), changed
+}
+
+func decodeLabelEscape(escape string) string {
+	switch escape {
+	case "&#91;":
+		return "["
+	case "&#93;":
+		return "]"
+	default:
+		return escape[1:]
+	}
+}
+
+func linkDestinationEnd(text string, start int) int {
+	depth := 0
+	for i := start; i < len(text); i++ {
+		switch text[i] {
+		case '\n', '\r':
+			return -1
+		case '\\':
+			i++
+		case '(':
+			depth++
+			if depth > 32 {
+				return -1
+			}
+		case ')':
+			if depth == 0 {
+				return i
+			}
+			depth--
+		}
+	}
+	return -1
 }
 
 type assistantCitation struct {

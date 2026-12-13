@@ -14,10 +14,7 @@ import (
 var mcpThreadSendSchema []byte
 
 func (s *Server) mcpThreadSend(ctx context.Context, caller mcpCaller, args object) object {
-	settings, err := s.settings()
-	if err != nil {
-		return mcpQueueError(err)
-	}
+
 	parent, refusal := s.mcpActiveCaller(ctx, caller, true)
 	if refusal != nil {
 		return mcpQueueError(refusal)
@@ -40,7 +37,7 @@ func (s *Server) mcpThreadSend(ctx context.Context, caller mcpCaller, args objec
 		if len(attachments) > 0 {
 			message = "The thread was not found."
 		}
-		return s.mcpMissingThread(s.exportReaders, threadID, message, settings["linkedEnvironmentsEnabled"] == true && caller.Peer != 1 && (limits.link == nil || limits.link["access"] == "full-access"))
+		return s.mcpMissingThread(s.exportReaders, threadID, message, caller.Peer != 1 && (limits.link == nil || limits.link["access"] == "full-access"))
 	}
 	if err != nil {
 		return mcpQueueError(err)

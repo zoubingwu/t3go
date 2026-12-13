@@ -117,11 +117,18 @@ async function exercise(binary) {
         assert.ok(opened.value.sequence >= 1);
         const {
           history,
+          sessionGeneration,
           sequence,
           updatedAt,
           pid: ignored,
           ...shape
         } = opened.value;
+        assert.match(sessionGeneration, /^[a-f0-9-]{36}:\d+$/);
+        const resumed = await firstFrame(conn, "terminal.observe", {
+          ...key, sessionGeneration, afterSequence: sequence,
+        });
+        assert.equal(resumed.snapshot.incremental, true);
+        assert.equal(resumed.snapshot.sessionGeneration, sessionGeneration);
         record("open", shape);
         const first = a.stream("terminal.attach", {
           ...key,

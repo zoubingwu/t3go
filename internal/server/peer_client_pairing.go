@@ -19,7 +19,6 @@ var peerHTTPErrorTags = map[int]string{
 }
 
 const peerClientPairingPath = "/api/peer-link/client-pairing"
-const linkedEnvironmentsOff = "Linked environments is off on this machine. Turn it on in Settings → Labs."
 
 func (s *Server) issuePeerPairing(w http.ResponseWriter, r *http.Request) {
 	var raw any
@@ -48,10 +47,6 @@ func (s *Server) issuePeerPairing(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		fail(500, "The session could not be checked.")
-		return
-	}
-	if !s.linksEnabled() {
-		fail(403, linkedEnvironmentsOff)
 		return
 	}
 	ceiling := ""
@@ -121,9 +116,6 @@ func (c *socket) clientSessionLabel(ctx context.Context) string {
 }
 
 func (c *socket) requestPeerPairing(ctx context.Context, input object) (object, error) {
-	if !c.linksEnabled() {
-		return nil, peerFailure("disabled", linkedEnvironmentsOff)
-	}
 	id := rawString(input, "environmentId")
 	links, err := c.readPeerLinks(ctx, id)
 	if err != nil {

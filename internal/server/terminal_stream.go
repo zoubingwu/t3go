@@ -141,6 +141,9 @@ func (c *socket) terminalSubscribe(f rpcFrame) (*terminalListener, error) {
 		return nil, context.Canceled
 	}
 	t := m.sessions[r.terminalKey]
+	if _, ok := p["maxHistoryBytes"].(float64); ok {
+		l.limit, _ = terminalNumber(p, "maxHistoryBytes", false, 0, 0)
+	}
 	switch f.Tag {
 	case "terminal.observe":
 		if t == nil {
@@ -149,9 +152,6 @@ func (c *socket) terminalSubscribe(f rpcFrame) (*terminalListener, error) {
 	case "terminal.attach":
 		l.viewer = c
 		l.grid = r.terminalGrid
-		if _, ok := p["maxHistoryBytes"].(float64); ok {
-			l.limit, _ = terminalNumber(p, "maxHistoryBytes", false, 0, 0)
-		}
 		// Include this viewer when choosing the grid, before taking its first snapshot.
 		m.listeners[l] = true
 		r.terminalGrid = m.sharedGrid(l.key, r.terminalGrid)
@@ -172,6 +172,12 @@ func (c *socket) terminalSubscribe(f rpcFrame) (*terminalListener, error) {
 	m.listeners[l] = true
 	l.pending = nil
 	l.bytes = 0
+	if !l.meta && t != nil {
+		if snapshot := t.resumeSnapshot(p, l.limit); snapshot != nil {
+			l.offer(object{"type": "snapshot", "snapshot": snapshot})
+			return l, nil
+		}
+	}
 	l.offer(m.initial(l))
 	return l, nil
 }

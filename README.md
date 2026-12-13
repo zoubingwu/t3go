@@ -24,9 +24,13 @@ Run `t3go update` for the latest stable release or `t3go update <version>` for a
 
 Run `t3go` in your project directory to start the server and open the client in your default browser. With an existing `t3go serve` or managed service, use the URL printed by `t3go pair` once, then bookmark the server origin. The browser connects directly to the same server as the mobile app.
 
-The embedded UI builds directly from the [T3 Code v0.1.15 React app](https://github.com/pingdotgg/t3code/tree/v0.1.15/apps/web). The [source patch](web/core.patch) selects the local pairing, project, thread and settings routes. Chat uses the upstream composer, timeline, session state and RPC client. The build excludes the pull request and issue panels, desktop shell, hosted sign-in and office document viewers.
+The embedded UI builds directly from the [T3 Code v0.1.16 React app](https://github.com/pingdotgg/t3code/tree/v0.1.16/apps/web). The [source patch](web/core.patch) selects the local pairing, project, thread and settings routes. Chat uses the upstream composer, timeline, session state and RPC client. The build excludes the pull request and issue panels, desktop shell, hosted sign-in and office document viewers.
 
 The client includes all upstream settings routes, search and deep links. Individual controls follow the upstream desktop, permission and server capability checks. The interface and terminal use fonts installed on the device. Font family and size can be changed under Appearance. English and Simplified Chinese ship with the client. Ordinary Go builds embed one checked-in gzip-compressed tar archive and do not require Node.js.
+
+Enable **Settings → Labs → Thread groups** on each machine where you want to organize threads. Linking machines no longer requires a Labs switch. Each connection still requires authorization.
+
+Follow delegated tasks in the subagent panel. You can also search the terminal buffer and quote selected lines from a workspace file in chat. File uploads support up to 2 GiB over loopback and eligible Tailscale connections. Other routes and MCP uploads retain the 50 MiB limit.
 
 Open a file link or attachment in chat to preview it. The embedded client uses browser playback for audio and video, with an optional local WebVTT captions file. Image and codec support depends on the browser. PDF files open in the native viewer when available. HTML previews show static content in a sandbox with scripts disabled.
 
@@ -42,9 +46,9 @@ For a managed service, `t3go service status --base-dir "$HOME/.t3go"` shows the 
 
 ## Compatibility matrix
 
-The upstream column describes the official release, including its [10 built-in drivers](https://github.com/pingdotgg/t3code/blob/v0.1.15/apps/server/src/provider/builtInDrivers.ts). ✅ means the stated workflow matches upstream behavior. A protocol fixture can establish this match. 🟡 means partial support, 🧪 implemented with compatibility still unverified, and ❌ unavailable.
+The upstream column describes the official release, including its [10 built-in drivers](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/server/src/provider/builtInDrivers.ts). ✅ means the stated workflow matches upstream behavior. A protocol fixture can establish this match. 🟡 means partial support, 🧪 implemented with compatibility still unverified, and ❌ unavailable.
 
-| Harness or feature | T3 Code 0.1.15 (upstream) | t3go 0.1.8 |
+| Harness or feature | T3 Code 0.1.16 (upstream) | t3go 0.1.9 |
 | --- | --- | --- |
 | Codex | Built-in driver | ✅ Previously tested with the official iOS app over Tailscale. Protocol tests cover live model list updates, Standard/Fast selection, context delivery, approvals, live reply chunks while the provider pauses, interruption, continuation after restart, and answering asynchronous questions after a turn ends and the server restarts. |
 | Claude Agent | Built-in driver | ✅ Conversation, system instruction delivery and continuation tested with a protocol fixture. |
@@ -67,11 +71,13 @@ The upstream column describes the official release, including its [10 built-in d
 | Voice and device control | Voice transcription and device host | ❌ Unavailable. |
 | Workflow scripting | Workflow scripting SDK | 🟡 Requires the optional extras build. |
 | Browser preview | Preview, input, rendering and recording | 🟡 Selected preview, input and status APIs. Server-side preview downloads Chrome Headless Shell on first use. Accessibility rendering requires extras. Full HTML rendering and recording are unavailable. |
-| Database upgrades | Schema migrations | ✅ Creates schema 133 and upgrades the 0.1.13 schema (119) through migration 133. Both servers opened the upgraded fixture. Older databases must first reach schema 119. |
+| Database upgrades | Schema migrations | ✅ Creates schema 135. Both servers reopened each other’s databases. Upgrading a schema 133 fixture refreshed searchable link labels and added scheduled task gates. Databases older than schema 119 need an intermediate upgrade. |
 | Product analytics and remote telemetry | Analytics and remote trace export | ❌ No outbound telemetry. Diagnostic traces stay on the server. |
 | CLI and background services | CLI, updater and service management | 🟡 Selected commands. Self-update from t3go releases tested on macOS, Linux and Windows. Terminal download progress tested with a local release fixture on macOS. Service management tested on macOS. |
-| Sessions and transport | Authentication, compression and subscriptions | ✅ Session revocation, MCP OAuth, compression and subscription reconnect. Direct mobile connections use bearer sessions. |
-| Files and attachments | Project files, attachments and agent questions | 🟡 Signed workspace and draft file URLs, media seeking and downloads tested against v0.1.15. In Chrome, the official v0.1.15 web client opened MP4, WAV, PDF, HTML, SVG, TTF and CSV files against t3go. The [embedded viewer](#browser-client) adds its own controls and formats. Prompt attachment support varies by harness. |
+| Sessions and transport | Authentication, compression and subscriptions | ✅ Session revocation, MCP OAuth, HTTP compression (Zstandard, Brotli, gzip and deflate) and subscription reconnect. Direct mobile connections use bearer sessions. |
+| Files and attachments | Project files, attachments and agent questions | 🟡 A 2 GiB loopback file upload succeeded. Forwarded public requests over 50 MiB were rejected. Signed workspace and draft file URLs, media seeking and downloads tested against v0.1.15. In Chrome, the official v0.1.15 web client opened MP4, WAV, PDF, HTML, SVG, TTF and CSV files against t3go. The [embedded viewer](#browser-client) adds its own controls and formats. Prompt attachment support varies by harness. |
+| Thread groups | Optional group membership | ✅ Join, leave, repeat a change and reject a stale membership update with groups enabled. |
+| Scheduled tasks | Run a shell script before a scheduled occurrence | 🟡 Gate edits and activation require terminal access or a full-access MCP caller in default interaction mode. Managed policies below Full access block script execution. A nonzero exit skips the scheduled occurrence. |
 | Thread history and recovery | Search, archiving, queues and continuation | ✅ Search, archiving, queue management and restart continuation. Paired 0.1.15 fixtures cover mobile history windows, history jumps, compact shell updates and UTF-16 text deltas. |
 | Agent tools and MCP sign-in | Environment, project and thread settings, tool discovery and OAuth gateway | ✅ Fixtures cover inherited settings, redacted credentials, local config discovery, OAuth sign-in, thread-scoped forwarding, restart and sign-out. |
 | Linked thread moves | Move the conversation, index and working tree to a linked environment | 🟡 Tested between Go and the official server in both directions on loopback, including interrupted acknowledgment, adoption, staged edits and untracked files. Transfers containing submodules or Git LFS pointers are refused. |

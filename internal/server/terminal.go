@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -18,6 +19,7 @@ import (
 )
 
 type terminalManager struct {
+	generation       uint64
 	polling          bool
 	done             chan struct{}
 	mu               sync.Mutex
@@ -28,7 +30,15 @@ type terminalManager struct {
 	closed           map[terminalKey]bool
 	listeners        map[*terminalListener]bool
 }
+type terminalDelta struct {
+	sequence int
+	data     string
+}
+
 type terminalSession struct {
+	generation            string
+	deltaBase, deltaBytes int
+	deltas                []terminalDelta
 	terminalKey
 	terminalGrid
 	cwd, label, child, status, updated, pending, problem string
@@ -62,6 +72,7 @@ func (t *terminalSession) snapshot(limit int, supportsState bool) object {
 	v["cols"] = t.cols
 	v["rows"] = t.rows
 	v["sequence"] = t.seq
+	v["sessionGeneration"] = t.generation
 	history := t.history.value()
 	held := t.pending
 	if len(held) > 4096 && !strings.HasPrefix(held, "\x1b[") {
@@ -88,8 +99,55 @@ func (t *terminalSession) snapshot(limit int, supportsState bool) object {
 	}
 	return v
 }
+
+// Fall back to a full snapshot across restarts, clears and incomplete escape sequences.
+func (t *terminalSession) rememberOutput(data string) {
+	const maxDeltaBytes = 256 << 10
+	if t.pending != "" || len(data) > maxDeltaBytes {
+		t.deltaBase, t.deltaBytes, t.deltas = t.seq, 0, nil
+		return
+	}
+	for len(t.deltas) >= 512 || t.deltaBytes+len(data) > maxDeltaBytes {
+		first := t.deltas[0]
+		t.deltaBase = first.sequence
+		t.deltaBytes -= len(first.data)
+		t.deltas[0] = terminalDelta{}
+		t.deltas = t.deltas[1:]
+	}
+	t.deltas = append(t.deltas, terminalDelta{t.seq, data})
+	t.deltaBytes += len(data)
+}
+
+func (t *terminalSession) resumeSnapshot(p object, limit int) object {
+	after, ok := p["afterSequence"].(float64)
+	if !ok || !safeInteger(after) || int(after) < t.deltaBase || int(after) > t.seq || p["sessionGeneration"] != t.generation || t.pending != "" {
+		return nil
+	}
+	var history strings.Builder
+	for _, d := range t.deltas {
+		if d.sequence > int(after) {
+			if limit >= 0 && history.Len()+len(d.data) > limit {
+				return nil
+			}
+			history.WriteString(d.data)
+		}
+	}
+	v := t.snapshot(0, false)
+	v["history"], v["incremental"] = history.String(), true
+	delete(v, "historySequenceState")
+	return v
+}
+
 func (m *terminalManager) event(t *terminalSession, kind string, fields object) {
 	t.seq++
+	switch kind {
+	case "started", "cleared", "error":
+		m.generation++
+		t.generation = m.id + ":" + strconv.FormatUint(m.generation, 10)
+		t.deltaBase, t.deltaBytes, t.deltas = t.seq, 0, nil
+	case "output":
+		t.rememberOutput(rawString(fields, "data"))
+	}
 	t.updated = now()
 	if fields == nil {
 		fields = object{}
@@ -118,6 +176,9 @@ func (m *terminalManager) output(t *terminalSession, p *terminalProcess, data st
 	defer m.mu.Unlock()
 	if m.stopped || t.process != p {
 		return
+	}
+	if t.pending != "" {
+		t.deltaBase = t.seq + 1
 	}
 	visible, pending := terminalVisible(t.pending, data)
 	t.pending = pending

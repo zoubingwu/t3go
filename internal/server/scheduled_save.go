@@ -181,16 +181,16 @@ func (s *Server) taskWebhookSettings(input, prev object, id string, token, secre
 
 const taskSettingsInsert = `INSERT INTO scheduled_tasks(task_id,title,prompt,enabled,schedule_json,project_id,
 	thread_id,thread_mode,workspace_strategy_json,model_selection_json,runtime_mode,interaction_mode,
-	created_by,creation_source,created_at,updated_at,next_run_at,last_run_status,run_count,webhook_token,webhook_secret)
-	VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'never',0,?,?) ON CONFLICT(task_id) DO UPDATE SET
-	title=excluded.title,prompt=excluded.prompt,enabled=excluded.enabled,schedule_json=excluded.schedule_json,
+	created_by,creation_source,created_at,updated_at,next_run_at,last_run_status,run_count,webhook_token,webhook_secret,gate_script)
+	VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'never',0,?,?,?) ON CONFLICT(task_id) DO UPDATE SET
+	gate_script=excluded.gate_script,title=excluded.title,prompt=excluded.prompt,enabled=excluded.enabled,schedule_json=excluded.schedule_json,
 	project_id=excluded.project_id,thread_id=excluded.thread_id,thread_mode=excluded.thread_mode,
 	workspace_strategy_json=excluded.workspace_strategy_json,model_selection_json=excluded.model_selection_json,
 	runtime_mode=excluded.runtime_mode,interaction_mode=excluded.interaction_mode,creation_source=excluded.creation_source,
 	updated_at=excluded.updated_at,next_run_at=excluded.next_run_at,webhook_token=excluded.webhook_token,
 	webhook_secret=excluded.webhook_secret`
 
-func (s *Server) saveScheduledTask(ctx context.Context, input object) (object, error) {
+func (s *Server) saveScheduledTask(ctx context.Context, input object, canRunShell bool) (object, error) {
 	id := rawString(input, "id")
 	schedule := asObject(input["schedule"])
 	enabled := input["enabled"] == true
@@ -227,6 +227,16 @@ func (s *Server) saveScheduledTask(ctx context.Context, input object) (object, e
 	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return nil, scheduledTaskError(id, "Could not load schedule task.", sqliteReadFailure(err))
+	}
+	gate, ok := input["gateScript"]
+	if !ok {
+		gate = existing["gateScript"]
+	}
+	// An edit can redirect a retained script to a different workspace or schedule.
+	if gate != nil || existing["gateScript"] != nil && !canRunShell {
+		if reason := s.gateDenial(canRunShell); reason != "" {
+			return nil, scheduledTaskError(id, reason, nil)
+		}
 	}
 	mode, thread := taskDestination(input, existing)
 	if thread != nil && thread != existing["threadId"] {
@@ -275,7 +285,7 @@ func (s *Server) saveScheduledTask(ctx context.Context, input object) (object, e
 		source = "web"
 	}
 	updated := iso(at)
-	_, err = tx.ExecContext(ctx, taskSettingsInsert, id, input["title"], input["prompt"], enabled, jsJSON(schedule), project, thread, mode, jsJSON(workspace), jsJSON(input["modelSelection"]), input["runtimeMode"], input["interactionMode"], actor, source, updated, updated, next, token, secret)
+	_, err = tx.ExecContext(ctx, taskSettingsInsert, id, input["title"], input["prompt"], enabled, jsJSON(schedule), project, thread, mode, jsJSON(workspace), jsJSON(input["modelSelection"]), input["runtimeMode"], input["interactionMode"], actor, source, updated, updated, next, token, secret, gate)
 	if err != nil {
 		return nil, fail(err)
 	}

@@ -59,13 +59,30 @@
         "type": "string"
       },
       "state": {
-        "type": "string",
-        "enum": [
-          "open",
-          "closed",
-          "merged"
+        "anyOf": [
+          {
+            "type": "string",
+            "enum": [
+              "open",
+              "closed",
+              "merged"
+            ]
+          },
+          {
+            "type": "null"
+          }
         ],
-        "description": "open while auto-merge or a merge queue waits for checks."
+        "description": "open while auto-merge or a merge queue waits for checks. null: done, but not read back."
+      },
+      "note": {
+        "anyOf": [
+          {
+            "type": "string"
+          },
+          {
+            "type": "null"
+          }
+        ]
       }
     },
     "required": [
