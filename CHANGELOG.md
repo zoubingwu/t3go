@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.11 - 2026-12-15
+
+- Deliver answers to asynchronous Codex questions while a turn is running. This prevents later messages from getting stuck in the queue after the turn finishes and restores Send now for idle threads.
+
 ## 0.1.10 - 2026-12-13
 
 - Connect to the T3 Code v0.1.16 API and use the updated embedded browser client. Enable thread groups in Settings → Labs, follow subagents in the side panel, search terminal output and quote selected file lines in chat.
