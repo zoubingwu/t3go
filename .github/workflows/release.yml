@@ -49,6 +49,8 @@ jobs:
       - name: Exercise pairing, approval, streaming and restart
         timeout-minutes: 5
         run: node e2e/compatibility.mjs ./t3go
+      - name: Exercise Codex asynchronous answers during a turn and after restart
+        run: node e2e/codex-async-questions.mjs ./t3go
       - name: Exercise cross-origin browser pairing
         run: node e2e/browser-pairing.mjs ./t3go
       - name: Exercise Muse, OpenCode 1.x and ACP Registry tasks

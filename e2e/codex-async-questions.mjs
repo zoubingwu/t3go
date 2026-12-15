@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -10,6 +11,11 @@ const threadId = "async-question",
   title = "Which branch?";
 const options = ["main", "dev"];
 for (const binary of process.argv.slice(2)) {
+  await checkQuestion(binary, true);
+  await checkQuestion(binary, false);
+}
+
+async function checkQuestion(binary, answerWhileRunning) {
   const dir = await mkdtemp(join(tmpdir(), "t3-async-question-"));
   try {
     const workspaceRoot = join(dir, "workspace");
@@ -19,7 +25,7 @@ for (const binary of process.argv.slice(2)) {
     env.T3GO_FIXTURE_REPORT = answer;
     const gate = env.T3GO_FIXTURE_GATE;
     let requestId;
-    for (const restart of [false, true]) {
+    for (const restart of answerWhileRunning ? [false] : [false, true]) {
       await rm(gate, { force: true });
       await withServer(
         binary,
@@ -31,6 +37,14 @@ for (const binary of process.argv.slice(2)) {
             assert.equal(result._tag, "Success", JSON.stringify(result));
             return result.value;
           };
+          const respond = () =>
+            call("orchestration.dispatchCommand", {
+              type: "runtime-request.respond",
+              commandId: "answer",
+              threadId,
+              requestId,
+              answers: { 0: "main" },
+            });
           const projection = () => call("orchestration.getThreadProjection", { threadId });
           try {
             if (restart) {
@@ -42,13 +56,7 @@ for (const binary of process.argv.slice(2)) {
               const timeline = client.stream("orchestration.subscribeThread", { threadId });
               await until(() => timeline.list.length, "resumed thread");
               await writeFile(gate, "");
-              await call("orchestration.dispatchCommand", {
-                type: "runtime-request.respond",
-                commandId: "answer",
-                threadId,
-                requestId,
-                answers: { 0: "main" },
-              });
+              await respond();
               const messageId = "async-answer:" + requestId;
               await until(
                 () =>
@@ -137,6 +145,22 @@ for (const binary of process.argv.slice(2)) {
               },
             ]);
             requestId = card.requestId;
+            if (answerWhileRunning) {
+              await respond();
+              await until(
+                () =>
+                  readFileSync(env.T3GO_FIXTURE_LOG, "utf8")
+                    .trim()
+                    .split("\n")
+                    .map(JSON.parse)
+                    .some(
+                      ([method, params]) =>
+                        method === "turn/steer" &&
+                        params.input.some((item) => item.text === answer),
+                    ),
+                "Codex receives the answer during the active turn",
+              );
+            }
             await writeFile(gate, "");
             await until(
               () =>
@@ -146,9 +170,22 @@ for (const binary of process.argv.slice(2)) {
                     v.event.payload.id === card.runId &&
                     v.event.payload.status === "completed",
                 ),
-              "turn completes while the question is open",
+              "original turn completes",
             );
             const after = await projection();
+            if (answerWhileRunning) {
+              await until(
+                () =>
+                  timeline.list.some(
+                    (v) =>
+                      v.event?.type === "run.updated" &&
+                      v.event.payload.id === card.runId &&
+                      v.event.payload.checkpointId,
+                  ),
+                "checkpoint after the live answer",
+              );
+              return;
+            }
             const request = after.runtimeRequests.find((r) => r.id === requestId);
             assert.equal(request?.status, "pending");
             assert.deepEqual(request?.responseCapability, { type: "message" });
@@ -161,7 +198,11 @@ for (const binary of process.argv.slice(2)) {
         env,
       );
     }
-    console.log(binary + " preserves and accepts a Codex asynchronous question after restart");
+    console.log(
+      binary +
+        " accepts a Codex asynchronous answer " +
+        (answerWhileRunning ? "during a turn" : "after restart"),
+    );
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
