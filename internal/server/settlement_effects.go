@@ -46,6 +46,9 @@ const queuedStartEffect = `c.effect_type='provider-turn.start' AND (c.command_id
 
 const ownedInterrupt = `c.effect_type='provider-turn.interrupt' AND c.command_id IN (SELECT command_id FROM orchestration_command_receipts WHERE command_type IN ('thread.stop','run.interrupt','subagent.stop','queued-message.promote-to-steer'))`
 
+// An asynchronous answer can steer an active turn under its original response command.
+const ownedSteer = `c.effect_type='provider-turn.steer' AND c.command_id IN (SELECT command_id FROM orchestration_command_receipts WHERE command_type IN ('queued-message.promote-to-steer','message.dispatch','runtime-request.respond'))`
+
 func (s *Server) drainLocalEffects() {
 	if err := s.recoverMissingRemoteStops(); err != nil && s.ctx.Err() == nil {
 		fmt.Fprintln(os.Stderr, "recover remote task stops:", err)
@@ -70,7 +73,7 @@ func (s *Server) completeLocalEffects() (time.Duration, error) {
 	for s.ctx.Err() == nil {
 		ts := now()
 		var id string
-		eligibleKinds := "(" + settleDetachRow + ") OR (c.effect_type='provider-session.detach' AND json_extract(c.payload_json,'$.revokeMcpCredential')=1) OR (" + queuedStartEffect + ") OR c.effect_type IN ('provider-session.apply-thread-title','attachment.cleanup','delegated-tasks.stop','thread-content.purge','terminal.cleanup','preview.cleanup','scheduled-tasks.cleanup') OR (" + ownedInterrupt + ") OR (c.effect_type IN ('provider-turn.steer','provider-turn.restart') AND c.command_id IN (SELECT command_id FROM orchestration_command_receipts WHERE command_type IN ('queued-message.promote-to-steer','message.dispatch')))"
+		eligibleKinds := "(" + settleDetachRow + ") OR (c.effect_type='provider-session.detach' AND json_extract(c.payload_json,'$.revokeMcpCredential')=1) OR (" + queuedStartEffect + ") OR c.effect_type IN ('provider-session.apply-thread-title','attachment.cleanup','delegated-tasks.stop','thread-content.purge','terminal.cleanup','preview.cleanup','scheduled-tasks.cleanup') OR (" + ownedInterrupt + ") OR (" + ownedSteer + ") OR (c.effect_type='provider-turn.restart' AND c.command_id IN (SELECT command_id FROM orchestration_command_receipts WHERE command_type IN ('queued-message.promote-to-steer','message.dispatch')))"
 		if len(s.titleSlots) < cap(s.titleSlots) {
 			eligibleKinds += " OR c.effect_type='thread-title.generate'"
 		}
