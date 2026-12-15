@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { peerProvider } from "./peer-mcp-checks.mjs";
 import { connect, until, withServer } from "./server-fixture.mjs";
 
@@ -11,8 +11,8 @@ const threadId = "async-question",
   title = "Which branch?";
 const options = ["main", "dev"];
 for (const binary of process.argv.slice(2)) {
-  await checkQuestion(binary, true);
-  await checkQuestion(binary, false);
+  await checkQuestion(resolve(binary), true);
+  await checkQuestion(resolve(binary), false);
 }
 
 async function checkQuestion(binary, answerWhileRunning) {
