@@ -60,19 +60,7 @@ func (s *Server) answer(cmd object) (object, error) {
 }
 func (t *turn) approval(ctx context.Context, client *codex.Client, f codex.Frame) error {
 	thread := str(t.thread, "id")
-	var hook pushHookApproval
 	elicit := f.Method == "mcpServer/elicitation/request"
-	if elicit {
-		name := rawString(f.Params, "serverName")
-		if (name != "t3-code" && name != "t3-code-direct") || f.Params["mode"] != "form" {
-			return client.Reply(f, object{"action": "cancel"})
-		}
-		var ok bool
-		hook, ok = t.s.mcpThreads.findHook(thread, rawString(f.Params, "message"))
-		if !ok {
-			return client.Reply(f, object{"action": "cancel"})
-		}
-	}
 	kind := "command"
 	if f.Method == "item/fileChange/requestApproval" {
 		kind = "file-change"
@@ -91,10 +79,29 @@ func (t *turn) approval(ctx context.Context, client *codex.Client, f codex.Frame
 	if cmd := str(f.Params, "command"); cmd != "" {
 		item["prompt"] = cmd
 	}
+	var isHook bool
+	message := rawString(f.Params, "message")
 	if elicit {
-		nativeRef := object{"driver": "codex", "nativeId": "mcp-elicitation:" + rawString(f.Params, "serverName"), "strength": "strong"}
+		name := rawString(f.Params, "serverName")
+		nativeRef := object{"driver": "codex", "nativeId": "mcp-elicitation:" + name, "strength": "strong"}
 		req["nativeRequestRef"], item["nativeItemRef"] = nativeRef, nativeRef
-		item["prompt"], item["pushHooks"] = hook.message, hook.hooks
+		item["prompt"] = message
+		switch f.Params["mode"] {
+		case "form", nil:
+			if name == "t3-code" || name == "t3-code-direct" {
+				if hook, ok := t.s.mcpThreads.findHook(thread, message); ok {
+					isHook = true
+					item["pushHooks"] = hook.hooks
+				}
+			}
+		case "url":
+			item["prompt"] = message + "\n\n" + rawString(f.Params, "url")
+		default:
+			return client.Reply(f, object{"action": "cancel"})
+		}
+		if !isHook {
+			item["appName"] = name
+		}
 		item["options"] = []object{{"decision": "cancel", "label": "Cancel"}, {"decision": "decline", "label": "Decline"}, {"decision": "accept", "label": "Approve"}}
 	}
 	reply := func(decision, _ string) error {
@@ -102,7 +109,12 @@ func (t *turn) approval(ctx context.Context, client *codex.Client, f codex.Frame
 			return client.Reply(f, object{"decision": decision})
 		}
 		accepted := decision == "accept" || decision == "acceptForSession"
-		t.s.mcpThreads.decideHook(thread, hook.message, accepted)
+		if isHook {
+			t.s.mcpThreads.decideHook(thread, message, accepted)
+		}
+		if accepted && f.Params["mode"] == "url" {
+			return client.Reply(f, object{"action": "accept"})
+		}
 		if accepted {
 			return client.Reply(f, object{"action": "accept", "content": object{}})
 		}

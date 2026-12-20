@@ -47,6 +47,17 @@ for await (const line of readline.createInterface({input:process.stdin})) {
   if(id==="approval" && !method){
     if(result?.decision!=="accept")throw Error('incorrect approval response');
     const p={threadId:'local-native',turnId:'local-turn'};
+    emit({id:'browser',method:'mcpServer/elicitation/request',params:{...p,serverName:'node_repl',mode:'form',message:'Allow browser access?',requestedSchema:{type:'object',properties:{}}}});
+    continue;
+  }
+  if(id==='browser' && !method){
+    if(result?.action!=='accept'||JSON.stringify(result.content)!=='{}')throw Error('incorrect MCP approval');
+    emit({id:'other',method:'mcpServer/elicitation/request',params:{threadId:'local-native',serverName:'another-server',mode:'url',message:'Connect?',url:'https://example.org/connect'}});
+    continue;
+  }
+  if(id==='other' && !method){
+    if(result?.action!=='decline'||result.content!==undefined)throw Error('incorrect MCP decline');
+    const p={threadId:'local-native',turnId:'local-turn'};
     emit({method:'item/agentMessage/delta',params:{...p,itemId:'assistant',delta:'local reply'}});
     emit({method:'item/completed',params:{...p,item:{id:'assistant',type:'agentMessage',text:'local reply'}}});
     emit({method:'turn/completed',params:{...p,turn:{id:'local-turn',status:'completed'}}});
@@ -123,7 +134,18 @@ try{
     if(approval){
       const shell=await(await req('/api/orchestration/shell',{headers})).json();
       assert.equal(shell.threads.find(t=>t.id===threadId).pendingRuntimeRequest.id,approval.id);
-      await rpc('orchestration.dispatchCommand',{type:'runtime-request.respond',commandId:randomUUID(),requestId:approval.id,threadId,decision:'accept'});
+      let decision='accept';
+      if(approval.kind==='mcp-elicitation'){
+        const card=projection.turnItems.find(item=>item.requestId===approval.id);
+        assert.equal(card.pushHooks,undefined);
+        if(card.appName==='node_repl')assert.equal(card.prompt,'Allow browser access?');
+        else {
+          assert.equal(card.appName,'another-server');
+          assert.ok(card.prompt.includes('https://example.org/connect'));
+          decision='decline';
+        }
+      }
+      await rpc('orchestration.dispatchCommand',{type:'runtime-request.respond',commandId:randomUUID(),requestId:approval.id,threadId,decision});
     }
     if(projection.runs[0]?.status==='completed')break;await delay(50);}
   const actualCwd=projection.thread.worktreePath??cwd;
