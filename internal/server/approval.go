@@ -16,6 +16,7 @@ type approvalAnswer struct {
 	done                    chan error
 }
 type approval struct {
+	choices []object
 	thread  string
 	answers chan approvalAnswer
 	closed  chan struct{}
@@ -27,7 +28,7 @@ func (s *Server) answer(cmd object) (object, error) {
 		live, _ := q.(*liveQuestion)
 		return s.respondToQuestion(cmd, live, nil)
 	}
-	if command == "" || !slices.Contains([]string{"accept", "acceptForSession", "decline", "cancel"}, decision) {
+	if command == "" {
 		return nil, errors.New("unsupported approval decision")
 	}
 	s.mu.Lock()
@@ -45,6 +46,13 @@ func (s *Server) answer(cmd object) (object, error) {
 	}
 	if a == nil || a.thread != thread {
 		return nil, errors.New("approval is no longer pending")
+	}
+	if a.choices != nil {
+		if !slices.ContainsFunc(a.choices, func(option object) bool { return option["decision"] == decision }) {
+			return nil, errors.New("unsupported MCP approval decision")
+		}
+	} else if !slices.Contains([]string{"accept", "acceptForSession", "decline", "cancel"}, decision) {
+		return nil, errors.New("unsupported approval decision")
 	}
 	reply := approvalAnswer{decision: decision, cmd: command, feedback: rawString(cmd, "feedback"), done: make(chan error, 1)}
 	select {
@@ -79,48 +87,38 @@ func (t *turn) approval(ctx context.Context, client *codex.Client, f codex.Frame
 	if cmd := str(f.Params, "command"); cmd != "" {
 		item["prompt"] = cmd
 	}
-	var isHook bool
-	message := rawString(f.Params, "message")
-	if elicit {
-		name := rawString(f.Params, "serverName")
-		nativeRef := object{"driver": "codex", "nativeId": "mcp-elicitation:" + name, "strength": "strong"}
-		req["nativeRequestRef"], item["nativeItemRef"] = nativeRef, nativeRef
-		item["prompt"] = message
-		switch f.Params["mode"] {
-		case "form", nil:
-			if name == "t3-code" || name == "t3-code-direct" {
-				if hook, ok := t.s.mcpThreads.findHook(thread, message); ok {
-					isHook = true
-					item["pushHooks"] = hook.hooks
-				}
-			}
-		case "url":
-			item["prompt"] = message + "\n\n" + rawString(f.Params, "url")
-		default:
-			return client.Reply(f, object{"action": "cancel"})
-		}
-		if !isHook {
-			item["appName"] = name
-		}
-		item["options"] = []object{{"decision": "cancel", "label": "Cancel"}, {"decision": "decline", "label": "Decline"}, {"decision": "accept", "label": "Approve"}}
-	}
-	reply := func(decision, _ string) error {
-		if !elicit {
+	if !elicit {
+		return t.awaitApproval(ctx, req, item, nil, func(decision, _ string) error {
 			return client.Reply(f, object{"decision": decision})
-		}
-		accepted := decision == "accept" || decision == "acceptForSession"
-		if isHook {
-			t.s.mcpThreads.decideHook(thread, message, accepted)
-		}
-		if accepted && f.Params["mode"] == "url" {
-			return client.Reply(f, object{"action": "accept"})
-		}
-		if accepted {
-			return client.Reply(f, object{"action": "accept", "content": object{}})
-		}
-		return client.Reply(f, object{"action": decision})
+		})
 	}
-	return t.awaitApproval(ctx, req, item, nil, reply)
+	options, replies := elicitationChoices(f.Params)
+	if replies["accept"] == nil {
+		return client.Reply(f, object{"action": "cancel"})
+	}
+	name, message := rawString(f.Params, "serverName"), rawString(f.Params, "message")
+	var hook pushHookApproval
+	var isHook bool
+	if name == "t3-code" || name == "t3-code-direct" {
+		hook, isHook = t.s.mcpThreads.findHook(thread, message)
+	}
+	if isHook {
+		item["pushHooks"] = hook.hooks
+	} else if t.thread["runtimeMode"] == "full-access" {
+		return client.Reply(f, replies["accept"])
+	} else {
+		item["appName"] = elicitationApp(f.Params)
+	}
+	ref := object{"driver": "codex", "nativeId": "mcp-elicitation:" + name, "strength": "strong"}
+	req["nativeRequestRef"], item["nativeItemRef"] = ref, ref
+	item["prompt"], item["options"] = message, options
+	return t.awaitApproval(ctx, req, item, nil, func(decision, _ string) error {
+		response := replies[decision]
+		if isHook {
+			t.s.mcpThreads.decideHook(thread, message, response["action"] == "accept")
+		}
+		return client.Reply(f, response)
+	})
 }
 
 func (t *turn) providerApprovalRecords(native, strength, kind, prompt string, parent any) (object, object, object) {
@@ -144,6 +142,9 @@ func (t *turn) awaitApproval(ctx context.Context, req, item, approvalNode object
 	thread, id := rawString(t.thread, "id"), rawString(req, "id")
 	kind, node, ts := req["kind"], req["nodeId"], req["createdAt"]
 	a := &approval{thread: thread, answers: make(chan approvalAnswer), closed: make(chan struct{})}
+	if kind == "mcp-elicitation" {
+		a.choices, _ = item["options"].([]object)
+	}
 	t.s.mu.Lock()
 	t.s.approvals[id] = a
 	t.s.mu.Unlock()

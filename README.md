@@ -50,7 +50,7 @@ The upstream column describes the official release, including its [10 built-in d
 
 | Harness or feature | T3 Code 0.1.16 (upstream) | t3go 0.1.10 |
 | --- | --- | --- |
-| Codex | Built-in driver | ✅ Previously tested with the official iOS app over Tailscale. Protocol tests cover live model list updates, Standard/Fast selection, context delivery, approvals, live reply chunks while the provider pauses, interruption, continuation after restart, and answering asynchronous questions during an active turn or after a server restart. The Codex fixture also covers accepting an MCP confirmation from `node_repl` and declining a URL request from another server. |
+| Codex | Built-in driver | ✅ Previously tested with the official iOS app over Tailscale. Protocol tests cover live model list updates, Standard/Fast selection, context delivery, approvals, live reply chunks while the provider pauses, interruption, continuation after restart, and answering asynchronous questions during an active turn or after a server restart. The Codex fixture covers one-time MCP approval in Full Access, session approval when offered, and cancellation of URL requests and forms with unresolved required fields. |
 | Claude Agent | Built-in driver | ✅ Conversation, system instruction delivery and continuation tested with a protocol fixture. |
 | Grok Build | The current upstream driver uses the Cursor SDK (`cursor`). Earlier versions also offered Grok over ACP (`grok`). | ❌ Both harnesses are unsupported. |
 | fx | Built-in driver | 🧪 ACP adapter. |

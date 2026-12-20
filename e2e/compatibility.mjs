@@ -42,35 +42,50 @@ import readline from 'node:readline';
 import {appendFileSync} from 'node:fs';
 if (process.argv[2] === '--version') { console.log('codex-cli 1.0.0'); process.exit(0); }
 const emit = value => console.log(JSON.stringify(value));
+let fullAccess;
+const native=process.pid.toString(),nativeTurn='turn-'+native;
+const askBrowser = () => emit({
+  id:'browser',method:'mcpServer/elicitation/request',
+  params:{threadId:native,turnId:nativeTurn,serverName:'node_repl',mode:'form',
+    message:'Allow browser access?',requestedSchema:{type:'object',
+      properties:{choice:{type:'string',enum:['allow_once','session','always']}},required:['choice']}}
+});
 for await (const line of readline.createInterface({input:process.stdin})) {
   const {id,method,params,result}=JSON.parse(line);
   if(id==="approval" && !method){
     if(result?.decision!=="accept")throw Error('incorrect approval response');
-    const p={threadId:'local-native',turnId:'local-turn'};
-    emit({id:'browser',method:'mcpServer/elicitation/request',params:{...p,serverName:'node_repl',mode:'form',message:'Allow browser access?',requestedSchema:{type:'object',properties:{}}}});
+    askBrowser();
     continue;
   }
   if(id==='browser' && !method){
-    if(result?.action!=='accept'||JSON.stringify(result.content)!=='{}')throw Error('incorrect MCP approval');
-    emit({id:'other',method:'mcpServer/elicitation/request',params:{threadId:'local-native',serverName:'another-server',mode:'url',message:'Connect?',url:'https://example.org/connect'}});
+    if(result?.action!=='accept'||result.content?.choice!==(fullAccess?'allow_once':'session')||
+       result._meta?.persist!==(fullAccess?undefined:'session'))throw Error('incorrect MCP approval');
+    emit({id:'other',method:'mcpServer/elicitation/request',params:{threadId:native,serverName:'another-server',mode:'url',elicitationId:'connect',message:'Connect?',url:'https://example.org/connect'}});
     continue;
   }
   if(id==='other' && !method){
-    if(result?.action!=='decline'||result.content!==undefined)throw Error('incorrect MCP decline');
-    const p={threadId:'local-native',turnId:'local-turn'};
-    emit({method:'item/agentMessage/delta',params:{...p,itemId:'assistant',delta:'local reply'}});
-    emit({method:'item/completed',params:{...p,item:{id:'assistant',type:'agentMessage',text:'local reply'}}});
-    emit({method:'turn/completed',params:{...p,turn:{id:'local-turn',status:'completed'}}});
+    if(result?.action!=='cancel')throw Error('expected URL cancellation');
+    emit({id:'required',method:'mcpServer/elicitation/request',params:{threadId:native,serverName:'another-server',mode:'form',message:'Enter a name',requestedSchema:{type:'object',properties:{name:{type:'string'}},required:['name']}}});
+    continue;
+  }
+  if(id==='required' && !method){
+    if(result?.action!=='cancel')throw Error('expected required field cancellation');
+    const p={threadId:native,turnId:nativeTurn};
+    emit({method:'item/agentMessage/delta',params:{...p,itemId:'assistant-'+native,delta:'local reply'}});
+    emit({method:'item/completed',params:{...p,item:{id:'assistant-'+native,type:'agentMessage',text:'local reply'}}});
+    emit({method:'turn/completed',params:{...p,turn:{id:nativeTurn,status:'completed'}}});
     continue;
   }
   if(id===undefined)continue;
   if(method==='thread/start'||method==='turn/start')appendFileSync(process.env.T3GO_CWD_LOG,JSON.stringify([method,params.cwd,params.additionalContext])+'\\n');
-  const results={initialize:{},'account/read':{account:{type:'apiKey'}},'model/list':{data:[{model:'fixture',displayName:'Fixture',isDefault:true}]},'thread/start':{thread:{id:'local-native'}},'thread/resume':{thread:{id:'local-native'}},'turn/start':{turn:{id:'local-turn'}}};
+  const results={initialize:{},'account/read':{account:{type:'apiKey'}},'model/list':{data:[{model:'fixture',displayName:'Fixture',isDefault:true}]},'thread/start':{thread:{id:native}},'thread/resume':{thread:{id:native}},'turn/start':{turn:{id:nativeTurn}}};
   if (!Object.hasOwn(results,method)) {emit({id,error:{code:-32601,message:'Unexpected method'}});continue}
-  if(method==='turn/start' && (params.approvalPolicy!=='untrusted'||params.sandboxPolicy?.type!=='readOnly')) throw Error('incorrect permission mode');
+  if(method==='turn/start')fullAccess=params.sandboxPolicy?.type==='dangerFullAccess';
+  if(method==='turn/start' && !fullAccess && (params.approvalPolicy!=='untrusted'||params.sandboxPolicy?.type!=='readOnly')) throw Error('incorrect permission mode');
   emit({id,result:results[method]});
   if(method==='turn/start'){
-    const p={threadId:'local-native',turnId:'local-turn'};
+    const p={threadId:native,turnId:nativeTurn};
+    if(fullAccess){askBrowser();continue;}
     emit({id:'approval',method:'item/commandExecution/requestApproval',params:{...p,command:'pwd',reason:'fixture approval'}});
   }
 }
@@ -138,12 +153,10 @@ try{
       if(approval.kind==='mcp-elicitation'){
         const card=projection.turnItems.find(item=>item.requestId===approval.id);
         assert.equal(card.pushHooks,undefined);
-        if(card.appName==='node_repl')assert.equal(card.prompt,'Allow browser access?');
-        else {
-          assert.equal(card.appName,'another-server');
-          assert.ok(card.prompt.includes('https://example.org/connect'));
-          decision='decline';
-        }
+        assert.equal(card.appName,'node_repl');
+        assert.equal(card.prompt,'Allow browser access?');
+        assert.deepEqual(card.options.map(o=>o.decision),['cancel','decline','acceptForSession','acceptAlways','accept']);
+        decision='acceptForSession';
       }
       await rpc('orchestration.dispatchCommand',{type:'runtime-request.respond',commandId:randomUUID(),requestId:approval.id,threadId,decision});
     }
@@ -172,6 +185,19 @@ try{
   assert.ok(Object.values(context).every(({ value }) => Buffer.byteLength(value) < 4000));
   assert.deepEqual(projection.messages.map(m=>m.text),['hello','local reply']);
   assert.equal(projection.runtimeRequests[0].status,'resolved');assert.equal(projection.runs.length,1);assert.equal(projection.runs[0].status,'completed');
+  if(workspaceMode==='root'){
+    const fullId=randomUUID();
+    await rpc('orchestration.launchThread',{...launch,threadId:fullId,commandId:randomUUID(),runtimeMode:'full-access',
+      initialMessage:{...launch.initialMessage,messageId:randomUUID()}});
+    let full;
+    for(let i=0;i<100;i++){
+      full=await rpc('orchestration.getThreadProjection',{threadId:fullId});
+      assert.equal(full.runtimeRequests.length,0,'Full access should resolve MCP confirmations without prompting');
+      if(full.runs[0]?.status==='completed')break;
+      await delay(50);
+    }
+    assert.deepEqual(full.messages.map(m=>m.text),['hello','local reply']);
+  }
   const span={name:'compatibility check',spanId:'11'.repeat(8),traceId:'22'.repeat(16),startTimeUnixNano:'1700000000000000000',endTimeUnixNano:'1700000000002000000',attributes:[{key:'url.full',value:{stringValue:'http://localhost/ws?wsTicket=PRIVATE'}}]};
   const body=JSON.stringify({resourceSpans:[{scopeSpans:[{spans:[span]}]}]});
   assert.equal((await req('/api/observability/v1/traces',{method:'POST',body,headers})).status,204);
