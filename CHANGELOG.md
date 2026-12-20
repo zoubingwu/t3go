@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.13 - 2026-12-20
+
+- Match T3 Code v0.1.16 when handling Codex MCP confirmations. Full Access automatically approves ordinary requests for one use at a time. Git push hooks still require confirmation.
+- In other modes, choose session or persistent approval when the MCP server offers it. URL requests and forms with unresolved required fields are cancelled automatically.
+
 ## 0.1.12 - 2026-12-20
 
 - Review confirmation and URL requests from any MCP server in Codex sessions. Requests from tools such as `node_repl` now wait for your decision instead of being automatically cancelled.
