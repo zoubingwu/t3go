@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.12 - 2026-12-20
+
+- Review confirmation and URL requests from any MCP server in Codex sessions. Requests from tools such as `node_repl` now wait for your decision instead of being automatically cancelled.
+
 ## 0.1.11 - 2026-12-15
 
 - Deliver answers to asynchronous Codex questions while a turn is running. This prevents later messages from getting stuck in the queue after the turn finishes and restores Send now for idle threads.
